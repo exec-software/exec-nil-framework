@@ -1279,6 +1279,21 @@ if(BUILD_TESTING)
                         --openssl "${NIL_TEST_OPENSSL_EXECUTABLE}")
             set_tests_properties(net.verified-tls-contract PROPERTIES LABELS "net;routes" TIMEOUT 90)
         endif()
+        if(NIL_ENABLE_LIBSECRET_KEYRING)
+            find_program(NIL_TEST_DBUS_RUN_SESSION dbus-run-session)
+            find_program(NIL_TEST_GDBUS gdbus)
+            find_program(NIL_TEST_GNOME_KEYRING_DAEMON gnome-keyring-daemon)
+            if(NIL_TEST_DBUS_RUN_SESSION AND NIL_TEST_GDBUS AND NIL_TEST_GNOME_KEYRING_DAEMON)
+                add_test(NAME security.keyring-contract
+                    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/keyring_contract.py"
+                            --compiler $<TARGET_FILE:nilcompiler>
+                            --interpreter $<TARGET_FILE:nilinterpreter>
+                            --root "${CMAKE_CURRENT_SOURCE_DIR}"
+                            --dbus-run-session "${NIL_TEST_DBUS_RUN_SESSION}"
+                            --daemon "${NIL_TEST_GNOME_KEYRING_DAEMON}")
+                set_tests_properties(security.keyring-contract PROPERTIES LABELS "security;routes" TIMEOUT 90)
+            endif()
+        endif()
         add_test(NAME nil.file-modified-at-contract
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/file_modified_at_contract.py"
                     --compiler $<TARGET_FILE:nilcompiler>

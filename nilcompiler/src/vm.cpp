@@ -16,6 +16,7 @@
 #include "scalar_text.hpp"
 #include "integer_conversion.hpp"
 #include "entropy_support.hpp"
+#include "keyring_support.hpp"
 #include "net_resolve.hpp"
 #include "net_support.hpp"
 #ifdef NIL_ENABLE_OPENSSL_TLS
@@ -733,6 +734,7 @@ VM::VM() : pc_(0) {}
 
 VM::~VM() noexcept {
   file_locks_.clear();
+  cancelKeyringOperations();
   closeOpenSockets();
 }
 
@@ -750,6 +752,7 @@ bool VM::finishMemoryProfile(const char *status, bool completed) noexcept {
   ui_.clear();
   file_locks_.clear();
   webview_.clear();
+  cancelKeyringOperations();
   closeOpenSockets();
   resolutions_.clear();
   if (!memory_profile_started_ || memory_profile_finished_)
@@ -764,6 +767,12 @@ std::istream &VM::inputStream() {
 
 std::ostream &VM::outputStream() {
   return output_stream_ ? *output_stream_ : std::cout;
+}
+
+void VM::cancelKeyringOperations() noexcept {
+  for (auto &entry : keyring_operations_)
+    keyring_support::cancel(*entry.second);
+  keyring_operations_.clear();
 }
 
 /**
@@ -3865,6 +3874,91 @@ void VM::executeInstruction(const Instruction &instr) {
         pushStack(args_[static_cast<std::size_t>(index)]);
         return;
       }
+    }
+
+    if (fn_name.rfind("keyring.", 0) == 0) {
+      auto push_result = [&](bool success, EnumPayload payload) {
+        EnumValue reply;
+        reply.variant_name = success ? "Result::Ok" : "Result::Error";
+        reply.payloads.push_back(std::move(payload));
+        pushStack(std::move(reply));
+      };
+      auto push_error = [&](const char *message) { push_result(false, std::string(message)); };
+
+      if (fn_name == "keyring.poll" || fn_name == "keyring.cancel") {
+        const auto *ticket = args.size() == 1 ? std::get_if<std::int64_t>(&args[0]) : nullptr;
+        if (!ticket) {
+          push_error("keyring: expected an operation ticket");
+          return;
+        }
+        auto found = keyring_operations_.find(*ticket);
+        if (fn_name == "keyring.cancel") {
+          const bool active = found != keyring_operations_.end();
+          if (active) {
+            keyring_support::cancel(*found->second);
+            keyring_operations_.erase(found);
+          }
+          push_result(true, static_cast<std::int64_t>(active));
+          return;
+        }
+        if (found == keyring_operations_.end()) {
+          push_error("keyring: that operation ticket is not open");
+          return;
+        }
+        auto polled = keyring_support::poll(*found->second);
+        if (polled.complete) keyring_operations_.erase(found);
+        StructValue record;
+        record.type_name = "nil::std::security::KeyringReply";
+        record.string_fields()["status"] = polled.status;
+        record.string_fields()["secret"] = std::move(polled.secret);
+        record.string_fields()["complaint"] = polled.complaint;
+        push_result(true, std::move(record));
+        return;
+      }
+
+      using Action = keyring_support::Action;
+      Action action;
+      if (fn_name == "keyring.available_begin") action = Action::available;
+      else if (fn_name == "keyring.lookup_begin") action = Action::lookup;
+      else if (fn_name == "keyring.store_begin") action = Action::store;
+      else if (fn_name == "keyring.remove_begin") action = Action::remove;
+      else {
+        push_error("keyring: unsupported operation");
+        return;
+      }
+      const auto expected = action == Action::available ? 0U : action == Action::store ? 3U : 2U;
+      if (args.size() != expected ||
+          std::any_of(args.begin(), args.end(), [](const Value &arg) {
+            return !std::holds_alternative<std::string>(arg);
+          })) {
+        push_error("keyring: invalid operation arguments");
+        return;
+      }
+      if (keyring_operations_.size() >= keyring_support::maximum_operations_per_vm) {
+        push_error("keyring: too many open operation tickets");
+        return;
+      }
+      const auto ticket = keyring_support::next_ticket();
+      if (!ticket) {
+        push_error("keyring: no more operation tickets are available");
+        return;
+      }
+      auto text_at = [&](std::size_t index) -> std::string_view {
+        return index < args.size() ? std::string_view(std::get<std::string>(args[index])) : std::string_view{};
+      };
+      auto started = keyring_support::begin(action, text_at(0), text_at(1), text_at(2));
+      if (!started.operation) {
+        push_result(false, std::move(started.error));
+        return;
+      }
+      try {
+        keyring_operations_.emplace(ticket, started.operation);
+      } catch (...) {
+        keyring_support::cancel(*started.operation);
+        throw;
+      }
+      push_result(true, ticket);
+      return;
     }
 
     // --- Network intrinsics ---

@@ -28,6 +28,7 @@ struct AsyncResolution;
 }
 
 namespace tls_support { struct Session; }
+namespace keyring_support { struct Operation; }
 
 class UncaughtFault : public std::runtime_error {
 public:
@@ -622,6 +623,8 @@ private:
   std::unordered_map<int64_t, FileHandle> file_handles_;
   int64_t next_file_handle_ = 1;
   detail::FileLockRegistry file_locks_;
+  std::unordered_map<int64_t, std::shared_ptr<keyring_support::Operation>> keyring_operations_;
+  void cancelKeyringOperations() noexcept;
 
   // Sockets follow the same rule as streams: a NIL program is given a token,
   // never a host descriptor, so it cannot read from or close something it was

@@ -12,6 +12,7 @@ find_package(Threads REQUIRED)
 
 option(NIL_ENABLE_LLVM "Enable the optional LLVM native backend" ON)
 option(NIL_ENABLE_OPENSSL_TLS "Enable interpreter TLS on Linux using OpenSSL 3" OFF)
+option(NIL_ENABLE_LIBSECRET_KEYRING "Enable interpreter desktop keyring on Linux using libsecret" OFF)
 set(
     NIL_NATIVE_LINKER_DRIVER
     "${CMAKE_CXX_COMPILER}"
@@ -34,6 +35,7 @@ set(NILCOMPILER_CORE_SOURCES
     src/matrix_hag_bridge.cpp
     src/codegen.cpp
     src/vm.cpp
+    src/keyring_support.cpp
     src/preprocessor.cpp
     src/type_checker.cpp
     src/ownership_check.cpp
@@ -127,6 +129,16 @@ if(NIL_ENABLE_OPENSSL_TLS)
     target_sources(nilcompiler_core PRIVATE src/net_tls.cpp)
     target_compile_definitions(nilcompiler_core PRIVATE NIL_ENABLE_OPENSSL_TLS)
     target_link_libraries(nilcompiler_core PRIVATE OpenSSL::SSL)
+endif()
+
+if(NIL_ENABLE_LIBSECRET_KEYRING)
+    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        message(FATAL_ERROR "NIL_ENABLE_LIBSECRET_KEYRING is currently supported on Linux")
+    endif()
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(NIL_LIBSECRET REQUIRED IMPORTED_TARGET libsecret-1>=0.20)
+    target_compile_definitions(nilcompiler_core PRIVATE NIL_ENABLE_LIBSECRET_KEYRING)
+    target_link_libraries(nilcompiler_core PRIVATE PkgConfig::NIL_LIBSECRET)
 endif()
 
 # These headers are currently internal build headers. Keep the source directory
