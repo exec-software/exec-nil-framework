@@ -1294,6 +1294,14 @@ if(BUILD_TESTING)
                 set_tests_properties(security.keyring-contract PROPERTIES LABELS "security;routes" TIMEOUT 90)
             endif()
         endif()
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            add_test(NAME io.rooted-workspace-contract
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/rooted_workspace_contract.py"
+                        --compiler $<TARGET_FILE:nilcompiler>
+                        --interpreter $<TARGET_FILE:nilinterpreter>
+                        --root "${CMAKE_CURRENT_SOURCE_DIR}")
+            set_tests_properties(io.rooted-workspace-contract PROPERTIES LABELS "io;routes" TIMEOUT 60)
+        endif()
         add_test(NAME nil.file-modified-at-contract
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/file_modified_at_contract.py"
                     --compiler $<TARGET_FILE:nilcompiler>

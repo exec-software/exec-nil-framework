@@ -1,5 +1,8 @@
 #include "secure_file_io.hpp"
 #include "../../common/strict_json.hpp"
+#if defined(__linux__)
+#include "../../common/content_digest.hpp"
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -7,6 +10,7 @@
 #include <cstring>
 #include <filesystem>
 #include <limits>
+#include <memory>
 #include <new>
 #include <optional>
 #include <random>
@@ -18,6 +22,10 @@
 #include <sys/file.h>
 #include <sys/types.h>
 #include <unistd.h>
+#if defined(__linux__)
+#include <dirent.h>
+#include <sys/xattr.h>
+#endif
 
 // These flags are part of the security and liveness contract below. A POSIX
 // target that does not expose them must not silently compile a weaker version
@@ -233,6 +241,62 @@ bool same_regular_file_snapshot(const struct stat &before,
 #endif
 }
 
+std::optional<std::int64_t> modification_milliseconds(const struct stat &entry) {
+#if defined(__APPLE__)
+  const auto seconds = entry.st_mtimespec.tv_sec;
+  const auto nanos = entry.st_mtimespec.tv_nsec;
+#else
+  const auto seconds = entry.st_mtim.tv_sec;
+  const auto nanos = entry.st_mtim.tv_nsec;
+#endif
+  if (seconds < (std::numeric_limits<std::int64_t>::min)() / 1000 ||
+      seconds > (std::numeric_limits<std::int64_t>::max)() / 1000 ||
+      nanos < 0 || nanos >= 1000000000)
+    return std::nullopt;
+  const auto millis = static_cast<std::int64_t>(seconds) * 1000;
+  const auto fraction = static_cast<std::int64_t>(nanos) / 1000000;
+  if (millis > (std::numeric_limits<std::int64_t>::max)() - fraction)
+    return std::nullopt;
+
+  return millis + fraction;
+}
+
+RootedFileSnapshot read_open_rooted_snapshot(int input, std::uint64_t maximum_bytes) {
+  struct stat before {};
+  if (::fstat(input, &before) != 0 || !S_ISREG(before.st_mode))
+    return rooted_failure("input is not a regular file");
+  if (before.st_size < 0 || static_cast<std::uint64_t>(before.st_size) > maximum_bytes)
+    return rooted_failure("input exceeds maximum_bytes");
+  const auto modified = modification_milliseconds(before);
+  if (!modified) return rooted_failure("invalid modification timestamp");
+
+  std::vector<char> bytes;
+  try {
+    bytes.resize(static_cast<std::size_t>(before.st_size));
+  } catch (const std::bad_alloc &) {
+    return rooted_failure("cannot allocate snapshot");
+  }
+  std::size_t offset = 0;
+  while (offset < bytes.size()) {
+    const ssize_t count = ::read(input, bytes.data() + offset, bytes.size() - offset);
+    if (count < 0 && errno == EINTR)
+      continue;
+    if (count <= 0)
+      return rooted_failure("input changed or read failed");
+    offset += static_cast<std::size_t>(count);
+  }
+  char extra = 0;
+  ssize_t count = -1;
+  do {
+    count = ::read(input, &extra, 1);
+  } while (count < 0 && errno == EINTR);
+  struct stat after {};
+  if (count != 0 || ::fstat(input, &after) != 0 ||
+      !S_ISREG(after.st_mode) || !same_regular_file_snapshot(before, after))
+    return rooted_failure("input changed or read failed");
+  return {true, std::move(bytes), *modified, {}};
+}
+
 std::string atomic_temporary_name() {
   static std::atomic<std::uint64_t> sequence{0};
   static std::random_device entropy;
@@ -327,52 +391,7 @@ RootedFileSnapshot read_rooted_file_snapshot_utf8(const std::string &root,
   if (input.get() < 0)
     return rooted_failure("cannot open regular file");
 
-  struct stat before {};
-  if (::fstat(input.get(), &before) != 0 || !S_ISREG(before.st_mode))
-    return rooted_failure("input is not a regular file");
-  if (before.st_size < 0 || static_cast<std::uint64_t>(before.st_size) > maximum_bytes)
-    return rooted_failure("input exceeds maximum_bytes");
-#if defined(__APPLE__)
-  const auto seconds = before.st_mtimespec.tv_sec;
-  const auto nanos = before.st_mtimespec.tv_nsec;
-#else
-  const auto seconds = before.st_mtim.tv_sec;
-  const auto nanos = before.st_mtim.tv_nsec;
-#endif
-  if (seconds < (std::numeric_limits<std::int64_t>::min)() / 1000 ||
-      seconds > (std::numeric_limits<std::int64_t>::max)() / 1000 ||
-      nanos < 0 || nanos >= 1000000000)
-    return rooted_failure("invalid modification timestamp");
-  const auto millis = static_cast<std::int64_t>(seconds) * 1000;
-  const auto fraction = static_cast<std::int64_t>(nanos) / 1000000;
-  if (millis > (std::numeric_limits<std::int64_t>::max)() - fraction)
-    return rooted_failure("invalid modification timestamp");
-
-  std::vector<char> bytes;
-  try {
-    bytes.resize(static_cast<std::size_t>(before.st_size));
-  } catch (const std::bad_alloc &) {
-    return rooted_failure("cannot allocate snapshot");
-  }
-  std::size_t offset = 0;
-  while (offset < bytes.size()) {
-    const ssize_t count = ::read(input.get(), bytes.data() + offset, bytes.size() - offset);
-    if (count < 0 && errno == EINTR)
-      continue;
-    if (count <= 0)
-      return rooted_failure("input changed or read failed");
-    offset += static_cast<std::size_t>(count);
-  }
-  char extra = 0;
-  ssize_t count = -1;
-  do {
-    count = ::read(input.get(), &extra, 1);
-  } while (count < 0 && errno == EINTR);
-  struct stat after {};
-  if (count != 0 || ::fstat(input.get(), &after) != 0 ||
-      !S_ISREG(after.st_mode) || !same_regular_file_snapshot(before, after))
-    return rooted_failure("input changed or read failed");
-  return {true, std::move(bytes), millis + fraction, {}};
+  return read_open_rooted_snapshot(input.get(), maximum_bytes);
 }
 
 static AtomicFileWrite write_file_atomic_posix(const std::filesystem::path &path,
@@ -863,6 +882,359 @@ BoundedFileRead read_regular_file_bounded_utf8(const std::string &path,
     return {false, {}, "file.read_regular_bytes: invalid path"};
   return read_regular_file_bounded(*native_path, maximum_bytes);
 }
+
+#if defined(__linux__)
+namespace {
+
+constexpr int workspace_directory_flags = O_RDONLY | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW;
+constexpr std::size_t maximum_workspace_path = 4096;
+constexpr std::uint64_t maximum_workspace_entries = 10000;
+constexpr std::uint64_t maximum_directory_scan = 65536;
+
+std::string directory_identity(const struct stat &entry) {
+  return std::to_string(static_cast<std::uintmax_t>(entry.st_dev)) + ":" +
+         std::to_string(static_cast<std::uintmax_t>(entry.st_ino));
+}
+
+bool same_inode(const struct stat &left, const struct stat &right) {
+  return left.st_dev == right.st_dev && left.st_ino == right.st_ino;
+}
+
+std::string proc_descriptor(int fd) {
+  return "/proc/self/fd/" + std::to_string(fd);
+}
+
+UniqueFileDescriptor open_workspace_root(const std::string &root, const std::string &identity,
+                                         const char *&reason) {
+  if (root.size() > maximum_workspace_path || identity.size() > 64) {
+    reason = "invalid absolute root directory";
+    return UniqueFileDescriptor{};
+  }
+  const auto native = rooted_directory_from_utf8(root);
+  if (!native || !native->is_absolute()) {
+    reason = "invalid absolute root directory";
+    return UniqueFileDescriptor{};
+  }
+  UniqueFileDescriptor selected(::open(native->c_str(), workspace_directory_flags));
+  struct stat entry {};
+  if (selected.get() < 0 || ::fstat(selected.get(), &entry) != 0 || !S_ISDIR(entry.st_mode)) {
+    reason = "cannot open root directory";
+    return UniqueFileDescriptor{};
+  }
+  if (!identity.empty() && identity != directory_identity(entry)) {
+    reason = "root identity changed";
+    return UniqueFileDescriptor{};
+  }
+  return selected;
+}
+
+UniqueFileDescriptor walk_directory(int root, const std::vector<std::filesystem::path> &components,
+                                     std::size_t count) {
+  // Each lookup is anchored to the currently open directory. Reopen "." to
+  // give fdopendir its own offset even when the caller selects the root.
+  UniqueFileDescriptor directory(::openat(root, ".", workspace_directory_flags));
+  for (std::size_t index = 0; directory.get() >= 0 && index < count; ++index) {
+    directory = UniqueFileDescriptor(
+        ::openat(directory.get(), components[index].c_str(), workspace_directory_flags));
+  }
+  return directory;
+}
+
+bool directory_still_reached(int root, const std::vector<std::filesystem::path> &components,
+                             std::size_t count, int directory) {
+  auto reopened = walk_directory(root, components, count);
+  struct stat before {}, after {};
+  return reopened.get() >= 0 && ::fstat(directory, &before) == 0 &&
+         ::fstat(reopened.get(), &after) == 0 && same_inode(before, after);
+}
+
+UniqueFileDescriptor open_regular_workspace_item(int directory, const std::filesystem::path &name,
+                                                  int access, struct stat &entry) {
+  // O_PATH does not open a FIFO/device for I/O even if a racing writer
+  // installed it. Reopen only the same now-pinned regular file descriptor.
+  UniqueFileDescriptor entry_path(::openat(directory, name.c_str(), O_PATH | O_CLOEXEC | O_NOFOLLOW));
+  struct stat pinned {};
+  if (entry_path.get() < 0 || ::fstat(entry_path.get(), &pinned) != 0 || !S_ISREG(pinned.st_mode))
+    return UniqueFileDescriptor{};
+  UniqueFileDescriptor item(::open(proc_descriptor(entry_path.get()).c_str(),
+                                   access | O_CLOEXEC | O_NONBLOCK));
+  if (item.get() < 0 || ::fstat(item.get(), &entry) != 0 || !S_ISREG(entry.st_mode) ||
+      !same_inode(pinned, entry))
+    return UniqueFileDescriptor{};
+  return item;
+}
+
+bool write_workspace_bytes(int fd, const std::vector<char> &bytes) {
+  for (std::size_t offset = 0; offset < bytes.size();) {
+    const auto wrote = ::write(fd, bytes.data() + offset, bytes.size() - offset);
+    if (wrote < 0 && errno == EINTR) continue;
+    if (wrote <= 0) return false;
+    offset += static_cast<std::size_t>(wrote);
+  }
+  return true;
+}
+
+bool sync_workspace_fd(int fd) {
+  int state;
+  do { state = ::fsync(fd); } while (state < 0 && errno == EINTR);
+  return state == 0;
+}
+
+bool regular_replacement_target(const struct stat &entry, std::uint64_t maximum) {
+  constexpr auto special_modes = S_ISUID | S_ISGID | S_ISVTX;
+  return S_ISREG(entry.st_mode) && entry.st_uid == ::geteuid() &&
+         entry.st_nlink == 1 && !(entry.st_mode & special_modes) &&
+         entry.st_size >= 0 && static_cast<std::uint64_t>(entry.st_size) <= maximum;
+}
+
+bool same_target(const struct stat &before, const struct stat &after, std::uint64_t maximum) {
+  return regular_replacement_target(after, maximum) &&
+         before.st_mode == after.st_mode && before.st_gid == after.st_gid &&
+         same_regular_file_snapshot(before, after);
+}
+
+bool match_current_bytes(int fd, const struct stat &before, const std::string &expected,
+                         std::uint64_t maximum) {
+  nil::detail::sha256 hash;
+  std::uint64_t left = static_cast<std::uint64_t>(before.st_size);
+  char chunk[65536];
+  while (left) {
+    const auto read = ::read(fd, chunk, static_cast<std::size_t>(std::min<std::uint64_t>(left, sizeof(chunk))));
+    if (read < 0 && errno == EINTR) continue;
+    if (read <= 0) return false;
+    hash.update(chunk, static_cast<std::size_t>(read));
+    left -= static_cast<std::uint64_t>(read);
+  }
+  ssize_t extra;
+  do { extra = ::read(fd, chunk, 1); } while (extra < 0 && errno == EINTR);
+  struct stat after {};
+  return extra == 0 && ::fstat(fd, &after) == 0 && same_target(before, after, maximum) &&
+         hash.finish() == expected;
+}
+
+bool valid_sha256(const std::string &digest) {
+  return digest.size() == 64 && std::all_of(digest.begin(), digest.end(), [](char ch) {
+    return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f');
+  });
+}
+
+bool absence_of_xattr(int error) { return error == ENODATA || error == ENOTSUP; }
+
+bool preserve_workspace_permissions(int original, int staging, const struct stat &before) {
+  constexpr const char *acl = "system.posix_acl_access";
+  const auto length = ::fgetxattr(original, acl, nullptr, 0);
+  if (length < 0 && !absence_of_xattr(errno)) return false;
+  if (length > 65536) return false;
+  std::vector<char> permissions(length > 0 ? static_cast<std::size_t>(length) : 0);
+  if (!permissions.empty() &&
+      ::fgetxattr(original, acl, permissions.data(), permissions.size()) != length)
+    return false;
+
+  struct stat prepared {};
+  if (::fstat(staging, &prepared) != 0 || prepared.st_uid != before.st_uid) return false;
+  if (prepared.st_gid != before.st_gid &&
+      ::fchown(staging, static_cast<uid_t>(-1), before.st_gid) != 0)
+    return false;
+  if (::fremovexattr(staging, acl) != 0 && !absence_of_xattr(errno)) return false;
+  if (::fchmod(staging, before.st_mode & 0777) != 0) return false;
+  return permissions.empty() ||
+         ::fsetxattr(staging, acl, permissions.data(), permissions.size(), 0) == 0;
+}
+
+struct DiscardStaging {
+  int parent;
+  std::string name;
+  bool active = false;
+  ~DiscardStaging() { if (active) ::unlinkat(parent, name.c_str(), 0); }
+};
+
+} // namespace
+
+RootedDirectory inspect_rooted_directory_utf8(const std::string &root) {
+  const char *reason = nullptr;
+  auto directory = open_workspace_root(root, "", reason);
+  const auto rejected = [](const char *why) {
+    return RootedDirectory{false, {}, {}, std::string("file.inspect_rooted_directory: ") + why};
+  };
+  if (directory.get() < 0) return rejected(reason);
+  char name[maximum_workspace_path + 1];
+  const auto length = ::readlink(proc_descriptor(directory.get()).c_str(), name, sizeof(name));
+  if (length <= 0 || static_cast<std::size_t>(length) >= sizeof(name))
+    return rejected("cannot identify opened root directory");
+  std::string physical(name, static_cast<std::size_t>(length));
+  if (!path_from_utf8_string(physical) || physical.front() != '/')
+    return rejected("cannot represent opened root directory");
+  struct stat opened {}, pending {};
+  if (::fstat(directory.get(), &opened) != 0 || ::lstat(physical.c_str(), &pending) != 0 ||
+      !S_ISDIR(pending.st_mode) || !same_inode(opened, pending))
+    return rejected("root moved during admission");
+  return {true, std::move(physical), directory_identity(opened), {}};
+}
+
+RootedDirectoryListing list_rooted_directory_utf8(const std::string &root, const std::string &relative,
+                                                  std::uint64_t maximum_entries, const std::string &root_identity) {
+  const auto rejected = [](const char *why) {
+    return RootedDirectoryListing{false, {}, std::string("file.list_rooted_directory: ") + why};
+  };
+  if (!maximum_entries || maximum_entries > maximum_workspace_entries ||
+      relative.size() > maximum_workspace_path)
+    return rejected("invalid arguments");
+  const auto components = relative.empty() ?
+      std::optional<std::vector<std::filesystem::path>>(std::in_place) : rooted_components(relative);
+  if (!components) return rejected("invalid relative path");
+  const char *reason = nullptr;
+  auto anchored = open_workspace_root(root, root_identity, reason);
+  if (anchored.get() < 0) return rejected(reason);
+  auto selected = walk_directory(anchored.get(), *components, components->size());
+  if (selected.get() < 0) return rejected("cannot open descendant directory");
+  const auto close_directory = [](DIR *stream) { ::closedir(stream); };
+  std::unique_ptr<DIR, decltype(close_directory)> directory(::fdopendir(selected.get()), close_directory);
+  if (!directory) return rejected("cannot list directory");
+  const int fd = selected.release();
+
+  std::vector<RootedDirectoryEntry> entries;
+  std::uint64_t scanned = 0;
+  for (;;) {
+    errno = 0;
+    const auto *entry = ::readdir(directory.get());
+    if (!entry) {
+      if (errno != 0) return rejected("directory enumeration failed");
+      break;
+    }
+    if (++scanned > maximum_directory_scan) return rejected("directory scan limit exceeded");
+    std::string name(entry->d_name);
+    if (!rooted_components(name)) continue;
+    struct stat status {};
+    if (::fstatat(fd, name.c_str(), &status, AT_SYMLINK_NOFOLLOW) != 0) {
+      if (errno == ENOENT) continue;
+      return rejected("cannot inspect a directory entry");
+    }
+    if (!S_ISREG(status.st_mode) && !S_ISDIR(status.st_mode)) continue;
+    if (entries.size() >= maximum_entries) return rejected("directory entry limit exceeded");
+    const auto modified = modification_milliseconds(status);
+    if (!modified || status.st_size < 0) return rejected("invalid directory entry metadata");
+    entries.push_back({std::move(name), S_ISDIR(status.st_mode) ? "directory" : "file",
+                       S_ISDIR(status.st_mode) ? 0 : static_cast<std::int64_t>(status.st_size), *modified});
+  }
+  if (!directory_still_reached(anchored.get(), *components, components->size(), fd))
+    return rejected("directory moved during enumeration");
+  std::sort(entries.begin(), entries.end(), [](const auto &a, const auto &b) { return a.name < b.name; });
+  return {true, std::move(entries), {}};
+}
+
+RootedFileSnapshot read_verified_rooted_snapshot_utf8(const std::string &root, const std::string &root_identity,
+                                                       const std::string &relative, std::uint64_t maximum_bytes) {
+  if (root_identity.empty() || relative.size() > maximum_workspace_path || maximum_bytes > rooted_snapshot_maximum)
+    return rooted_failure("invalid arguments");
+  const auto components = rooted_components(relative);
+  if (!components) return rooted_failure("invalid relative path");
+  const char *reason = nullptr;
+  auto anchored = open_workspace_root(root, root_identity, reason);
+  if (anchored.get() < 0) return rooted_failure(reason);
+  auto parent = walk_directory(anchored.get(), *components, components->size() - 1);
+  struct stat entry {};
+  if (parent.get() < 0) return rooted_failure("cannot open descendant directory");
+  auto file = open_regular_workspace_item(parent.get(), components->back(), O_RDONLY, entry);
+  if (file.get() < 0 || entry.st_nlink != 1)
+    return rooted_failure("cannot open singly linked regular file");
+  auto snapshot = read_open_rooted_snapshot(file.get(), maximum_bytes);
+  struct stat still_named {};
+  if (snapshot.ok &&
+      (!directory_still_reached(anchored.get(), *components, components->size() - 1, parent.get()) ||
+       ::fstatat(parent.get(), components->back().c_str(), &still_named, AT_SYMLINK_NOFOLLOW) != 0 ||
+       !S_ISREG(still_named.st_mode) || still_named.st_nlink != 1 || !same_inode(entry, still_named)))
+    return rooted_failure("file moved during read");
+  return snapshot;
+}
+
+RootedReplacement replace_rooted_snapshot_utf8(const std::string &root, const std::string &relative,
+                                                const std::string &expected_sha256, const std::vector<char> &bytes,
+                                                std::uint64_t maximum_bytes, const std::string &root_identity) {
+  const auto rejected = [](const char *why) {
+    return RootedReplacement{false, {}, std::string("file.replace_rooted_snapshot: ") + why};
+  };
+  if (relative.size() > maximum_workspace_path || maximum_bytes > rooted_snapshot_maximum ||
+      bytes.size() > maximum_bytes || !valid_sha256(expected_sha256))
+    return rejected("invalid arguments");
+  const auto components = rooted_components(relative);
+  if (!components) return rejected("invalid relative path");
+  const char *reason = nullptr;
+  auto anchored = open_workspace_root(root, root_identity, reason);
+  if (anchored.get() < 0) return rejected(reason);
+  auto parent = walk_directory(anchored.get(), *components, components->size() - 1);
+  if (parent.get() < 0) return rejected("cannot open descendant directory");
+  const auto &filename = components->back();
+  struct stat before {};
+  auto original = open_regular_workspace_item(parent.get(), filename, O_RDWR, before);
+  if (original.get() < 0 || !regular_replacement_target(before, maximum_bytes))
+    return rejected("destination is not an eligible writable regular file");
+  if (::flock(original.get(), LOCK_EX | LOCK_NB) != 0)
+    return rejected(errno == EWOULDBLOCK ? "destination is busy" : "cannot lock destination");
+  // Restat after taking the cooperative lock. The final anchored name check
+  // below also rejects a file replaced before this inode lock was acquired.
+  if (::fstat(original.get(), &before) != 0 || !regular_replacement_target(before, maximum_bytes))
+    return rejected("content changed");
+
+  nil::detail::sha256 new_hash;
+  new_hash.update(bytes.data(), bytes.size());
+  auto new_sha256 = new_hash.finish();
+  DiscardStaging cleanup{parent.get(), {}};
+  UniqueFileDescriptor staging;
+  for (int i = 0; i < 128; ++i) {
+    cleanup.name = atomic_temporary_name();
+    staging = UniqueFileDescriptor(::openat(parent.get(), cleanup.name.c_str(),
+        O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600));
+    if (staging.get() >= 0) {
+      cleanup.active = true;
+      break;
+    }
+    if (errno != EEXIST) break;
+  }
+  if (staging.get() < 0) return rejected("cannot create staging file");
+  if (!write_workspace_bytes(staging.get(), bytes) ||
+      !preserve_workspace_permissions(original.get(), staging.get(), before) ||
+      !sync_workspace_fd(staging.get()))
+    return rejected("cannot prepare staging file");
+
+  struct stat staged {}, staged_name {}, current {};
+  if (::fstat(staging.get(), &staged) != 0 || staged.st_size < 0 ||
+      static_cast<std::uint64_t>(staged.st_size) != bytes.size())
+    return rejected("cannot inspect staging file");
+  if (!match_current_bytes(original.get(), before, expected_sha256, maximum_bytes))
+    return rejected("content changed");
+  if (!directory_still_reached(anchored.get(), *components, components->size() - 1, parent.get()) ||
+      ::fstatat(parent.get(), cleanup.name.c_str(), &staged_name, AT_SYMLINK_NOFOLLOW) != 0 ||
+      !S_ISREG(staged_name.st_mode) || !same_regular_file_snapshot(staged, staged_name) ||
+      ::fstatat(parent.get(), filename.c_str(), &current, AT_SYMLINK_NOFOLLOW) != 0 ||
+      !same_target(before, current, maximum_bytes))
+    return rejected("content changed");
+
+  // Linux renameat never follows a destination symlink. Noncooperating
+  // writers can nevertheless race the final checks and publication.
+  if (::renameat(parent.get(), cleanup.name.c_str(), parent.get(), filename.c_str()) != 0)
+    return rejected("cannot publish staging file");
+  cleanup.active = false;
+  if (!sync_workspace_fd(parent.get())) return rejected("publication durability uncertain");
+  return {true, std::move(new_sha256), {}};
+}
+
+#else
+RootedDirectory inspect_rooted_directory_utf8(const std::string &) {
+  return {false, {}, {}, "file.inspect_rooted_directory: unavailable on this platform"};
+}
+RootedDirectoryListing list_rooted_directory_utf8(const std::string &, const std::string &, std::uint64_t,
+                                                  const std::string &) {
+  return {false, {}, "file.list_rooted_directory: unavailable on this platform"};
+}
+RootedFileSnapshot read_verified_rooted_snapshot_utf8(const std::string &, const std::string &,
+                                                       const std::string &, std::uint64_t) {
+  return rooted_failure("verified root identity unavailable on this platform");
+}
+RootedReplacement replace_rooted_snapshot_utf8(const std::string &, const std::string &, const std::string &,
+                                                const std::vector<char> &, std::uint64_t, const std::string &) {
+  return {false, {}, "file.replace_rooted_snapshot: unavailable on this platform"};
+}
+#endif
 
 AtomicFileWrite write_file_atomic_utf8(const std::string &path,
                                       const std::vector<char> &bytes,

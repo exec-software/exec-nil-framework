@@ -5518,27 +5518,168 @@ void VM::executeInstruction(const Instruction &instr) {
       pushStack(result);
       return;
     }
+    if (fn_name == "file.inspect_rooted_directory" || fn_name == "file.list_rooted_directory" ||
+        fn_name == "file.list_verified_rooted_directory" || fn_name == "file.replace_rooted_snapshot" ||
+        fn_name == "file.replace_verified_rooted_snapshot") {
+      auto finish = [&](bool ok, EnumPayload value) {
+        EnumValue reply;
+        reply.variant_name = ok ? "Result::Ok" : "Result::Error";
+        reply.payloads.push_back(std::move(value));
+        pushStack(std::move(reply));
+      };
+      auto invalid = [&]() { finish(false, fn_name + ": invalid arguments"); };
+      auto text_at = [&](std::size_t index) -> const std::string * {
+        return index < args.size() ? std::get_if<std::string>(&args[index]) : nullptr;
+      };
+      auto number_at = [&](std::size_t index) -> const std::int64_t * {
+        return index < args.size() ? std::get_if<std::int64_t>(&args[index]) : nullptr;
+      };
+      const auto *root = text_at(0);
+      if (!root) {
+        invalid();
+        return;
+      }
+      try {
+        if (fn_name == "file.inspect_rooted_directory") {
+          if (args.size() != 1) {
+            invalid();
+            return;
+          }
+          auto admitted = detail::inspect_rooted_directory_utf8(*root);
+          if (!admitted.ok) {
+            finish(false, std::move(admitted.error));
+            return;
+          }
+          StructValue directory;
+          directory.type_name = "nil::std::io::RootedDirectory";
+          directory.string_fields()["path"] = std::move(admitted.path);
+          directory.string_fields()["identity"] = std::move(admitted.identity);
+          finish(true, std::move(directory));
+          return;
+        }
+
+        const bool verified = fn_name == "file.list_verified_rooted_directory" ||
+                              fn_name == "file.replace_verified_rooted_snapshot";
+        const bool listing = fn_name == "file.list_rooted_directory" ||
+                             fn_name == "file.list_verified_rooted_directory";
+        const std::size_t relative_at = verified ? 2 : 1;
+        const auto *relative = text_at(relative_at);
+        const std::string empty;
+        const auto *identity = verified ? text_at(1) : &empty;
+        const std::size_t limit_at = relative_at + (listing ? 1 : 3);
+        const auto *limit = number_at(limit_at);
+        if (args.size() != limit_at + 1 || !relative || !identity ||
+            (verified && identity->empty()) || !limit || *limit < 0) {
+          invalid();
+          return;
+        }
+        if (listing) {
+          auto listed = detail::list_rooted_directory_utf8(*root, *relative, *limit, *identity);
+          if (!listed.ok) {
+            finish(false, std::move(listed.error));
+            return;
+          }
+          constexpr const char *element_type = "nil::std::io::RootedDirectoryEntry";
+          HeapBlock block;
+          block.type_name = "array";
+          block.element_type = element_type;
+          block.element_count = listed.entries.size();
+          block.data.reserve(listed.entries.size());
+          for (auto &item : listed.entries) {
+            StructValue entry;
+            entry.type_name = element_type;
+            entry.string_fields()["name"] = std::move(item.name);
+            entry.string_fields()["kind"] = std::move(item.kind);
+            entry.fields()["size"] = item.size;
+            entry.fields()["modified_ms"] = item.modified_ms;
+            block.data.push_back(std::move(entry));
+          }
+          const auto extent = std::max<std::size_t>(listed.entries.size(), 1U) * 8U;
+          if (next_ptr_ < 0 || extent > static_cast<std::uint64_t>(
+                    std::numeric_limits<std::int64_t>::max() - next_ptr_)) {
+            finish(false, fn_name + ": could not allocate the directory list");
+            return;
+          }
+          const auto address = next_ptr_;
+          next_ptr_ += static_cast<std::int64_t>(extent);
+          storeHeapBlock(address, std::move(block));
+          finish(true, ArrayHandle{address});
+          return;
+        }
+
+        const auto *digest = text_at(relative_at + 1);
+        const auto *array = std::get_if<ArrayHandle>(&args[relative_at + 2]);
+        if (!digest || !array || static_cast<std::uint64_t>(*limit) > max_intrinsic_file_bytes) {
+          invalid();
+          return;
+        }
+        const auto stored = heap_.find(array->address);
+        if (stored == heap_.end()) {
+          invalid();
+          return;
+        }
+        const auto &block = stored->second;
+        const std::vector<char> *bytes = nullptr;
+        std::vector<char> converted;
+        const auto maximum = static_cast<std::uint64_t>(*limit);
+        if (is_byte_heap_type(block.type_name) && block.byte_data.size() <= maximum) {
+          bytes = &block.byte_data;
+        } else if (block.type_name == "array" && canonical_array_scalar(block.element_type) == "u8" &&
+                   block.data.size() <= maximum) {
+          converted.reserve(block.data.size());
+          for (const auto &value : block.data) {
+            const auto *octet = std::get_if<std::int64_t>(&value);
+            if (!octet || *octet < 0 || *octet > 255) {
+              invalid();
+              return;
+            }
+            converted.push_back(static_cast<char>(static_cast<unsigned char>(*octet)));
+          }
+          bytes = &converted;
+        }
+        if (!bytes) {
+          invalid();
+          return;
+        }
+        auto written = detail::replace_rooted_snapshot_utf8(
+            *root, *relative, *digest, *bytes, maximum, *identity);
+        if (!written.ok) finish(false, std::move(written.error));
+        else finish(true, std::move(written.sha256));
+      } catch (...) {
+        finish(false, fn_name + ": host operation failed");
+      }
+      return;
+    }
+
     // Return bytes, timestamp and content identity from one anchored read.
-    if (fn_name == "file.read_rooted_snapshot") {
+    if (fn_name == "file.read_rooted_snapshot" || fn_name == "file.read_verified_rooted_snapshot") {
+      const bool verified = fn_name == "file.read_verified_rooted_snapshot";
+      const std::size_t relative_at = verified ? 2 : 1;
+      const std::size_t limit_at = relative_at + 1;
       auto push_error = [&](const std::string &message) {
         EnumValue result;
         result.variant_name = "Result::Error";
         result.payloads.push_back(message);
         pushStack(result);
       };
-      if (args.size() != 3 || !std::holds_alternative<std::string>(args[0]) ||
+      if (args.size() != limit_at + 1 || !std::holds_alternative<std::string>(args[0]) ||
           !std::holds_alternative<std::string>(args[1]) ||
-          !std::holds_alternative<std::int64_t>(args[2]) ||
-          std::get<std::int64_t>(args[2]) < 0 ||
-          static_cast<std::uint64_t>(std::get<std::int64_t>(args[2])) >
-              max_intrinsic_file_bytes) {
-        push_error("file.read_rooted_snapshot: invalid arguments");
+          !std::holds_alternative<std::string>(args[relative_at]) ||
+          !std::holds_alternative<std::int64_t>(args[limit_at])) {
+        push_error(fn_name + ": invalid arguments");
+        return;
+      }
+      const auto limit = std::get<std::int64_t>(args[limit_at]);
+      if (limit < 0 || static_cast<std::uint64_t>(limit) > max_intrinsic_file_bytes) {
+        push_error(fn_name + ": invalid arguments");
         return;
       }
       try {
-        auto loaded = detail::read_rooted_file_snapshot_utf8(
-            std::get<std::string>(args[0]), std::get<std::string>(args[1]),
-            static_cast<std::uint64_t>(std::get<std::int64_t>(args[2])));
+        const auto &root = std::get<std::string>(args[0]);
+        const auto &relative = std::get<std::string>(args[relative_at]);
+        auto loaded = verified
+            ? detail::read_verified_rooted_snapshot_utf8(root, std::get<std::string>(args[1]), relative, limit)
+            : detail::read_rooted_file_snapshot_utf8(root, relative, limit);
         if (!loaded.ok) {
           push_error(loaded.error);
           return;
@@ -5565,7 +5706,7 @@ void VM::executeInstruction(const Instruction &instr) {
         result.payloads.push_back(std::move(snapshot));
         pushStack(result);
       } catch (...) {
-        push_error("file.read_rooted_snapshot: host operation failed");
+        push_error(fn_name + ": host operation failed");
       }
       return;
     }
