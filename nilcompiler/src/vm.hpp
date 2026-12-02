@@ -23,6 +23,8 @@
 
 namespace ny {
 
+namespace tls_support { struct Session; }
+
 class UncaughtFault : public std::runtime_error {
 public:
   UncaughtFault(const std::string &type, int line)
@@ -630,6 +632,7 @@ private:
 #endif
     bool listening = false;
     bool connecting = false;
+    std::shared_ptr<tls_support::Session> tls;
   };
   std::unordered_map<int64_t, SocketHandle> socket_handles_;
   int64_t next_socket_handle_ = 1;

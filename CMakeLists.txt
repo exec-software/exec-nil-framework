@@ -1269,6 +1269,16 @@ if(BUILD_TESTING)
                     --interpreter $<TARGET_FILE:nilinterpreter>
                     --root "${CMAKE_CURRENT_SOURCE_DIR}")
         set_tests_properties(net.socket-contract PROPERTIES LABELS "net;routes;rc" TIMEOUT 300)
+        if(NIL_ENABLE_OPENSSL_TLS)
+            find_program(NIL_TEST_OPENSSL_EXECUTABLE openssl REQUIRED)
+            add_test(NAME net.verified-tls-contract
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/net_tls_contract.py"
+                        --compiler $<TARGET_FILE:nilcompiler>
+                        --interpreter $<TARGET_FILE:nilinterpreter>
+                        --root "${CMAKE_CURRENT_SOURCE_DIR}"
+                        --openssl "${NIL_TEST_OPENSSL_EXECUTABLE}")
+            set_tests_properties(net.verified-tls-contract PROPERTIES LABELS "net;routes" TIMEOUT 90)
+        endif()
         add_test(NAME nil.file-modified-at-contract
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/file_modified_at_contract.py"
                     --compiler $<TARGET_FILE:nilcompiler>
