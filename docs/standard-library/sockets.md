@@ -12,6 +12,8 @@ compiled through it will not find them.
 | `listen_reuse_port(host: text, port: i32, backlog: i32) -> Result<i64, text>` | Opt into POSIX port sharing before binding; unsupported on Windows. |
 | `accept(handle: i64) -> Result<i64, text>` | Block until a connection arrives; gives back a handle to it. |
 | `connect(host: text, port: i32) -> Result<i64, text>` | Connect out, resolving a name if it is one. |
+| `begin_numeric_connect(host: text, port: i32) -> Result<i64, text>` | Start a nonblocking TCP connection to a numeric IPv4 or IPv6 address. |
+| `poll_connect(handle: i64) -> Result<i64, text>` | Poll one connection independently. Gives 0 while pending or 1 when connected. |
 | `read(handle: i64, maximum_bytes: i64) -> Result<text, text>` | Read what has arrived, up to a ceiling. |
 | `write(handle: i64, data: text) -> Result<i64, text>` | Send all of it; gives back the byte count. |
 | `close(handle: i64) -> Result<i64, text>` | Close and release the handle. |
@@ -69,6 +71,14 @@ caller chooses and the library does not choose for them.
 
 `connect` does resolve, because a client is handed names. A host with both an
 IPv4 and an IPv6 address is tried in turn and the first to connect wins.
+
+For an event loop, `begin_numeric_connect` parses a numeric address directly
+and starts the handshake in nonblocking mode. `poll_connect` checks only that
+handle and leaves the shared watch set and ready queue alone. Connect progress
+must report 1 before reading or writing the socket. A failed poll closes the
+handle. To cancel, call `close`. Use the interpreter's
+`nil.std.datetime.monotonic_milliseconds` to set an elapsed-time deadline for
+the handshake and subsequent transfers.
 
 ## Reads are short, and a close is not an error
 

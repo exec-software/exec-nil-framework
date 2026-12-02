@@ -22,8 +22,8 @@
 //   * Binding never resolves a name through DNS. A server binds an address it
 //     already knows, and a DNS lookup on that path is a blocking call plus a
 //     way to end up listening somewhere unintended. `localhost` is understood
-//     directly; everything else must be numeric. Connecting does resolve,
-//     because a client is given names.
+//     directly; everything else must be numeric. The blocking connect can
+//     resolve names. The nonblocking connect accepts numeric targets only.
 
 #include <algorithm>
 #include <chrono>
@@ -615,6 +615,115 @@ inline std::string set_blocking(socket_descriptor descriptor, bool blocking) {
     return last_error_text();
 #endif
   return {};
+}
+
+/**
+ * Begin a TCP connection on a nonblocking socket. Local address parsing keeps
+ * even the resolver out of this call. A returned descriptor must be polled
+ * before it is used or closed to cancel the attempt.
+ */
+inline Opened begin_numeric_connect(const std::string &host, std::int64_t port) {
+  Opened opened;
+  if (!ensure_started(opened.error)) return opened;
+  if (host.find('\0') != std::string::npos) {
+    opened.error = "net: a host must not contain a NUL byte";
+    return opened;
+  }
+  if (port < 1 || port > 65535) {
+    opened.error = "net: a port must be between 1 and 65535";
+    return opened;
+  }
+
+  sockaddr_in v4{};
+  sockaddr_in6 v6{};
+  const sockaddr *address;
+  int size;
+  if (::inet_pton(AF_INET, host.c_str(), &v4.sin_addr) == 1) {
+    v4.sin_family = AF_INET;
+    v4.sin_port = htons(static_cast<std::uint16_t>(port));
+    address = reinterpret_cast<const sockaddr *>(&v4);
+    size = sizeof(v4);
+  } else if (::inet_pton(AF_INET6, host.c_str(), &v6.sin6_addr) == 1) {
+    v6.sin6_family = AF_INET6;
+    v6.sin6_port = htons(static_cast<std::uint16_t>(port));
+    address = reinterpret_cast<const sockaddr *>(&v6);
+    size = sizeof(v6);
+  } else {
+    opened.error = "net: a nonblocking connect requires a numeric IPv4 or IPv6 address";
+    return opened;
+  }
+
+  const socket_descriptor descriptor = ::socket(address->sa_family, SOCK_STREAM, IPPROTO_TCP);
+  if (descriptor == invalid_socket) {
+    opened.error = last_error_text();
+    return opened;
+  }
+  opened.error = prepare_socket(descriptor);
+  if (opened.error.empty()) opened.error = set_blocking(descriptor, false);
+  if (!opened.error.empty()) {
+    close_descriptor(descriptor);
+    return opened;
+  }
+  if (::connect(descriptor, address, size) != 0) {
+#if defined(_WIN32)
+    const bool pending = ::WSAGetLastError() == WSAEWOULDBLOCK;
+#else
+    const bool pending = errno == EINPROGRESS || errno == EALREADY || errno == EINTR;
+#endif
+    if (!pending) {
+      opened.error = last_error_text();
+      close_descriptor(descriptor);
+      return opened;
+    }
+  }
+  opened.descriptor = descriptor;
+  return opened;
+}
+
+struct ConnectProgress {
+  bool complete = false;
+  std::string error;
+};
+
+/** Check one connecting socket without changing the caller's watch set. */
+inline ConnectProgress poll_connect(socket_descriptor descriptor) {
+#if defined(_WIN32)
+  // Winsock select reports a failed pending connect through the exception set.
+  fd_set writable;
+  FD_ZERO(&writable);
+  FD_SET(descriptor, &writable);
+  fd_set exceptional = writable;
+  timeval timeout{};
+  const int ready = ::select(0, nullptr, &writable, &exceptional, &timeout);
+  if (ready == SOCKET_ERROR && ::WSAGetLastError() == WSAEINTR) return {};
+#else
+  pollfd watched{};
+  watched.fd = descriptor;
+  watched.events = POLLOUT;
+  const int ready = ::poll(&watched, 1, 0);
+  if (ready < 0 && errno == EINTR) return {};
+#endif
+  if (ready < 0) return {false, last_error_text()};
+  if (ready == 0) return {};
+
+  int error = 0;
+#if defined(_WIN32)
+  int size = sizeof(error);
+#else
+  socklen_t size = sizeof(error);
+#endif
+  if (::getsockopt(descriptor, SOL_SOCKET, SO_ERROR,
+                   reinterpret_cast<char *>(&error), &size) != 0)
+    return {false, last_error_text()};
+  if (error != 0) {
+#if defined(_WIN32)
+    return {false, "net: the connection failed (" + std::to_string(error) + ")"};
+#else
+    const char *message = std::strerror(error);
+    return {false, std::string("net: ") + (message ? message : "the connection failed")};
+#endif
+  }
+  return {true, {}};
 }
 
 /**

@@ -629,6 +629,7 @@ private:
     int descriptor = -1;
 #endif
     bool listening = false;
+    bool connecting = false;
   };
   std::unordered_map<int64_t, SocketHandle> socket_handles_;
   int64_t next_socket_handle_ = 1;

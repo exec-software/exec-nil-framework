@@ -67,6 +67,17 @@ pub fn accept(handle: i64) -> Result<i64, text>
 @intrinsic("net.connect")
 pub fn connect(host: text, port: i32) -> Result<i64, text>
 
+# Start a TCP connection without DNS or waiting for the handshake.
+# The resulting socket is nonblocking. Poll it before sending or receiving.
+@intrinsic("net.begin_numeric_connect")
+pub fn begin_numeric_connect(host: text, port: i32) -> Result<i64, text>
+
+# Poll only this handle without replacing the current watch set or readiness.
+# Reports 0 while connecting and 1 when ready. A connection failure closes the
+# handle. Close a pending handle at any time to cancel the attempt.
+@intrinsic("net.poll_connect")
+pub fn poll_connect(handle: i64) -> Result<i64, text>
+
 # -----------------------------------------------------------------------------
 # Reading and writing
 # -----------------------------------------------------------------------------

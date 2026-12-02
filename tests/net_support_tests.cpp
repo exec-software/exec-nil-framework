@@ -136,6 +136,65 @@ void stream() {
   require(blocked && total > 0, "slow peer produces would-block without blocking the process");
 }
 
+void nonblocking_connect() {
+  const auto name = net::begin_numeric_connect("localhost", 80);
+  require(!name.ok() && name.error.find("numeric") != std::string::npos,
+          "nonblocking connect cannot resolve names");
+  require(!net::begin_numeric_connect("127.0.0.1", 0).ok(), "zero port rejected");
+  const std::string embedded_nul("127.0.0.1\0suffix", 16);
+  require(!net::begin_numeric_connect(embedded_nul, 80).ok(), "nonblocking connect rejects NUL");
+
+  const int port = unused_port();
+  const auto opened = net::listen_on("127.0.0.1", port, 4);
+  require(opened.ok(), opened.error);
+  Socket listener(opened.descriptor);
+  const auto started = net::begin_numeric_connect("127.0.0.1", port);
+  require(started.ok(), started.error);
+  Socket client(started.descriptor);
+  const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+  net::ConnectProgress progress;
+  do {
+    progress = net::poll_connect(client.value);
+    require(progress.error.empty(), progress.error);
+    if (progress.complete) break;
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  } while (std::chrono::steady_clock::now() < until);
+  require(progress.complete, "nonblocking connection completes");
+  const auto accepted = net::accept_on(listener.value);
+  require(accepted.ok(), accepted.error);
+  Socket server(accepted.descriptor);
+  require(net::read_some(client.value, 1).would_block, "connected socket remains nonblocking");
+
+  Socket bound(::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP));
+  require(bound.value != net::invalid_socket, "open refusal probe");
+  sockaddr_in address{};
+  address.sin_family = AF_INET;
+  address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  require(::bind(bound.value, reinterpret_cast<const sockaddr *>(&address), sizeof(address)) == 0,
+          "bind without listening for deterministic refusal");
+#if defined(_WIN32)
+  int size = sizeof(address);
+#else
+  socklen_t size = sizeof(address);
+#endif
+  require(::getsockname(bound.value, reinterpret_cast<sockaddr *>(&address), &size) == 0,
+          "read refusal probe port");
+  const auto refused = net::begin_numeric_connect("127.0.0.1", ntohs(address.sin_port));
+  Socket refused_socket(refused.descriptor);
+  if (refused.ok()) {
+    progress = {};
+    const auto refusal_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    do {
+      progress = net::poll_connect(refused_socket.value);
+      if (progress.complete || !progress.error.empty()) break;
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    } while (std::chrono::steady_clock::now() < refusal_deadline);
+    require(!progress.complete && !progress.error.empty(), "pending refusal reports SO_ERROR");
+  } else {
+    require(!refused.error.empty(), "immediate refusal reports an error");
+  }
+}
+
 void peer_close() {
   const int port = unused_port();
   const auto opened = net::listen_on("127.0.0.1", port, 8);
@@ -217,7 +276,7 @@ int main() {
 #else
     std::signal(SIGPIPE, SIG_DFL);
 #endif
-    binding(); stream(); peer_close(); entropy();
+    binding(); stream(); nonblocking_connect(); peer_close(); entropy();
 #if !defined(_WIN32)
     interrupted_wait();
 #endif

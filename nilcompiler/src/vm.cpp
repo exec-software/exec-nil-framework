@@ -3792,6 +3792,14 @@ void VM::executeInstruction(const Instruction &instr) {
         pushStack(time_support::now_ms());
         return;
       }
+      if (fn_name == "monotonic_milliseconds") {
+        if (!args.empty())
+          throw std::runtime_error("std_time.monotonic_milliseconds: expected no arguments");
+        const auto now = std::chrono::steady_clock::now().time_since_epoch();
+        pushStack(static_cast<std::int64_t>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(now).count()));
+        return;
+      }
       if (fn_name == "sleep") {
         if (args.size() != 1 || !std::holds_alternative<int64_t>(args[0]))
           throw std::runtime_error("std_time.sleep: expected one integer duration");
@@ -3905,7 +3913,8 @@ void VM::executeInstruction(const Instruction &instr) {
         return true;
       };
 
-      auto retain_socket = [&](net_support::socket_descriptor descriptor, bool listening) {
+      auto retain_socket = [&](net_support::socket_descriptor descriptor, bool listening,
+                               bool connecting = false) {
         if (next_socket_handle_ > (std::numeric_limits<std::int64_t>::max)() / 8) {
           net_support::close_descriptor(descriptor);
           push_error("net: socket handle space is exhausted");
@@ -3913,7 +3922,7 @@ void VM::executeInstruction(const Instruction &instr) {
         }
         const auto token = next_socket_handle_;
         try {
-          socket_handles_.emplace(token, VM::SocketHandle{descriptor, listening});
+          socket_handles_.emplace(token, VM::SocketHandle{descriptor, listening, connecting});
         } catch (...) {
           net_support::close_descriptor(descriptor);
           throw;
@@ -3981,6 +3990,53 @@ void VM::executeInstruction(const Instruction &instr) {
         return;
       }
 
+      if (fn_name == "net.begin_numeric_connect") {
+        std::string host;
+        std::int64_t port = 0;
+        if (!text_at(0, host) || !number_at(1, port)) {
+          push_error("net.begin_numeric_connect: expected a numeric host and a port");
+          return;
+        }
+        auto opened = net_support::begin_numeric_connect(host, port);
+        if (!opened.ok()) {
+          push_error(opened.error);
+          return;
+        }
+        retain_socket(opened.descriptor, false, true);
+        return;
+      }
+
+      if (fn_name == "net.poll_connect") {
+        VM::SocketHandle *held = nullptr;
+        std::string complaint;
+        if (!socket_at(0, held, complaint)) {
+          push_error(complaint);
+          return;
+        }
+        if (held->listening) {
+          push_error("net.poll_connect: that socket is a listener, not a connection");
+          return;
+        }
+        if (held->connecting) {
+          const auto progress = net_support::poll_connect(held->descriptor);
+          if (!progress.error.empty()) {
+            std::int64_t token = 0;
+            number_at(0, token);
+            net_support::close_descriptor(held->descriptor);
+            socket_handles_.erase(token);
+            push_error(progress.error);
+            return;
+          }
+          if (!progress.complete) {
+            push_ok_number(0);
+            return;
+          }
+          held->connecting = false;
+        }
+        push_ok_number(1);
+        return;
+      }
+
       // Reads what has arrived, which may be less than asked for. An orderly
       // close comes back as empty text and not as an error, so a caller
       // reading to the end of a request sees the same shape either way;
@@ -3999,6 +4055,10 @@ void VM::executeInstruction(const Instruction &instr) {
         }
         if (held->listening) {
           push_error("net.read: that socket is a listener, not a connection");
+          return;
+        }
+        if (held->connecting) {
+          push_error("net.read: poll the pending connection before using it");
           return;
         }
         auto taken = net_support::read_some(held->descriptor, wanted);
@@ -4028,6 +4088,10 @@ void VM::executeInstruction(const Instruction &instr) {
         }
         if (held->listening) {
           push_error("net.write: that socket is a listener, not a connection");
+          return;
+        }
+        if (held->connecting) {
+          push_error("net.write: poll the pending connection before using it");
           return;
         }
         auto sent = net_support::write_all(held->descriptor, data);
@@ -4121,6 +4185,10 @@ void VM::executeInstruction(const Instruction &instr) {
           push_error("net.receive: that socket is a listener, not a connection");
           return;
         }
+        if (held->connecting) {
+          push_error("net.receive: poll the pending connection before using it");
+          return;
+        }
         auto taken = net_support::read_some(held->descriptor, wanted);
         if (!taken.ok()) {
           last_received_.clear();
@@ -4166,6 +4234,10 @@ void VM::executeInstruction(const Instruction &instr) {
         }
         if (held->listening) {
           push_error("net.send_some: that socket is a listener, not a connection");
+          return;
+        }
+        if (held->connecting) {
+          push_error("net.send_some: poll the pending connection before using it");
           return;
         }
         if (offset < 0) {
