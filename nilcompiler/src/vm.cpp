@@ -4510,6 +4510,25 @@ void VM::executeInstruction(const Instruction &instr) {
       return;
     }
 
+    if (fn_name == "text.to_bytes") {
+      if (args.size() != 1 || !std::holds_alternative<std::string>(args[0]))
+        throw std::runtime_error("text.to_bytes: expected text");
+      const auto &subject = std::get<std::string>(args[0]);
+      if (subject.size() > max_intrinsic_file_bytes)
+        throw std::runtime_error("text.to_bytes: input exceeds size limit");
+
+      HeapBlock block;
+      block.type_name = "bytes";
+      block.element_count = subject.size();
+      block.byte_data.assign(subject.begin(), subject.end());
+      const int64_t handle = next_ptr_;
+      const std::size_t storage = std::max<std::size_t>(subject.size(), 1U);
+      next_ptr_ += static_cast<int64_t>((storage + 7U) & ~std::size_t(7U));
+      storeHeapBlock(handle, std::move(block));
+      pushStack(ArrayHandle{handle});
+      return;
+    }
+
     if (fn_name == "text.from_byte") {
       std::int64_t code = -1;
       if (!args.empty()) {
