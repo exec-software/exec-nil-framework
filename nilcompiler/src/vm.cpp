@@ -16,6 +16,7 @@
 #include "scalar_text.hpp"
 #include "integer_conversion.hpp"
 #include "entropy_support.hpp"
+#include "net_resolve.hpp"
 #include "net_support.hpp"
 #include "secure_file_io.hpp"
 #include "../../common/content_digest.hpp"
@@ -747,6 +748,7 @@ bool VM::finishMemoryProfile(const char *status, bool completed) noexcept {
   file_locks_.clear();
   webview_.clear();
   closeOpenSockets();
+  resolutions_.clear();
   if (!memory_profile_started_ || memory_profile_finished_)
     return true;
   memory_profile_finished_ = true;
@@ -1133,6 +1135,8 @@ void VM::validateCheckpointAdmission() const {
     throw std::runtime_error("VM checkpoints do not support open file handles");
   if (!file_locks_.empty())
     throw std::runtime_error("VM checkpoints do not support open file locks");
+  if (!resolutions_.empty())
+    throw std::runtime_error("VM checkpoints do not support outstanding hostname lookups");
   if (!socket_handles_.empty())
     throw std::runtime_error("VM checkpoints do not support open sockets");
   for (const auto &instruction : program_) {
@@ -3930,6 +3934,76 @@ void VM::executeInstruction(const Instruction &instr) {
         ++next_socket_handle_;
         push_ok_number(token);
       };
+
+      if (fn_name == "net.resolve_async") {
+        std::string host;
+        if (args.size() != 1 || !text_at(0, host)) {
+          push_error("net.resolve_async: expected a host name");
+          return;
+        }
+        if (resolutions_.size() >= net_support::max_resolutions_per_vm ||
+            next_socket_handle_ > (std::numeric_limits<std::int64_t>::max)() / 8) {
+          push_error("net.resolve_async: no hostname lookup handles are available");
+          return;
+        }
+        auto started = net_support::begin_resolution(host);
+        if (!started.job) {
+          push_error(started.error);
+          return;
+        }
+        const auto token = next_socket_handle_++;
+        resolutions_.emplace(token, std::move(started.job));
+        push_ok_number(token);
+        return;
+      }
+
+      if (fn_name == "net.poll_resolve" || fn_name == "net.cancel_resolve") {
+        std::int64_t token = 0;
+        if (args.size() != 1 || !number_at(0, token)) {
+          push_error(fn_name + ": expected a hostname lookup handle");
+          return;
+        }
+        if (fn_name == "net.cancel_resolve") {
+          push_ok_number(static_cast<std::int64_t>(resolutions_.erase(token)));
+          return;
+        }
+        const auto found = resolutions_.find(token);
+        if (found == resolutions_.end()) {
+          push_error("net.poll_resolve: that hostname lookup is not open");
+          return;
+        }
+
+        const auto progress = found->second->progress.load(std::memory_order_acquire);
+        std::vector<std::string> addresses;
+        if (progress != net_support::ResolutionProgress::pending) {
+          addresses = std::move(found->second->addresses);
+          resolutions_.erase(found);
+          if (progress == net_support::ResolutionProgress::failed) {
+            push_error("net.poll_resolve: the host could not be resolved");
+            return;
+          }
+        }
+        HeapBlock block;
+        block.type_name = "array";
+        block.element_type = "text";
+        block.element_count = addresses.size();
+        block.data.reserve(addresses.size());
+        for (auto &address : addresses) block.data.emplace_back(std::move(address));
+        const auto extent = std::max<std::uint64_t>(1, block.element_count) * 8;
+        if (next_ptr_ < 0 || extent > static_cast<std::uint64_t>(
+                std::numeric_limits<std::int64_t>::max() - next_ptr_))
+          throw std::runtime_error("Hostname lookup result allocation is too large");
+        const auto handle = next_ptr_;
+        next_ptr_ += static_cast<std::int64_t>(extent);
+        storeHeapBlock(handle, std::move(block));
+        EnumValue ok;
+        ok.variant_name = "Result::Ok";
+        ok.payloads.push_back(ArrayHandle{handle});
+        pushStack(ok);
+        if (memory_mode_ == MemoryMode::SAFE_GC && gc_critical_depth_ == 0 &&
+            ++alloc_count_ >= gc_threshold_) gcCollect();
+        return;
+      }
 
       if (fn_name == "net.listen" || fn_name == "net.listen_reuse_port") {
         std::string host;

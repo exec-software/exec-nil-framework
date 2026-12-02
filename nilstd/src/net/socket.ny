@@ -67,6 +67,23 @@ pub fn accept(handle: i64) -> Result<i64, text>
 @intrinsic("net.connect")
 pub fn connect(host: text, port: i32) -> Result<i64, text>
 
+# Resolve an ASCII hostname without waiting. The handle is owned by this VM.
+# Wait for resolution by polling it under a caller-owned elapsed-time deadline.
+@intrinsic("net.resolve_async")
+pub fn resolve_async(host: text) -> Result<i64, text>
+
+# An empty array means pending. Terminal success returns numeric IPv4/IPv6
+# candidates in system order and consumes the handle. A terminal error also
+# consumes the handle. Apply address policy before passing a candidate to
+# begin_numeric_connect; keep the original hostname for TLS verification.
+@intrinsic("net.poll_resolve")
+pub fn poll_resolve(handle: i64) -> Result<array<text>, text>
+
+# Cancel this VM's lookup handle (1), or return 0 if already absent. A system
+# resolver that has already started may finish later in a bounded worker.
+@intrinsic("net.cancel_resolve")
+pub fn cancel_resolve(handle: i64) -> Result<i64, text>
+
 # Start a TCP connection without DNS or waiting for the handshake.
 # The resulting socket is nonblocking. Poll it before sending or receiving.
 @intrinsic("net.begin_numeric_connect")

@@ -23,6 +23,10 @@
 
 namespace ny {
 
+namespace net_support {
+struct AsyncResolution;
+}
+
 class UncaughtFault : public std::runtime_error {
 public:
   UncaughtFault(const std::string &type, int line)
@@ -633,6 +637,8 @@ private:
   };
   std::unordered_map<int64_t, SocketHandle> socket_handles_;
   int64_t next_socket_handle_ = 1;
+  // Resolver handles use the same monotonic token source as sockets.
+  std::unordered_map<int64_t, std::shared_ptr<net_support::AsyncResolution>> resolutions_;
 
   // The event loop's watch set and the result of its last wait.
   //

@@ -1881,6 +1881,16 @@ if(BUILD_TESTING)
         endif()
 
         add_ny_route_test(
+            ny.routes.async-hostname-resolution
+            --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/async-hostname-resolution.matrix"
+            --expected-stdout "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/async-hostname-resolution.stdout"
+            --expected-exit 0
+            --routes text-interpreter,binary-interpreter
+            --compiler-arg=--sdk-path
+            --compiler-arg=${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src
+        )
+
+        add_ny_route_test(
             ny.routes.checked-array-matrix-runtime
             --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/checked-array-matrix-runtime.matrix"
             --expected-stdout "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/checked-array-matrix-runtime.stdout"

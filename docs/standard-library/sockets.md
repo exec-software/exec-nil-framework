@@ -12,6 +12,9 @@ compiled through it will not find them.
 | `listen_reuse_port(host: text, port: i32, backlog: i32) -> Result<i64, text>` | Opt into POSIX port sharing before binding; unsupported on Windows. |
 | `accept(handle: i64) -> Result<i64, text>` | Block until a connection arrives; gives back a handle to it. |
 | `connect(host: text, port: i32) -> Result<i64, text>` | Connect out, resolving a name if it is one. |
+| `resolve_async(host: text) -> Result<i64, text>` | Queue system hostname resolution without waiting. |
+| `poll_resolve(handle: i64) -> Result<array<text>, text>` | An empty array is pending. A nonempty numeric address list or an error consumes the handle. |
+| `cancel_resolve(handle: i64) -> Result<i64, text>` | Release the handle and give 1, or give 0 if absent. |
 | `begin_numeric_connect(host: text, port: i32) -> Result<i64, text>` | Start a nonblocking TCP connection to a numeric IPv4 or IPv6 address. |
 | `poll_connect(handle: i64) -> Result<i64, text>` | Poll one connection independently. Gives 0 while pending or 1 when connected. |
 | `read(handle: i64, maximum_bytes: i64) -> Result<text, text>` | Read what has arrived, up to a ceiling. |
@@ -79,6 +82,20 @@ must report 1 before reading or writing the socket. A failed poll closes the
 handle. To cancel, call `close`. Use the interpreter's
 `nil.std.datetime.monotonic_milliseconds` to set an elapsed-time deadline for
 the handshake and subsequent transfers.
+
+For hostname connections in the same event loop, start `resolve_async` with
+an ASCII DNS name and poll it under the same elapsed-time deadline. The
+runtime returns up to 16 unique IPv4 or unscoped IPv6 numeric literals in
+system order. Apply address policy to those literals, then pass a selected
+literal to `begin_numeric_connect`. Keep the original hostname for protocols
+that need to verify server identity. DNS results do not authenticate a peer.
+
+Resolution uses at most 16 system lookup workers process-wide and each VM can
+hold up to 64 handles, including completed lookups that have yet to be polled.
+Cancellation and VM teardown release the caller's handle immediately. A system
+resolver already in progress may finish later and continues to occupy a worker
+slot until it returns. A full worker budget returns an error, and polling never
+waits for a worker.
 
 ## Reads are short, and a close is not an error
 
