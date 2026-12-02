@@ -147,6 +147,8 @@ DIAGNOSTIC_EXPECTATIONS = {
     "context-on-a-contract.matrix": "'context' cannot attach to a contract",
     "context-on-a-statement.matrix": "'context' annotates a declaration, not a statement",
     "holding-payload-arithmetic.matrix": "Parenthesise the whole payload",
+    "choice-comparison.matrix": "Use 'consider' to match the variants",
+    "choice-comparison-twin.ny": "Use 'match' to match the variants",
     "parenthesised-call.matrix": "Matrix has no parenthesised call",
     "bare-variant-leaf.matrix": "needs the choice that owns this variant",
     "record-construction-arity.matrix": "built by naming every field",
@@ -224,7 +226,8 @@ def check_diagnostics(compiler, root, workdir):
         for line in manifest.read_text().splitlines():
             if line.strip() and line.strip() != own:
                 secondary.add(line.strip())
-    for page in sorted(directory.glob("*.matrix")):
+    for page in sorted(entry for entry in directory.iterdir()
+                       if entry.suffix in (".matrix", ".ny")):
         if page.name in secondary:
             continue
         seen.add(page.name)

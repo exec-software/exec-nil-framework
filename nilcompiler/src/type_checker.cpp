@@ -7039,6 +7039,23 @@ void type_checker::visit(ast_binary_expr &e) {
       e.op == token_kind::double_equal || e.op == token_kind::not_equal ||
       e.op == token_kind::less || e.op == token_kind::less_equal ||
       e.op == token_kind::greater || e.op == token_kind::greater_equal;
+  const auto is_enum_operand = [&](const type_info &type) {
+    const auto *symbol = resolve_pattern_type_symbol(parse_generic_type_string(type.name).base_name);
+    return symbol && symbol->defining_node &&
+           symbol->defining_node->kind == ast_node_kind::enum_decl_node;
+  };
+  if (is_comparison && (is_enum_operand(left_type) || is_enum_operand(right_type))) {
+    if (diagnostic_surface_is_matrix()) {
+      add_error(e.line, "Choice values do not support comparison operators",
+                "Use 'consider' to match the variants and compare their payloads explicitly.");
+    } else {
+      add_error(e.line, "Enum values do not support comparison operators",
+                "Use 'match' to match the variants and compare their payloads explicitly.");
+    }
+    last_expr_type_ = type_bool;
+    e.inferred_type = last_expr_type_->name;
+    return;
+  }
   if ((left_is_pointer || right_is_pointer) && !is_comparison) {
     add_error(e.line,
               "Pointer values support only same-type comparisons or lhs "
