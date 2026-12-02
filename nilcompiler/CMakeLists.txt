@@ -11,6 +11,7 @@ include(GNUInstallDirs)
 find_package(Threads REQUIRED)
 
 option(NIL_ENABLE_LLVM "Enable the optional LLVM native backend" ON)
+option(NIL_ENABLE_OPENSSL_TLS "Enable interpreter TLS on Linux using OpenSSL 3" OFF)
 set(
     NIL_NATIVE_LINKER_DRIVER
     "${CMAKE_CXX_COMPILER}"
@@ -117,6 +118,16 @@ nil_apply_version(nilcompiler_core)
 target_compile_features(nilcompiler_core PUBLIC cxx_std_17)
 set_target_properties(nilcompiler_core PROPERTIES CXX_EXTENSIONS OFF)
 target_link_libraries(nilcompiler_core PUBLIC nilruntime)
+
+if(NIL_ENABLE_OPENSSL_TLS)
+    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        message(FATAL_ERROR "NIL_ENABLE_OPENSSL_TLS is currently supported on Linux")
+    endif()
+    find_package(OpenSSL 3.0 REQUIRED COMPONENTS SSL)
+    target_sources(nilcompiler_core PRIVATE src/net_tls.cpp)
+    target_compile_definitions(nilcompiler_core PRIVATE NIL_ENABLE_OPENSSL_TLS)
+    target_link_libraries(nilcompiler_core PRIVATE OpenSSL::SSL)
+endif()
 
 # These headers are currently internal build headers. Keep the source directory
 # available to build-tree consumers without advertising a deleted install tree.

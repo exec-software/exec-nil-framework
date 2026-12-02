@@ -95,6 +95,20 @@ pub fn begin_numeric_connect(host: text, port: i32) -> Result<i64, text>
 @intrinsic("net.poll_connect")
 pub fn poll_connect(handle: i64) -> Result<i64, text>
 
+
+# Start a verified TLS handshake on a connected plaintext socket. An empty
+# ca_file uses OpenSSL's default trust paths. A PEM file supplies the explicit
+# roots instead. DNS names are sent in SNI and checked against certificate
+# SANs. Numeric peers require an IP SAN. A setup failure closes the socket.
+@intrinsic("net.begin_tls")
+pub fn begin_tls(handle: i64, peer_name: text, ca_file: text) -> Result<i64, text>
+
+# Reports 0 while the handshake is pending and 1 when it is verified. A TLS
+# failure closes the socket. Use receive/send_some after verification and
+# close at any time to cancel. Available in TLS-enabled Linux interpreter builds.
+@intrinsic("net.poll_tls")
+pub fn poll_tls(handle: i64) -> Result<i64, text>
+
 # -----------------------------------------------------------------------------
 # Reading and writing
 # -----------------------------------------------------------------------------

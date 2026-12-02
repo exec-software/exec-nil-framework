@@ -1,0 +1,109 @@
+book nil.tests.net_verified_tls
+
+read everything from nil.std.core
+read nil.std.net.socket
+read nil.std.system.std_sys
+read nil.std.threading
+read nil.std.datetime.std_time
+
+send-payload receives handle as number, deadline as number returns boolean begin paragraph
+    variable data as text is "é"
+    repeat for offset from 0 to 17
+        set data to data plus data
+    end repeat
+    value width is the length of data
+    variable sent as number is 0
+    repeat while sent is less than width
+        when (nil.std.datetime::monotonic_milliseconds with nothing) is at least deadline then give no end when
+        value progress is nil.std.net::send_some with handle, data, sent
+        when progress.is-error with nothing then
+            say progress.unwrap-error with nothing
+            give no
+        end when
+        value count is progress.unwrap with nothing
+        when count is greater than 0 then set sent to sent plus count otherwise evaluate sleep-ms with 2 end when
+    end repeat
+    give yes
+end paragraph
+
+read-payload receives handle as number, deadline as number, mode as text returns number begin paragraph
+    variable response as text is ""
+    repeat while (nil.std.datetime::monotonic_milliseconds with nothing) is less than deadline
+        value incoming is nil.std.net::receive with handle, 65536
+        when incoming.is-error with nothing then
+            when mode equals "truncate" and response equals "té" and not (nil.std.net::is_open with handle) then
+                say "truncation rejected"
+                give 0
+            end when
+            say incoming.unwrap-error with nothing
+            give 31
+        end when
+        value count is incoming.unwrap with nothing
+        when count is less than 0 then
+            evaluate sleep-ms with 2
+            continue repeating
+        end when
+        when count equals 0 then
+            evaluate nil.std.net::close with handle
+            when mode equals "exchange" and response equals "té" then
+                say "verified TLS exchange"
+                give 0
+            end when
+            give 32
+        end when
+        set response to response plus ((nil.std.net::received with nothing).unwrap with nothing)
+    end repeat
+    give 33
+end paragraph
+
+verify-and-transfer receives handle as number, deadline as number, mode as text returns number begin paragraph
+    repeat while (nil.std.datetime::monotonic_milliseconds with nothing) is less than deadline
+        value handshake is nil.std.net::poll_tls with handle
+        when handshake.is-error with nothing then
+            when (mode equals "reject" or mode equals "reset") and not (nil.std.net::is_open with handle) then
+                say handshake.unwrap-error with nothing
+                give 0
+            end when
+            say handshake.unwrap-error with nothing
+            give 22
+        end when
+        when (handshake.unwrap with nothing) equals 1 then
+            when mode equals "reject" then give 23 end when
+            when not (send-payload with handle, deadline) then give 24 end when
+            give read-payload with handle, deadline, mode
+        end when
+        when mode equals "cancel" then
+            evaluate nil.std.net::close with handle
+            when nil.std.net::is_open with handle then give 25 end when
+            say "pending TLS cancelled"
+            give 0
+        end when
+        evaluate sleep-ms with 2
+    end repeat
+    give 26
+end paragraph
+
+main returns number begin paragraph
+    value port is (nil.std.system::arg with 0) becomes number
+    value peer is nil.std.system::arg with 1
+    value trust is nil.std.system::arg with 2
+    value mode is nil.std.system::arg with 3
+    value opened is nil.std.net::connect with "127.0.0.1", port
+    when opened.is-error with nothing then give 4 end when
+    value handle is opened.unwrap with nothing
+    value setup is nil.std.net::begin_tls with handle, peer, trust
+    when setup.is-error with nothing then
+        when mode equals "invalid-trust" and not (nil.std.net::is_open with handle) then
+            say setup.unwrap-error with nothing
+            give 0
+        end when
+        say setup.unwrap-error with nothing
+        give 5
+    end when
+    value cleartext-write is nil.std.net::write with handle, "must-not-be-sent"
+    value cleartext-read is nil.std.net::read with handle, 10
+    value blocking is nil.std.net::set_blocking with handle, yes
+    when (cleartext-write.is-ok with nothing) or (cleartext-read.is-ok with nothing) or (blocking.is-ok with nothing) then give 6 end when
+    value deadline is (nil.std.datetime::monotonic_milliseconds with nothing) plus 5000
+    give verify-and-transfer with handle, deadline, mode
+end paragraph

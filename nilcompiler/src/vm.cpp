@@ -18,6 +18,9 @@
 #include "entropy_support.hpp"
 #include "net_resolve.hpp"
 #include "net_support.hpp"
+#ifdef NIL_ENABLE_OPENSSL_TLS
+#include "net_tls.hpp"
+#endif
 #include "secure_file_io.hpp"
 #include "../../common/content_digest.hpp"
 #include "time_support.hpp"
@@ -773,8 +776,10 @@ std::ostream &VM::outputStream() {
  * with the code just changed.
  */
 void VM::closeOpenSockets() noexcept {
-  for (auto &entry : socket_handles_)
+  for (auto &entry : socket_handles_) {
+    entry.second.tls.reset();
     net_support::close_descriptor(entry.second.descriptor);
+  }
   socket_handles_.clear();
   // Tokens remain monotonic across resets so an old program value cannot name
   // a new socket. Readiness and receive buffers belong to this invocation.
@@ -3926,7 +3931,7 @@ void VM::executeInstruction(const Instruction &instr) {
         }
         const auto token = next_socket_handle_;
         try {
-          socket_handles_.emplace(token, VM::SocketHandle{descriptor, listening, connecting});
+          socket_handles_.emplace(token, VM::SocketHandle{descriptor, listening, connecting, nullptr});
         } catch (...) {
           net_support::close_descriptor(descriptor);
           throw;
@@ -4004,6 +4009,15 @@ void VM::executeInstruction(const Instruction &instr) {
             ++alloc_count_ >= gc_threshold_) gcCollect();
         return;
       }
+
+      auto close_socket = [&](std::int64_t token) {
+        auto found = socket_handles_.find(token);
+        if (found == socket_handles_.end()) return false;
+        found->second.tls.reset();
+        net_support::close_descriptor(found->second.descriptor);
+        socket_handles_.erase(found);
+        return true;
+      };
 
       if (fn_name == "net.listen" || fn_name == "net.listen_reuse_port") {
         std::string host;
@@ -4096,8 +4110,7 @@ void VM::executeInstruction(const Instruction &instr) {
           if (!progress.error.empty()) {
             std::int64_t token = 0;
             number_at(0, token);
-            net_support::close_descriptor(held->descriptor);
-            socket_handles_.erase(token);
+            close_socket(token);
             push_error(progress.error);
             return;
           }
@@ -4108,6 +4121,69 @@ void VM::executeInstruction(const Instruction &instr) {
           held->connecting = false;
         }
         push_ok_number(1);
+        return;
+      }
+
+      if (fn_name == "net.begin_tls") {
+        VM::SocketHandle *held = nullptr;
+        std::string complaint, peer, ca_file;
+        if (!socket_at(0, held, complaint)) {
+          push_error(complaint);
+          return;
+        }
+        if (!text_at(1, peer) || !text_at(2, ca_file)) {
+          push_error("net.begin_tls: expected a peer name and trust file");
+          return;
+        }
+        if (held->listening || held->connecting || held->tls) {
+          push_error("net.begin_tls: expected a connected plaintext socket");
+          return;
+        }
+        std::int64_t token = 0;
+        number_at(0, token);
+#ifdef NIL_ENABLE_OPENSSL_TLS
+        complaint = net_support::set_blocking(held->descriptor, false);
+        if (complaint.empty()) {
+          auto opened = tls_support::begin(held->descriptor, peer, ca_file);
+          if (opened.session) {
+            held->tls = std::move(opened.session);
+            push_ok_number(token);
+            return;
+          }
+          complaint = std::move(opened.error);
+        }
+#else
+        complaint = "net: TLS is unavailable in this interpreter build";
+#endif
+        close_socket(token);
+        push_error(complaint);
+        return;
+      }
+
+      if (fn_name == "net.poll_tls") {
+        VM::SocketHandle *held = nullptr;
+        std::string complaint;
+        if (!socket_at(0, held, complaint)) {
+          push_error(complaint);
+          return;
+        }
+        if (!held->tls) {
+          push_error("net.poll_tls: that socket has no TLS session");
+          return;
+        }
+#ifdef NIL_ENABLE_OPENSSL_TLS
+        const auto progress = tls_support::poll(*held->tls);
+        if (progress.error.empty()) {
+          push_ok_number(progress.complete ? 1 : 0);
+        } else {
+          std::int64_t token = 0;
+          number_at(0, token);
+          close_socket(token);
+          push_error(progress.error);
+        }
+#else
+        push_error("net: TLS is unavailable in this interpreter build");
+#endif
         return;
       }
 
@@ -4133,6 +4209,10 @@ void VM::executeInstruction(const Instruction &instr) {
         }
         if (held->connecting) {
           push_error("net.read: poll the pending connection before using it");
+          return;
+        }
+        if (held->tls) {
+          push_error("net.read: use net.receive on a TLS socket");
           return;
         }
         auto taken = net_support::read_some(held->descriptor, wanted);
@@ -4168,6 +4248,10 @@ void VM::executeInstruction(const Instruction &instr) {
           push_error("net.write: poll the pending connection before using it");
           return;
         }
+        if (held->tls) {
+          push_error("net.write: use net.send_some on a TLS socket");
+          return;
+        }
         auto sent = net_support::write_all(held->descriptor, data);
         if (!sent.ok()) {
           push_error(sent.error);
@@ -4183,16 +4267,8 @@ void VM::executeInstruction(const Instruction &instr) {
           push_error("net.close: expected a socket handle");
           return;
         }
-        auto found = socket_handles_.find(token);
-        if (found == socket_handles_.end()) {
-          // Closing something already closed is not worth a failure: it is
-          // what a cleanup path does when an earlier one already ran.
-          push_ok_number(0);
-          return;
-        }
-        net_support::close_descriptor(found->second.descriptor);
-        socket_handles_.erase(found);
-        push_ok_number(1);
+        // Closing something already closed succeeds for idempotent cleanup.
+        push_ok_number(close_socket(token) ? 1 : 0);
         return;
       }
 
@@ -4263,9 +4339,19 @@ void VM::executeInstruction(const Instruction &instr) {
           push_error("net.receive: poll the pending connection before using it");
           return;
         }
+#ifdef NIL_ENABLE_OPENSSL_TLS
+        auto taken = held->tls ? tls_support::receive(*held->tls, wanted)
+                               : net_support::read_some(held->descriptor, wanted);
+#else
         auto taken = net_support::read_some(held->descriptor, wanted);
+#endif
         if (!taken.ok()) {
           last_received_.clear();
+          if (held->tls) {
+            std::int64_t token = 0;
+            number_at(0, token);
+            close_socket(token);
+          }
           push_error(taken.error);
           return;
         }
@@ -4318,9 +4404,19 @@ void VM::executeInstruction(const Instruction &instr) {
           push_error("net.send_some: an offset cannot be negative");
           return;
         }
-        auto sent = net_support::write_some(held->descriptor, data,
-                                            static_cast<std::size_t>(offset));
+        const auto start = static_cast<std::size_t>(offset);
+#ifdef NIL_ENABLE_OPENSSL_TLS
+        auto sent = held->tls ? tls_support::send_some(*held->tls, data, start)
+                              : net_support::write_some(held->descriptor, data, start);
+#else
+        auto sent = net_support::write_some(held->descriptor, data, start);
+#endif
         if (!sent.ok()) {
+          if (held->tls) {
+            std::int64_t token = 0;
+            number_at(0, token);
+            close_socket(token);
+          }
           push_error(sent.error);
           return;
         }
@@ -4341,6 +4437,10 @@ void VM::executeInstruction(const Instruction &instr) {
           return;
         }
         number_at(1, blocking);
+        if (blocking != 0 && held->tls) {
+          push_error("net.set_blocking: a TLS socket must remain nonblocking");
+          return;
+        }
         const auto error = net_support::set_blocking(held->descriptor, blocking != 0);
         if (!error.empty()) {
           push_error(error);
