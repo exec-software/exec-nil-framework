@@ -55,3 +55,19 @@ stub-content invalidation, output coexistence, argument forwarding, and bounds
 policy after copying an executable away from its project. Evidence is retained
 under `bundled-project-default-20261203-y1udhpe6`; broader results follow after
 the committed-source run. No active SDK or release is changed by this work.
+
+The first committed-source run (`1c1b6c5`) passes 636 local tests with the three
+existing PostgreSQL/display environment skips. GitHub source validation
+[47209130476](https://github.com/exec-software/exec-nil-framework/actions/runs/47209130476)
+passes all 639 LLVM-enabled tests and all 216 editor tests plus the production
+extension build. LLVM-disabled validation reports 486 passes, 145 expected
+skips, and one failure in the copied-edition fixture.
+
+That failure exposed a test-copy problem: CMake `file(COPY)` skips a destination
+with the same timestamp even when the source bytes differ. Fast successive
+builds could therefore launch the original-edition copy after building edition
+2026. A fixed-timestamp reproduction retains the stale bytes before the fix;
+removing only the owned destination before copying installs the new bytes and
+preserves executable permissions. The edition fixture now does that, and five
+consecutive local repetitions pass. Production code is unchanged by this fix.
+`copy-timestamp-proof.json` and `edition-copy-fixed.log` retain this evidence.

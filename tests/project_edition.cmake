@@ -40,6 +40,9 @@ function(run_copied_bundle out_rc out_err)
         set(program "ed")
     endif()
     file(MAKE_DIRECTORY "${scratch}/standalone")
+    # COPY skips an existing file with the same timestamp, even when its bytes
+    # differ. Fast original/2026 builds must not execute the previous bundle.
+    file(REMOVE "${scratch}/standalone/${program}")
     file(COPY "${scratch}/build/${program}" DESTINATION "${scratch}/standalone")
     execute_process(COMMAND "${scratch}/standalone/${program}"
                     WORKING_DIRECTORY "${scratch}/standalone"
