@@ -50,6 +50,32 @@ but the next substantive record must be a function header. Old readers ignore
 the comment; the unchanged header remains compatible and no binary version
 change is required. This single line number does not identify a source file.
 
+## Bundled application executables
+
+A bundled application is a platform interpreter executable followed by textual
+or binary executable NIL and a trailer. The embedded payload uses the same NIL
+formats described above; bundle trailer versions are independent of those
+formats. The interpreter locates the payload in its own executable and does not
+need a sidecar NIL file or an installed SDK.
+
+| Trailer | Encoding after the NIL payload |
+| --- | --- |
+| V1, ordinary bounds behavior | Little-endian `u64` payload length, then the eight bytes `NYBUNDLE` |
+| V2, explicit execution settings | Little-endian `u64` flags, little-endian `u64` payload length, then the eight bytes `NYBNDL02` |
+
+V2 flag bit 0 enables strict array bounds. Unknown flag bits are rejected;
+payloads must be nonempty, fit inside the executable before its trailer, and
+be no larger than 256 MiB. `nilcompiler --bundle-strict-bounds` emits V2 with
+bit 0 set. `nilbuild` selects this for edition `2026`, preserving its bounds
+behavior when the executable is copied and launched directly. Ordinary bundles
+continue to use the unchanged V1 trailer.
+
+The interpreter being embedded must support the selected bundle and NIL
+formats. Use matching SDK tools when selecting a stub with
+`nilcompiler --interpreter PATH`; older interpreters do not recognize the V2
+trailer. Bundling includes the interpreter and resolved program, not arbitrary
+native shared libraries or application assets.
+
 ## Opt-in source debugging
 
 Source file paths and lexical bindings are retained only with `--debug-info`.

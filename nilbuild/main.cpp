@@ -39,6 +39,7 @@ struct options {
   std::vector<std::string> test_ids;
   std::size_t jobs = std::min(4u, std::max(1u, std::thread::hardware_concurrency()));
   bool rebuild = false;
+  bool no_bundle = false;
   std::vector<std::string> program_arguments;
 };
 // NIL-0026. An edition fixes what a project's source *means*, so that the
@@ -67,12 +68,20 @@ struct project {
   // Semantics the edition turns on. Kept as a derived property rather than a
   // manifest field so that one edition cannot mean two things in two projects.
   bool strict_bounds() const { return edition != ORIGINAL_EDITION; }
-  fs::path vm_output() const { return output_directory / (name + ".nil"); }
-  fs::path native_output() const {
+  fs::path nil_output() const { return output_directory / (name + ".nil"); }
+  fs::path vm_output(bool loose = false) const {
+    if (loose) return nil_output();
 #ifdef _WIN32
     return output_directory / (name + ".exe");
 #else
     return output_directory / name;
+#endif
+  }
+  fs::path native_output() const {
+#ifdef _WIN32
+    return output_directory / (name + ".native.exe");
+#else
+    return output_directory / (name + ".native");
 #endif
   }
 };
@@ -160,7 +169,7 @@ bool same_path(const fs::path &a, const fs::path &b) {
   return !error && resolved_a == resolved_b;
 }
 void protect_inputs(const project &value) {
-  for (const auto &output : {value.vm_output(), value.native_output()}) {
+  for (const auto &output : {value.vm_output(), value.nil_output(), value.native_output()}) {
     if (same_path(output, value.file) || same_path(output, value.entry))
       throw std::runtime_error("output would overwrite the project manifest or entry source: " + output.string());
     if (fs::exists(output) && !fs::is_regular_file(fs::symlink_status(output)))
@@ -246,7 +255,8 @@ json describe(const project &value) {
       {"projectFile", value.file.string()}, {"projectDirectory", value.directory.string()},
       {"name", value.name}, {"entry", value.entry.string()}, {"edition", value.edition},
       {"outputDirectory", value.output_directory.string()},
-      {"vmOutput", value.vm_output().string()}, {"nativeOutput", value.native_output().string()}})
+      {"vmOutput", value.vm_output().string()}, {"nilOutput", value.nil_output().string()},
+      {"nativeOutput", value.native_output().string()}})
     result.object[field.first] = json::str(field.second);
   result.object["includePaths"] = json::list();
   for (const auto &path : value.include_paths) result.object["includePaths"].array.push_back(json::str(path.string()));
@@ -266,12 +276,13 @@ void usage() {
   std::cout << "NIL project driver\n\n"
       "Usage: nilbuild <init|convert|describe|check|build|run|test> [options] [-- program arguments]\n"
       "  --project FILE       Manifest (nearest nil.project.nildata, .json, .yaml or .yml)\n"
-      "  --target vm|native|all  Artifact route (default: vm; all requires build or test)\n"
+      "  --target vm|native|all  Backend (default: vm bundled executable; all builds both)\n"
+      "  --no-bundle          Emit loose NIL for VM build/run instead of an executable\n"
       "  --jobs N, -j N       Concurrent compiler processes/test cases, 1..64 (default: up to 4)\n"
       "  --rebuild            Ignore cached artifacts for this build/run\n"
       "  --sdk PATH           Override manifest SDK, relative to caller directory\n"
       "  --compiler PATH      Override nilcompiler executable\n"
-      "  --interpreter PATH   Override nilinterpreter executable\n"
+      "  --interpreter PATH   Interpreter stub for bundles, or runner for loose NIL/tests\n"
       "  --tester PATH        Override niltest executable (test only)\n"
       "  --filter TEXT        Test id/name/suite substring (test only)\n"
       "  --test-id ID         Exact test id, repeatable (test only)\n"
@@ -305,6 +316,7 @@ options parse_options(int argc, char **argv) {
     if (option == "-j") option = "--jobs";
     if (!seen.insert(option).second && option != "--test-id") throw std::runtime_error("duplicate option: " + option);
     if (option == "--rebuild") { result.rebuild = true; continue; }
+    if (option == "--no-bundle") { result.no_bundle = true; continue; }
     const std::set<std::string> flags{"--project", "--sdk", "--compiler", "--interpreter", "--target", "--format", "--jobs", "--output", "--name", "--entry", "--tester", "--filter", "--test-id", "--timeout"};
     if (!flags.count(option)) throw std::runtime_error("unknown option: " + option);
     if (++i >= argc || std::string(argv[i]).empty()) throw std::runtime_error("missing value for " + option);
@@ -335,6 +347,8 @@ options parse_options(int argc, char **argv) {
     }
   }
   const bool building = result.command == "build" || result.command == "run";
+  if (result.no_bundle && (!building || result.target == "native"))
+    throw std::runtime_error("--no-bundle requires build or run with a VM target");
   if (result.format && building) throw std::runtime_error("--format requires init, convert, describe or check");
   if (result.rebuild && !building) throw std::runtime_error("--rebuild requires build or run");
   if (seen.count("--jobs") && !building && result.command != "test") throw std::runtime_error("--jobs requires build, run or test");
@@ -491,7 +505,7 @@ project_graph load_graph(const project &root, const options &opts, const fs::pat
   for (const auto &value : graph.projects) {
     protect_metadata_input(value.file, graph.projects);
     protect_metadata_input(value.entry, graph.projects);
-    for (const auto &output : {value.vm_output(), value.native_output()}) {
+    for (const auto &output : {value.vm_output(), value.nil_output(), value.native_output()}) {
       protect_metadata_input(output, graph.projects);
       for (const auto &previous : outputs) if (same_path(previous, output))
         throw std::runtime_error("projects share an output: " + output.string());
@@ -582,7 +596,8 @@ int convert_project(const project &value, const options &opts, const fs::path &c
   const auto format = opts.format.value_or("nildata");
   const auto output = opts.output ? absolute(*opts.output, caller) : value.directory / ("nil.project." + format);
   const auto selected = destination_format(opts, output);
-  if (same_path(output, value.vm_output()) || same_path(output, value.native_output()) || same_path(output, value.entry))
+  if (same_path(output, value.vm_output()) || same_path(output, value.nil_output()) ||
+      same_path(output, value.native_output()) || same_path(output, value.entry))
     throw std::runtime_error("converted manifest would overwrite a project source or artifact: " + output.string());
   if (output.parent_path() != value.directory)
     throw std::runtime_error("format conversion must stay in the project directory to preserve import lookup and working directory");
@@ -724,18 +739,28 @@ bool native_inputs(input_map &inputs, const json &report, const project &value,
 struct build_task {
   std::size_t project_index;
   bool native;
+  bool bundled;
   fs::path output;
   std::optional<input_map> inputs;
   std::string key;
   std::unique_ptr<staging_directory> staging;
   bool cacheable = false;
   input_map native_files;
+  fs::path staged_output() const {
+    if (!native && !bundled) return staging->path / "module.nil";
+#ifdef _WIN32
+    return staging->path / "program.exe";
+#else
+    return staging->path / "program";
+#endif
+  }
 };
 std::string build_key(const project &value, const build_task &task, const std::vector<std::string> &references,
                       const json &report) {
   auto description = describe(value);
   description.object["schema"] = json::str("nil.build.inputs.v1");
   description.object["target"] = json::str(task.native ? "native" : "vm");
+  description.object["packaging"] = json::str(task.native ? "native" : task.bundled ? "bundle-binary" : "nil-text");
 #if defined(__APPLE__)
 #if defined(__aarch64__) || defined(__arm64__)
   description.object["hostArchitecture"] = json::str("arm64");
@@ -764,7 +789,8 @@ std::string build_key(const project &value, const build_task &task, const std::v
   return nil::detail::content_digest(nilbuild::dump(description));
 }
 bool reusable(const build_task &task) {
-  if (!task.cacheable || !fs::is_regular_file(fs::symlink_status(task.output)) || (task.native && !executable(task.output))) return false;
+  if (!task.cacheable || !fs::is_regular_file(fs::symlink_status(task.output)) ||
+      ((task.native || task.bundled) && !executable(task.output))) return false;
   try {
     const auto state = state_path(task.output);
     if (!fs::is_regular_file(fs::symlink_status(state))) return false;
@@ -791,12 +817,13 @@ int failed_batch(const std::vector<nilbuild::process_result> &results) {
   for (const auto &result : results) if (result.status) return result.status;
   return 0;
 }
-int build(const project &root, const options &opts, const fs::path &compiler, const fs::path &self, const fs::path &caller) {
+int build(const project &root, const options &opts, const fs::path &compiler, const fs::path &self,
+          const fs::path &caller, const std::optional<fs::path> &interpreter) {
   nilbuild::cancellation_scope cancellation;
   const auto graph = load_graph(root, opts, caller);
   output_locks locks;
   for (const auto &value : graph.projects) {
-    if (opts.target != "native") locks.acquire(value.vm_output());
+    if (opts.target != "native") locks.acquire(value.vm_output(opts.no_bundle));
     if (opts.target != "vm") locks.acquire(value.native_output());
   }
   std::set<std::size_t> complete;
@@ -850,7 +877,7 @@ int build(const project &root, const options &opts, const fs::path &compiler, co
         protect_metadata_input(input, graph.projects);
         for (std::size_t other = 0; other < graph.projects.size(); ++other) {
           const auto &project = graph.projects[other];
-          if (!complete.count(other) && ((opts.target != "native" && same_path(input, project.vm_output())) || (opts.target != "vm" && same_path(input, project.native_output()))))
+          if (!complete.count(other) && ((opts.target != "native" && same_path(input, project.vm_output(opts.no_bundle))) || (opts.target != "vm" && same_path(input, project.native_output()))))
             throw std::runtime_error("output would overwrite a consumed build input; declare projectReferences to order generated imports: " + input);
         }
       }
@@ -858,16 +885,20 @@ int build(const project &root, const options &opts, const fs::path &compiler, co
       std::vector<std::string> references;
       for (const auto dependency : graph.dependencies[index]) {
         const auto &project = graph.projects[dependency];
-        if (opts.target != "native") references.push_back(nil::detail::file_digest(project.vm_output()));
+        if (opts.target != "native") references.push_back(nil::detail::file_digest(project.vm_output(opts.no_bundle)));
         if (opts.target != "vm") references.push_back(nil::detail::file_digest(project.native_output()));
       }
       for (const bool native : {false, true}) {
         if ((native && opts.target == "vm") || (!native && opts.target == "native")) continue;
-        build_task task{index, native, native ? value.native_output() : value.vm_output(), sources.value_or(input_map{}), {}, {},
+        build_task task{index, native, !native && !opts.no_bundle,
+                        native ? value.native_output() : value.vm_output(opts.no_bundle), sources.value_or(input_map{}), {}, {},
                         sources.has_value() && compiler_files_complete(reports[i]), {}};
         if (task.inputs) {
           add_input(*task.inputs, value.file); add_input(*task.inputs, value.entry);
           add_input(*task.inputs, compiler, preparation); add_input(*task.inputs, self, preparation);
+          // The interpreter is part of a bundled program's bytes. Record the
+          // exact selected stub and pass that same path to the compiler.
+          if (task.bundled) add_input(*task.inputs, interpreter.value(), preparation);
           if (reports[i].object.count("compilerFiles")) {
             for (const auto &file : string_list(reports[i].at("compilerFiles"), "compilerFiles")) add_input(*task.inputs, file, preparation);
           }
@@ -886,7 +917,7 @@ int build(const project &root, const options &opts, const fs::path &compiler, co
             protect_metadata_input(input, graph.projects);
             for (std::size_t other = 0; other < graph.projects.size(); ++other) {
               const auto &project = graph.projects[other];
-              if (!complete.count(other) && ((opts.target != "native" && same_path(input, project.vm_output())) || (opts.target != "vm" && same_path(input, project.native_output()))))
+              if (!complete.count(other) && ((opts.target != "native" && same_path(input, project.vm_output(opts.no_bundle))) || (opts.target != "vm" && same_path(input, project.native_output()))))
                 throw std::runtime_error("output would overwrite a consumed build input; declare projectReferences to order generated imports: " + input);
             }
           }
@@ -897,11 +928,16 @@ int build(const project &root, const options &opts, const fs::path &compiler, co
           std::cerr << "nilbuild: up to date: " << task.output.string() << '\n';
           continue;
         }
-        std::cerr << "nilbuild: building " << value.name << " (" << (native ? "native" : "vm") << ")\n";
+        std::cerr << "nilbuild: building " << value.name << " ("
+                  << (native ? "native" : task.bundled ? "vm bundle" : "vm NIL") << ")\n";
         task.staging = std::make_unique<staging_directory>(value.output_directory);
-        std::vector<std::string> arguments{compiler.string(), native ? "--native" : "--no-bundle"};
+        std::vector<std::string> arguments{compiler.string(), native ? "--native" : task.bundled ? "--bundle" : "--no-bundle"};
+        if (task.bundled) {
+          arguments.insert(arguments.end(), {"--emit-binary-nil", "--interpreter", interpreter->string()});
+          if (value.strict_bounds()) arguments.push_back("--bundle-strict-bounds");
+        }
         add_project_arguments(arguments, value);
-        arguments.insert(arguments.end(), {"--output", (task.staging->path / task.output.filename()).string(), value.entry.string()});
+        arguments.insert(arguments.end(), {"--output", task.staged_output().string(), value.entry.string()});
         commands.push_back({std::move(arguments), value.directory});
         tasks.push_back(std::move(task));
       }
@@ -946,15 +982,15 @@ int build(const project &root, const options &opts, const fs::path &compiler, co
         }
       }
       for (const auto &task : tasks) {
-        const auto temporary = task.staging->path / task.output.filename();
+        const auto temporary = task.staged_output();
         if (!fs::is_regular_file(fs::symlink_status(temporary))) throw std::runtime_error("compiler succeeded without creating a regular output artifact");
-        if (task.native && !executable(temporary)) throw std::runtime_error("compiler native artifact is not executable");
+        if ((task.native || task.bundled) && !executable(temporary)) throw std::runtime_error("compiler executable artifact is not executable");
         if (task.inputs) verify_inputs(*task.inputs, verification, preparation);
         protect_inputs(graph.projects[task.project_index]);
       }
       check_cancelled();
       for (const auto &task : tasks) {
-        fs::rename(task.staging->path / task.output.filename(), task.output);
+        fs::rename(task.staged_output(), task.output);
         publish_state(task);
       }
     }
@@ -1003,27 +1039,30 @@ int main(int argc, char **argv) {
     }
     if (opts.command == "check") return check(value, compiler, opts.format);
     const bool native = opts.target == "native";
-    // Resolve the interpreter before compilation, but never run a stale output.
+    // Bundles need their exact interpreter at build time. Loose NIL needs it
+    // only when run. A completed bundle executes without an external runner.
     std::optional<fs::path> interpreter;
-    if (opts.command == "run" && !native)
+    if (!native && (!opts.no_bundle || opts.command == "run"))
       interpreter = tool_path("nilinterpreter", opts.interpreter, self, caller);
-    const int status = build(value, opts, compiler, self, caller);
+    const int status = build(value, opts, compiler, self, caller, interpreter);
     if (status != 0) return status;
-    const auto output = native ? value.native_output() : value.vm_output();
+    const auto output = native ? value.native_output() : value.vm_output(opts.no_bundle);
     if (opts.command == "build") {
-      if (opts.target != "native") std::cout << value.vm_output().string() << '\n';
+      if (opts.target != "native") std::cout << value.vm_output(opts.no_bundle).string() << '\n';
       if (opts.target != "vm") std::cout << value.native_output().string() << '\n';
       return 0;
     }
     std::vector<std::string> command;
-    if (native) command.push_back(output.string());
+    if (native || !opts.no_bundle) command.push_back(output.string());
     else {
       command = {interpreter->string(), output.string()};
       // The project's edition decides its semantics, so it travels with the
       // invocation rather than being left to the caller's environment.
       if (value.strict_bounds()) command.insert(command.begin() + 1, "--strict-bounds");
-      if (!opts.program_arguments.empty()) command.push_back("--");
     }
+    // Both the standalone and bundled interpreter have their own options.
+    // Forward program flags without allowing them to change runtime policy.
+    if (!native && !opts.program_arguments.empty()) command.push_back("--");
     command.insert(command.end(), opts.program_arguments.begin(), opts.program_arguments.end());
     return nilbuild::run_program(command, value.directory);
   } catch (const build_cancelled &cancelled) {

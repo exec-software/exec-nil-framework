@@ -148,8 +148,10 @@ Implemented 2026-11-01:
    defaulting to `original` when absent. An **unknown edition is refused**
    rather than ignored — a project asking for semantics this toolchain does
    not have must not be built as though it had them.
-2. ✅ Threaded from `nilbuild` into the interpreter as `--strict-bounds`,
-   rather than by setting an environment variable for the child: by §2's own
+2. ✅ Threaded from `nilbuild` into the interpreter as `--strict-bounds` for
+   loose-NIL execution. Bundled application builds retain this setting in the
+   executable, so direct launches also preserve the selected edition. Neither
+   route relies on setting an environment variable for the child: by §2's own
    rule, semantics must not ride on the environment.
 3. ✅ `strictBounds` is an edition property (`VM::setStrictBounds`), derived
    from the edition rather than written in the manifest, so one edition cannot

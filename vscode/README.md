@@ -199,11 +199,22 @@ JSON scalar and flow-container syntax, and comments. Tags, anchors, aliases,
 merge keys, multiline scalars, and multiple documents are rejected. All project
 readers use bounded local parsing without running a compiler.
 
-**Check Project**, **Build Project**, and **Build and Run Project** each have VM
-and Native variants in the Command Palette. They select the nearest ancestor
+An optional `edition` field accepts `"original"` or `"2026"`; omitted editions
+retain original semantics. The editor and project driver reject unknown or
+nonstring editions. Edition `2026` enables strict array bounds, which the
+project driver retains in bundled applications.
+
+**Check Project**, **Build Project**, and **Build and Run Project** select the
+nearest ancestor
 manifest without searching above the active file's workspace folder, save open
 file buffers, and invoke `nilbuild` without a command shell. Project tasks also
-appear in **Tasks: Run Task**. Native builds require an SDK with LLVM support.
+appear in **Tasks: Run Task**. **Build Project (Bundled Interpreter)** and
+**Build and Run Project (Bundled Interpreter)** use the preferred interpreted
+route: they produce `<name>` (`<name>.exe` on Windows), containing the interpreter
+and program. The interpreter must be available while building; the resulting
+application launches directly without a separate NIL SDK. **Native** commands
+explicitly select machine-code compilation and produce `<name>.native`
+(`<name>.native.exe` on Windows), requiring an SDK with LLVM support.
 
 The manifest defines the entry point, import paths, SDK, output directory, and
 analyzer policy used by both project commands and live checks. Paths are relative
@@ -229,7 +240,14 @@ A task can select a manifest and target explicitly:
 ```
 
 Project tasks read saved files; commands save open file buffers first. Existing
-current-file commands remain available for standalone files.
+current-file commands remain available for standalone files. **Compile to NIL**,
+source debugging and profiling retain their explicit development workflows.
+
+To request loose NIL, set `"noBundle": true` on an interpreted `project-build`
+or `project-run` task. It passes `--no-bundle` to `nilbuild` and selects
+`<name>.nil`; a run task then uses the separate interpreter. This option is not
+valid for native or project-check tasks. External native libraries and assets
+still need their normal deployment for bundled applications.
 
 ## Tasks
 

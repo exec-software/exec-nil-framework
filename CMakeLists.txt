@@ -988,6 +988,11 @@ if(BUILD_TESTING)
                     --llvm "${NIL_ENABLE_LLVM}"
                     --cxx "${CMAKE_C_COMPILER}"
         )
+        add_test(NAME nil.bundle-contract
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/bundle_contract.py"
+                --compiler $<TARGET_FILE:nilcompiler>
+                --interpreter $<TARGET_FILE:nilinterpreter>)
+        set_tests_properties(nil.bundle-contract PROPERTIES LABELS "tools;interpreter;bundle" TIMEOUT 180)
         set(NIL_PROJECT_CONTRACT_TIMEOUT 180)
         if(APPLE)
             # The mixed-language contract performs multiple independently

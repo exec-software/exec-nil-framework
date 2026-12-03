@@ -395,6 +395,8 @@ static void print_usage(std::ostream &out = std::cerr) {
       << "  --bundle[=true]                Bundle NIL with nilinterpreter "
          "(default)\n"
       << "  --no-bundle, --bundle=false    Emit a standalone NIL file\n"
+      << "  --interpreter PATH            Select the interpreter embedded in a bundle\n"
+      << "  --bundle-strict-bounds        Embed strict array bounds in a bundled app\n"
       << "  --emit-binary-nil              Emit binary rather than textual "
          "NIL\n"
       << "  --emit-library                 Emit a self-contained NIL library "
@@ -741,6 +743,8 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
   bool source_debug = false;
   bool bundle_output = true;
   bool explicit_bundle_option = false;
+  std::optional<std::string> bundle_interpreter;
+  bool bundle_strict_bounds = false;
   bool has_program_argument_boundary = false;
   std::vector<std::string> program_args;
   std::vector<std::string> link_libraries;
@@ -814,6 +818,18 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
     } else if (a == "--bundle" || a == "--bundle=true") {
       explicit_bundle_option = true;
       bundle_output = true; // Explicit enable (already default)
+    } else if (a == "--interpreter") {
+      if (bundle_interpreter || i + 1 >= argc || std::string(argv[i + 1]).empty()) {
+        std::cerr << "Error: --interpreter requires exactly one nonempty path or command\n";
+        return 1;
+      }
+      bundle_interpreter = argv[++i];
+    } else if (a == "--bundle-strict-bounds") {
+      if (bundle_strict_bounds) {
+        std::cerr << "Error: --bundle-strict-bounds was provided more than once\n";
+        return 1;
+      }
+      bundle_strict_bounds = true;
     } else if (a == "-l" || a == "--link") {
       if (i + 1 >= argc) {
         std::cerr << "Missing library path after " << a << "\n";
@@ -860,11 +876,18 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
   }
   if (list_tests && (!output_path.empty() || use_native || use_jit || emit_binary_nil ||
                      unmanaged || embed_context || source_debug || explicit_bundle_option ||
+                     bundle_interpreter || bundle_strict_bounds ||
                      !link_libraries.empty() || has_program_argument_boundary)) {
     std::cerr << "Error: --test-list is discovery only; output, backend, execution, linking, and artifact options are not accepted\n";
     return 1;
   }
   if (list_tests) g_verbosity_level = 0; // stdout is exclusively the manifest.
+
+  if ((bundle_interpreter || bundle_strict_bounds) &&
+      (!bundle_output || use_native || use_jit || emit_library || analysis || list_tests)) {
+    std::cerr << "Error: --interpreter and --bundle-strict-bounds require bundled executable output\n";
+    return 1;
+  }
 
   if (input_paths.empty() || (output_path.empty() && !list_tests)) {
     std::cerr
@@ -1996,7 +2019,17 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
   if (bundle_output && !use_native) {
     const auto compiler_path = resolve_executable_path(argv[0]);
     std::filesystem::path interpreter_path;
-    if (compiler_path) {
+    if (bundle_interpreter) {
+      const std::filesystem::path requested(*bundle_interpreter);
+      const auto resolved = requested.has_parent_path()
+          ? existing_executable_path(requested) : find_executable_on_path(requested);
+      if (!resolved) {
+        std::cerr << "Error: cannot execute specified nilinterpreter: "
+                  << *bundle_interpreter << '\n';
+        return 1;
+      }
+      interpreter_path = *resolved;
+    } else if (compiler_path) {
       interpreter_path = compiler_path->parent_path() /
 #ifdef _WIN32
                          "nilinterpreter.exe";
@@ -2004,18 +2037,20 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
                          "nilinterpreter";
 #endif
     }
-    if (auto resolved = existing_executable_path(interpreter_path))
-      interpreter_path = *resolved;
-    else if (auto resolved = find_executable_on_path(
+    if (!bundle_interpreter) {
+      if (auto resolved = existing_executable_path(interpreter_path))
+        interpreter_path = *resolved;
+      else if (auto resolved = find_executable_on_path(
 #ifdef _WIN32
                  "nilinterpreter.exe"
 #else
                  "nilinterpreter"
 #endif
-                 ))
-      interpreter_path = *resolved;
-    else
-      interpreter_path.clear();
+                   ))
+        interpreter_path = *resolved;
+      else
+        interpreter_path.clear();
+    }
 
     if (!interpreter_path.empty()) {
       // Determine output executable path
@@ -2097,8 +2132,12 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
       if (bundle) {
         bundle.write(nil_data.data(),
                      static_cast<std::streamsize>(nil_data.size()));
+        // Version 2 carries execution semantics inside the executable. A
+        // different marker prevents older interpreters from silently running
+        // an edition-2026 application with legacy bounds behavior.
+        if (bundle_strict_bounds) write_u64_little_endian(bundle, 1);
         write_u64_little_endian(bundle, static_cast<uint64_t>(nil_data.size()));
-        bundle.write("NYBUNDLE", 8);
+        bundle.write(bundle_strict_bounds ? "NYBNDL02" : "NYBUNDLE", 8);
         bundle.close();
       }
       if (!bundle) {

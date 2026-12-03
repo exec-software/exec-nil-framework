@@ -4,6 +4,11 @@ All notable changes to the NIL Framework VS Code extension are documented here.
 
 ## 1.0.0-rc.1
 
+- Prefer bundled interpreted executables for project build/run commands and
+  tasks. Resolve the interpreter at build time, retain explicit native targets,
+  and expose `noBundle: true` for project tasks that need a separate NIL file.
+  Accept the project's `original`/`2026` edition consistently with `nilbuild`.
+
 - Publish compiler and tolerant completion suggestions through one result path,
   preventing duplicate names when their asynchronous checks finish differently.
   Preserve keyword/snippet suggestions and fallback for unavailable compiler queries.

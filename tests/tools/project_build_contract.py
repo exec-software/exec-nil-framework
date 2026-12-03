@@ -18,6 +18,7 @@ from process_contract_support import (assert_stopped, cancel_process,
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from native_output_staging import native_output_path
+from routes.ny_route_matrix import validate_bundle
 
 
 def posix_process_contract(builder):
@@ -196,8 +197,10 @@ def main():
             # so it is asserted here rather than left implied.
             'edition': 'original',
             'includePaths': [str(root), str(library)], 'sdkPath': None,
-            'outputDirectory': str(root / 'build'), 'vmOutput': str(root / 'build/mixed.nil'),
-            'nativeOutput': str(native_output_path(root / 'build/mixed')),
+            'outputDirectory': str(root / 'build'),
+            'vmOutput': str(native_output_path(root / 'build/mixed')),
+            'nilOutput': str(root / 'build/mixed.nil'),
+            'nativeOutput': str(native_output_path(root / 'build/mixed.native')),
             'analysis': {'disabledRules': [], 'warningsAsErrors': False}}, description
         assert json.loads(invoke('describe', '--format', 'json').stdout)['sdkPath'] == args.stdlib
         nested = sources / 'nested'
@@ -223,20 +226,64 @@ def main():
             assert checked['diagnostics'] == []
             assert not (root / 'build').exists(), 'checking must not produce artifacts'
             built = invoke('build')
-            assert built.stdout.strip() == str(root / 'build/mixed.nil')
+            bundled = native_output_path(root / 'build/mixed')
+            assert built.stdout.strip() == str(bundled)
             assert 'program executed' not in built.stderr, 'build must not execute main'
-            assert (root / 'build/mixed.nil').is_file()
+            assert bundled.is_file() and bundled.read_bytes()[-8:] == b'NYBUNDLE'
+            bundle_validation = validate_bundle(bundled, 'binary')
+            assert bundle_validation['valid'], bundle_validation
+            assert not (root / 'build/mixed.nil').exists(), 'default build must not publish loose NIL'
+            # The application can move independently of its source and SDK.
+            # Keep platform system-library lookup, but remove tool directories
+            # and NIL-specific settings; the new directory contains only app.
+            isolated = root / ('isolated-' + Path(entry).suffix[1:])
+            isolated.mkdir()
+            copied = isolated / ('application.exe' if os.name == 'nt' else 'application')
+            shutil.copy2(bundled, copied)
+            environment = {key: value for key, value in os.environ.items()
+                           if not key.upper().startswith(('NIL_', 'NY_')) and key.upper() != 'PATH'}
+            original_path = next((value for key, value in os.environ.items() if key.upper() == 'PATH'), '')
+            tool_dirs = {Path(args.builder).parent, Path(args.compiler).parent, Path(args.interpreter).parent}
+            environment['PATH'] = os.pathsep.join(part for part in original_path.split(os.pathsep)
+                                                  if part and Path(part.strip(chr(34))).resolve() not in tool_dirs)
+            direct = subprocess.run([str(copied)], cwd=isolated, env=environment,
+                                    text=True, capture_output=True, timeout=15)
+            assert direct.returncode == 0 and direct.stdout == 'program executed\n42\n' and not direct.stderr, direct
+            assert list(isolated.iterdir()) == [copied]
+            count += 1
             ran = invoke('run', '--', 'argument with spaces', '; not a shell', '')
             assert ran.stdout == 'program executed\n42\n', ran
             # Test sibling tool discovery as installed SDKs depend on it.
             assert invoke('check', explicit_tools=False).returncode == 0
+            loose = invoke('build', '--no-bundle')
+            assert loose.stdout.strip() == str(root / 'build/mixed.nil')
+            assert (root / 'build/mixed.nil').read_bytes()[:4] != bundled.read_bytes()[:4]
+            assert invoke('run', '--no-bundle').stdout == 'program executed\n42\n'
+            bundled.unlink()
             (root / 'build/mixed.nil').unlink()
             shutil.rmtree(root / 'build/.nilbuild')
             (root / 'build').rmdir()
+        # The compiler rewrites a requested .nil suffix in bundle mode. The
+        # project driver must publish its own literal artifact basename after
+        # staging, rather than accidentally dropping part of the project name.
+        save({**base, 'name': 'literal.nil'})
+        literal = native_output_path(root / 'build/literal.nil')
+        assert invoke('build').stdout.strip() == str(literal)
+        assert literal.read_bytes()[-8:] == b'NYBUNDLE'
+        assert not (root / 'build/literal.nil.nil').exists()
+        assert invoke('run').stdout == 'program executed\n42\n'
         save()
         if args.llvm.lower() in ('on', 'true', '1'):
             assert invoke('run', '--target', 'native').stdout == 'program executed\n42\n'
-            assert native_output_path(root / 'build/mixed').is_file()
+            native = native_output_path(root / 'build/mixed.native')
+            assert native.is_file()
+            both = invoke('build', '--target', 'all')
+            bundled = native_output_path(root / 'build/mixed')
+            assert both.stdout.splitlines() == [str(bundled), str(native)]
+            assert bundled.read_bytes()[-8:] == b'NYBUNDLE'
+            assert native.read_bytes()[-8:] != b'NYBUNDLE'
+            loose_and_native = invoke('build', '--target', 'all', '--no-bundle')
+            assert loose_and_native.stdout.splitlines() == [str(root / 'build/mixed.nil'), str(native)]
 
         # Project testing shares resolved SDK/include settings while keeping
         # application artifacts untouched. Both the project and import root
@@ -270,7 +317,8 @@ main returns number begin paragraph
 end paragraph
 ''', encoding='utf-8', newline='\n')
         save({**base, 'entry': 'src/project checks.matrix', 'sdkPath': args.stdlib})
-        application_outputs = [root / 'build/mixed.nil', native_output_path(root / 'build/mixed')]
+        application_outputs = [root / 'build/mixed.nil', native_output_path(root / 'build/mixed'),
+                               native_output_path(root / 'build/mixed.native')]
         previous_outputs = {path: path.read_bytes() if path.is_file() else None
                             for path in application_outputs}
         expected_routes = {'vm', 'native'} if args.llvm.lower() in ('on', 'true', '1') else {'vm'}
@@ -322,8 +370,10 @@ end paragraph
         save({**base, 'entry': 'src/main.ny'})
         targets = ['vm'] + (['native'] if args.llvm.lower() in ('on', 'true', '1') else [])
         for target in targets:
-            result = invoke('run', '--target', target, '--', 'words with spaces', ';echo nope', '', status=7)
-            assert result.stdout == '3\nwords with spaces\n;echo nope\n\n', result
+            result = invoke('run', '--target', target, '--', 'words with spaces', '--strict-bounds', '', status=7)
+            assert result.stdout == '3\nwords with spaces\n--strict-bounds\n\n', result
+        result = invoke('run', '--no-bundle', '--', 'words with spaces', '--strict-bounds', '', status=7)
+        assert result.stdout == '3\nwords with spaces\n--strict-bounds\n\n', result
 
         # Warning policy comes from the compiler and is shared by check/build.
         ny.write_text('fn main() -> i32\n println("λ🙂")  \n return 0\nend fn\n', encoding='utf-8', newline='\n')
@@ -333,7 +383,7 @@ end paragraph
         save({**base, 'entry': 'src/main.ny', 'analysis': {'warningsAsErrors': True}})
         strict = json.loads(invoke('check', '--format', 'json', status=1).stdout)
         assert not strict['success']
-        artifact = root / 'build/mixed.nil'
+        artifact = native_output_path(root / 'build/mixed')
         artifact.parent.mkdir(exist_ok=True)
         artifact.write_bytes(b'previous valid artifact')
         invoke('build', status=1)
@@ -353,7 +403,7 @@ end paragraph
         fake_script = root / 'compiler with spaces.py'
         fake = fake_script
         marker = root / 'stale program ran'
-        native = native_output_path(root / 'build/mixed')
+        native = native_output_path(root / 'build/mixed.native')
         program_script = root / 'program with spaces.py'
         program_launcher = root / 'program launcher.exe'
         if os.name == 'nt':
@@ -533,7 +583,7 @@ end paragraph
         assert 'regular file' in invoke('describe', status=2, timeout=2).stderr
         project.rmdir()
         for name in ('nil.project.json', 'custom.json'):
-            collision = native_output_path(root / name)
+            collision = native_output_path(root / (name + '.native'))
             save({**base, 'name': name, 'outputDirectory': '.'}, file=collision)
             contents = collision.read_bytes()
             assert 'overwrite' in invoke('build', '--project', collision, '--target', 'native',
@@ -547,6 +597,10 @@ end paragraph
         os.link(matrix, artifact)
         assert 'overwrite' in invoke('build', status=2).stderr
         artifact.unlink()
+        for command in ('describe', 'check', 'test', 'init', 'convert'):
+            assert '--no-bundle' in invoke(command, '--no-bundle', status=2).stderr
+        assert '--no-bundle' in invoke('build', '--target', 'native', '--no-bundle', status=2).stderr
+        assert '--no-bundle' in invoke('run', '--target', 'native', '--no-bundle', status=2).stderr
         for flags in (('--target', 'javascript'), ('--format', 'json'),
                       ('--sdk', ''), ('--unknown', 'anything'), ('--', 'argument')):
             invoke('build', *flags, sdk=False, status=2)

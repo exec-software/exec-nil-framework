@@ -147,14 +147,20 @@ a clean checkout; see the setup guide for building with local changes.
 
 ### Compile and run
 
-Compile the Matrix example to NIL and run it:
+Build and run the Matrix example as a bundled interpreted application:
 
 ```sh
-sdk/nilcompiler --no-bundle example.matrix -o example.nil
-sdk/nilinterpreter example.nil
+sdk/nilcompiler example.matrix -o example
+./example
 ```
 
-Or compile it to a native executable:
+This is the default and preferred application route: the executable contains
+the interpreter and compiled program. End users do not need a separate NIL SDK
+or `.nil` file. Use the matching platform SDK; Windows emits `example.exe`.
+External native libraries and application assets still follow their deployment
+requirements.
+
+Select native machine-code compilation when needed:
 
 ```sh
 sdk/nilcompiler --native example.matrix -o example-native
@@ -163,6 +169,18 @@ sdk/nilcompiler --native example.matrix -o example-native
 
 Use `example.ny` in the same commands to compile the Ny version. Native linking
 uses the host C++ toolchain and the SDK's runtime library.
+
+For a project manifest, `sdk/nilbuild build` likewise produces a bundled
+interpreted executable, and `sdk/nilbuild run` builds and launches it.
+`--target native` selects native compilation. Request a loose NIL artifact
+explicitly for development tools or a separate interpreter workflow:
+
+```sh
+sdk/nilcompiler --no-bundle example.matrix -o example.nil
+sdk/nilinterpreter example.nil
+# Project equivalent:
+sdk/nilbuild build --no-bundle
+```
 
 To check a program and emit structured diagnostics:
 

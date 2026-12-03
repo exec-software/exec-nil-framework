@@ -129,6 +129,19 @@ end test
         checked = run([builder, 'check', *build_options, '--compiler', compiler,
                        '--format', 'json'])
         assert json.loads(checked.stdout)['success']
+        # A selected bundle stub is a build input, so an explicit invalid
+        # interpreter must fail even for build (not merely run). It must never
+        # silently fall back to the compiler's or builder's adjacent stub.
+        for command in ('build', 'run'):
+            result = run([builder, command, *build_options, '--interpreter',
+                          work / 'missing-interpreter'], status=2)
+            assert 'cannot execute specified nilinterpreter' in result.stderr
+        loose = run([builder, 'build', *build_options, '--no-bundle',
+                     '--interpreter', work / 'missing-interpreter'])
+        assert loose.stdout.strip() == str(work / 'build/discovery.nil')
+        result = run([builder, 'run', *build_options, '--no-bundle',
+                      '--interpreter', work / 'missing-interpreter'], status=2)
+        assert 'cannot execute specified nilinterpreter' in result.stderr
         for bad in (work / 'absent-compiler', 'nil-absent-tool-for-discovery'):
             result = run([builder, 'check', *build_options, '--compiler', bad], status=2)
             assert 'cannot execute specified nilcompiler' in result.stderr

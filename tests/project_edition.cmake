@@ -31,6 +31,24 @@ function(run_project out_rc out_err)
     set(${out_err} "${captured_out}${captured_err}" PARENT_SCOPE)
 endfunction()
 
+# A shipped bundle must carry its edition without nilbuild supplying flags.
+# Copy only the executable to a directory with no source, manifest or NIL file.
+function(run_copied_bundle out_rc out_err)
+    if(WIN32)
+        set(program "ed.exe")
+    else()
+        set(program "ed")
+    endif()
+    file(MAKE_DIRECTORY "${scratch}/standalone")
+    file(COPY "${scratch}/build/${program}" DESTINATION "${scratch}/standalone")
+    execute_process(COMMAND "${scratch}/standalone/${program}"
+                    WORKING_DIRECTORY "${scratch}/standalone"
+                    OUTPUT_VARIABLE captured_out ERROR_VARIABLE captured_err RESULT_VARIABLE captured_rc
+                    TIMEOUT 10)
+    set(${out_rc} "${captured_rc}" PARENT_SCOPE)
+    set(${out_err} "${captured_out}${captured_err}" PARENT_SCOPE)
+endfunction()
+
 # 1. No edition: original semantics. Out-of-bounds stays silent.
 write_manifest("")
 run_project(rc output)
@@ -40,12 +58,28 @@ endif()
 if(output MATCHES "out of bounds")
     message(FATAL_ERROR "the original edition must not gain bounds faults (process result: ${rc}):\n${output}")
 endif()
+run_copied_bundle(rc output)
+if(NOT rc EQUAL 0 OR NOT output MATCHES "REACHED-END" OR output MATCHES "out of bounds")
+    message(FATAL_ERROR "the copied original-edition bundle changed semantics (${rc}):\n${output}")
+endif()
 
 # 2. Opting in changes the semantics.
 write_manifest("  edition is \"2026\"\n")
 run_project(rc output)
 if(NOT output MATCHES "out of bounds")
     message(FATAL_ERROR "edition 2026 should fault on out-of-bounds access (process result: ${rc}):\n${output}")
+endif()
+run_copied_bundle(rc output)
+if(rc EQUAL 0 OR NOT output MATCHES "out of bounds" OR output MATCHES "REACHED-END")
+    message(FATAL_ERROR "the copied 2026 bundle lost its bounds policy (${rc}):\n${output}")
+endif()
+
+# Loose NIL remains available and uses the project's invocation policy.
+execute_process(COMMAND "${NILBUILD}" run --no-bundle --compiler "${COMPILER}" --interpreter "${INTERPRETER}"
+                WORKING_DIRECTORY "${scratch}"
+                OUTPUT_VARIABLE loose_out ERROR_VARIABLE loose_err RESULT_VARIABLE loose_rc)
+if(loose_rc EQUAL 0 OR NOT "${loose_out}${loose_err}" MATCHES "out of bounds")
+    message(FATAL_ERROR "loose NIL run lost the 2026 bounds policy (${loose_rc}):\n${loose_out}${loose_err}")
 endif()
 
 # 3. An unknown edition is refused, never ignored.

@@ -3,12 +3,14 @@
 `nilbuild` checks, builds, runs and tests Ny/Matrix projects using the installed
 compiler. A `nil.project.nildata` manifest supplies the entrypoint, import
 roots, SDK selection and analyzer policy to the CLI and VS Code extension.
-Each project produces one executable; project references express the ordering
-between projects. Project execution has development acceptance on Linux,
-Windows, Intel macOS and Apple Silicon macOS; see the
-[platform support matrix](../platform-support.md) for exact source/SDK revisions
-and remaining editor and deployment checks. The native target requires an
-LLVM-enabled compiler and a host C++ linker.
+The default and preferred application route is a bundled interpreted executable:
+the program and interpreter travel together. Native compilation is an explicit
+alternative, and loose NIL is available for development tools when requested.
+Project references express the ordering between projects. Existing development
+evidence for project execution on Linux, Windows, Intel macOS and Apple Silicon
+macOS is recorded in the [platform support matrix](../platform-support.md), with
+exact source/SDK revisions and remaining editor and deployment checks. The native
+target requires an LLVM-enabled compiler and a host C++ linker.
 
 ## Create a project
 
@@ -55,9 +57,39 @@ nilbuild check
 nilbuild build
 nilbuild run
 nilbuild run --target native
+nilbuild build --no-bundle
+nilbuild run --no-bundle
 nilbuild build --target all --jobs 4
 nilbuild test --target all
 ```
+
+### Application outputs
+
+| Selection | Output under `outputDirectory` | Execution |
+| --- | --- | --- |
+| Default, or `--target vm` | `<name>` (`<name>.exe` on Windows) | Bundled interpreter and program; launch the executable directly. |
+| `--target native` | `<name>.native` (`<name>.native.exe` on Windows) | Native machine code; launch the executable directly. |
+| `--no-bundle` | `<name>.nil` | Loose NIL; use `nilinterpreter`, or `nilbuild run --no-bundle`. |
+
+`build` prints the selected output paths. `describe` exposes `vmOutput`,
+`nativeOutput` and `nilOutput` for these three artifacts. Native output has a
+distinct basename so `--target all` can retain both executables without
+overwriting either. `build --target all --no-bundle` selects loose NIL plus the
+native executable instead. `--no-bundle` is valid only for `build` and `run`, and
+cannot be combined with a native-only target. Test execution retains its
+separate `vm`, `native` and `all` routes.
+
+Bundled applications do not need a separate interpreter, SDK or NIL file on the
+user's machine. Build with the SDK for the destination platform. Native shared
+libraries and application assets still need their normal deployment; the
+bundler does not automatically collect them. The Windows interpreter stub is a
+console executable; GUI-subsystem packaging and installers are separate concerns.
+
+The selected interpreter is needed when building a bundle. `--interpreter PATH`
+chooses the exact executable to embed; it also selects the runtime for loose-NIL
+execution. Project edition semantics travel with bundled applications: the
+`2026` edition's strict array bounds remain enabled when the executable is copied
+and launched directly, outside `nilbuild`.
 
 `build` and `run` check the saved import graph on every invocation. Compiler
 errors and promoted analyzer warnings stop the affected build; `run` never
@@ -80,6 +112,7 @@ parent directory.
 | Field | Meaning |
 | --- | --- |
 | `schema` | Required, exactly `nil.project.v1`. |
+| `edition` | Optional `"original"` (the default when omitted) or `"2026"`. Edition `2026` enables strict array bounds; unknown or nonstring editions are rejected. |
 | `name` | Required artifact basename, at most 128 ASCII characters; starts with a letter or digit and otherwise uses letters, digits, `.`, `_` or `-`. It cannot end in a source extension. |
 | `entry` | Required Ny or Matrix source entrypoint. Its imports define the compilation graph. |
 | `includePaths` | Optional array of import roots. The project directory is always included. |
@@ -123,7 +156,9 @@ This directory is reserved: project inputs and artifact destinations cannot
 occupy it, including through another project reference.
 Its content identities use SHA-256, including the compiler-reported source,
 textual include and binary-library inputs, effective settings and toolchain,
-and the produced artifact. Native builds also account for the resolved runtime
+and the produced artifact. Bundled builds also fingerprint the selected
+interpreter executable; replacing that executable invalidates the bundle.
+Native builds also account for the resolved runtime
 archive, linker driver, startup objects and system link-library files. Unknown
 native linker layouts or incomplete compiler loaded-file identity disable cache
 reuse. Darwin includes actual loaded images and complete shared-cache backing
@@ -201,8 +236,8 @@ nilbuild init     --name NAME --entry FILE [--project FILE] [--format nildata|js
 nilbuild convert  --project FILE --output FILE [--format nildata|json|yaml]
 nilbuild describe [--project FILE] [--format nildata|json|yaml]
 nilbuild check    [--project FILE] [--format nildata|json|yaml]
-nilbuild build    [--project FILE] [--target vm|native|all] [--jobs N] [--rebuild]
-nilbuild run      [--project FILE] [--target vm|native] [--jobs N] [--rebuild] [-- PROGRAM_ARGUMENTS...]
+nilbuild build    [--project FILE] [--target vm|native|all] [--no-bundle] [--jobs N] [--rebuild]
+nilbuild run      [--project FILE] [--target vm|native] [--no-bundle] [--jobs N] [--rebuild] [-- PROGRAM_ARGUMENTS...]
 nilbuild test     [--project FILE] [--target vm|native|all] [--jobs N] [--filter TEXT] [--test-id ID] [--timeout SECONDS] [--format human|json|nildata]
 ```
 
@@ -220,9 +255,9 @@ to the invocation directory and overrides the manifest's SDK location.
 emits the compiler's [`nil.analysis.v1`](../analysis-api.md) report in that
 notation. NILData/YAML reports use the same 1 MiB and 65,536-value bounded
 document profile; JSON reports retain the compiler capture limit. Existing
-`--format json` consumers remain supported. The VM output is
-`build/<name>.nil`; the native output is `build/<name>`, with the configured
-output directory substituted. Program arguments are separate process arguments
+`--format json` consumers remain supported. Resolved artifact paths follow the
+[application output selection](#application-outputs), with the configured output
+directory substituted. Program arguments are separate process arguments
 and are never evaluated as shell text.
 
 Compiler invocations have a five-minute timeout and a combined 16 MiB output

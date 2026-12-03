@@ -196,7 +196,8 @@ static constexpr uint64_t max_embedded_nil_size =
 
 static embedded_bundle_status
 load_embedded_bundle(const std::filesystem::path &executable_path,
-                     std::vector<char> &bytecode, std::string &error) {
+                     std::vector<char> &bytecode, bool &strict_bounds,
+                     std::string &error) {
   std::ifstream executable(executable_path, std::ios::binary | std::ios::ate);
   if (!executable)
     return embedded_bundle_status::not_present;
@@ -212,14 +213,36 @@ load_embedded_bundle(const std::filesystem::path &executable_path,
     return embedded_bundle_status::not_present;
 
   const char *magic = reinterpret_cast<const char *>(trailer.data() + 8);
-  if (std::memcmp(magic, "NYBUNDLE", 8) != 0)
+  const bool version_two = std::memcmp(magic, "NYBNDL02", 8) == 0;
+  if (!version_two && std::memcmp(magic, "NYBUNDLE", 8) != 0)
     return embedded_bundle_status::not_present;
+
+  const std::streamoff trailer_size = version_two ? 24 : 16;
+  uint64_t flags = 0;
+  if (version_two) {
+    std::array<unsigned char, 8> encoded_flags{};
+    if (file_size < trailer_size) {
+      error = "version 2 bundle trailer is truncated";
+      return embedded_bundle_status::invalid;
+    }
+    executable.seekg(-trailer_size, std::ios::end);
+    if (!executable.read(reinterpret_cast<char *>(encoded_flags.data()), 8)) {
+      error = "version 2 bundle flags are unreadable";
+      return embedded_bundle_status::invalid;
+    }
+    for (unsigned index = 0; index < 8; ++index)
+      flags |= static_cast<uint64_t>(encoded_flags[index]) << (index * 8);
+    if ((flags & ~uint64_t{1}) != 0) {
+      error = "version 2 bundle contains unsupported execution flags";
+      return embedded_bundle_status::invalid;
+    }
+  }
 
   uint64_t bytecode_size = 0;
   for (unsigned index = 0; index < 8; ++index)
     bytecode_size |= static_cast<uint64_t>(trailer[index]) << (index * 8);
 
-  const uint64_t available_payload = static_cast<uint64_t>(file_size - 16);
+  const uint64_t available_payload = static_cast<uint64_t>(file_size - trailer_size);
   if (bytecode_size == 0 || bytecode_size > available_payload ||
       bytecode_size > max_embedded_nil_size ||
       bytecode_size > static_cast<uint64_t>(bytecode.max_size()) ||
@@ -230,7 +253,7 @@ load_embedded_bundle(const std::filesystem::path &executable_path,
   }
 
   const auto payload_offset =
-      file_size - 16 - static_cast<std::streamoff>(bytecode_size);
+      file_size - trailer_size - static_cast<std::streamoff>(bytecode_size);
   try {
     bytecode.resize(static_cast<std::size_t>(bytecode_size));
   } catch (const std::bad_alloc &) {
@@ -244,6 +267,7 @@ load_embedded_bundle(const std::filesystem::path &executable_path,
     error = "bundle bytecode payload is truncated or unreadable";
     return embedded_bundle_status::invalid;
   }
+  strict_bounds = strict_bounds || (flags & 1) != 0;
   return embedded_bundle_status::loaded;
 }
 
@@ -432,7 +456,7 @@ int main(int argc, char *argv[]) {
   std::string bundle_error;
   if (const auto executable_path = resolve_executable_path(argv[0])) {
     const auto bundle_status = load_embedded_bundle(
-        *executable_path, embedded_bytecode, bundle_error);
+        *executable_path, embedded_bytecode, strict_bounds, bundle_error);
     if (bundle_status == embedded_bundle_status::invalid) {
       std::cerr << "Invalid embedded NIL bundle: " << bundle_error << std::endl;
       return 1;

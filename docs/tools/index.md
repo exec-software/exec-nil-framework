@@ -60,8 +60,11 @@ CPU tracing, code exploration and debugger integration remain planned. See the
 
 The [project driver](projects.md) provides `init`, `convert`, `describe`, `check`,
 `build`, `run` and `test` over a `nil.project.nildata` file. It shares compiler
-analysis and project settings with the VS Code extension. VM/native targets
-share bounded parallel project scheduling. Incremental reuse requires complete
+analysis and project settings with the VS Code extension. The default `vm`
+target produces a bundled interpreted executable; `--target native` selects
+machine-code compilation, and `--no-bundle` explicitly requests loose NIL for
+the interpreted target. VM/native targets share bounded parallel project
+scheduling. Incremental reuse requires complete
 source and toolchain identities. Both Mac architectures now pass real VM/native
 reuse and invalidation, including loaded images and shared-cache backing files;
 unsupported dependency profiles rebuild. See the
@@ -98,6 +101,8 @@ depends on the selected backend.
 | `-o`, `--out`, `--output <path>` | Set the output path. |
 | `--no-bundle`, `--bundle=false` | Leave generated NIL as a separate file. |
 | `--bundle`, `--bundle=true` | Append NIL to `nilinterpreter`, found beside `nilcompiler` first and then on `PATH`. This is the default for the NIL path. |
+| `--interpreter <path>` | Select a compatible interpreter executable to embed in a bundle. Requires bundled output; use matching SDK tools. |
+| `--bundle-strict-bounds` | Retain strict array bounds in a bundled executable. Requires bundled output; `nilbuild` sets this for projects using edition `2026`. |
 | `--emit-binary-nil` | Emit the binary form of NIL. The old `--emit-binary-mil` spelling remains accepted for compatibility. |
 | `--emit-library` | Emit a NIL library capsule (v2, or v4 when carrying classes). Requires `--emit-binary-nil --no-bundle`, cannot be combined with `--native`, and expects all explicit inputs to declare one logical module. |
 | `--embed-context` | Opt native file output into retaining annotated declaration context. Requires `--native`, not JIT. x86_64 ELF/PE or thin x86_64/arm64 Mach-O; see the container profile and platform evidence below. |
