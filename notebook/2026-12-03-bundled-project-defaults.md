@@ -71,3 +71,14 @@ removing only the owned destination before copying installs the new bytes and
 preserves executable permissions. The edition fixture now does that, and five
 consecutive local repetitions pass. Production code is unchanged by this fix.
 `copy-timestamp-proof.json` and `edition-copy-fixed.log` retain this evidence.
+
+The fixture fix (`76954f1`) passes all three jobs in
+[source validation 47211085743](https://github.com/exec-software/exec-nil-framework/actions/runs/47211085743).
+A fresh local full run exposed an unrelated existing IPC discovery limit:
+`nilagent.ipc` missed its synchronously created socket because discovery stopped
+after the first 4,096 directory entries, including unrelated temporary files.
+This host had 4,878 entries in `/tmp`; no host files were removed to accommodate
+the test. The scan now limits matching advertised endpoints to 4,096 and retains
+the existing 250 ms deadline on both platform branches. All ten focused IPC
+repetitions pass after rebuilding. Failed and successful reports are retained
+as `full-ctest-fixed.xml`, `ipc-recheck.xml` and `ipc-discovery-fixed.xml`.
