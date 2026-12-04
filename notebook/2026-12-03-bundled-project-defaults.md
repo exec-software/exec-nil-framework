@@ -82,3 +82,28 @@ the test. The scan now limits matching advertised endpoints to 4,096 and retains
 the existing 250 ms deadline on both platform branches. All ten focused IPC
 repetitions pass after rebuilding. Failed and successful reports are retained
 as `full-ctest-fixed.xml`, `ipc-recheck.xml` and `ipc-discovery-fixed.xml`.
+
+Final local validation at clean source `1bdbd3a71bee2b2d00bfb32851c9d33951d341c8`
+passes all 636 runnable tests out of 639. The three environment skips remain
+`nil.database-postgresql-client`, `nil.database-postgresql` and `nil.ui-display`.
+The installed SDK passes its layout, module, documentation and runtime smoke
+validation. Its project contract passes 97 checks with `nilstd` source imports
+and another 97 with `nillib` binary-library imports, covering bundled defaults,
+isolated copied executables, loose NIL, native output and artifact coexistence.
+
+The separate development SDK candidate is at
+`/home/nathan/vm/nil-win11/artifacts/bundled-project-default-20261203-y1udhpe6/sdk-candidate`.
+It contains 11 root tools, 19 strictly checked logical standard-library modules,
+and 76 compiled documentation pages. Its `manifest.json` SHA-256 is
+`711cac42c3edbfc958f1f6a5d5231e5600c1a010812e92daaad581b9daae1908`.
+The existing active SDK pointer is unchanged; this candidate is neither an
+activation nor a language release declaration.
+
+Final GitHub [source validation 47267585327](https://github.com/exec-software/exec-nil-framework/actions/runs/47267585327)
+is green on that exact code revision: LLVM ON passes all 639 tests with no
+skips; LLVM OFF passes 487 with 145 expected backend skips and no failures;
+the editor passes all 216 tests and its production build. Both the copied
+edition fixture and IPC discovery checks pass in both framework jobs. This
+evidence update changes only the notebook; the sealed SDK remains pinned to
+the validated code revision above. These new results are Linux validation;
+this change does not claim a new Windows or macOS qualification run.
