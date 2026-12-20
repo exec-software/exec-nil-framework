@@ -25,7 +25,9 @@ constexpr std::size_t max_widgets = 4096, max_windows = 64;
 constexpr std::size_t max_events = 4096, max_snapshots = 4096;
 constexpr std::size_t max_text_bytes = 1024 * 1024;
 constexpr std::size_t max_event_text_bytes = 16 * 1024 * 1024;
-constexpr std::size_t max_entry_characters = 16384;
+constexpr std::size_t max_entry_characters = 16384, max_area_characters = 262144;
+// Layout requests used when an application sets no size of its own.
+constexpr std::int64_t default_area_width = 200, default_area_height = 80, default_scroll_height = 96;
 std::atomic<std::int64_t> next_handle{1};
 std::int64_t fresh_handle() {
   auto value = next_handle.load(std::memory_order_relaxed);
@@ -60,12 +62,39 @@ bool valid_text(const std::string &text) {
   return true;
 }
 const char *text_error = "text must be valid UTF-8 without NUL, at most 1048576 bytes";
-bool entry_text_fits(const std::string &text) {
+std::size_t character_count(const std::string &text) {
   return static_cast<std::size_t>(std::count_if(text.begin(), text.end(),
-      [](unsigned char byte) { return (byte & 0xc0) != 0x80; })) <= max_entry_characters;
+      [](unsigned char byte) { return (byte & 0xc0) != 0x80; }));
 }
-enum class Kind { window = 0, column = 1, row = 2, grid = 3, label = 4, button = 5, entry = 6, checkbox = 7 };
-bool container(Kind kind) { return kind == Kind::window || kind == Kind::column || kind == Kind::row || kind == Kind::grid; }
+bool entry_text_fits(const std::string &text) { return character_count(text) <= max_entry_characters; }
+bool area_text_fits(const std::string &text) { return character_count(text) <= max_area_characters; }
+// Multi-line text uses "\n" at this boundary whatever the toolkit stores or a
+// user pastes, so models compare equal on every platform.
+std::string normalize_lines(const std::string &text) {
+  if (text.find('\r') == std::string::npos) return text;
+  std::string result;
+  result.reserve(text.size());
+  for (std::size_t index = 0; index < text.size(); ++index) {
+    if (text[index] != '\r') { result.push_back(text[index]); continue; }
+    result.push_back('\n');
+    if (index + 1 < text.size() && text[index + 1] == '\n') ++index;
+  }
+  return result;
+}
+enum class Kind { window = 0, column = 1, row = 2, grid = 3, label = 4, button = 5, entry = 6, checkbox = 7,
+                  text_area = 8, scroll = 9, image = 10 };
+bool container(Kind kind) {
+  return kind == Kind::window || kind == Kind::column || kind == Kind::row || kind == Kind::grid || kind == Kind::scroll;
+}
+// Kinds whose content does not determine a useful size accept a request.
+bool accepts_size_request(Kind kind) { return kind == Kind::text_area || kind == Kind::scroll || kind == Kind::image; }
+const char *kind_error = "widget kind must be column, row, grid, label, button, entry, checkbox, text_area, scroll, or image";
+const char *parent_error = "parent must be a window, row, column, grid, or scroll area";
+const char *spacing_error = "spacing requires a window, row, column, grid, or scroll area";
+const char *entry_error = "entry text exceeds 16384 Unicode characters";
+const char *area_error = "text area content exceeds 262144 Unicode characters";
+const char *request_error = "requested size requires a text area, scroll area, or image";
+const char *scroll_error = "scroll position requires a scroll area";
 struct Event { std::int64_t kind, target, window, checked; std::string text; };
 struct Placement { std::int64_t column = 0, row = 0, columns = 1, rows = 1; };
 bool overlaps(const Placement &a, const Placement &b) {

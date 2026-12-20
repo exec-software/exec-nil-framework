@@ -452,7 +452,7 @@ class OracleTests(unittest.TestCase):
         return contract.validate_report(json.dumps(report), contract.DESKTOP_NAMES, ['vm', 'native'])
 
     def test_exact_vm_native_matrix_accepts(self):
-        self.assertEqual(len(self.check(self.report())['tests']), 6)
+        self.assertEqual(len(self.check(self.report())['tests']), 8)
 
     def test_missing_native_case_rejects(self):
         report = self.report()

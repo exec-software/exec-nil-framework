@@ -17,6 +17,7 @@
 // and this file owns the layout pass, exactly as the Win32 provider does.
 #include "ui_runtime.hpp"
 #include "ui_runtime_shared.hpp"
+#include "ui_image.hpp"
 #include "ui_layout.hpp"
 
 #include <algorithm>
@@ -66,6 +67,18 @@ bool valid_entry(NSString *value) {
   return from_ns(value, text) && valid_text(text) && entry_text_fits(text);
 }
 
+// Whether an edit keeps a text area within the contract. A string never has
+// more Unicode scalar values than UTF-16 units, so ordinary edits need no copy.
+bool valid_area_edit(NSString *current, NSRange range, NSString *replacement) {
+  if (!replacement) return true; // Attribute change only.
+  std::string added;
+  if (!from_ns(replacement, added) || !valid_text(added)) return false;
+  if (current.length - range.length + replacement.length <= max_area_characters) return true;
+  std::string result;
+  return from_ns([current stringByReplacingCharactersInRange:range withString:replacement], result) &&
+         area_text_fits(result);
+}
+
 // A window server session is required before any window is created, so the
 // failure names the cause instead of surfacing a late AppKit error.
 bool window_server_available() {
@@ -88,6 +101,18 @@ Platform &platform() { static Platform *value = new Platform; return *value; }
 @end
 @implementation NyUiContainer
 - (BOOL)isFlipped { return YES; }
+@end
+
+// Each text area owns its undo history. The window's shared one would keep
+// ranges of a document that set_text has since replaced.
+@interface NyUiTextView : NSTextView
+@property(nonatomic, strong) NSUndoManager *history;
+@end
+@implementation NyUiTextView
+- (NSUndoManager *)undoManager {
+  if (!self.history) self.history = [[NSUndoManager alloc] init];
+  return self.history;
+}
 @end
 
 // Validate edits before the field editor commits them, including paste and
@@ -115,7 +140,7 @@ Platform &platform() { static Platform *value = new Platform; return *value; }
 // Context; a block carries that access, where naming the type here could not.
 typedef void (^NyUiDeliver)(id sender, long long kind);
 
-@interface NyUiTarget : NSObject <NSWindowDelegate, NSTextFieldDelegate>
+@interface NyUiTarget : NSObject <NSWindowDelegate, NSTextFieldDelegate, NSTextViewDelegate>
 @property(nonatomic, copy) NyUiDeliver deliver;
 @property(nonatomic, copy) void (^relayout)(NSWindow *);
 - (void)buttonAction:(id)sender;
@@ -127,6 +152,18 @@ typedef void (^NyUiDeliver)(id sender, long long kind);
 - (void)checkAction:(id)sender { if (self.deliver) self.deliver(sender, 3); }
 - (void)controlTextDidChange:(NSNotification *)notification {
   if (self.deliver) self.deliver(notification.object, 2);
+}
+- (void)textDidChange:(NSNotification *)notification {
+  if (self.deliver) self.deliver(notification.object, 2);
+}
+- (BOOL)textView:(NSTextView *)view shouldChangeTextInRange:(NSRange)range replacementString:(NSString *)replacement {
+  return ny::ui::valid_area_edit(view.string, range, replacement);
+}
+- (BOOL)textView:(NSTextView *)view doCommandBySelector:(SEL)command {
+  // Tab moves keyboard focus, as it does from every other control.
+  if (command == @selector(insertTab:)) { [view.window selectNextKeyView:nil]; return YES; }
+  if (command == @selector(insertBacktab:)) { [view.window selectPreviousKeyView:nil]; return YES; }
+  return NO;
 }
 - (BOOL)windowShouldClose:(NSWindow *)sender {
   if (self.deliver) self.deliver(sender, 4);
@@ -145,7 +182,11 @@ struct Context::Impl : std::enable_shared_from_this<Impl> {
     Kind kind = Kind::window;
     NSWindow *window_object = nil; // Windows only.
     NSView *view = nil;            // Every node, including a window's root.
+    NSView *content = nil;         // A scroll area's document view, which holds its children.
+    NSTextView *text_view = nil;   // A text area's editor inside its scroll view.
     std::int64_t parent = 0, window = 0;
+    std::int64_t image_width = 0, image_height = 0;
+    std::int64_t scroll_max = 0;
     std::string text;
     std::map<std::string, std::int64_t> properties;
     Placement placement;
@@ -159,6 +200,7 @@ struct Context::Impl : std::enable_shared_from_this<Impl> {
   std::deque<Event> events;
   std::map<std::int64_t, Event> snapshots;
   std::size_t event_bytes = 0, snapshot_bytes = 0, text_bytes = 0;
+  std::int64_t image_pixels = 0;
   std::atomic<bool> active{true};
   bool tearing_down = false;
   NyUiTarget *target = nil;
@@ -258,8 +300,35 @@ struct Context::Impl : std::enable_shared_from_this<Impl> {
       if (!enabled && focused(node)) {
         if (auto *top = find(window)) [top->window_object makeFirstResponder:nil];
       }
-      ((NSControl *)node.view).enabled = enabled ? YES : NO;
+      set_enabled(node, enabled);
     }
+  }
+  static void set_enabled(const Node &node, bool enabled) {
+    if (node.kind == Kind::text_area) {
+      node.text_view.editable = enabled ? YES : NO;
+      node.text_view.selectable = enabled ? YES : NO;
+      node.text_view.textColor = enabled ? NSColor.textColor : NSColor.disabledControlTextColor;
+    } else ((NSControl *)node.view).enabled = enabled ? YES : NO;
+  }
+  std::int64_t scroll_position(const Node &node) const {
+    const auto offset = std::llround(((NSScrollView *)node.view).contentView.bounds.origin.y);
+    // Elastic scrolling briefly leaves the content's range.
+    return std::max<std::int64_t>(0, std::min<std::int64_t>(offset, node.scroll_max));
+  }
+  void scroll_to(Node &node, std::int64_t offset) {
+    @autoreleasepool {
+      NSScrollView *area = (NSScrollView *)node.view;
+      [area.contentView scrollToPoint:NSMakePoint(0, static_cast<CGFloat>(std::min(offset, node.scroll_max)))];
+      [area reflectScrolledClipView:area.contentView];
+    }
+  }
+  // Drops a node's accounting, handle lookups and views.
+  void release(Node &node) {
+    handles.erase((__bridge void *)node.view);
+    if (node.text_view) { node.text_view.delegate = nil; handles.erase((__bridge void *)node.text_view); }
+    text_bytes -= node.text.size();
+    image_pixels -= node.image_width * node.image_height;
+    node.view = nil; node.content = nil; node.text_view = nil;
   }
   bool effective_visible(const Node &node) {
     for (const Node *current = &node;;) {
@@ -287,12 +356,20 @@ struct Context::Impl : std::enable_shared_from_this<Impl> {
       if (kind != 4 && !effective_sensitive(*node)) return;
       Event event{kind, handle, node->window, 0, {}};
       if (kind == 2) {
-        auto *field = ((NSTextField *)node->view);
-        if (!from_ns(field.stringValue, event.text)) { mark_failure(); return; }
+        NSString *value = node->kind == Kind::text_area ? node->text_view.string
+                                                        : ((NSTextField *)node->view).stringValue;
+        if (!from_ns(value, event.text)) { mark_failure(); return; }
+        if (node->kind == Kind::text_area) event.text = normalize_lines(event.text);
         if (!valid_text(event.text)) { mark_failure(); return; }
       } else if (kind == 3) {
         auto *button = ((NSButton *)node->view);
         event.checked = button.state == NSControlStateValueOn ? 1 : 0;
+      }
+      // Each change carries the whole text. Keep only the last of an unread run
+      // so typing in a long document cannot exhaust the event text budget.
+      if (kind == 2 && node->kind == Kind::text_area && !events.empty() &&
+          events.back().kind == 2 && events.back().target == handle) {
+        event_bytes -= events.back().text.size(); events.pop_back();
       }
       if (events.size() >= max_events || event.text.size() > max_event_text_bytes - event_bytes) {
         mark_failure(); return;
@@ -312,6 +389,12 @@ struct Context::Impl : std::enable_shared_from_this<Impl> {
   std::map<std::int64_t, std::vector<std::int64_t>> layout_children_cache;
   std::map<std::int64_t, std::pair<bool, bool>> layout_expansion_cache;
   std::map<std::int64_t, NSSize> layout_natural_cache;
+  std::map<std::int64_t, NSSize> layout_content_cache; // Scroll areas only.
+  // Overlay scrollers float above the content; legacy ones take space.
+  static CGFloat scroller_width(const Node &node) {
+    return ((NSScrollView *)node.view).scrollerStyle == NSScrollerStyleLegacy
+        ? std::ceil([NSScroller scrollerWidthForControlSize:NSControlSizeRegular scrollerStyle:NSScrollerStyleLegacy]) : 0;
+  }
   bool layout_visible(const Node &node) const {
     const auto value = node.properties.find("visible");
     return value == node.properties.end() || value->second != 0;
@@ -325,6 +408,10 @@ struct Context::Impl : std::enable_shared_from_this<Impl> {
     const auto id = handle_of((__bridge void *)node.view);
     const auto found = layout_expansion_cache.find(id);
     return found != layout_expansion_cache.end() && (axis[0] == 'h' ? found->second.first : found->second.second);
+  }
+  static std::int64_t requested(const Node &node, const char *name, std::int64_t fallback = 0) {
+    const auto found = node.properties.find(name);
+    return found == node.properties.end() || !found->second ? fallback : found->second;
   }
   std::int64_t property(const Node &node, const char *name, std::int64_t fallback = 0) {
     auto found = node.properties.find(name);
@@ -348,6 +435,16 @@ struct Context::Impl : std::enable_shared_from_this<Impl> {
       if (node->kind == Kind::entry) size.width = std::max(size.width, minimum_entry_width);
       size.width += control_padding;
       size.height += control_padding;
+      break;
+    }
+    case Kind::text_area:
+      size = NSMakeSize(requested(*node, "request_width", default_area_width),
+                        requested(*node, "request_height", default_area_height));
+      break;
+    case Kind::image: {
+      const auto extent = image_extent(node->image_width, node->image_height,
+                                       requested(*node, "request_width"), requested(*node, "request_height"));
+      size = NSMakeSize(extent.width, extent.height);
       break;
     }
     default: {
@@ -376,6 +473,11 @@ struct Context::Impl : std::enable_shared_from_this<Impl> {
           const auto gaps = spacing * (kids.size() - 1);
           if (vertical) size.height += gaps; else size.width += gaps;
         }
+      }
+      if (node->kind == Kind::scroll) {
+        layout_content_cache.emplace(handle, size);
+        size.width = std::max<CGFloat>(size.width + scroller_width(*node), requested(*node, "request_width"));
+        size.height = requested(*node, "request_height", default_scroll_height);
       }
       break;
     }
@@ -419,6 +521,17 @@ struct Context::Impl : std::enable_shared_from_this<Impl> {
       inner.size.width -= property(*node, "margin_start") + property(*node, "margin_end");
       inner.size.height -= property(*node, "margin_top") + property(*node, "margin_bottom");
       [node->view setFrame:NSMakeRect(0, 0, area.size.width, area.size.height)];
+    }
+    if (node->kind == Kind::scroll) {
+      const auto content = layout_content_cache.find(handle);
+      const CGFloat height = layout::native_extent(static_cast<layout::Pixel>(
+          content == layout_content_cache.end() ? 0 : std::ceil(content->second.height)));
+      const auto offset = scroll_position(*node);
+      node->scroll_max = static_cast<std::int64_t>(std::max<CGFloat>(0, height - inner.size.height));
+      if (node->scroll_max) inner.size.width = std::max<CGFloat>(0, inner.size.width - scroller_width(*node));
+      inner.size.height = std::max(inner.size.height, height);
+      [node->content setFrame:inner];
+      scroll_to(*node, offset);
     }
     if (inner.size.width < 0) inner.size.width = 0;
     if (inner.size.height < 0) inner.size.height = 0;
@@ -479,7 +592,7 @@ struct Context::Impl : std::enable_shared_from_this<Impl> {
     }
   }
   void measure_layout(std::int64_t window) {
-    layout_children_cache.clear(); layout_expansion_cache.clear(); layout_natural_cache.clear();
+    layout_children_cache.clear(); layout_expansion_cache.clear(); layout_natural_cache.clear(); layout_content_cache.clear();
     for (const auto &[id, node] : nodes)
       if (node.window == window && node.parent && layout_visible(node)) layout_children_cache[node.parent].push_back(id);
     // Handles increase at creation and a parent must already exist. Reverse
@@ -543,12 +656,12 @@ struct Context::Impl : std::enable_shared_from_this<Impl> {
           [entry.second.window_object close];
           entry.second.window_object = nil;
         }
-      for (auto &entry : nodes) entry.second.view = nil;
+      for (auto &entry : nodes) release(entry.second);
     }
     if (target) { target.deliver = nil; target = nil; }
     nodes.clear(); handles.clear();
     events.clear(); snapshots.clear();
-    event_bytes = snapshot_bytes = text_bytes = 0;
+    event_bytes = snapshot_bytes = text_bytes = 0; image_pixels = 0;
     tearing_down = false;
   }
 };
@@ -626,15 +739,17 @@ Result Context::window(const std::string &title, std::int64_t width, std::int64_
   return success(handle);
 }
 
-Result Context::widget(const std::string &kind, std::int64_t parent, const std::string &label) {
+Result Context::widget(const std::string &kind, std::int64_t parent, const std::string &supplied) {
   if (!impl_) return failure("context allocation failed");
   if (auto result = impl_->check(); !result) return result;
-  if (!valid_text(label)) return failure(text_error);
+  if (!valid_text(supplied)) return failure(text_error);
+  const std::string label = kind == "text_area" ? normalize_lines(supplied) : supplied;
   if (label.size() > max_event_text_bytes - impl_->text_bytes) return failure("stored text limit exceeded (16 MiB per context)");
-  if (kind == "entry" && !entry_text_fits(label)) return failure("entry text exceeds 16384 Unicode characters");
+  if (kind == "entry" && !entry_text_fits(label)) return failure(entry_error);
+  if (kind == "text_area" && !area_text_fits(label)) return failure(area_error);
   auto *owner = impl_->find(parent);
   if (!owner) return Impl::bad_handle();
-  if (!container(owner->kind)) return failure("parent must be a window, row, column, or grid");
+  if (!container(owner->kind)) return failure(parent_error);
   if (impl_->nodes.size() >= max_widgets) return failure("widget limit exceeded (4096 per context)");
 
   const auto handle = fresh_handle();
@@ -680,7 +795,43 @@ Result Context::widget(const std::string &kind, std::int64_t parent, const std::
       button.target = impl_->target;
       button.action = @selector(checkAction:);
       node.view = button;
-    } else return failure("widget kind must be column, row, grid, label, button, entry, or checkbox");
+    } else if (kind == "text_area") {
+      node.kind = Kind::text_area;
+      NSScrollView *area = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, default_area_width, default_area_height)];
+      area.hasVerticalScroller = YES; area.autohidesScrollers = YES; area.borderType = NSBezelBorder;
+      const NSSize visible = area.contentSize;
+      NSTextView *editor = [[NyUiTextView alloc] initWithFrame:NSMakeRect(0, 0, visible.width, visible.height)];
+      editor.minSize = NSMakeSize(0, visible.height);
+      editor.maxSize = NSMakeSize(CGFLOAT_MAX, CGFLOAT_MAX);
+      editor.verticallyResizable = YES; editor.horizontallyResizable = NO;
+      editor.autoresizingMask = NSViewWidthSizable;
+      editor.textContainer.widthTracksTextView = YES;
+      // Plain text exactly as typed: no styling and no silent substitutions.
+      editor.richText = NO; editor.importsGraphics = NO; editor.allowsUndo = YES;
+      editor.automaticQuoteSubstitutionEnabled = NO; editor.automaticDashSubstitutionEnabled = NO;
+      editor.automaticTextReplacementEnabled = NO;
+      editor.font = [NSFont systemFontOfSize:[NSFont systemFontSize]];
+      editor.string = text;
+      editor.delegate = impl_->target;
+      area.documentView = editor;
+      node.view = area; node.text_view = editor;
+    } else if (kind == "scroll") {
+      node.kind = Kind::scroll;
+      NSScrollView *area = [[NSScrollView alloc] initWithFrame:NSZeroRect];
+      area.hasVerticalScroller = YES; area.autohidesScrollers = YES;
+      area.borderType = NSNoBorder; area.drawsBackground = NO;
+      NyUiContainer *content = [[NyUiContainer alloc] initWithFrame:NSZeroRect];
+      area.documentView = content;
+      node.view = area; node.content = content;
+    } else if (kind == "image") {
+      node.kind = Kind::image;
+      NSImageView *picture = [[NSImageView alloc] initWithFrame:NSZeroRect];
+      picture.editable = NO;
+      picture.imageAlignment = NSImageAlignCenter;
+      picture.imageScaling = NSImageScaleProportionallyUpOrDown;
+      picture.accessibilityLabel = text;
+      node.view = picture;
+    } else return failure(kind_error);
     if (!node.view) return failure("AppKit could not create the widget");
 
     if (owner->kind == Kind::grid) {
@@ -696,13 +847,15 @@ Result Context::widget(const std::string &kind, std::int64_t parent, const std::
       if (node.placement.row > 65535) return failure("grid row limit exceeded");
     }
     NSView *view = node.view;
+    NSTextView *editor = node.text_view;
     try {
-      [owner->view addSubview:view];
+      [(owner->content ?: owner->view) addSubview:view];
       impl_->nodes.emplace(handle, std::move(node));
       impl_->handles.emplace((__bridge void *)view, handle);
+      if (editor) impl_->handles.emplace((__bridge void *)editor, handle);
       auto &inserted = impl_->nodes.at(handle);
       if (!container(inserted.kind))
-        ((NSControl *)view).enabled = impl_->effective_sensitive(inserted) ? YES : NO;
+        Impl::set_enabled(inserted, impl_->effective_sensitive(inserted));
       impl_->text_bytes += label.size();
       impl_->relayout(impl_->nodes.at(handle).window);
     } catch (...) {
@@ -710,6 +863,7 @@ Result Context::widget(const std::string &kind, std::int64_t parent, const std::
       auto found = impl_->nodes.find(handle);
       if (found != impl_->nodes.end()) {
         impl_->handles.erase((__bridge void *)view);
+        if (editor) impl_->handles.erase((__bridge void *)editor);
         impl_->nodes.erase(found);
       }
       return failure("widget allocation failed");
@@ -738,13 +892,15 @@ Result Context::grid_attach(std::int64_t grid, std::int64_t child, std::int64_t 
   return success();
 }
 
-Result Context::set_text(std::int64_t handle, const std::string &text) {
+Result Context::set_text(std::int64_t handle, const std::string &supplied) {
   if (!impl_) return failure("context allocation failed");
   if (auto result = impl_->check(); !result) return result;
-  if (!valid_text(text)) return failure(text_error);
+  if (!valid_text(supplied)) return failure(text_error);
   auto *node = impl_->find(handle); if (!node) return Impl::bad_handle();
+  const std::string text = node->kind == Kind::text_area ? normalize_lines(supplied) : supplied;
   if (container(node->kind) && node->kind != Kind::window) return failure("container does not have a text property");
-  if (node->kind == Kind::entry && !entry_text_fits(text)) return failure("entry text exceeds 16384 Unicode characters");
+  if (node->kind == Kind::entry && !entry_text_fits(text)) return failure(entry_error);
+  if (node->kind == Kind::text_area && !area_text_fits(text)) return failure(area_error);
   if (text.size() > max_event_text_bytes - (impl_->text_bytes - node->text.size())) return failure("stored text limit exceeded (16 MiB per context)");
   std::string copy = text;
   @autoreleasepool {
@@ -757,6 +913,11 @@ Result Context::set_text(std::int64_t handle, const std::string &text) {
     case Kind::entry: ((NSTextField *)node->view).stringValue = value; break;
     case Kind::button:
     case Kind::checkbox: ((NSButton *)node->view).title = value; break;
+    case Kind::text_area:
+      node->text_view.string = value;
+      [node->text_view.undoManager removeAllActions];
+      break;
+    case Kind::image: ((NSImageView *)node->view).accessibilityLabel = value; break;
     default: break;
     }
     --node->suppress;
@@ -777,10 +938,41 @@ Result Context::read_text(std::int64_t handle) {
     if (node->kind == Kind::entry) {
       if (!from_ns(((NSTextField *)node->view).stringValue, result.text))
         return failure("AppKit returned invalid text");
+    } else if (node->kind == Kind::text_area) {
+      if (!from_ns(node->text_view.string, result.text)) return failure("AppKit returned invalid text");
+      result.text = normalize_lines(result.text);
     } else result.text = node->text;
   }
   if (!valid_text(result.text)) return failure(text_error);
   return result;
+}
+
+Result Context::set_image(std::int64_t handle, const std::string &path) {
+  if (!impl_) return failure("context allocation failed");
+  if (auto result = impl_->check(); !result) return result;
+  auto *node = impl_->find(handle); if (!node) return Impl::bad_handle();
+  if (node->kind != Kind::image) return failure("set_image requires an image");
+  ImageFile file;
+  try { if (auto result = read_image(path, file); !result) return result; }
+  catch (...) { return failure("image allocation failed"); }
+  const auto retained = impl_->image_pixels - node->image_width * node->image_height;
+  if (file.width * file.height > max_context_image_pixels - retained) return failure(image_budget_error);
+  @autoreleasepool {
+    NSData *data = [NSData dataWithBytes:file.bytes.data() length:static_cast<NSUInteger>(file.bytes.size())];
+    NSBitmapImageRep *pixels = data ? [[NSBitmapImageRep alloc] initWithData:data] : nil;
+    if (!pixels || pixels.pixelsWide != file.width || pixels.pixelsHigh != file.height || !pixels.CGImage)
+      return failure("image file could not be decoded");
+    // Layout uses pixels; ignore the resolution recorded in the file.
+    const NSSize size = NSMakeSize(static_cast<CGFloat>(file.width), static_cast<CGFloat>(file.height));
+    pixels.size = size;
+    NSImage *image = [[NSImage alloc] initWithSize:size];
+    [image addRepresentation:pixels];
+    ((NSImageView *)node->view).image = image;
+  }
+  node->image_width = file.width; node->image_height = file.height;
+  impl_->image_pixels = retained + file.width * file.height;
+  impl_->relayout(node->window);
+  return success();
 }
 
 Result Context::set_number(std::int64_t handle, const std::string &property, std::int64_t value) {
@@ -789,24 +981,35 @@ Result Context::set_number(std::int64_t handle, const std::string &property, std
   auto *node = impl_->find(handle); if (!node) return Impl::bad_handle();
   if (property == "focus") {
     if (value != 1) return failure("focus accepts only 1 to request keyboard focus");
-    if (node->kind != Kind::button && node->kind != Kind::entry && node->kind != Kind::checkbox)
+    if (node->kind != Kind::button && node->kind != Kind::entry && node->kind != Kind::checkbox &&
+        node->kind != Kind::text_area)
       return failure("widget cannot receive keyboard focus");
     if (!impl_->effective_sensitive(*node)) return failure("widget cannot receive keyboard focus");
     auto *window = impl_->find(node->window);
     if (!window || !window->window_object) return failure("widget cannot receive keyboard focus");
-    if (![window->window_object makeFirstResponder:node->view])
+    if (![window->window_object makeFirstResponder:(node->text_view ?: node->view)])
       return failure("widget could not receive keyboard focus");
     return success();
   }
   const bool flag = property == "visible" || property == "sensitive" || property == "hexpand" || property == "vexpand" || property == "checked";
   const bool margin = property == "margin" || property == "margin_start" || property == "margin_end" || property == "margin_top" || property == "margin_bottom";
   const bool size = property == "width" || property == "height";
-  if (!flag && !margin && !size && property != "spacing") return failure("unknown or read-only numeric property");
+  const bool request = property == "request_width" || property == "request_height";
+  if (!flag && !margin && !size && !request && property != "spacing" && property != "scroll_y")
+    return failure("unknown or read-only numeric property");
+  if (request && !accepts_size_request(node->kind)) return failure(request_error);
+  if (request && (value < 0 || value > 16384)) return failure("requested width and height must be between 0 and 16384");
+  if (property == "scroll_y") {
+    if (node->kind != Kind::scroll) return failure(scroll_error);
+    if (value < 0 || value > std::numeric_limits<std::int32_t>::max()) return failure("scroll position must be between 0 and 2147483647");
+    impl_->scroll_to(*node, value);
+    return success();
+  }
   if (flag && value != 0 && value != 1) return failure("flag properties require exactly 0 or 1");
   if ((margin || property == "spacing") && (value < 0 || value > 4096)) return failure("margins and spacing must be between 0 and 4096");
   if (size && (node->kind != Kind::window || value < 1 || value > 16384)) return failure("width and height are window properties between 1 and 16384");
   if (property == "checked" && node->kind != Kind::checkbox) return failure("checked requires a checkbox");
-  if (property == "spacing" && !container(node->kind)) return failure("spacing requires a window, row, column, or grid");
+  if (property == "spacing" && !container(node->kind)) return failure(spacing_error);
   node->properties[property] = value;
   if (property == "margin")
     for (const auto *side : {"margin_start", "margin_end", "margin_top", "margin_bottom"}) node->properties[side] = value;
@@ -871,8 +1074,18 @@ Result Context::read_number(std::int64_t handle, const std::string &property) {
     return success(static_cast<std::int64_t>(property == "width" ? node->allocation.size.width
                                                                  : node->allocation.size.height));
   }
-  if (property == "spacing" && !container(node->kind)) return failure("spacing requires a window, row, column, or grid");
-  if (property != "spacing" && property != "hexpand" && property != "vexpand" && property != "margin" &&
+  if (property == "spacing" && !container(node->kind)) return failure(spacing_error);
+  if (property == "scroll_y" || property == "scroll_max") {
+    if (node->kind != Kind::scroll) return failure(scroll_error);
+    return success(property == "scroll_max" ? node->scroll_max : impl_->scroll_position(*node));
+  }
+  if (property == "image_width" || property == "image_height") {
+    if (node->kind != Kind::image) return failure("image dimensions require an image");
+    return success(property == "image_width" ? node->image_width : node->image_height);
+  }
+  const bool request = property == "request_width" || property == "request_height";
+  if (request && !accepts_size_request(node->kind)) return failure(request_error);
+  if (!request && property != "spacing" && property != "hexpand" && property != "vexpand" && property != "margin" &&
       property != "margin_start" && property != "margin_end" && property != "margin_top" && property != "margin_bottom")
     return failure("unknown numeric property");
   auto found = node->properties.find(property);
@@ -998,9 +1211,7 @@ Result Context::destroy_widget(std::int64_t handle) {
     for (auto it = removed.rbegin(); it != removed.rend(); ++it) {
       auto found = impl_->nodes.find(*it);
       if (found == impl_->nodes.end()) continue;
-      impl_->handles.erase((__bridge void *)found->second.view);
-      impl_->text_bytes -= found->second.text.size();
-      found->second.view = nil;
+      impl_->release(found->second);
       impl_->nodes.erase(found);
     }
   }
@@ -1032,9 +1243,7 @@ Result Context::close(std::int64_t window) {
     impl_->handles.erase((__bridge void *)node->window_object);
     for (auto it = impl_->nodes.begin(); it != impl_->nodes.end();) {
       if (it->second.window != window) { ++it; continue; }
-      impl_->handles.erase((__bridge void *)it->second.view);
-      impl_->text_bytes -= it->second.text.size();
-      it->second.view = nil;
+      impl_->release(it->second);
       it->second.window_object = nil;
       it = impl_->nodes.erase(it);
     }

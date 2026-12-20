@@ -7,9 +7,11 @@
 // never compiled elsewhere and carries no platform conditionals.
 #include "ui_runtime.hpp"
 #include "ui_runtime_shared.hpp"
+#include "ui_image.hpp"
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <deque>
 #include <limits>
 #include <map>
@@ -26,11 +28,18 @@ namespace {
 // not reproduce toolkit object layouts or depend on the legacy generic FFI.
 struct GtkWidget; struct GtkWindow; struct GtkBox; struct GtkGrid;
 struct GtkLabel; struct GtkButton; struct GtkEditable; struct GtkCheckButton; struct GtkEntry;
-struct GObject; struct GClosure; struct GMainContext;
+struct GtkScrolledWindow; struct GtkTextView; struct GtkTextBuffer; struct GtkAdjustment; struct GtkPicture;
+struct GObject; struct GClosure; struct GMainContext; struct GdkPaintable; struct GBytes; struct GtkOverlay;
+// GtkTextIter is a caller-allocated value of 80 bytes whose fields are private.
+struct GtkTextIter { alignas(16) unsigned char storage[256]; };
 enum GtkOrientation { horizontal = 0, vertical = 1 };
 using Callback = void (*)();
 using ClosureNotify = void (*)(void *, GClosure *);
+using DestroyNotify = void (*)(void *);
+using TickCallback = int (*)(GtkWidget *, void *, void *);
 enum ConnectFlags { connect_default = 0 };
+enum ScrollPolicy { scroll_automatic = 1, scroll_never = 2, scroll_external = 3 };
+enum WrapMode { wrap_word_char = 3 };
 
 
 
@@ -71,6 +80,40 @@ struct Api {
   X(int, gtk_check_button_get_active, (GtkCheckButton *)) \
   X(void, gtk_check_button_set_active, (GtkCheckButton *, int)) \
   X(void, gtk_check_button_set_label, (GtkCheckButton *, const char *)) \
+  X(GtkWidget *, gtk_scrolled_window_new, ()) \
+  X(void, gtk_scrolled_window_set_policy, (GtkScrolledWindow *, int, int)) \
+  X(void, gtk_scrolled_window_set_child, (GtkScrolledWindow *, GtkWidget *)) \
+  X(void, gtk_scrolled_window_set_has_frame, (GtkScrolledWindow *, int)) \
+  X(GtkAdjustment *, gtk_scrolled_window_get_vadjustment, (GtkScrolledWindow *)) \
+  X(double, gtk_adjustment_get_value, (GtkAdjustment *)) \
+  X(double, gtk_adjustment_get_upper, (GtkAdjustment *)) \
+  X(double, gtk_adjustment_get_page_size, (GtkAdjustment *)) \
+  X(void, gtk_adjustment_set_value, (GtkAdjustment *, double)) \
+  X(unsigned, gtk_widget_add_tick_callback, (GtkWidget *, TickCallback, void *, DestroyNotify)) \
+  X(void, gtk_widget_remove_tick_callback, (GtkWidget *, unsigned)) \
+  X(void, gtk_widget_set_size_request, (GtkWidget *, int, int)) \
+  X(GtkWidget *, gtk_text_view_new, ()) \
+  X(void, gtk_text_view_set_wrap_mode, (GtkTextView *, int)) \
+  X(void, gtk_text_view_set_accepts_tab, (GtkTextView *, int)) \
+  X(GtkTextBuffer *, gtk_text_view_get_buffer, (GtkTextView *)) \
+  X(void, gtk_text_buffer_set_text, (GtkTextBuffer *, const char *, int)) \
+  X(int, gtk_text_buffer_get_char_count, (GtkTextBuffer *)) \
+  X(void, gtk_text_buffer_get_bounds, (GtkTextBuffer *, GtkTextIter *, GtkTextIter *)) \
+  X(char *, gtk_text_buffer_get_text, (GtkTextBuffer *, const GtkTextIter *, const GtkTextIter *, int)) \
+  X(GtkWidget *, gtk_picture_new, ()) \
+  X(void, gtk_picture_set_paintable, (GtkPicture *, GdkPaintable *)) \
+  X(void, gtk_picture_set_alternative_text, (GtkPicture *, const char *)) \
+  X(GtkWidget *, gtk_overlay_new, ()) \
+  X(void, gtk_overlay_set_child, (GtkOverlay *, GtkWidget *)) \
+  X(void, gtk_overlay_add_overlay, (GtkOverlay *, GtkWidget *)) \
+  X(void, gtk_text_view_set_left_margin, (GtkTextView *, int)) \
+  X(void, gtk_text_view_set_right_margin, (GtkTextView *, int)) \
+  X(void, gtk_text_view_set_top_margin, (GtkTextView *, int)) \
+  X(void, gtk_text_view_set_bottom_margin, (GtkTextView *, int)) \
+  X(GBytes *, g_bytes_new, (const void *, std::size_t)) \
+  X(void, g_bytes_unref, (GBytes *)) \
+  X(void, g_free, (void *)) \
+  X(void, g_signal_stop_emission_by_name, (void *, const char *)) \
   X(int, gtk_widget_activate, (GtkWidget *)) \
   X(void, gtk_widget_set_visible, (GtkWidget *, int)) \
   X(int, gtk_widget_get_visible, (GtkWidget *)) \
@@ -98,6 +141,7 @@ struct Api {
 #define DECLARE_SYMBOL(result, name, arguments) result (*name) arguments = nullptr;
   UI_SYMBOLS(DECLARE_SYMBOL)
 #undef DECLARE_SYMBOL
+  void *(*gdk_texture_new_from_bytes)(GBytes *, void **) = nullptr;
   Api() noexcept {
     // Keep these libraries loaded: GTK owns process-wide types, callbacks and
     // caches which must not outlive their code. No display is opened here.
@@ -112,6 +156,9 @@ struct Api {
     if (!name) return;
     UI_SYMBOLS(LOAD_SYMBOL)
 #undef LOAD_SYMBOL
+    // Added in GTK 4.6. An older GTK 4 keeps every other control.
+    gdk_texture_new_from_bytes = reinterpret_cast<decltype(gdk_texture_new_from_bytes)>(
+        dlsym(gtk, "gdk_texture_new_from_bytes"));
     loaded = gtk_get_major_version() == 4;
   }
 #undef UI_SYMBOLS
@@ -124,22 +171,30 @@ struct Context::Impl : std::enable_shared_from_this<Impl> {
   struct Node {
     Kind kind;
     GtkWidget *object = nullptr;
-    GtkWidget *root = nullptr; // Window's auto-column, owned by GTK's parent tree.
+    GtkWidget *root = nullptr; // Auto-column of a window or scroll area, owned by GTK's parent tree.
+    GtkWidget *view = nullptr; // A text area's GtkTextView, or an image's GtkPicture, inside the node's object.
+    GtkWidget *sizer = nullptr; // An image's empty child which alone determines its size.
+    void *texture = nullptr;   // An image's decoded GdkTexture; this node owns the reference.
+    std::int64_t image_width = 0, image_height = 0;
+    std::int64_t scroll_target = 0;
+    unsigned scroll_tick = 0;
     std::int64_t parent = 0, window = 0;
     std::string text;
     std::map<std::string, std::int64_t> properties;
-    std::vector<unsigned long> signals;
+    std::vector<std::pair<void *, unsigned long>> signals;
     Placement placement;
     unsigned suppress = 0;
     bool event_failure = false; // Window-local: another window must not consume this error.
   };
   struct SignalData { std::weak_ptr<Impl> context; std::int64_t handle; std::int64_t kind; };
+  struct ScrollData { std::weak_ptr<Impl> context; std::int64_t handle; unsigned frames; };
   std::thread::id owner = std::this_thread::get_id();
   std::map<std::int64_t, Node> nodes;
   std::deque<Event> events;
   std::map<std::int64_t, Event> snapshots;
   std::size_t event_bytes = 0, snapshot_bytes = 0;
   std::size_t text_bytes = 0;
+  std::int64_t image_pixels = 0;
   std::atomic<bool> active{true};
 
   // Deferred teardown keeps GTK calls on its UI thread even when an embedding
@@ -200,16 +255,92 @@ struct Context::Impl : std::enable_shared_from_this<Impl> {
     // Matrix decides when to close. GTK must not destroy a still-live handle.
     return 1;
   }
+  static GtkWidget *content(const Node &node) { return node.root ? node.root : node.object; }
+  static GtkTextBuffer *buffer(const Node &node) {
+    return api().gtk_text_view_get_buffer(reinterpret_cast<GtkTextView *>(node.view));
+  }
+  static GtkAdjustment *scrolling(const Node &node) {
+    return api().gtk_scrolled_window_get_vadjustment(reinterpret_cast<GtkScrolledWindow *>(node.object));
+  }
+  static bool area_text(const Node &node, std::string &text) {
+    auto &a = api();
+    GtkTextIter start, end;
+    a.gtk_text_buffer_get_bounds(buffer(node), &start, &end);
+    char *value = a.gtk_text_buffer_get_text(buffer(node), &start, &end, 1);
+    if (!value) return false;
+    const std::unique_ptr<char, void (*)(void *)> owned(value, a.g_free);
+    text = normalize_lines(value);
+    return true;
+  }
+  // GtkTextBuffer has no maximum length. Refuse an insertion which would pass
+  // the bound before it happens, as GtkEntry does for a single line.
+  static void insert_text(GtkTextBuffer *target, GtkTextIter *, const char *text, int length, void *) noexcept {
+    auto &a = api();
+    std::size_t added = 0;
+    for (int index = 0; length < 0 ? text[index] != 0 : index < length; ++index)
+      if ((static_cast<unsigned char>(text[index]) & 0xc0) != 0x80) ++added;
+    if (static_cast<std::size_t>(a.gtk_text_buffer_get_char_count(target)) + added > max_area_characters)
+      a.g_signal_stop_emission_by_name(target, "insert-text");
+  }
+  // GTK lays new children out on the next frame, so an offset requested right
+  // after adding them is applied again once that layout has run. Tick
+  // callbacks run before their frame's layout; the second one follows it.
+  static int scroll_after_layout(GtkWidget *, void *, void *raw) noexcept {
+    auto *data = static_cast<ScrollData *>(raw);
+    if (++data->frames < 2) return 1;
+    if (auto context = data->context.lock(); context && context->active.load())
+      if (auto *node = context->find(data->handle)) {
+        node->scroll_tick = 0;
+        api().gtk_adjustment_set_value(scrolling(*node), static_cast<double>(node->scroll_target));
+      }
+    return 0;
+  }
+  void scroll_to(std::int64_t handle, Node &node, std::int64_t offset) {
+    auto &a = api();
+    auto data = std::make_unique<ScrollData>(ScrollData{weak_from_this(), handle, 0});
+    if (node.scroll_tick) a.gtk_widget_remove_tick_callback(node.object, node.scroll_tick);
+    node.scroll_target = offset;
+    a.gtk_adjustment_set_value(scrolling(node), static_cast<double>(offset));
+    node.scroll_tick = a.gtk_widget_add_tick_callback(node.object, &scroll_after_layout, data.get(),
+        [](void *value) { delete static_cast<ScrollData *>(value); });
+    data.release();
+  }
+  static std::int64_t requested(const Node &node, const char *name) {
+    const auto found = node.properties.find(name);
+    return found == node.properties.end() ? 0 : found->second;
+  }
+  static void apply_request(const Node &node) {
+    auto &a = api();
+    const auto width = requested(node, "request_width"), height = requested(node, "request_height");
+    if (node.kind == Kind::text_area)
+      a.gtk_widget_set_size_request(node.object, static_cast<int>(width ? width : default_area_width),
+                                    static_cast<int>(height ? height : default_area_height));
+    else if (node.kind == Kind::scroll)
+      a.gtk_widget_set_size_request(node.object, width ? static_cast<int>(width) : -1,
+                                    static_cast<int>(height ? height : default_scroll_height));
+    else if (node.kind == Kind::image) {
+      const auto extent = image_extent(node.image_width, node.image_height, width, height);
+      a.gtk_widget_set_size_request(node.sizer, static_cast<int>(extent.width), static_cast<int>(extent.height));
+    }
+  }
+  // Drops what a node holds besides its place in the widget tree.
+  void release(Node &node) noexcept {
+    text_bytes -= node.text.size();
+    image_pixels -= node.image_width * node.image_height;
+    if (node.texture) api().g_object_unref(node.texture);
+    api().g_object_unref(node.object);
+  }
   void connect(std::int64_t handle, const char *name, std::int64_t kind, bool closing = false) {
     auto &node = nodes.at(handle);
     auto data = std::make_unique<SignalData>(SignalData{weak_from_this(), handle, kind});
     // Reserve before GTK takes ownership, so allocation failure cannot leave an
     // untracked live signal attached to a widget being rolled back.
     node.signals.reserve(node.signals.size() + 1);
+    void *source = node.kind == Kind::text_area ? static_cast<void *>(buffer(node)) : node.object;
     auto callback = closing ? reinterpret_cast<Callback>(&close_requested) : reinterpret_cast<Callback>(&notify);
-    auto signal = api().g_signal_connect_data(node.object, name, callback, data.get(), &destroy_signal, connect_default);
+    auto signal = api().g_signal_connect_data(source, name, callback, data.get(), &destroy_signal, connect_default);
     data.release();
-    node.signals.push_back(signal);
+    node.signals.emplace_back(source, signal);
   }
   void enqueue(std::int64_t handle, std::int64_t kind) noexcept {
     const auto mark_failure = [&] {
@@ -221,12 +352,22 @@ struct Context::Impl : std::enable_shared_from_this<Impl> {
       if (!node || node->suppress) return;
       Event event{kind, handle, node->window, 0, {}};
       if (kind == 2) {
-        const char *value = api().gtk_editable_get_text(reinterpret_cast<GtkEditable *>(node->object));
-        if (!value) { mark_failure(); return; }
-        event.text = value;
+        if (node->kind == Kind::text_area) {
+          if (!area_text(*node, event.text)) { mark_failure(); return; }
+        } else {
+          const char *value = api().gtk_editable_get_text(reinterpret_cast<GtkEditable *>(node->object));
+          if (!value) { mark_failure(); return; }
+          event.text = value;
+        }
         if (!valid_text(event.text)) { mark_failure(); return; }
       } else if (kind == 3)
         event.checked = api().gtk_check_button_get_active(reinterpret_cast<GtkCheckButton *>(node->object)) ? 1 : 0;
+      // Each change carries the whole text. Keep only the last of an unread run
+      // so typing in a long document cannot exhaust the event text budget.
+      if (kind == 2 && node->kind == Kind::text_area && !events.empty() &&
+          events.back().kind == 2 && events.back().target == handle) {
+        event_bytes -= events.back().text.size(); events.pop_back();
+      }
       if (events.size() >= max_events || event.text.size() > max_event_text_bytes - event_bytes) {
         mark_failure(); return;
       }
@@ -235,8 +376,10 @@ struct Context::Impl : std::enable_shared_from_this<Impl> {
     } catch (...) { mark_failure(); }
   }
   void disconnect(Node &node) noexcept {
-    for (auto signal : node.signals) api().g_signal_handler_disconnect(node.object, signal);
+    for (const auto &[source, signal] : node.signals) api().g_signal_handler_disconnect(source, signal);
     node.signals.clear();
+    if (node.scroll_tick) api().gtk_widget_remove_tick_callback(node.object, node.scroll_tick);
+    node.scroll_tick = 0;
   }
   void dispose() noexcept {
     active.store(false);
@@ -247,9 +390,9 @@ struct Context::Impl : std::enable_shared_from_this<Impl> {
       for (auto &[id, node] : nodes) disconnect(node);
       for (auto &[id, node] : nodes) if (node.kind == Kind::window)
         a.gtk_window_destroy(reinterpret_cast<GtkWindow *>(node.object));
-      for (auto &[id, node] : nodes) a.g_object_unref(node.object);
+      for (auto &[id, node] : nodes) release(node);
     }
-    nodes.clear(); events.clear(); snapshots.clear(); event_bytes = snapshot_bytes = text_bytes = 0;
+    nodes.clear(); events.clear(); snapshots.clear(); event_bytes = snapshot_bytes = text_bytes = 0; image_pixels = 0;
   }
 };
 
@@ -305,15 +448,17 @@ Result Context::window(const std::string &title, std::int64_t width, std::int64_
   return success(handle);
 }
 
-Result Context::widget(const std::string &kind, std::int64_t parent, const std::string &label) {
+Result Context::widget(const std::string &kind, std::int64_t parent, const std::string &supplied) {
   if (!impl_) return failure("context allocation failed");
   if (auto result = impl_->check(); !result) return result;
-  if (!valid_text(label)) return failure(text_error);
+  if (!valid_text(supplied)) return failure(text_error);
+  const std::string label = kind == "text_area" ? normalize_lines(supplied) : supplied;
   if (label.size() > max_event_text_bytes - impl_->text_bytes) return failure("stored text limit exceeded (16 MiB per context)");
-  if (kind == "entry" && !entry_text_fits(label)) return failure("entry text exceeds 16384 Unicode characters");
+  if (kind == "entry" && !entry_text_fits(label)) return failure(entry_error);
+  if (kind == "text_area" && !area_text_fits(label)) return failure(area_error);
   auto *owner = impl_->find(parent);
   if (!owner) return Impl::bad_handle();
-  if (!container(owner->kind)) return failure("parent must be a window, row, column, or grid");
+  if (!container(owner->kind)) return failure(parent_error);
   if (impl_->nodes.size() >= max_widgets) return failure("widget limit exceeded (4096 per context)");
   Impl::Node node; node.parent = parent; node.window = owner->window; node.text = label;
   auto &a = api();
@@ -325,16 +470,59 @@ Result Context::widget(const std::string &kind, std::int64_t parent, const std::
   else if (kind == "button") { node.kind = Kind::button; node.object = a.gtk_button_new_with_label(label.c_str()); }
   else if (kind == "entry") { node.kind = Kind::entry; node.object = a.gtk_entry_new(); }
   else if (kind == "checkbox") { node.kind = Kind::checkbox; node.object = a.gtk_check_button_new_with_label(label.c_str()); }
-  else return failure("widget kind must be column, row, grid, label, button, entry, or checkbox");
+  else if (kind == "text_area") {
+    node.kind = Kind::text_area; node.object = a.gtk_scrolled_window_new();
+    if (node.object) node.view = a.gtk_text_view_new();
+    if (node.view) {
+      auto *frame = reinterpret_cast<GtkScrolledWindow *>(node.object);
+      auto *view = reinterpret_cast<GtkTextView *>(node.view);
+      // Long lines wrap; the external policy stops an unbroken line from
+      // widening the control instead of scrolling inside it.
+      a.gtk_scrolled_window_set_policy(frame, scroll_external, scroll_automatic);
+      a.gtk_scrolled_window_set_has_frame(frame, 1);
+      a.gtk_scrolled_window_set_child(frame, node.view);
+      a.gtk_text_view_set_wrap_mode(view, wrap_word_char);
+      a.gtk_text_view_set_left_margin(view, 6); a.gtk_text_view_set_right_margin(view, 6);
+      a.gtk_text_view_set_top_margin(view, 4); a.gtk_text_view_set_bottom_margin(view, 4);
+      a.gtk_text_view_set_accepts_tab(view, 0); // Tab moves keyboard focus.
+    }
+  } else if (kind == "scroll") {
+    node.kind = Kind::scroll; node.object = a.gtk_scrolled_window_new();
+    if (node.object) node.root = a.gtk_box_new(vertical, 0);
+    if (node.root) {
+      auto *frame = reinterpret_cast<GtkScrolledWindow *>(node.object);
+      a.gtk_scrolled_window_set_policy(frame, scroll_never, scroll_automatic);
+      a.gtk_scrolled_window_set_child(frame, node.root);
+    }
+  } else if (kind == "image") {
+    // GtkPicture asks for a height proportional to whatever width its
+    // container offers. As an overlay it only fills the size chosen here.
+    node.kind = Kind::image; node.object = a.gtk_overlay_new();
+    if (node.object) node.sizer = a.gtk_box_new(vertical, 0);
+    if (node.sizer) {
+      a.gtk_overlay_set_child(reinterpret_cast<GtkOverlay *>(node.object), node.sizer);
+      node.view = a.gtk_picture_new();
+      if (node.view) a.gtk_overlay_add_overlay(reinterpret_cast<GtkOverlay *>(node.object), node.view);
+    }
+  }
+  else return failure(kind_error);
   if (!node.object) return failure("GTK could not create the widget");
   a.g_object_ref_sink(node.object);
+  if (((node.kind == Kind::text_area || node.kind == Kind::image) && !node.view) || (node.kind == Kind::scroll && !node.root)) {
+    a.g_object_unref(node.object); return failure("GTK could not create the widget");
+  }
   const auto handle = fresh_handle();
   if (!handle) { a.g_object_unref(node.object); return failure("handle space exhausted"); }
   try {
     if (node.kind == Kind::entry) {
       a.gtk_entry_set_max_length(reinterpret_cast<GtkEntry *>(node.object), static_cast<int>(max_entry_characters));
       a.gtk_editable_set_text(reinterpret_cast<GtkEditable *>(node.object), label.c_str());
+    } else if (node.kind == Kind::text_area) {
+      a.gtk_text_buffer_set_text(Impl::buffer(node), label.c_str(), static_cast<int>(label.size()));
+    } else if (node.kind == Kind::image) {
+      a.gtk_picture_set_alternative_text(reinterpret_cast<GtkPicture *>(node.view), label.c_str());
     }
+    if (accepts_size_request(node.kind)) Impl::apply_request(node);
     if (owner->kind == Kind::grid) {
       // Reuse the first free cell in column zero. A child explicitly placed at
       // the last row must not make all the empty rows before it unusable, and
@@ -355,9 +543,16 @@ Result Context::widget(const std::string &kind, std::int64_t parent, const std::
     if (stored.kind == Kind::button) impl_->connect(handle, "clicked", 1);
     if (stored.kind == Kind::entry) impl_->connect(handle, "changed", 2);
     if (stored.kind == Kind::checkbox) impl_->connect(handle, "toggled", 3);
+    if (stored.kind == Kind::text_area) {
+      impl_->connect(handle, "changed", 2);
+      stored.signals.reserve(stored.signals.size() + 1);
+      auto *source = Impl::buffer(stored);
+      stored.signals.emplace_back(source, a.g_signal_connect_data(source, "insert-text",
+          reinterpret_cast<Callback>(&Impl::insert_text), nullptr, nullptr, connect_default));
+    }
     if (owner->kind == Kind::grid)
       a.gtk_grid_attach(reinterpret_cast<GtkGrid *>(owner->object), stored.object, 0, static_cast<int>(stored.placement.row), 1, 1);
-    else a.gtk_box_append(reinterpret_cast<GtkBox *>(owner->kind == Kind::window ? owner->root : owner->object), stored.object);
+    else a.gtk_box_append(reinterpret_cast<GtkBox *>(Impl::content(*owner)), stored.object);
     impl_->text_bytes += label.size();
   } catch (...) {
     auto found = impl_->nodes.find(handle);
@@ -391,13 +586,15 @@ Result Context::grid_attach(std::int64_t grid, std::int64_t child, std::int64_t 
   return success();
 }
 
-Result Context::set_text(std::int64_t handle, const std::string &text) {
+Result Context::set_text(std::int64_t handle, const std::string &supplied) {
   if (!impl_) return failure("context allocation failed");
   if (auto result = impl_->check(); !result) return result;
-  if (!valid_text(text)) return failure(text_error);
+  if (!valid_text(supplied)) return failure(text_error);
   auto *node = impl_->find(handle); if (!node) return Impl::bad_handle();
+  const std::string text = node->kind == Kind::text_area ? normalize_lines(supplied) : supplied;
   if (container(node->kind) && node->kind != Kind::window) return failure("container does not have a text property");
-  if (node->kind == Kind::entry && !entry_text_fits(text)) return failure("entry text exceeds 16384 Unicode characters");
+  if (node->kind == Kind::entry && !entry_text_fits(text)) return failure(entry_error);
+  if (node->kind == Kind::text_area && !area_text_fits(text)) return failure(area_error);
   if (text.size() > max_event_text_bytes - (impl_->text_bytes - node->text.size())) return failure("stored text limit exceeded (16 MiB per context)");
   // Allocate before touching GTK, keeping the operation unchanged on failure.
   std::string copy = text;
@@ -409,6 +606,10 @@ Result Context::set_text(std::int64_t handle, const std::string &text) {
   case Kind::button: a.gtk_button_set_label(reinterpret_cast<GtkButton *>(node->object), copy.c_str()); break;
   case Kind::entry: a.gtk_editable_set_text(reinterpret_cast<GtkEditable *>(node->object), copy.c_str()); break;
   case Kind::checkbox: a.gtk_check_button_set_label(reinterpret_cast<GtkCheckButton *>(node->object), copy.c_str()); break;
+  case Kind::text_area:
+    a.gtk_text_buffer_set_text(Impl::buffer(*node), copy.c_str(), static_cast<int>(copy.size())); break;
+  case Kind::image:
+    a.gtk_picture_set_alternative_text(reinterpret_cast<GtkPicture *>(node->view), copy.c_str()); break;
   default: break;
   }
   --node->suppress;
@@ -421,6 +622,12 @@ Result Context::read_text(std::int64_t handle) {
   if (auto result = impl_->check(); !result) return result;
   auto *node = impl_->find(handle); if (!node) return Impl::bad_handle();
   if (container(node->kind) && node->kind != Kind::window) return failure("container does not have a text property");
+  if (node->kind == Kind::text_area) {
+    Result area;
+    if (!Impl::area_text(*node, area.text)) return failure("GTK returned invalid text");
+    if (!valid_text(area.text)) return failure(text_error);
+    return area;
+  }
   const char *text = node->kind == Kind::entry
       ? api().gtk_editable_get_text(reinterpret_cast<GtkEditable *>(node->object)) : node->text.c_str();
   if (!text) return failure("GTK returned invalid text");
@@ -429,28 +636,65 @@ Result Context::read_text(std::int64_t handle) {
   return result;
 }
 
+Result Context::set_image(std::int64_t handle, const std::string &path) {
+  if (!impl_) return failure("context allocation failed");
+  if (auto result = impl_->check(); !result) return result;
+  auto *node = impl_->find(handle); if (!node) return Impl::bad_handle();
+  if (node->kind != Kind::image) return failure("set_image requires an image");
+  auto &a = api();
+  if (!a.gdk_texture_new_from_bytes) return failure("images require GTK 4.6 or newer");
+  ImageFile file;
+  try { if (auto result = read_image(path, file); !result) return result; }
+  catch (...) { return failure("image allocation failed"); }
+  const auto retained = impl_->image_pixels - node->image_width * node->image_height;
+  if (file.width * file.height > max_context_image_pixels - retained) return failure(image_budget_error);
+  auto *bytes = a.g_bytes_new(file.bytes.data(), file.bytes.size());
+  auto *texture = a.gdk_texture_new_from_bytes(bytes, nullptr);
+  a.g_bytes_unref(bytes);
+  if (!texture) return failure("image file could not be decoded");
+  if (node->texture) a.g_object_unref(node->texture);
+  node->texture = texture;
+  a.gtk_picture_set_paintable(reinterpret_cast<GtkPicture *>(node->view), static_cast<GdkPaintable *>(texture));
+  node->image_width = file.width; node->image_height = file.height;
+  impl_->image_pixels = retained + file.width * file.height;
+  Impl::apply_request(*node);
+  return success();
+}
+
 Result Context::set_number(std::int64_t handle, const std::string &property, std::int64_t value) {
   if (!impl_) return failure("context allocation failed");
   if (auto result = impl_->check(); !result) return result;
   auto *node = impl_->find(handle); if (!node) return Impl::bad_handle();
   if (property == "focus") {
     if (value != 1) return failure("focus accepts only 1 to request keyboard focus");
-    return api().gtk_widget_grab_focus(node->object) ? success() : failure("widget cannot receive keyboard focus");
+    if (node->kind == Kind::scroll || node->kind == Kind::image) return failure("widget cannot receive keyboard focus");
+    return api().gtk_widget_grab_focus(node->view ? node->view : node->object) ? success() : failure("widget cannot receive keyboard focus");
   }
   const bool flag = property == "visible" || property == "sensitive" || property == "hexpand" || property == "vexpand" || property == "checked";
   const bool margin = property == "margin" || property == "margin_start" || property == "margin_end" || property == "margin_top" || property == "margin_bottom";
   const bool size = property == "width" || property == "height";
-  if (!flag && !margin && !size && property != "spacing") return failure("unknown or read-only numeric property");
+  const bool request = property == "request_width" || property == "request_height";
+  if (!flag && !margin && !size && !request && property != "spacing" && property != "scroll_y")
+    return failure("unknown or read-only numeric property");
+  if (request && !accepts_size_request(node->kind)) return failure(request_error);
+  if (request && (value < 0 || value > 16384)) return failure("requested width and height must be between 0 and 16384");
+  if (property == "scroll_y") {
+    if (node->kind != Kind::scroll) return failure(scroll_error);
+    if (value < 0 || value > std::numeric_limits<std::int32_t>::max()) return failure("scroll position must be between 0 and 2147483647");
+    impl_->scroll_to(handle, *node, value);
+    return success();
+  }
   if (flag && value != 0 && value != 1) return failure("flag properties require exactly 0 or 1");
   if ((margin || property == "spacing") && (value < 0 || value > 4096)) return failure("margins and spacing must be between 0 and 4096");
   if (size && (node->kind != Kind::window || value < 1 || value > 16384)) return failure("width and height are window properties between 1 and 16384");
   if (property == "checked" && node->kind != Kind::checkbox) return failure("checked requires a checkbox");
-  if (property == "spacing" && !container(node->kind)) return failure("spacing requires a window, row, column, or grid");
+  if (property == "spacing" && !container(node->kind)) return failure(spacing_error);
   node->properties[property] = value;
   if (property == "margin")
     for (const auto *side : {"margin_start", "margin_end", "margin_top", "margin_bottom"}) node->properties[side] = value;
   auto &a = api(); const int number = static_cast<int>(value);
-  if (property == "visible") {
+  if (request) Impl::apply_request(*node);
+  else if (property == "visible") {
     if (value && node->kind == Kind::window) a.gtk_window_present(reinterpret_cast<GtkWindow *>(node->object));
     else a.gtk_widget_set_visible(node->object, number);
   } else if (property == "sensitive") a.gtk_widget_set_sensitive(node->object, number);
@@ -464,7 +708,7 @@ Result Context::set_number(std::int64_t handle, const std::string &property, std
     if (node->kind == Kind::grid) {
       a.gtk_grid_set_row_spacing(reinterpret_cast<GtkGrid *>(node->object), static_cast<unsigned>(number));
       a.gtk_grid_set_column_spacing(reinterpret_cast<GtkGrid *>(node->object), static_cast<unsigned>(number));
-    } else a.gtk_box_set_spacing(reinterpret_cast<GtkBox *>(node->kind == Kind::window ? node->root : node->object), number);
+    } else a.gtk_box_set_spacing(reinterpret_cast<GtkBox *>(Impl::content(*node)), number);
   } else if (size) a.gtk_window_set_default_size(reinterpret_cast<GtkWindow *>(node->object),
       static_cast<int>(node->properties.at("width")), static_cast<int>(node->properties.at("height")));
   else if (margin) {
@@ -500,8 +744,20 @@ Result Context::read_number(std::int64_t handle, const std::string &property) {
     if (node->kind == Kind::window && !a.gtk_widget_get_realized(node->object)) return success(node->properties.at(property));
     return success(property == "width" ? a.gtk_widget_get_width(node->object) : a.gtk_widget_get_height(node->object));
   }
-  if (property == "spacing" && !container(node->kind)) return failure("spacing requires a window, row, column, or grid");
-  if (property != "spacing" && property != "hexpand" && property != "vexpand" && property != "margin" &&
+  if (property == "spacing" && !container(node->kind)) return failure(spacing_error);
+  if (property == "scroll_y" || property == "scroll_max") {
+    if (node->kind != Kind::scroll) return failure(scroll_error);
+    auto *range = Impl::scrolling(*node);
+    const auto limit = std::max(0.0, a.gtk_adjustment_get_upper(range) - a.gtk_adjustment_get_page_size(range));
+    return success(std::llround(property == "scroll_max" ? limit : std::min(limit, a.gtk_adjustment_get_value(range))));
+  }
+  if (property == "image_width" || property == "image_height") {
+    if (node->kind != Kind::image) return failure("image dimensions require an image");
+    return success(property == "image_width" ? node->image_width : node->image_height);
+  }
+  const bool request = property == "request_width" || property == "request_height";
+  if (request && !accepts_size_request(node->kind)) return failure(request_error);
+  if (!request && property != "spacing" && property != "hexpand" && property != "vexpand" && property != "margin" &&
       property != "margin_start" && property != "margin_end" && property != "margin_top" && property != "margin_bottom")
     return failure("unknown numeric property");
   auto found = node->properties.find(property);
@@ -600,14 +856,13 @@ Result Context::destroy_widget(std::int64_t handle) {
   if (parent->kind == Kind::grid)
     a.gtk_grid_remove(reinterpret_cast<GtkGrid *>(parent->object), node->object);
   else
-    a.gtk_box_remove(reinterpret_cast<GtkBox *>(parent->kind == Kind::window ? parent->root : parent->object), node->object);
+    a.gtk_box_remove(reinterpret_cast<GtkBox *>(Impl::content(*parent)), node->object);
   // Each registered node owns a reference independent of the parent tree.
   // Disconnect first, detach only the subtree root, then release leaves before
   // parents so no callback can observe a partially invalidated subtree.
   for (auto it = removed.rbegin(); it != removed.rend(); ++it) {
     auto found = impl_->nodes.find(*it);
-    impl_->text_bytes -= found->second.text.size();
-    a.g_object_unref(found->second.object);
+    impl_->release(found->second);
     impl_->nodes.erase(found);
   }
   const auto targeted = [&](std::int64_t target) { return std::binary_search(removed.begin(), removed.end(), target); };
@@ -630,8 +885,7 @@ Result Context::close(std::int64_t window) {
   api().gtk_window_destroy(reinterpret_cast<GtkWindow *>(node->object));
   for (auto it = impl_->nodes.begin(); it != impl_->nodes.end();) {
     if (it->second.window != window) { ++it; continue; }
-    impl_->text_bytes -= it->second.text.size();
-    api().g_object_unref(it->second.object); it = impl_->nodes.erase(it);
+    impl_->release(it->second); it = impl_->nodes.erase(it);
   }
   for (auto it = impl_->events.begin(); it != impl_->events.end();) {
     if (it->window != window) { ++it; continue; }

@@ -30,7 +30,7 @@ EXPECTED_TITLES = {KEYBOARD_TITLE, CLOSE_TITLE}
 WM_CLOSE, WM_KEYDOWN, WM_KEYUP, WM_CHAR = 0x10, 0x100, 0x101, 0x102
 VK_PACKET, VK_TAB, VK_SPACE = 0xE7, 0x09, 0x20
 DESKTOP_NAMES = {'widgets_layout_and_model_binding', 'window_ownership_and_size_errors',
-                 'dynamic_subtrees_and_effective_state'}
+                 'dynamic_subtrees_and_effective_state', 'text_areas_scrolling_and_images'}
 INTERACTION_NAMES = {'keyboard_events', 'close_request'}
 
 

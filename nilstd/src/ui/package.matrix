@@ -21,6 +21,9 @@ ui-provider-grid-attach receives grid as number, child as number, column as numb
 note intrinsic "ui.v1.set_text"
 ui-provider-set-text receives handle as number, content as text returns Result of number, text
 
+note intrinsic "ui.v1.set_image"
+ui-provider-set-image receives handle as number, path as text returns Result of number, text
+
 note intrinsic "ui.v1.read_text"
 ui-provider-read-text receives handle as number returns Result of text, text
 
@@ -118,6 +121,70 @@ end paragraph
 
 public create-checkbox receives parent as Widget, label as text returns Result of Widget, text begin paragraph
     give ui-create-widget with "checkbox", parent, label
+end paragraph
+
+!!! Multi-line editable text. Lines are separated by a single newline.
+public create-text-area receives parent as Widget, content as text returns Result of Widget, text begin paragraph
+    give ui-create-widget with "text_area", parent, content
+end paragraph
+
+!!! A container whose children form a column that scrolls vertically.
+public create-scroll-area receives parent as Widget returns Result of Widget, text begin paragraph
+    give ui-create-widget with "scroll", parent, ""
+end paragraph
+
+!!! Replace the picture with a PNG or JPEG file. Failure keeps the old one.
+public set-image receives picture as Widget, path as text returns Result of boolean, text begin paragraph
+    give ui-success with (ui-provider-set-image with picture.handle, path)
+end paragraph
+
+!!! The description is what assistive technology reads for this picture.
+!!! A file that cannot be loaded leaves no widget behind.
+public create-image receives parent as Widget, path as text, description as text returns Result of Widget, text begin paragraph
+    consider ui-create-widget with "image", parent, description
+        when Result.Error holding failure then give Result.Error holding failure
+        when Result.Ok holding picture then begin block
+            consider set-image with picture, path
+                when Result.Ok holding loaded then give Result.Ok holding picture
+                when Result.Error holding failure then begin block
+                    consider destroy-widget with picture
+                        when Result.Ok holding removed then give Result.Error holding failure
+                        when Result.Error holding removal-failure then give Result.Error holding (failure plus "; image removal failed: " plus removal-failure)
+                    end consider
+                end block
+            end consider
+        end block
+    end consider
+end paragraph
+
+public image-width receives picture as Widget returns Result of number, text begin paragraph
+    give ui-provider-read-number with picture.handle, "image_width"
+end paragraph
+
+public image-height receives picture as Widget returns Result of number, text begin paragraph
+    give ui-provider-read-number with picture.handle, "image_height"
+end paragraph
+
+!!! Layout size in pixels for a text area, scroll area or image. Zero restores
+!!! the default; one zero side of an image follows its proportions.
+public set-requested-size receives control as Widget, width as number, height as number returns Result of boolean, text begin paragraph
+    consider ui-provider-set-number with control.handle, "request_width", width
+        when Result.Error holding failure then give Result.Error holding failure
+        when Result.Ok holding changed then give ui-success with (ui-provider-set-number with control.handle, "request_height", height)
+    end consider
+end paragraph
+
+!!! An offset past the end shows the end once the content is laid out.
+public set-scroll-position receives area as Widget, pixels as number returns Result of boolean, text begin paragraph
+    give ui-success with (ui-provider-set-number with area.handle, "scroll_y", pixels)
+end paragraph
+
+public scroll-position receives area as Widget returns Result of number, text begin paragraph
+    give ui-provider-read-number with area.handle, "scroll_y"
+end paragraph
+
+public scroll-limit receives area as Widget returns Result of number, text begin paragraph
+    give ui-provider-read-number with area.handle, "scroll_max"
 end paragraph
 
 public show-window receives surface as Window returns Result of boolean, text begin paragraph

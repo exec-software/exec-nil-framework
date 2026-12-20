@@ -33,7 +33,7 @@ inline std::optional<Intrinsic> intrinsic(const std::string &name) {
   else if (op == "window") value.parameters = {"text", "i64", "i64"};
   else if (op == "widget") value.parameters = {"text", "i64", "text"};
   else if (op == "grid_attach") value.parameters = {"i64", "i64", "i64", "i64", "i64", "i64"};
-  else if (op == "set_text" || op == "read_number" || op == "event_number")
+  else if (op == "set_text" || op == "set_image" || op == "read_number" || op == "event_number")
     value.parameters = {"i64", "text"};
   else if (op == "set_number") value.parameters = {"i64", "text", "i64"};
   else if (op == "read_text" || op == "event_text") {

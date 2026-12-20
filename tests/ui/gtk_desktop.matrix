@@ -160,3 +160,50 @@ dynamic_subtrees_and_effective_state begin test
     expect (require-ok of text, text with (widget-text with replacement), "new child") equals "new content"
     evaluate require-ok of boolean, text with (close-window with surface), "close dynamic window"
 end test
+
+expect-scroll-end receives surface as Window, area as Widget begin paragraph
+    variable attempts as number is 0
+    repeat while attempts is less than 400
+        evaluate require-ok of PendingEvent, text with (poll-event with surface), "poll scrolling window"
+        value limit is require-ok of number, text with (scroll-limit with area), "read scroll limit"
+        value position is require-ok of number, text with (scroll-position with area), "read scroll position"
+        when limit is greater than 0 and position equals limit then give nothing end when
+        evaluate sleep-ms with 5
+        set attempts to attempts plus 1
+    end repeat
+    evaluate panic with "the scroll area did not reach its end"
+end paragraph
+
+note suite "nil.std.ui.gtk.desktop"
+text_areas_scrolling_and_images begin test
+    value surface is require-ok of Window, text with (create-window with "NIL2 content controls", 420, 360), "create content window"
+    value root is window-root with surface
+    value notes is require-ok of Widget, text with (create-text-area with root, "first\nsecond"), "create text area"
+    value model is create-text-model with "one\n\nthree"
+    expect require-ok of boolean, text with (sync-text with notes, model), "sync changed lines"
+    expect not (require-ok of boolean, text with (sync-text with notes, model), "sync equal lines")
+    expect (require-ok of text, text with (widget-text with notes), "read lines") equals "one\n\nthree"
+    value area is require-ok of Widget, text with (create-scroll-area with root), "create scroll area"
+    evaluate require-ok of boolean, text with (set-requested-size with area, 0, 90), "request scroll height"
+    variable count as number is 0
+    repeat while count is less than 30
+        evaluate require-ok of Widget, text with (create-button with area, formatted "Row {count}"), "create row"
+        set count to count plus 1
+    end repeat
+    evaluate require-ok of boolean, text with (show-window with surface), "show content window"
+    evaluate require-ok of boolean, text with (set-scroll-position with area, 1000000), "scroll to the end"
+    evaluate expect-scroll-end with surface, area
+    value last is require-ok of Widget, text with (create-button with area, "Last row"), "append row"
+    evaluate require-ok of boolean, text with (activate-widget with last), "activate row"
+    value click is next-event with surface
+    expect event-for with click, last
+
+    evaluate expect-ui-error of Widget with (create-image with root, "no-such-picture.png", "Missing")
+    evaluate expect-ui-error of boolean with (set-image with notes, "no-such-picture.png")
+    evaluate expect-ui-error of number with (image-width with notes)
+    evaluate expect-ui-error of number with (scroll-limit with notes)
+    evaluate expect-ui-error of boolean with (set-requested-size with last, 10, 10)
+    evaluate expect-ui-error of boolean with (set-scroll-position with area, -1)
+    evaluate require-ok of boolean, text with (close-window with surface), "close content window"
+    evaluate expect-ui-error of text with (widget-text with notes)
+end test

@@ -86,7 +86,7 @@ def audit_ui(stdout, directory, sdk, helpers, common, deadline):
         require(raw == reports[index], 'Interaction stdout differs from retained report')
         records = ui.validate_appkit_interaction(raw, route, root / route, row['inputs'][0]['token'], row['parentPid'])
         require(records == row['inputs'], 'Interaction responder records differ')
-    return {'desktop_cases': 6, 'interaction_cases': 4, 'total_cases': 10,
+    return {'desktop_cases': 8, 'interaction_cases': 4, 'total_cases': 12,
             'report': common.record(paths[0], deadline)}
 
 

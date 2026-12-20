@@ -14,6 +14,7 @@
 // sensitivity inherit, and clipping behave, the way the contract describes.
 #include "ui_runtime.hpp"
 #include "ui_runtime_shared.hpp"
+#include "ui_image.hpp"
 #include "ui_layout.hpp"
 
 #include <algorithm>
@@ -33,6 +34,8 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <objbase.h>
+#include <wincodec.h>
 
 namespace ny::ui {
 namespace {
@@ -85,6 +88,85 @@ std::string window_text(HWND window) {
   return to_utf8(wide, text) ? text : std::string{};
 }
 
+// A multi-line EDIT control breaks lines only at "\r\n".
+std::wstring area_wide(const std::string &text) {
+  std::string lines;
+  lines.reserve(text.size());
+  for (const char byte : text) {
+    if (byte == '\n') lines.push_back('\r');
+    lines.push_back(byte);
+  }
+  return to_wide(lines);
+}
+
+// Windows Imaging Component is part of the operating system. Loading it on
+// first use keeps COM and codec libraries out of every program's link line.
+// The result is an opaque bitmap already blended with the window background,
+// because the halftone scaling used for painting has no alpha channel.
+HBITMAP decode_image(std::string &bytes, std::int64_t width, std::int64_t height) {
+  static const GUID factory_class{0xcacaf262, 0x9370, 0x4615, {0xa1, 0x3b, 0x9f, 0x55, 0x39, 0xda, 0x4c, 0x0a}};
+  static const GUID factory_interface{0xec5ec8a9, 0xc395, 0x4314, {0x9c, 0x77, 0x54, 0xd7, 0xa9, 0x35, 0xff, 0x70}};
+  static const GUID premultiplied{0x6fddc324, 0x4e03, 0x4bfe, {0xb1, 0x85, 0x3d, 0x77, 0x76, 0x8d, 0xc9, 0x10}};
+  static const HMODULE ole = LoadLibraryExW(L"ole32.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+  if (!ole) return nullptr;
+  using Initialize = HRESULT (WINAPI *)(LPVOID, DWORD);
+  using Uninitialize = void (WINAPI *)();
+  using Create = HRESULT (WINAPI *)(REFCLSID, LPUNKNOWN, DWORD, REFIID, LPVOID *);
+  const auto initialize = reinterpret_cast<Initialize>(reinterpret_cast<void *>(GetProcAddress(ole, "CoInitializeEx")));
+  const auto uninitialize = reinterpret_cast<Uninitialize>(reinterpret_cast<void *>(GetProcAddress(ole, "CoUninitialize")));
+  const auto create = reinterpret_cast<Create>(reinterpret_cast<void *>(GetProcAddress(ole, "CoCreateInstance")));
+  if (!initialize || !uninitialize || !create) return nullptr;
+  // A host may already have chosen another apartment; COM is usable then too.
+  const bool initialized = SUCCEEDED(initialize(nullptr, COINIT_APARTMENTTHREADED));
+  IWICImagingFactory *factory = nullptr;
+  IWICStream *stream = nullptr;
+  IWICBitmapDecoder *decoder = nullptr;
+  IWICBitmapFrameDecode *frame = nullptr;
+  IWICFormatConverter *converter = nullptr;
+  HBITMAP bitmap = nullptr;
+  const auto decode = [&] {
+    if (FAILED(create(factory_class, nullptr, CLSCTX_INPROC_SERVER, factory_interface,
+                      reinterpret_cast<void **>(&factory)))) return;
+    if (FAILED(factory->CreateStream(&stream)) ||
+        FAILED(stream->InitializeFromMemory(reinterpret_cast<BYTE *>(bytes.data()), static_cast<DWORD>(bytes.size()))) ||
+        FAILED(factory->CreateDecoderFromStream(stream, nullptr, WICDecodeMetadataCacheOnDemand, &decoder)) ||
+        FAILED(decoder->GetFrame(0, &frame)) || FAILED(factory->CreateFormatConverter(&converter)) ||
+        FAILED(converter->Initialize(frame, premultiplied, WICBitmapDitherTypeNone, nullptr, 0.0,
+                                     WICBitmapPaletteTypeCustom))) return;
+    UINT actual_width = 0, actual_height = 0;
+    if (FAILED(converter->GetSize(&actual_width, &actual_height)) || actual_width != width || actual_height != height)
+      return;
+    BITMAPINFO info{};
+    info.bmiHeader.biSize = sizeof info.bmiHeader;
+    info.bmiHeader.biWidth = static_cast<LONG>(width);
+    info.bmiHeader.biHeight = -static_cast<LONG>(height); // Top-down rows.
+    info.bmiHeader.biPlanes = 1; info.bmiHeader.biBitCount = 32; info.bmiHeader.biCompression = BI_RGB;
+    void *pixels = nullptr;
+    HBITMAP created = CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, &pixels, nullptr, 0);
+    if (!created) return;
+    const auto stride = static_cast<UINT>(width) * 4, total = stride * static_cast<UINT>(height);
+    if (FAILED(converter->CopyPixels(nullptr, stride, total, static_cast<BYTE *>(pixels)))) { DeleteObject(created); return; }
+    const COLORREF color = GetSysColor(COLOR_BTNFACE);
+    const unsigned background[] = {GetBValue(color), GetGValue(color), GetRValue(color)};
+    auto *pixel = static_cast<BYTE *>(pixels);
+    for (UINT index = 0; index < total; index += 4) {
+      const unsigned rest = 255u - pixel[index + 3];
+      for (UINT channel = 0; channel < 3; ++channel)
+        pixel[index + channel] = static_cast<BYTE>((std::min)(255u, pixel[index + channel] + (background[channel] * rest + 127) / 255));
+      pixel[index + 3] = 255;
+    }
+    bitmap = created;
+  };
+  decode();
+  if (converter) converter->Release();
+  if (frame) frame->Release();
+  if (decoder) decoder->Release();
+  if (stream) stream->Release();
+  if (factory) factory->Release();
+  if (initialized) uninitialize();
+  return bitmap;
+}
+
 // A noninteractive station (a service, or an SSH session without a desktop)
 // cannot create a window at all. Refuse before the first CreateWindowExW so
 // the failure names the cause instead of surfacing a generic Win32 error.
@@ -127,7 +209,12 @@ SIZE measure(const std::wstring &text) {
     // An empty string still needs the font's line height for row sizing.
     const wchar_t *measured = text.empty() ? L"Ag" : text.c_str();
     const int length = text.empty() ? 2 : static_cast<int>(text.size());
-    GetTextExtentPoint32W(memory, measured, length, &size);
+    if (text.find(L'\n') == std::wstring::npos) GetTextExtentPoint32W(memory, measured, length, &size);
+    else { // A static control breaks lines, which a text extent ignores.
+      RECT bounds{0, 0, 0, 0};
+      DrawTextW(memory, measured, length, &bounds, DT_CALCRECT | DT_NOPREFIX | DT_LEFT | DT_EXPANDTABS);
+      size = SIZE{bounds.right, bounds.bottom};
+    }
     if (text.empty()) size.cx = 0;
     SelectObject(memory, previous);
     DeleteDC(memory);
@@ -142,8 +229,12 @@ struct Context::Impl : std::enable_shared_from_this<Impl> {
   struct Node {
     Kind kind = Kind::window;
     HWND object = nullptr;
-    HWND root = nullptr; // Window's automatic vertical container child.
+    HWND root = nullptr; // Automatic vertical container child of a window or scroll area.
+    HBITMAP bitmap = nullptr; // An image's decoded pixels.
+    std::int64_t scroll_y = 0;
     std::int64_t parent = 0, window = 0;
+    std::int64_t image_width = 0, image_height = 0;
+    std::int64_t scroll_max = 0;
     std::string text;
     std::map<std::string, std::int64_t> properties;
     Placement placement;
@@ -158,6 +249,7 @@ struct Context::Impl : std::enable_shared_from_this<Impl> {
   std::deque<Event> events;
   std::map<std::int64_t, Event> snapshots;
   std::size_t event_bytes = 0, snapshot_bytes = 0, text_bytes = 0;
+  std::int64_t image_pixels = 0;
   std::atomic<bool> active{true};
   bool tearing_down = false;
 
@@ -220,7 +312,7 @@ struct Context::Impl : std::enable_shared_from_this<Impl> {
   }
   static Result bad_handle() { return failure("unknown, closed, or foreign widget handle"); }
 
-  HWND container_window(const Node &node) const { return node.kind == Kind::window ? node.root : node.object; }
+  HWND container_window(const Node &node) const { return node.root ? node.root : node.object; }
   std::int64_t handle_of(HWND window) const {
     auto found = handles.find(window);
     return found == handles.end() ? 0 : found->second;
@@ -248,9 +340,16 @@ struct Context::Impl : std::enable_shared_from_this<Impl> {
       Event event{kind, handle, node->window, 0, {}};
       if (kind == 2) {
         event.text = window_text(node->object);
+        if (node->kind == Kind::text_area) event.text = normalize_lines(event.text);
         if (!valid_text(event.text)) { mark_failure(); return; }
       } else if (kind == 3)
         event.checked = SendMessageW(node->object, BM_GETCHECK, 0, 0) == BST_CHECKED ? 1 : 0;
+      // Each change carries the whole text. Keep only the last of an unread run
+      // so typing in a long document cannot exhaust the event text budget.
+      if (kind == 2 && node->kind == Kind::text_area && !events.empty() &&
+          events.back().kind == 2 && events.back().target == handle) {
+        event_bytes -= events.back().text.size(); events.pop_back();
+      }
       if (events.size() >= max_events || event.text.size() > max_event_text_bytes - event_bytes) {
         mark_failure(); return;
       }
@@ -272,6 +371,7 @@ struct Context::Impl : std::enable_shared_from_this<Impl> {
   std::map<std::int64_t, std::vector<std::int64_t>> layout_children_cache;
   std::map<std::int64_t, std::pair<bool, bool>> layout_expansion_cache;
   std::map<std::int64_t, SIZE> layout_natural_cache;
+  std::map<std::int64_t, SIZE> layout_content_cache; // Scroll areas only.
   bool layout_visible(const Node &node) const {
     const auto value = node.properties.find("visible");
     return value == node.properties.end() || value->second != 0;
@@ -285,6 +385,10 @@ struct Context::Impl : std::enable_shared_from_this<Impl> {
     const auto id = handle_of(node.object);
     const auto found = layout_expansion_cache.find(id);
     return found != layout_expansion_cache.end() && (axis[0] == 'h' ? found->second.first : found->second.second);
+  }
+  static std::int64_t requested(const Node &node, const char *name, std::int64_t fallback = 0) {
+    const auto found = node.properties.find(name);
+    return found == node.properties.end() || !found->second ? fallback : found->second;
   }
   std::int64_t property(const Node &node, const char *name, std::int64_t fallback = 0) {
     auto found = node.properties.find(name);
@@ -322,6 +426,16 @@ struct Context::Impl : std::enable_shared_from_this<Impl> {
                   text.cy + entry_padding_y};
       break;
     }
+    case Kind::text_area:
+      size = SIZE{static_cast<LONG>(requested(*node, "request_width", default_area_width)),
+                  static_cast<LONG>(requested(*node, "request_height", default_area_height))};
+      break;
+    case Kind::image: {
+      const auto extent = image_extent(node->image_width, node->image_height,
+                                       requested(*node, "request_width"), requested(*node, "request_height"));
+      size = SIZE{static_cast<LONG>(extent.width), static_cast<LONG>(extent.height)};
+      break;
+    }
     default: {
       const auto kids = layout_children(handle);
       const auto spacing = static_cast<LONG>(property(*node, "spacing"));
@@ -349,6 +463,12 @@ struct Context::Impl : std::enable_shared_from_this<Impl> {
           if (vertical) size.cy = native_pixel(layout::Pixel(size.cy) + gaps); else size.cx = native_pixel(layout::Pixel(size.cx) + gaps);
         }
       }
+      if (node->kind == Kind::scroll) {
+        layout_content_cache.emplace(handle, size);
+        const auto bar = layout::Pixel(GetSystemMetrics(SM_CXVSCROLL));
+        size.cx = (std::max)(native_pixel(layout::Pixel(size.cx) + bar), static_cast<LONG>(requested(*node, "request_width")));
+        size.cy = static_cast<LONG>(requested(*node, "request_height", default_scroll_height));
+      }
       break;
     }
     }
@@ -372,6 +492,8 @@ struct Context::Impl : std::enable_shared_from_this<Impl> {
       node->allocation = area;
       SetWindowPos(node->object, nullptr, area.left, area.top, area.right - area.left,
                    area.bottom - area.top, SWP_NOZORDER | SWP_NOACTIVATE);
+      // The picture is scaled to the whole area, so a resize repaints all of it.
+      if (node->kind == Kind::image) InvalidateRect(node->object, nullptr, TRUE);
     } else {
       node->allocation = area;
     }
@@ -387,6 +509,24 @@ struct Context::Impl : std::enable_shared_from_this<Impl> {
       if (node->root)
         SetWindowPos(node->root, nullptr, 0, 0, area.right - area.left, area.bottom - area.top,
                      SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    if (node->kind == Kind::scroll) {
+      const auto content = layout_content_cache.find(handle);
+      const LONG height = content == layout_content_cache.end() ? 0 : content->second.cy;
+      const bool overflow = height > inner.bottom;
+      const LONG page = inner.bottom;
+      node->scroll_max = overflow ? height - page : 0;
+      node->scroll_y = (std::min)(node->scroll_y, node->scroll_max);
+      SCROLLINFO info{};
+      info.cbSize = sizeof info; info.fMask = SIF_ALL;
+      info.nMax = overflow ? height - 1 : 0;
+      info.nPage = static_cast<UINT>(overflow ? page : 1); info.nPos = static_cast<int>(node->scroll_y);
+      SetScrollInfo(node->object, SB_VERT, &info, TRUE);
+      if (overflow) inner.right -= GetSystemMetrics(SM_CXVSCROLL);
+      inner.right = (std::max)(inner.right, LONG(0));
+      inner.bottom = (std::max)(inner.bottom, height);
+      SetWindowPos(node->root, nullptr, 0, -static_cast<int>(node->scroll_y), inner.right, inner.bottom,
+                   SWP_NOZORDER | SWP_NOACTIVATE);
     }
     if (inner.right < inner.left) inner.right = inner.left;
     if (inner.bottom < inner.top) inner.bottom = inner.top;
@@ -448,7 +588,7 @@ struct Context::Impl : std::enable_shared_from_this<Impl> {
     }
   }
   void measure_layout(std::int64_t window) {
-    layout_children_cache.clear(); layout_expansion_cache.clear(); layout_natural_cache.clear();
+    layout_children_cache.clear(); layout_expansion_cache.clear(); layout_natural_cache.clear(); layout_content_cache.clear();
     for (const auto &[id, node] : nodes)
       if (node.window == window && node.parent && layout_visible(node)) layout_children_cache[node.parent].push_back(id);
     // Handles increase at creation and a parent must already exist. Reverse
@@ -482,6 +622,82 @@ struct Context::Impl : std::enable_shared_from_this<Impl> {
     place(window, client);
   }
 
+  std::int64_t scroll_position(const Node &node) const { return node.scroll_y; }
+  void scroll_to(Node &node, std::int64_t offset) {
+    offset = (std::max)(std::int64_t(0), (std::min)(offset, node.scroll_max));
+    if (offset == node.scroll_y) return;
+    node.scroll_y = offset;
+    SCROLLINFO info{};
+    info.cbSize = sizeof info; info.fMask = SIF_POS; info.nPos = static_cast<int>(offset);
+    SetScrollInfo(node.object, SB_VERT, &info, TRUE);
+    SetWindowPos(node.root, nullptr, 0, -static_cast<int>(offset), 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+  }
+  // Keyboard navigation must not move focus to a control scrolled out of view.
+  void reveal(std::int64_t handle) {
+    const auto *target = find(handle);
+    if (!target) return;
+    for (auto parent = target->parent; parent;) {
+      auto *area = find(parent);
+      if (!area) return;
+      if (area->kind == Kind::scroll) {
+        RECT bounds{};
+        GetClientRect(target->object, &bounds);
+        MapWindowPoints(target->object, area->root, reinterpret_cast<POINT *>(&bounds), 2);
+        const auto page = static_cast<std::int64_t>(area->allocation.bottom - area->allocation.top);
+        if (bounds.top < area->scroll_y || bounds.bottom - bounds.top > page) scroll_to(*area, bounds.top);
+        else if (bounds.bottom > area->scroll_y + page) scroll_to(*area, bounds.bottom - page);
+      }
+      parent = area->parent;
+    }
+  }
+  static LONG scroll_line() { return measure(L"Ag").cy + label_padding_y; }
+  void scroll_command(Node &node, WORD command) {
+    const auto page = (std::max)(std::int64_t(1), std::int64_t(node.allocation.bottom - node.allocation.top));
+    switch (command) {
+    case SB_LINEUP: scroll_to(node, node.scroll_y - scroll_line()); break;
+    case SB_LINEDOWN: scroll_to(node, node.scroll_y + scroll_line()); break;
+    case SB_PAGEUP: scroll_to(node, node.scroll_y - page); break;
+    case SB_PAGEDOWN: scroll_to(node, node.scroll_y + page); break;
+    case SB_TOP: scroll_to(node, 0); break;
+    case SB_BOTTOM: scroll_to(node, node.scroll_max); break;
+    case SB_THUMBTRACK: case SB_THUMBPOSITION: {
+      // The message carries only 16 bits of the position.
+      SCROLLINFO info{};
+      info.cbSize = sizeof info; info.fMask = SIF_TRACKPOS;
+      if (GetScrollInfo(node.object, SB_VERT, &info)) scroll_to(node, info.nTrackPos);
+      break;
+    }
+    default: break;
+    }
+  }
+  static void paint_image(const Node &node) {
+    PAINTSTRUCT paint{};
+    const HDC target = BeginPaint(node.object, &paint);
+    if (target && node.bitmap) {
+      RECT client{};
+      GetClientRect(node.object, &client);
+      const auto frame = image_frame(node.image_width, node.image_height, client.right, client.bottom);
+      if (const HDC memory = CreateCompatibleDC(target)) {
+        const HGDIOBJ previous = SelectObject(memory, node.bitmap);
+        SetStretchBltMode(target, HALFTONE);
+        SetBrushOrgEx(target, 0, 0, nullptr);
+        StretchBlt(target, static_cast<int>(frame.x + 0.5), static_cast<int>(frame.y + 0.5),
+                   static_cast<int>(frame.width + 0.5), static_cast<int>(frame.height + 0.5), memory, 0, 0,
+                   static_cast<int>(node.image_width), static_cast<int>(node.image_height), SRCCOPY);
+        SelectObject(memory, previous);
+        DeleteDC(memory);
+      }
+    }
+    EndPaint(node.object, &paint);
+  }
+  // Drops what a node holds besides its window.
+  void release(Node &node) noexcept {
+    text_bytes -= node.text.size();
+    image_pixels -= node.image_width * node.image_height;
+    if (node.bitmap) DeleteObject(node.bitmap);
+    node.bitmap = nullptr;
+  }
+
   // WM_COMMAND is delivered to a control's immediate parent, so windows and
   // containers share this procedure and each services its own children.
   // These are members for the same reason the GTK provider's callbacks are:
@@ -499,7 +715,7 @@ struct Context::Impl : std::enable_shared_from_this<Impl> {
           if (node) {
             if (notification == BN_CLICKED && node->kind == Kind::button) impl->enqueue(handle, 1);
             else if (notification == BN_CLICKED && node->kind == Kind::checkbox) impl->enqueue(handle, 3);
-            else if (notification == EN_CHANGE && node->kind == Kind::entry) impl->enqueue(handle, 2);
+            else if (notification == EN_CHANGE && (node->kind == Kind::entry || node->kind == Kind::text_area)) impl->enqueue(handle, 2);
           }
         }
         return 0;
@@ -507,7 +723,39 @@ struct Context::Impl : std::enable_shared_from_this<Impl> {
       case WM_CLOSE: {
         // Matrix decides when to close; Win32 must not destroy a live handle.
         const auto handle = impl->handle_of(window);
-        if (handle) { impl->enqueue(handle, 4); return 0; }
+        if (auto *node = impl->find(handle)) {
+          // A multi-line EDIT control can post WM_CLOSE to its parent, which
+          // is a layout container here and not a request to close the window.
+          if (node->kind == Kind::window && window == node->object) impl->enqueue(handle, 4);
+          return 0;
+        }
+        break;
+      }
+      case WM_VSCROLL: {
+        auto *node = impl->find(impl->handle_of(window));
+        if (node && node->kind == Kind::scroll && window == node->object && !second) {
+          impl->scroll_command(*node, LOWORD(first));
+          return 0;
+        }
+        break;
+      }
+      case WM_MOUSEWHEEL: {
+        // DefWindowProc passes the wheel to the parent, so an area which has
+        // nothing to scroll leaves the message to an enclosing one.
+        auto *node = impl->find(impl->handle_of(window));
+        if (node && node->kind == Kind::scroll && node->scroll_max) {
+          UINT lines = 3;
+          SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
+          const std::int64_t step = lines == WHEEL_PAGESCROLL ? node->allocation.bottom - node->allocation.top
+                                                              : std::int64_t(lines) * scroll_line();
+          impl->scroll_to(*node, node->scroll_y - GET_WHEEL_DELTA_WPARAM(first) * step / WHEEL_DELTA);
+          return 0;
+        }
+        break;
+      }
+      case WM_PAINT: {
+        auto *node = impl->find(impl->handle_of(window));
+        if (node && node->kind == Kind::image) { paint_image(*node); return 0; }
         break;
       }
       case WM_SIZE: {
@@ -546,8 +794,18 @@ struct Context::Impl : std::enable_shared_from_this<Impl> {
           if (impl->active.load() && !impl->tearing_down) {
             const auto handle = impl->handle_of(control);
             if (handle)
-              if (auto *node = impl->find(handle)) impl->focus_targets[node->window] = handle;
+              if (auto *node = impl->find(handle)) {
+                impl->focus_targets[node->window] = handle;
+                impl->reveal(handle);
+              }
           }
+    }
+    if (message == WM_GETDLGCODE && original && second) {
+      // A multi-line EDIT control claims every key. Leave Tab and Escape to
+      // the dialog manager so keyboard focus can always leave it.
+      const auto *key = reinterpret_cast<const MSG *>(second);
+      if (key->message == WM_KEYDOWN && (key->wParam == VK_TAB || key->wParam == VK_ESCAPE))
+        return CallWindowProcW(original, control, message, first, second) & ~LRESULT(DLGC_WANTALLKEYS | DLGC_WANTTAB);
     }
     return original ? CallWindowProcW(original, control, message, first, second)
                     : DefWindowProcW(control, message, first, second);
@@ -561,9 +819,10 @@ struct Context::Impl : std::enable_shared_from_this<Impl> {
         SetWindowLongPtrW(node.object, GWLP_USERDATA, 0);
         DestroyWindow(node.object);
       }
+    for (auto &[id, node] : nodes) release(node);
     nodes.clear(); handles.clear(); focus_targets.clear();
     events.clear(); snapshots.clear();
-    event_bytes = snapshot_bytes = text_bytes = 0;
+    event_bytes = snapshot_bytes = text_bytes = 0; image_pixels = 0;
     tearing_down = false;
   }
 };
@@ -576,7 +835,7 @@ bool keyboard_message(UINT message) {
          message == WM_DEADCHAR || message == WM_SYSDEADCHAR;
 }
 
-bool focusable(Kind kind) { return kind == Kind::button || kind == Kind::entry || kind == Kind::checkbox; }
+bool focusable(Kind kind) { return kind == Kind::button || kind == Kind::entry || kind == Kind::checkbox || kind == Kind::text_area; }
 
 } // namespace
 
@@ -653,15 +912,17 @@ Result Context::window(const std::string &title, std::int64_t width, std::int64_
   return success(handle);
 }
 
-Result Context::widget(const std::string &kind, std::int64_t parent, const std::string &label) {
+Result Context::widget(const std::string &kind, std::int64_t parent, const std::string &supplied) {
   if (!impl_) return failure("context allocation failed");
   if (auto result = impl_->check(); !result) return result;
-  if (!valid_text(label)) return failure(text_error);
+  if (!valid_text(supplied)) return failure(text_error);
+  const std::string label = kind == "text_area" ? normalize_lines(supplied) : supplied;
   if (label.size() > max_event_text_bytes - impl_->text_bytes) return failure("stored text limit exceeded (16 MiB per context)");
-  if (kind == "entry" && !entry_text_fits(label)) return failure("entry text exceeds 16384 Unicode characters");
+  if (kind == "entry" && !entry_text_fits(label)) return failure(entry_error);
+  if (kind == "text_area" && !area_text_fits(label)) return failure(area_error);
   auto *owner = impl_->find(parent);
   if (!owner) return Impl::bad_handle();
-  if (!container(owner->kind)) return failure("parent must be a window, row, column, or grid");
+  if (!container(owner->kind)) return failure(parent_error);
   if (impl_->nodes.size() >= max_widgets) return failure("widget limit exceeded (4096 per context)");
 
   Impl::Node node; node.parent = parent; node.window = owner->window; node.text = label;
@@ -690,7 +951,23 @@ Result Context::widget(const std::string &kind, std::int64_t parent, const std::
   } else if (kind == "checkbox") {
     node.kind = Kind::checkbox;
     node.object = CreateWindowExW(0, L"BUTTON", wide.c_str(), common | BS_AUTOCHECKBOX | WS_TABSTOP, 0, 0, 0, 0, host, nullptr, instance, nullptr);
-  } else return failure("widget kind must be column, row, grid, label, button, entry, or checkbox");
+  } else if (kind == "text_area") {
+    node.kind = Kind::text_area;
+    node.object = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"",
+                                  common | ES_LEFT | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | WS_VSCROLL | WS_TABSTOP,
+                                  0, 0, 0, 0, host, nullptr, instance, nullptr);
+  } else if (kind == "scroll") {
+    node.kind = Kind::scroll;
+    node.object = CreateWindowExW(WS_EX_CONTROLPARENT, container_class, L"", common | WS_CLIPCHILDREN | WS_VSCROLL,
+                                  0, 0, 0, 0, host, nullptr, instance, nullptr);
+    if (node.object)
+      node.root = CreateWindowExW(WS_EX_CONTROLPARENT, container_class, L"", common | WS_CLIPCHILDREN,
+                                  0, 0, 0, 0, node.object, nullptr, instance, nullptr);
+    if (node.object && !node.root) { DestroyWindow(node.object); node.object = nullptr; }
+  } else if (kind == "image") {
+    node.kind = Kind::image;
+    node.object = CreateWindowExW(0, container_class, wide.c_str(), common, 0, 0, 0, 0, host, nullptr, instance, nullptr);
+  } else return failure(kind_error);
   if (!node.object) return failure("Win32 could not create the widget");
 
   const auto handle = fresh_handle();
@@ -698,6 +975,10 @@ Result Context::widget(const std::string &kind, std::int64_t parent, const std::
   try {
     SendMessageW(node.object, WM_SETFONT, reinterpret_cast<WPARAM>(platform().message_font()), TRUE);
     if (node.kind == Kind::entry) SendMessageW(node.object, EM_SETLIMITTEXT, max_entry_characters, 0);
+    if (node.kind == Kind::text_area) {
+      SendMessageW(node.object, EM_SETLIMITTEXT, max_area_characters, 0);
+      SetWindowTextW(node.object, area_wide(label).c_str());
+    }
     if (owner->kind == Kind::grid) {
       std::vector<std::pair<std::int64_t, std::int64_t>> occupied;
       for (const auto &[id, sibling] : impl_->nodes)
@@ -710,15 +991,19 @@ Result Context::widget(const std::string &kind, std::int64_t parent, const std::
       }
       if (node.placement.row > 65535) { DestroyWindow(node.object); return failure("grid row limit exceeded"); }
     }
-    const HWND object = node.object;
+    const HWND object = node.object, content = node.root;
     const bool track_focus = focusable(node.kind);
-    const bool is_container = container(node.kind);
+    const bool is_container = container(node.kind) || node.kind == Kind::image;
     impl_->nodes.emplace(handle, std::move(node));
     impl_->handles.emplace(object, handle);
     // A control's WM_COMMAND is delivered to its immediate parent, which for
     // anything inside a row, column or grid is that container rather than the
     // window. Without the context here those notifications are dropped.
     if (is_container) SetWindowLongPtrW(object, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(impl_.get()));
+    if (content) {
+      impl_->handles.emplace(content, handle);
+      SetWindowLongPtrW(content, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(impl_.get()));
+    }
     if (track_focus) {
       // Keep the original procedure in the control's user data; the provider
       // only needs WM_SETFOCUS, and every other message stays untouched.
@@ -732,6 +1017,7 @@ Result Context::widget(const std::string &kind, std::int64_t parent, const std::
     auto found = impl_->nodes.find(handle);
     if (found != impl_->nodes.end()) {
       impl_->handles.erase(found->second.object);
+      if (found->second.root) impl_->handles.erase(found->second.root);
       DestroyWindow(found->second.object);
       impl_->nodes.erase(found);
     } else DestroyWindow(node.object);
@@ -760,16 +1046,18 @@ Result Context::grid_attach(std::int64_t grid, std::int64_t child, std::int64_t 
   return success();
 }
 
-Result Context::set_text(std::int64_t handle, const std::string &text) {
+Result Context::set_text(std::int64_t handle, const std::string &supplied) {
   if (!impl_) return failure("context allocation failed");
   if (auto result = impl_->check(); !result) return result;
-  if (!valid_text(text)) return failure(text_error);
+  if (!valid_text(supplied)) return failure(text_error);
   auto *node = impl_->find(handle); if (!node) return Impl::bad_handle();
+  const std::string text = node->kind == Kind::text_area ? normalize_lines(supplied) : supplied;
   if (container(node->kind) && node->kind != Kind::window) return failure("container does not have a text property");
-  if (node->kind == Kind::entry && !entry_text_fits(text)) return failure("entry text exceeds 16384 Unicode characters");
+  if (node->kind == Kind::entry && !entry_text_fits(text)) return failure(entry_error);
+  if (node->kind == Kind::text_area && !area_text_fits(text)) return failure(area_error);
   if (text.size() > max_event_text_bytes - (impl_->text_bytes - node->text.size())) return failure("stored text limit exceeded (16 MiB per context)");
   std::string copy = text;
-  const auto wide = to_wide(copy);
+  const auto wide = node->kind == Kind::text_area ? area_wide(copy) : to_wide(copy);
   // Programmatic writes must not raise a change event.
   ++node->suppress;
   const BOOL changed = SetWindowTextW(node->object, wide.c_str());
@@ -787,15 +1075,37 @@ Result Context::read_text(std::int64_t handle) {
   auto *node = impl_->find(handle); if (!node) return Impl::bad_handle();
   if (container(node->kind) && node->kind != Kind::window) return failure("container does not have a text property");
   Result result;
-  if (node->kind == Kind::entry) {
+  if (node->kind == Kind::entry || node->kind == Kind::text_area) {
     const int length = GetWindowTextLengthW(node->object);
     std::wstring wide(static_cast<std::size_t>(length < 0 ? 0 : length) + 1, L'\0');
     const int copied = GetWindowTextW(node->object, wide.data(), length + 1);
     wide.resize(copied < 0 ? 0 : static_cast<std::size_t>(copied));
     if (!to_utf8(wide, result.text)) return failure("Win32 returned invalid text");
+    if (node->kind == Kind::text_area) result.text = normalize_lines(result.text);
   } else result.text = node->text;
   if (!valid_text(result.text)) return failure(text_error);
   return result;
+}
+
+Result Context::set_image(std::int64_t handle, const std::string &path) {
+  if (!impl_) return failure("context allocation failed");
+  if (auto result = impl_->check(); !result) return result;
+  auto *node = impl_->find(handle); if (!node) return Impl::bad_handle();
+  if (node->kind != Kind::image) return failure("set_image requires an image");
+  ImageFile file;
+  try { if (auto result = read_image(path, file); !result) return result; }
+  catch (...) { return failure("image allocation failed"); }
+  const auto retained = impl_->image_pixels - node->image_width * node->image_height;
+  if (file.width * file.height > max_context_image_pixels - retained) return failure(image_budget_error);
+  const HBITMAP bitmap = decode_image(file.bytes, file.width, file.height);
+  if (!bitmap) return failure("image file could not be decoded");
+  if (node->bitmap) DeleteObject(node->bitmap);
+  node->bitmap = bitmap;
+  node->image_width = file.width; node->image_height = file.height;
+  impl_->image_pixels = retained + file.width * file.height;
+  impl_->relayout(node->window);
+  InvalidateRect(node->object, nullptr, TRUE);
+  return success();
 }
 
 Result Context::set_number(std::int64_t handle, const std::string &property, std::int64_t value) {
@@ -813,12 +1123,22 @@ Result Context::set_number(std::int64_t handle, const std::string &property, std
   const bool flag = property == "visible" || property == "sensitive" || property == "hexpand" || property == "vexpand" || property == "checked";
   const bool margin = property == "margin" || property == "margin_start" || property == "margin_end" || property == "margin_top" || property == "margin_bottom";
   const bool size = property == "width" || property == "height";
-  if (!flag && !margin && !size && property != "spacing") return failure("unknown or read-only numeric property");
+  const bool request = property == "request_width" || property == "request_height";
+  if (!flag && !margin && !size && !request && property != "spacing" && property != "scroll_y")
+    return failure("unknown or read-only numeric property");
+  if (request && !accepts_size_request(node->kind)) return failure(request_error);
+  if (request && (value < 0 || value > 16384)) return failure("requested width and height must be between 0 and 16384");
+  if (property == "scroll_y") {
+    if (node->kind != Kind::scroll) return failure(scroll_error);
+    if (value < 0 || value > std::numeric_limits<std::int32_t>::max()) return failure("scroll position must be between 0 and 2147483647");
+    impl_->scroll_to(*node, value);
+    return success();
+  }
   if (flag && value != 0 && value != 1) return failure("flag properties require exactly 0 or 1");
   if ((margin || property == "spacing") && (value < 0 || value > 4096)) return failure("margins and spacing must be between 0 and 4096");
   if (size && (node->kind != Kind::window || value < 1 || value > 16384)) return failure("width and height are window properties between 1 and 16384");
   if (property == "checked" && node->kind != Kind::checkbox) return failure("checked requires a checkbox");
-  if (property == "spacing" && !container(node->kind)) return failure("spacing requires a window, row, column, or grid");
+  if (property == "spacing" && !container(node->kind)) return failure(spacing_error);
   node->properties[property] = value;
   if (property == "margin")
     for (const auto *side : {"margin_start", "margin_end", "margin_top", "margin_bottom"}) node->properties[side] = value;
@@ -879,8 +1199,18 @@ Result Context::read_number(std::int64_t handle, const std::string &property) {
     return success(property == "width" ? node->allocation.right - node->allocation.left
                                        : node->allocation.bottom - node->allocation.top);
   }
-  if (property == "spacing" && !container(node->kind)) return failure("spacing requires a window, row, column, or grid");
-  if (property != "spacing" && property != "hexpand" && property != "vexpand" && property != "margin" &&
+  if (property == "spacing" && !container(node->kind)) return failure(spacing_error);
+  if (property == "scroll_y" || property == "scroll_max") {
+    if (node->kind != Kind::scroll) return failure(scroll_error);
+    return success(property == "scroll_max" ? node->scroll_max : impl_->scroll_position(*node));
+  }
+  if (property == "image_width" || property == "image_height") {
+    if (node->kind != Kind::image) return failure("image dimensions require an image");
+    return success(property == "image_width" ? node->image_width : node->image_height);
+  }
+  const bool request = property == "request_width" || property == "request_height";
+  if (request && !accepts_size_request(node->kind)) return failure(request_error);
+  if (!request && property != "spacing" && property != "hexpand" && property != "vexpand" && property != "margin" &&
       property != "margin_start" && property != "margin_end" && property != "margin_top" && property != "margin_bottom")
     return failure("unknown numeric property");
   auto found = node->properties.find(property);
@@ -1009,14 +1339,17 @@ Result Context::destroy_widget(std::int64_t handle) {
   // DestroyWindow takes the descendants with it; ignore their notifications.
   impl_->tearing_down = true;
   for (auto id : removed)
-    if (auto *child = impl_->find(id)) impl_->handles.erase(child->object);
+    if (auto *child = impl_->find(id)) {
+      impl_->handles.erase(child->object);
+      if (child->root) impl_->handles.erase(child->root);
+    }
   DestroyWindow(root);
   impl_->tearing_down = false;
 
   for (auto it = removed.rbegin(); it != removed.rend(); ++it) {
     auto found = impl_->nodes.find(*it);
     if (found == impl_->nodes.end()) continue;
-    impl_->text_bytes -= found->second.text.size();
+    impl_->release(found->second);
     impl_->nodes.erase(found);
   }
   const auto targeted = [&](std::int64_t target) { return std::binary_search(removed.begin(), removed.end(), target); };
@@ -1053,7 +1386,7 @@ Result Context::close(std::int64_t window) {
 
   for (auto it = impl_->nodes.begin(); it != impl_->nodes.end();) {
     if (it->second.window != window) { ++it; continue; }
-    impl_->text_bytes -= it->second.text.size();
+    impl_->release(it->second);
     it = impl_->nodes.erase(it);
   }
   for (auto it = impl_->events.begin(); it != impl_->events.end();) {
