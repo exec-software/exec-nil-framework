@@ -172,11 +172,16 @@ if(NIL_ENABLE_LLVM)
             )
         endif()
 
+        if("AArch64" IN_LIST LLVM_TARGETS_TO_BUILD)
+            set(NIL_LLVM_CROSS_COMPONENTS AArch64)
+            target_compile_definitions(nilcompiler_core PRIVATE NIL_LLVM_AARCH64=1)
+        endif()
         llvm_map_components_to_libnames(
             NILCOMPILER_LLVM_LIBRARIES
             Core
             Support
             native
+            ${NIL_LLVM_CROSS_COMPONENTS}
             OrcJIT
             ExecutionEngine
         )
