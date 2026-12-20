@@ -1,0 +1,262 @@
+/*
+ * Copyright (C) 2008 - 2026 Execute Software. All rights reserved.
+ * SPDX-License-Identifier: MIT
+ */
+// nil.std.game on Windows: a Win32 window with WGL and WASAPI. OpenGL and COM
+// load on first use, so other programs gain no dependency.
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef UNICODE
+#define UNICODE
+#endif
+#include "game_platform.hpp"
+
+#include <windows.h>
+#include <windowsx.h>
+#include <audioclient.h>
+#include <mmdeviceapi.h>
+
+#include <algorithm>
+#include <atomic>
+#include <thread>
+
+namespace ny::game {
+namespace {
+std::wstring wide(const std::string &text) {
+  std::wstring result(std::size_t(MultiByteToWideChar(CP_UTF8, 0, text.data(), int(text.size()), nullptr, 0)), L'\0');
+  if (!result.empty()) MultiByteToWideChar(CP_UTF8, 0, text.data(), int(text.size()), &result[0], int(result.size()));
+  return result;
+}
+
+struct Wgl {
+  HMODULE library = nullptr;
+  HGLRC(WINAPI *create)(HDC) = nullptr;
+  BOOL(WINAPI *destroy)(HGLRC) = nullptr;
+  BOOL(WINAPI *current)(HDC, HGLRC) = nullptr;
+  PROC(WINAPI *find)(LPCSTR) = nullptr;
+  bool ready = false;
+  template <typename Function> bool get(Function &function, const char *name) {
+    function = reinterpret_cast<Function>(reinterpret_cast<void *>(GetProcAddress(library, name)));
+    return function != nullptr;
+  }
+  Wgl() {
+    library = LoadLibraryW(L"opengl32.dll");
+    ready = library && get(create, "wglCreateContext") && get(destroy, "wglDeleteContext") &&
+            get(current, "wglMakeCurrent") && get(find, "wglGetProcAddress");
+  }
+};
+Wgl &wgl() { static Wgl all; return all; }
+
+std::string key_name(WPARAM key) {
+  if (key >= 'A' && key <= 'Z') return std::string(1, char(key + 32));
+  if (key >= '0' && key <= '9') return std::string(1, char(key));
+  if (key >= VK_F1 && key <= VK_F12) return "f" + std::to_string(key - VK_F1 + 1);
+  switch (key) {
+  case VK_LEFT: return "left"; case VK_RIGHT: return "right"; case VK_UP: return "up"; case VK_DOWN: return "down";
+  case VK_SPACE: return "space"; case VK_RETURN: return "enter"; case VK_ESCAPE: return "escape"; case VK_TAB: return "tab";
+  case VK_BACK: return "backspace"; case VK_DELETE: return "delete"; case VK_SHIFT: return "shift";
+  case VK_CONTROL: return "control"; case VK_MENU: return "alt";
+  }
+  return {};
+}
+
+const wchar_t *const window_class = L"NILFrameworkGame";
+
+class WindowsPlatform final : public Platform {
+public:
+  ~WindowsPlatform() override {
+    stop_sound();
+    if (context_) { wgl().current(nullptr, nullptr); wgl().destroy(context_); }
+    if (device_) ReleaseDC(window_, device_);
+    if (window_) { SetWindowLongPtrW(window_, GWLP_USERDATA, 0); DestroyWindow(window_); }
+  }
+
+  bool open(const std::string &title, int width, int height, std::string &error) {
+    if (!wgl().ready) { error = "games on Windows need OpenGL"; return false; }
+    const auto instance = GetModuleHandleW(nullptr);
+    WNDCLASSW kind{};
+    kind.style = CS_OWNDC; kind.lpfnWndProc = &receive; kind.hInstance = instance; kind.lpszClassName = window_class;
+    kind.hCursor = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
+    kind.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(1)); // the program's own icon, when it has one
+    RegisterClassW(&kind); // Already registered is fine.
+
+    RECT area{}; SystemParametersInfoW(SPI_GETWORKAREA, 0, &area, 0);
+    const double room_x = std::max(320L, area.right - area.left) * 0.9, room_y = std::max(240L, area.bottom - area.top) * 0.85;
+    const double fit = std::min({1.0, room_x / width, room_y / height});
+    RECT frame{0, 0, std::max(64, int(width * fit)), std::max(64, int(height * fit))};
+    AdjustWindowRect(&frame, WS_OVERLAPPEDWINDOW, FALSE);
+    window_ = CreateWindowW(window_class, wide(title).c_str(), WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
+                            frame.right - frame.left, frame.bottom - frame.top, nullptr, nullptr, instance, nullptr);
+    if (!window_) { error = "there is no desktop to open a window on"; return false; }
+    SetWindowLongPtrW(window_, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
+    device_ = GetDC(window_);
+
+    // A modern context and smooth edges can only be asked for through an old
+    // context, and a window accepts one pixel format, so a helper window asks.
+    using CreateContext = HGLRC(WINAPI *)(HDC, HGLRC, const int *);
+    using ChooseFormat = BOOL(WINAPI *)(HDC, const int *, const FLOAT *, UINT, int *, UINT *);
+    using SwapInterval = BOOL(WINAPI *)(int);
+    CreateContext create = nullptr; ChooseFormat choose = nullptr; SwapInterval interval = nullptr;
+    PIXELFORMATDESCRIPTOR basic{};
+    basic.nSize = sizeof basic; basic.nVersion = 1; basic.dwFlags = PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER;
+    basic.iPixelType = PFD_TYPE_RGBA; basic.cColorBits = 32; basic.cAlphaBits = 8;
+    if (HWND helper = CreateWindowW(window_class, L"", WS_OVERLAPPEDWINDOW, 0, 0, 16, 16, nullptr, nullptr, instance, nullptr)) {
+      HDC device = GetDC(helper);
+      if (SetPixelFormat(device, ChoosePixelFormat(device, &basic), &basic)) {
+        if (HGLRC old = wgl().create(device)) {
+          wgl().current(device, old);
+          create = find<CreateContext>("wglCreateContextAttribsARB");
+          choose = find<ChooseFormat>("wglChoosePixelFormatARB");
+          interval = find<SwapInterval>("wglSwapIntervalEXT");
+          wgl().current(nullptr, nullptr); wgl().destroy(old);
+        }
+      }
+      ReleaseDC(helper, device); DestroyWindow(helper);
+    }
+    int format = 0; UINT count = 0;
+    const int smooth[] = {0x2001, 1, 0x2010, 1, 0x2011, 1, 0x2013, 0x202B, 0x2014, 32, 0x2041, 1, 0x2042, 4, 0};
+    if (!choose || !choose(device_, smooth, nullptr, 1, &format, &count) || !count) format = ChoosePixelFormat(device_, &basic);
+    const int wanted[] = {0x2091, 3, 0x2092, 3, 0x9126, 1, 0};
+    if (create && SetPixelFormat(device_, format, &basic)) context_ = create(device_, nullptr, wanted);
+    if (!context_ || !wgl().current(device_, context_)) { error = "games need a graphics driver with OpenGL 3.3"; return false; }
+    if (interval) interval(1);
+    ShowWindow(window_, SW_SHOWNORMAL);
+    SetForegroundWindow(window_);
+    return true;
+  }
+
+  void poll(std::vector<Input> &events, bool wait) override {
+    if (wait) MsgWaitForMultipleObjects(0, nullptr, FALSE, 250, QS_ALLINPUT);
+    MSG message;
+    while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&message); DispatchMessageW(&message); }
+    events.insert(events.end(), events_.begin(), events_.end());
+    events_.clear();
+  }
+  bool surface(int &width, int &height, bool &) override {
+    RECT area{}; GetClientRect(window_, &area);
+    width = area.right; height = area.bottom;
+    return !minimized_;
+  }
+  void present() override { SwapBuffers(device_); }
+  void *function(const char *name) override {
+    if (auto *found = find<void *>(name)) return found;
+    return reinterpret_cast<void *>(GetProcAddress(wgl().library, name));
+  }
+  bool embedded() const override { return false; }
+
+  bool start_sound(Mixer mixer, void *context) override {
+    playing_ = true;
+    sound_ = std::thread([this, mixer, context] { play(mixer, context); });
+    return true;
+  }
+  void stop_sound() override { playing_ = false; if (sound_.joinable()) sound_.join(); }
+
+private:
+  template <typename Function> static Function find(const char *name) {
+    const auto found = reinterpret_cast<std::intptr_t>(wgl().find(name));
+    // Some drivers answer 1, 2, 3 or -1 for a function they lack.
+    return found >= -1 && found <= 3 ? nullptr : reinterpret_cast<Function>(found);
+  }
+
+  void play(Mixer mixer, void *context) {
+    const HMODULE com = LoadLibraryW(L"ole32.dll");
+    if (!com) return;
+    const auto initialize = reinterpret_cast<HRESULT(WINAPI *)(void *, DWORD)>(reinterpret_cast<void *>(GetProcAddress(com, "CoInitializeEx")));
+    const auto uninitialize = reinterpret_cast<void(WINAPI *)()>(reinterpret_cast<void *>(GetProcAddress(com, "CoUninitialize")));
+    const auto create = reinterpret_cast<HRESULT(WINAPI *)(const GUID &, void *, DWORD, const GUID &, void **)>(
+        reinterpret_cast<void *>(GetProcAddress(com, "CoCreateInstance")));
+    if (!initialize || !uninitialize || !create || FAILED(initialize(nullptr, 0))) return;
+    const GUID enumerator_class{0xBCDE0395, 0xE52F, 0x467C, {0x8E, 0x3D, 0xC4, 0x57, 0x92, 0x91, 0x69, 0x2E}};
+    const GUID enumerator_id{0xA95664D2, 0x9614, 0x4F35, {0xA7, 0x46, 0xDE, 0x8D, 0xB6, 0x36, 0x17, 0xE6}};
+    const GUID client_id{0x1CB9AD4C, 0xDBFA, 0x4C32, {0xB1, 0x78, 0xC2, 0xF5, 0x68, 0xA7, 0x03, 0xB2}};
+    const GUID render_id{0xF294ACFC, 0x3146, 0x4483, {0xA7, 0xBF, 0xAD, 0xDC, 0xA7, 0xC2, 0x60, 0xE2}};
+    WAVEFORMATEX format{};
+    format.wFormatTag = 3; format.nChannels = 2; format.nSamplesPerSec = 48000; format.wBitsPerSample = 32;
+    format.nBlockAlign = 8; format.nAvgBytesPerSec = 48000 * 8;
+    // Headphones can come and go; every pass plays on the device of that moment.
+    while (playing_) {
+      IMMDeviceEnumerator *enumerator = nullptr; IMMDevice *device = nullptr; IAudioClient *client = nullptr; IAudioRenderClient *render = nullptr;
+      const HANDLE ready = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+      UINT32 size = 0;
+      // Shared mode, woken by the event, with Windows converting the format.
+      const DWORD flags = 0x00040000 | 0x80000000 | 0x08000000;
+      const bool started = ready && SUCCEEDED(create(enumerator_class, nullptr, 1, enumerator_id, reinterpret_cast<void **>(&enumerator))) &&
+          SUCCEEDED(enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &device)) &&
+          SUCCEEDED(device->Activate(client_id, 1, nullptr, reinterpret_cast<void **>(&client))) &&
+          SUCCEEDED(client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 400000, 0, &format, nullptr)) &&
+          SUCCEEDED(client->SetEventHandle(ready)) && SUCCEEDED(client->GetBufferSize(&size)) &&
+          SUCCEEDED(client->GetService(render_id, reinterpret_cast<void **>(&render))) && SUCCEEDED(client->Start());
+      while (started && playing_) {
+        WaitForSingleObject(ready, 100);
+        UINT32 queued = 0; BYTE *samples = nullptr;
+        if (FAILED(client->GetCurrentPadding(&queued))) break;
+        if (queued >= size) continue;
+        if (FAILED(render->GetBuffer(size - queued, &samples))) break;
+        mixer(context, reinterpret_cast<float *>(samples), size - queued);
+        render->ReleaseBuffer(size - queued, 0);
+      }
+      if (started) client->Stop();
+      if (render) render->Release();
+      if (client) client->Release();
+      if (device) device->Release();
+      if (enumerator) enumerator->Release();
+      if (ready) CloseHandle(ready);
+      for (int wait = 0; wait < 20 && playing_; ++wait) Sleep(50);
+    }
+    uninitialize();
+  }
+
+  void pointer(LPARAM where) {
+    Input input; input.kind = Input::Kind::pointer;
+    input.x = GET_X_LPARAM(where); input.y = GET_Y_LPARAM(where); input.down = held_;
+    events_.push_back(input);
+  }
+  void tell(Input::Kind kind) { Input input; input.kind = kind; events_.push_back(input); }
+
+  static LRESULT CALLBACK receive(HWND window, UINT message, WPARAM first, LPARAM second) {
+    auto *self = reinterpret_cast<WindowsPlatform *>(GetWindowLongPtrW(window, GWLP_USERDATA));
+    if (!self) return DefWindowProcW(window, message, first, second);
+    switch (message) {
+    case WM_CLOSE: self->tell(Input::Kind::close); return 0; // The game closes its own window.
+    case WM_KEYDOWN: case WM_KEYUP: case WM_SYSKEYDOWN: case WM_SYSKEYUP: {
+      const bool down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
+      Input input; input.name = key_name(first); input.down = down;
+      if (!input.name.empty()) self->events_.push_back(input);
+      // Alt+F4 and the other system shortcuts keep working; Alt alone and F10
+      // would otherwise stop the game to show a menu it does not have.
+      if ((message == WM_SYSKEYDOWN || message == WM_SYSKEYUP) && first != VK_MENU && first != VK_F10) break;
+      return 0;
+    }
+    case WM_LBUTTONDOWN: self->held_ = true; SetCapture(window); self->pointer(second); return 0;
+    case WM_LBUTTONUP: self->held_ = false; ReleaseCapture(); self->pointer(second); return 0;
+    case WM_MOUSEMOVE: self->pointer(second); return 0;
+    case WM_KILLFOCUS: self->held_ = false; self->tell(Input::Kind::cancel); return 0;
+    case WM_SIZE:
+      if ((first == SIZE_MINIMIZED) != self->minimized_) {
+        self->minimized_ = !self->minimized_;
+        self->tell(self->minimized_ ? Input::Kind::suspend : Input::Kind::resume);
+      }
+      return 0;
+    case WM_ERASEBKGND: return 1;
+    }
+    return DefWindowProcW(window, message, first, second);
+  }
+
+  HWND window_ = nullptr;
+  HDC device_ = nullptr;
+  HGLRC context_ = nullptr;
+  std::vector<Input> events_;
+  bool held_ = false, minimized_ = false;
+  std::atomic<bool> playing_{false};
+  std::thread sound_;
+};
+} // namespace
+
+bool platform_available() { return wgl().ready; }
+std::unique_ptr<Platform> open_platform(const std::string &title, int width, int height, std::string &error) {
+  auto platform = std::make_unique<WindowsPlatform>();
+  if (!platform->open(title, width, height, error)) return nullptr;
+  return platform;
+}
+} // namespace ny::game

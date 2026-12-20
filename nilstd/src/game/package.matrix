@@ -1,0 +1,382 @@
+@pragma once
+book nil.std.game
+
+read nil.std.core.result
+
+!!! Games for every platform from one source. A game draws on a canvas whose
+!!! size it chooses. The canvas is scaled to fit the window or screen, keeping
+!!! its proportions, so positions mean the same thing on every device.
+!!!
+!!! Positions, sizes and angles are doubles. Positions start at the top left,
+!!! y grows downward, and angles are radians, clockwise. Colors come from
+!!! `rgb`, `rgba` or a literal such as 0xRRGGBBAA.
+!!!
+!!! Drawing and input calls return no result to check. The first mistake in a
+!!! frame, such as an unknown key, is the error of that frame's `show-frame`.
+
+!!! Handles are checked by the runtime on every use.
+public GameWindow begin record
+    field handle as number
+end record
+
+public GamePicture begin record
+    field handle as number
+end record
+
+public GameSound begin record
+    field handle as number
+end record
+
+public GameFont begin record
+    field handle as number
+end record
+
+!!! One playing sound.
+public GameVoice begin record
+    field handle as number
+end record
+
+note intrinsic "game.v1.available"
+game-provider-available returns boolean
+
+note intrinsic "game.v1.open"
+game-provider-open receives title as text, width as number, height as number returns Result of number, text
+
+note intrinsic "game.v1.load"
+game-provider-load receives game as number, kind as text, path as text returns Result of number, text
+
+note intrinsic "game.v1.region"
+game-provider-region receives picture as number, x as number, y as number, width as number, height as number returns Result of number, text
+
+note intrinsic "game.v1.begin_frame"
+game-provider-begin-frame receives game as number, background as number returns Result of number, text
+
+note intrinsic "game.v1.end_frame"
+game-provider-end-frame receives handle as number returns Result of number, text
+
+note intrinsic "game.v1.close"
+game-provider-close receives handle as number returns Result of number, text
+
+note intrinsic "game.v1.release"
+game-provider-release receives handle as number returns Result of number, text
+
+note intrinsic "game.v1.camera"
+game-provider-camera receives game as number, x as override double, y as override double, zoom as override double, angle as override double returns Result of number, text
+
+note intrinsic "game.v1.sprite"
+game-provider-sprite receives game as number, picture as number, x as override double, y as override double, width as override double, height as override double, angle as override double, tint as number returns Result of number, text
+
+note intrinsic "game.v1.shape"
+game-provider-shape receives game as number, kind as text, x1 as override double, y1 as override double, x2 as override double, y2 as override double, thickness as override double, paint as number returns Result of number, text
+
+note intrinsic "game.v1.text"
+game-provider-text receives game as number, font as number, content as text, x as override double, y as override double, height as override double, alignment as number, paint as number returns Result of number, text
+
+note intrinsic "game.v1.text_width"
+game-provider-text-width receives game as number, font as number, content as text, height as override double returns Result of override double, text
+
+note intrinsic "game.v1.read"
+game-provider-read receives handle as number, property as text, index as number returns Result of override double, text
+
+note intrinsic "game.v1.key"
+game-provider-key receives game as number, name as text, edge as number returns Result of number, text
+
+note intrinsic "game.v1.play"
+game-provider-play receives sound as number, volume as override double, repeats as number returns Result of number, text
+
+note intrinsic "game.v1.set_volume"
+game-provider-set-volume receives voice as number, volume as override double returns Result of number, text
+
+note intrinsic "game.v1.stop"
+game-provider-stop receives voice as number returns Result of number, text
+
+!!! Mistakes of the calls below are kept by the runtime and reported by
+!!! `show-frame` or `next-frame`, so they need no result of their own.
+game-flag receives outcome as Result of number, text returns boolean begin paragraph
+    consider outcome
+        when Result.Ok holding status then give status equals 1
+        when Result.Error holding failure then give no
+    end consider
+end paragraph
+
+game-handle receives outcome as Result of number, text returns number begin paragraph
+    consider outcome
+        when Result.Ok holding handle then give handle
+        when Result.Error holding failure then give 0
+    end consider
+end paragraph
+
+game-real receives outcome as Result of override double, text returns override double begin paragraph
+    consider outcome
+        when Result.Ok holding amount then give amount
+        when Result.Error holding failure then give 0.0
+    end consider
+end paragraph
+
+game-status receives outcome as Result of number, text returns Result of boolean, text begin paragraph
+    consider outcome
+        when Result.Ok holding status then give Result.Ok holding (status equals 1)
+        when Result.Error holding failure then give Result.Error holding failure
+    end consider
+end paragraph
+
+!!! Whether this computer or device has what games need.
+public games-available returns boolean begin paragraph
+    give game-provider-available with nothing
+end paragraph
+
+!!! Opens the game window, with a canvas of this size in the game's own units.
+!!! A program has one game window at a time.
+public open-game receives title as text, width as number, height as number returns Result of GameWindow, text begin paragraph
+    consider game-provider-open with title, width, height
+        when Result.Ok holding handle then give Result.Ok holding (build nil.std.game.GameWindow with handle being handle)
+        when Result.Error holding failure then give Result.Error holding failure
+    end consider
+end paragraph
+
+!!! Waits for the next frame, reads the player's input and clears the canvas.
+!!! Gives `no` once the player closes the window. While the game
+!!! is hidden it sleeps here, after one more frame in which `is-hidden` is true.
+public next-frame receives game as GameWindow, background as number returns Result of boolean, text begin paragraph
+    give game-status with (game-provider-begin-frame with game.handle, background)
+end paragraph
+
+!!! Shows what was drawn since `next-frame`.
+public show-frame receives game as GameWindow returns Result of boolean, text begin paragraph
+    give game-status with (game-provider-end-frame with game.handle)
+end paragraph
+
+!!! Closes the window and unloads everything loaded for it.
+public close-game receives game as GameWindow returns Result of boolean, text begin paragraph
+    give game-status with (game-provider-close with game.handle)
+end paragraph
+
+!!! Loads a PNG or JPEG picture.
+public load-picture receives game as GameWindow, path as text returns Result of GamePicture, text begin paragraph
+    consider game-provider-load with game.handle, "image", path
+        when Result.Ok holding handle then give Result.Ok holding (build nil.std.game.GamePicture with handle being handle)
+        when Result.Error holding failure then give Result.Error holding failure
+    end consider
+end paragraph
+
+!!! Loads a picture whose pixels stay sharp squares when it is enlarged.
+public load-pixel-art receives game as GameWindow, path as text returns Result of GamePicture, text begin paragraph
+    consider game-provider-load with game.handle, "pixels", path
+        when Result.Ok holding handle then give Result.Ok holding (build nil.std.game.GamePicture with handle being handle)
+        when Result.Error holding failure then give Result.Error holding failure
+    end consider
+end paragraph
+
+!!! Loads a WAV or Ogg Vorbis sound of up to ten minutes.
+public load-sound receives game as GameWindow, path as text returns Result of GameSound, text begin paragraph
+    consider game-provider-load with game.handle, "sound", path
+        when Result.Ok holding handle then give Result.Ok holding (build nil.std.game.GameSound with handle being handle)
+        when Result.Error holding failure then give Result.Error holding failure
+    end consider
+end paragraph
+
+!!! Loads a TrueType or OpenType font.
+public load-font receives game as GameWindow, path as text returns Result of GameFont, text begin paragraph
+    consider game-provider-load with game.handle, "font", path
+        when Result.Ok holding handle then give Result.Ok holding (build nil.std.game.GameFont with handle being handle)
+        when Result.Error holding failure then give Result.Error holding failure
+    end consider
+end paragraph
+
+!!! One rectangle of a picture, measured in its pixels, such as a frame of a sprite sheet.
+public picture-part receives picture as GamePicture, x as number, y as number, width as number, height as number returns Result of GamePicture, text begin paragraph
+    consider game-provider-region with picture.handle, x, y, width, height
+        when Result.Ok holding handle then give Result.Ok holding (build nil.std.game.GamePicture with handle being handle)
+        when Result.Error holding failure then give Result.Error holding failure
+    end consider
+end paragraph
+
+public release-picture receives picture as GamePicture returns Result of boolean, text begin paragraph
+    give game-status with (game-provider-release with picture.handle)
+end paragraph
+
+public release-sound receives sound as GameSound returns Result of boolean, text begin paragraph
+    give game-status with (game-provider-release with sound.handle)
+end paragraph
+
+public release-font receives font as GameFont returns Result of boolean, text begin paragraph
+    give game-status with (game-provider-release with font.handle)
+end paragraph
+
+!!! An opaque color. Each part goes from 0 to 255.
+public rgb receives red as number, green as number, blue as number returns number begin paragraph
+    give rgba with red, green, blue, 255
+end paragraph
+
+!!! A color with an opacity, from 0 for invisible to 255.
+public rgba receives red as number, green as number, blue as number, opacity as number returns number begin paragraph
+    give red times 16777216 plus green times 65536 plus blue times 256 plus opacity
+end paragraph
+
+!!! Draws a picture at its own size, centered on a position.
+public draw-picture receives game as GameWindow, picture as GamePicture, x as override double, y as override double returns nothing begin paragraph
+    evaluate game-flag with (game-provider-sprite with game.handle, picture.handle, x, y, (picture-width with picture), (picture-height with picture), 0.0, 0xFFFFFFFF)
+end paragraph
+
+!!! Draws a picture centered on a position. The tint multiplies its colors; white leaves them alone.
+public draw-picture-as receives game as GameWindow, picture as GamePicture, x as override double, y as override double, width as override double, height as override double, angle as override double, tint as number returns nothing begin paragraph
+    evaluate game-flag with (game-provider-sprite with game.handle, picture.handle, x, y, width, height, angle, tint)
+end paragraph
+
+!!! Draws a filled rectangle from its top left corner.
+public draw-rectangle receives game as GameWindow, x as override double, y as override double, width as override double, height as override double, paint as number returns nothing begin paragraph
+    evaluate game-flag with (game-provider-shape with game.handle, "rectangle", x, y, width, height, 0.0, paint)
+end paragraph
+
+!!! Draws a filled circle around its center.
+public draw-circle receives game as GameWindow, x as override double, y as override double, radius as override double, paint as number returns nothing begin paragraph
+    evaluate game-flag with (game-provider-shape with game.handle, "circle", x, y, radius, 0.0, 0.0, paint)
+end paragraph
+
+!!! Draws a straight line.
+public draw-line receives game as GameWindow, x1 as override double, y1 as override double, x2 as override double, y2 as override double, thickness as override double, paint as number returns nothing begin paragraph
+    evaluate game-flag with (game-provider-shape with game.handle, "line", x1, y1, x2, y2, thickness, paint)
+end paragraph
+
+!!! Draws text in the built-in font, from its top left corner.
+public draw-text receives game as GameWindow, content as text, x as override double, y as override double, height as override double, paint as number returns nothing begin paragraph
+    evaluate game-flag with (game-provider-text with game.handle, 0, content, x, y, height, 0, paint)
+end paragraph
+
+!!! Draws text in the built-in font, centered across a position.
+public draw-text-centered receives game as GameWindow, content as text, x as override double, y as override double, height as override double, paint as number returns nothing begin paragraph
+    evaluate game-flag with (game-provider-text with game.handle, 0, content, x, y, height, 1, paint)
+end paragraph
+
+!!! Draws text in the built-in font, ending at a position.
+public draw-text-right receives game as GameWindow, content as text, x as override double, y as override double, height as override double, paint as number returns nothing begin paragraph
+    evaluate game-flag with (game-provider-text with game.handle, 0, content, x, y, height, 2, paint)
+end paragraph
+
+!!! Draws text in a loaded font, from its top left corner.
+public draw-text-in receives game as GameWindow, font as GameFont, content as text, x as override double, y as override double, height as override double, paint as number returns nothing begin paragraph
+    evaluate game-flag with (game-provider-text with game.handle, font.handle, content, x, y, height, 0, paint)
+end paragraph
+
+!!! Looks at a position, enlarged by zoom and turned by angle. It stays until changed;
+!!! the start is the middle of the canvas, zoom 1.0 and angle 0.0.
+public set-camera receives game as GameWindow, x as override double, y as override double, zoom as override double, angle as override double returns nothing begin paragraph
+    evaluate game-flag with (game-provider-camera with game.handle, x, y, zoom, angle)
+end paragraph
+
+!!! The width of text in the built-in font at a height.
+public text-width receives game as GameWindow, content as text, height as override double returns override double begin paragraph
+    give game-real with (game-provider-text-width with game.handle, 0, content, height)
+end paragraph
+
+!!! A picture's width in pixels.
+public picture-width receives picture as GamePicture returns override double begin paragraph
+    give game-real with (game-provider-read with picture.handle, "width", 0)
+end paragraph
+
+!!! A picture's height in pixels.
+public picture-height receives picture as GamePicture returns override double begin paragraph
+    give game-real with (game-provider-read with picture.handle, "height", 0)
+end paragraph
+
+!!! Seconds since the previous frame, at most a tenth. Multiply speeds by it.
+public frame-seconds receives game as GameWindow returns override double begin paragraph
+    give game-real with (game-provider-read with game.handle, "elapsed", 0)
+end paragraph
+
+!!! Seconds played, without the time the game was hidden.
+public play-time receives game as GameWindow returns override double begin paragraph
+    give game-real with (game-provider-read with game.handle, "time", 0)
+end paragraph
+
+!!! Whether the game has just left the screen: a good moment to save.
+public is-hidden receives game as GameWindow returns boolean begin paragraph
+    give (game-real with (game-provider-read with game.handle, "suspended", 0)) is greater than 0.0
+end paragraph
+
+!!! Whether a key is held. Keys are "a" to "z", "0" to "9", "f1" to "f12", "left", "right",
+!!! "up", "down", "space", "enter", "escape", "tab", "backspace", "delete", "shift", "control" and "alt".
+public is-key-down receives game as GameWindow, name as text returns boolean begin paragraph
+    give game-flag with (game-provider-key with game.handle, name, 0)
+end paragraph
+
+!!! Whether a key went down since the previous frame.
+public was-key-pressed receives game as GameWindow, name as text returns boolean begin paragraph
+    give game-flag with (game-provider-key with game.handle, name, 1)
+end paragraph
+
+!!! Whether a key came up since the previous frame.
+public was-key-released receives game as GameWindow, name as text returns boolean begin paragraph
+    give game-flag with (game-provider-key with game.handle, name, 2)
+end paragraph
+
+!!! The pointer is the mouse or the first finger, so one piece of code serves both.
+!!! Its position is on the canvas, whatever the camera shows.
+public pointer-x receives game as GameWindow returns override double begin paragraph
+    give game-real with (game-provider-read with game.handle, "pointer_x", 0)
+end paragraph
+
+!!! The pointer's vertical position on the canvas.
+public pointer-y receives game as GameWindow returns override double begin paragraph
+    give game-real with (game-provider-read with game.handle, "pointer_y", 0)
+end paragraph
+
+!!! The position in the world under the pointer, seen through the camera.
+public world-pointer-x receives game as GameWindow returns override double begin paragraph
+    give game-real with (game-provider-read with game.handle, "world_x", 0)
+end paragraph
+
+!!! The vertical position in the world under the pointer.
+public world-pointer-y receives game as GameWindow returns override double begin paragraph
+    give game-real with (game-provider-read with game.handle, "world_y", 0)
+end paragraph
+
+!!! Whether the mouse button or a finger is down.
+public is-pointer-down receives game as GameWindow returns boolean begin paragraph
+    give (game-real with (game-provider-read with game.handle, "pointer_down", 0)) is greater than 0.0
+end paragraph
+
+!!! Whether it went down since the previous frame.
+public was-pointer-pressed receives game as GameWindow returns boolean begin paragraph
+    give (game-real with (game-provider-read with game.handle, "pointer_pressed", 0)) is greater than 0.0
+end paragraph
+
+!!! Whether it came up since the previous frame.
+public was-pointer-released receives game as GameWindow returns boolean begin paragraph
+    give (game-real with (game-provider-read with game.handle, "pointer_released", 0)) is greater than 0.0
+end paragraph
+
+!!! How many fingers are down, for games which use several.
+public touch-count receives game as GameWindow returns number begin paragraph
+    give (game-real with (game-provider-read with game.handle, "touches", 0)) becomes number
+end paragraph
+
+!!! The position of one finger, counted from 0.
+public touch-x receives game as GameWindow, index as number returns override double begin paragraph
+    give game-real with (game-provider-read with game.handle, "touch_x", index)
+end paragraph
+
+!!! The vertical position of one finger, counted from 0.
+public touch-y receives game as GameWindow, index as number returns override double begin paragraph
+    give game-real with (game-provider-read with game.handle, "touch_y", index)
+end paragraph
+
+!!! Plays a sound once, at a volume from 0.0 to 1.0.
+public play-sound receives sound as GameSound, volume as override double returns GameVoice begin paragraph
+    give build nil.std.game.GameVoice with handle being (game-handle with (game-provider-play with sound.handle, volume, 0))
+end paragraph
+
+!!! Plays a sound again and again until it is stopped.
+public play-music receives sound as GameSound, volume as override double returns GameVoice begin paragraph
+    give build nil.std.game.GameVoice with handle being (game-handle with (game-provider-play with sound.handle, volume, 1))
+end paragraph
+
+!!! Stops a playing sound. One which already ended is fine.
+public stop-voice receives voice as GameVoice returns nothing begin paragraph
+    evaluate game-flag with (game-provider-stop with voice.handle)
+end paragraph
+
+!!! Changes the volume of a playing sound.
+public set-voice-volume receives voice as GameVoice, volume as override double returns nothing begin paragraph
+    evaluate game-flag with (game-provider-set-volume with voice.handle, volume)
+end paragraph

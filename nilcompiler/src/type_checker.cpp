@@ -8,6 +8,7 @@
 #include "dynamic_type.hpp"
 #include "checked_conversion_intrinsic.hpp"
 #include "ui_intrinsic.hpp"
+#include "game_intrinsic.hpp"
 #include "webview_intrinsic.hpp"
 #include "nil_contract.hpp"
 #include "numeric_literal.hpp"
@@ -3347,17 +3348,20 @@ void type_checker::visit(ast_function_decl &p) {
     if (arguments.size() != 1 || arguments.front().name || arguments.front().kind != "text") continue;
     const auto &provider = arguments.front().value;
     const bool is_webview = provider.rfind("webview.v1.", 0) == 0;
-    if (!is_webview && provider.rfind("ui.v1.", 0) != 0) continue;
+    const bool is_game = provider.rfind("game.v1.", 0) == 0;
+    if (!is_webview && !is_game && provider.rfind("ui.v1.", 0) != 0) continue;
     const auto contract = is_webview ? webview::intrinsic(provider) : ui::intrinsic(provider);
-    const std::string family = is_webview ? "WebView" : "UI";
-    if (!contract) {
+    const auto game = game::intrinsic(provider);
+    const std::string family = is_webview ? "WebView" : is_game ? "game" : "UI";
+    if (!contract && !game) {
       add_error(p.line, "Unknown " + family + " intrinsic '" + provider + "'");
       continue;
     }
     // Core Result may remain a short built-in name after ordinary import
     // resolution. Prove its declaration owner before qualifying the ABI;
     // never accept an unrelated user enum merely because its leaf is Result.
-    if (contract->output != ui::Output::capability && p.return_type) {
+    const bool returns_result = game ? game->output != game::Output::capability : contract->output != ui::Output::capability;
+    if (returns_result && p.return_type) {
       const auto parts = parse_generic_type_string(*p.return_type);
       const auto *owner = resolve_pattern_type_symbol(parts.base_name);
       if (owner && canonical_std_namespace(owner->name) == "nil::std::core::Result" &&
@@ -3372,8 +3376,9 @@ void type_checker::visit(ast_function_decl &p) {
       parameters.push_back(parameter.type_name.value_or(""));
       ordinary = ordinary && !parameter.is_ref && !parameter.is_variadic && !parameter.default_value;
     }
-    if (!ordinary || !ui::signature_matches(*contract, parameters, p.return_type.value_or("void")))
-      add_error(p.line, provider + " requires the exact " + family + " ABI " + ui::signature(*contract) +
+    const auto returned = p.return_type.value_or("void");
+    if (!ordinary || !(game ? game::signature_matches(*game, parameters, returned) : ui::signature_matches(*contract, parameters, returned)))
+      add_error(p.line, provider + " requires the exact " + family + " ABI " + (game ? game::signature(*game) : ui::signature(*contract)) +
           "; use a module-level, non-generic function without reference, variadic, or default parameters and import nil.std.core.result");
   }
 

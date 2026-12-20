@@ -51,14 +51,17 @@ set(NILCOMPILER_CORE_SOURCES
 # exactly one of them is ever compiled into the runtime.
 if(WIN32)
     set(NIL_UI_PROVIDER_SOURCE src/ui_runtime_win32.cpp)
+    set(NIL_GAME_PLATFORM_SOURCE src/game_platform_win32.cpp)
 elseif(APPLE)
     enable_language(OBJCXX)
     set(NIL_UI_PROVIDER_SOURCE src/ui_runtime_appkit.mm)
+    set(NIL_GAME_PLATFORM_SOURCE src/game_platform_none.cpp)
     # ARC owns the toolkit objects the provider stores in its node table.
     set_source_files_properties(src/ui_runtime_appkit.mm PROPERTIES
         COMPILE_OPTIONS "-fobjc-arc")
 else()
     set(NIL_UI_PROVIDER_SOURCE src/ui_runtime.cpp)
+    set(NIL_GAME_PLATFORM_SOURCE src/game_platform_linux.cpp)
 endif()
 
 # Compile the runtime once as PIC so both the portable SDK shared library and
@@ -71,6 +74,9 @@ add_library(nilruntime_objects OBJECT
     src/database_runtime.cpp
     src/webview_runtime.cpp
     ${NIL_UI_PROVIDER_SOURCE}
+    src/game_runtime.cpp
+    src/game_vorbis.cpp
+    ${NIL_GAME_PLATFORM_SOURCE}
     src/pattern_engine.cpp
     src/nildata.cpp
 )

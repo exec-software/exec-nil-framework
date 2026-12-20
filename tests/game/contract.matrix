@@ -1,0 +1,70 @@
+!!! One game through the public module. Prints the same lines in the
+!!! interpreter and in native code.
+book tests.game-contract
+
+read nil.std.core.result
+read nil.std.game
+
+needed of type T receives outcome as Result of T, text returns T begin paragraph
+    consider outcome
+        when Result.Ok holding found then give found
+        when Result.Error holding failure then evaluate panic with failure
+    end consider
+end paragraph
+
+report receives outcome as Result of boolean, text returns nothing begin paragraph
+    consider outcome
+        when Result.Ok holding status then say formatted "ok {status}"
+        when Result.Error holding failure then say failure
+    end consider
+end paragraph
+
+main returns override integer begin paragraph
+    say games-available with nothing
+    value game is needed of GameWindow with outcome being (open-game with "Contract", 320, 180)
+    value picture is needed of GamePicture with outcome being (load-picture with game, "picture.png")
+    value part is needed of GamePicture with outcome being (picture-part with picture, 1, 0, 2, 3)
+    say formatted "{picture-width with picture} {picture-height with picture} {picture-width with part} {picture-height with part}"
+    consider load-sound with game, "missing.wav"
+        when Result.Ok holding unexpected then say "loaded"
+        when Result.Error holding failure then say failure
+    end consider
+
+    variable frames as number is 0
+    variable moved as override double is 0.0
+    repeat while frames is less than 20 and (needed of boolean with outcome being (next-frame with game, (rgb with 32, 64, 96)))
+        set moved to moved plus (frame-seconds with game) times 100.0
+        evaluate set-camera with game, 160.0, 90.0, 1.0, 0.0
+        evaluate draw-rectangle with game, 10.0, 10.0, 40.0, 40.0, 0xFF0000FF
+        evaluate draw-circle with game, 20.0 plus moved, 90.0, 12.0, (rgba with 0, 255, 0, 128)
+        evaluate draw-line with game, 0.0, 170.0, 320.0, 170.0, 4.0, 0xFFFFFFFF
+        evaluate draw-picture with game, picture, 250.0, 60.0
+        evaluate draw-picture-as with game, part, 250.0, 120.0, 32.0, 48.0, 0.5, 0xFF8080FF
+        evaluate draw-text with game, "left", 10.0, 120.0, 20.0, 0xFFFFFFFF
+        evaluate draw-text-centered with game, "middle", 160.0, 120.0, 20.0, 0xFFFFFFFF
+        evaluate draw-text-right with game, "right", 310.0, 120.0, 20.0, 0xFFFFFFFF
+        when is-key-down with game, "space" then say "unexpected key" end when
+        when is-hidden with game then say "unexpectedly hidden" end when
+        when (touch-count with game) does not equal 0 then say "unexpected touch" end when
+        when was-pointer-pressed with game then say "unexpected press" end when
+        evaluate needed of boolean with outcome being (show-frame with game)
+        set frames to frames plus 1
+    end repeat
+    say frames
+    say moved is greater than 0.0
+    say (text-width with game, "wide", 40.0) is greater than (text-width with game, "wide", 20.0)
+
+    !!! The first mistake of a frame is that frame's error, once.
+    evaluate needed of boolean with outcome being (next-frame with game, 0)
+    when is-key-down with game, "banana" then say "?" end when
+    evaluate draw-circle with game, 100000000000.0, 0.0, 1.0, 0
+    evaluate report with (show-frame with game)
+    evaluate needed of boolean with outcome being (next-frame with game, 0)
+    evaluate report with (show-frame with game)
+
+    evaluate report with (release-picture with picture)
+    evaluate report with (release-picture with picture)
+    evaluate report with (close-game with game)
+    evaluate report with (next-frame with game, 0)
+    give 0
+end paragraph
