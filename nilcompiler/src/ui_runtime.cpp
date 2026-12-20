@@ -22,6 +22,7 @@
 #include <utility>
 #include <vector>
 #include <dlfcn.h>
+#include <unistd.h>
 
 namespace ny::ui {
 namespace {
@@ -115,6 +116,8 @@ struct Api {
   X(GtkWidget *, gtk_list_item_get_child, (GtkListItem *)) \
   X(void *, gtk_list_item_get_item, (GtkListItem *)) \
   X(GtkWidget *, gtk_list_view_new, (GtkSingleSelection *, GtkListItemFactory *)) \
+  X(const char *, g_get_prgname, ()) \
+  X(void, g_set_prgname, (const char *)) \
   X(int, gtk_widget_activate_action, (GtkWidget *, const char *, const char *, ...)) \
   X(GtkWidget *, gtk_scale_new_with_range, (GtkOrientation, double, double, double)) \
   X(void, gtk_scale_set_draw_value, (GtkScale *, int)) \
@@ -338,6 +341,13 @@ struct Context::Impl : std::enable_shared_from_this<Impl> {
       if (a.ui_thread != std::this_thread::get_id())
         return failure("GTK must be used on the process UI thread");
       return success();
+    }
+    // Desktops find a window's icon and launcher by this name.
+    if (!a.g_get_prgname()) {
+      char path[4096];
+      const auto length = readlink("/proc/self/exe", path, sizeof path);
+      const std::string program(path, length > 0 ? static_cast<std::size_t>(length) : 0);
+      if (!program.empty()) a.g_set_prgname(program.substr(program.rfind('/') + 1).c_str());
     }
     if (!a.gtk_init_check()) {
       return failure("GTK could not open a display; a working Wayland or X11 session is required");

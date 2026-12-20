@@ -357,7 +357,7 @@ struct Context::Impl : std::enable_shared_from_this<Impl> {
     HMENU menu_bar = nullptr;
     HACCEL accelerators = nullptr;
     HWND tooltips = nullptr;
-    WORD last_command = 0;
+    WORD last_command = 0xff; // Enter and Escape arrive as the commands 1 and 2.
     bool menus_changed = false, minimized = false;
   };
   std::thread::id owner = std::this_thread::get_id();
@@ -1254,7 +1254,7 @@ Result Context::widget(const std::string &kind, std::int64_t parent, const std::
     auto &window = impl_->nodes.at(owner->window);
     node.kind = named; node.in_menu = named == Kind::separator;
     if (named == Kind::menu_item || named == Kind::menu_check) {
-      if (window.last_command == 0xefff) return failure("a window creates at most 61439 menu items"); // Above are system commands.
+      if (window.last_command == 0xefff) return failure("a window creates at most 61184 menu items"); // Above are system commands.
       node.command = ++window.last_command;
     }
     try { impl_->nodes.emplace(handle, std::move(node)); } catch (...) { return failure("widget allocation failed"); }
