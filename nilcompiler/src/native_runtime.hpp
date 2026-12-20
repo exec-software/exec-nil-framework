@@ -32,6 +32,8 @@ std::int32_t nyrt_ui_v1_grid_attach(std::int64_t grid, std::int64_t child, std::
     std::int64_t *value, const char **error) noexcept;
 std::int32_t nyrt_ui_v1_set_text(std::int64_t handle, const char *text,
     std::int64_t *value, const char **error) noexcept;
+std::int32_t nyrt_ui_v1_set_image(std::int64_t handle, const char *path,
+    std::int64_t *value, const char **error) noexcept;
 std::int32_t nyrt_ui_v1_read_text(std::int64_t handle,
     const char **value, const char **error) noexcept;
 std::int32_t nyrt_ui_v1_set_number(std::int64_t handle, const char *property, std::int64_t number,

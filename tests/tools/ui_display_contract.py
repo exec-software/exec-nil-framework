@@ -271,7 +271,7 @@ def checked(command, env, timeout=180, capture_prefix=None):
 
 def validate_desktop_report(report, llvm):
     names = {'widgets_layout_and_model_binding', 'window_ownership_and_size_errors',
-             'dynamic_subtrees_and_effective_state'}
+             'dynamic_subtrees_and_effective_state', 'text_areas_scrolling_and_images'}
     routes = {'vm', 'native'} if llvm == 'ON' else {'vm'}
     expected = {(name, 'nil.std.ui.gtk.desktop', route) for name in names for route in routes}
     tests = report['tests']

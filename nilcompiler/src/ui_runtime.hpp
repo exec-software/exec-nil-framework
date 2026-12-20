@@ -36,16 +36,22 @@ public:
   // Creates a real window with an automatic vertical root box. Explicit
   // present is set_number(window, "visible", 1); creation remains hidden.
   Result window(const std::string &title, std::int64_t width, std::int64_t height);
-  // kind: column, row, grid, label, button, entry, checkbox. Parent must be a
-  // window/container in this context. Grid children initially occupy successive
+  // kind: column, row, grid, label, button, entry, checkbox, text_area,
+  // scroll, image. Parent must be a window/container in this context. A scroll
+  // area is a container: its children form a column that scrolls vertically.
+  // An image's label is its accessible description; set_image supplies pixels. Grid children initially occupy successive
   // rows; grid_attach repositions an existing child of that exact grid.
   // Text is at most 1 MiB per value and 16 MiB of stored labels per context;
-  // single-line entries accept at most 16384 Unicode scalar values.
+  // single-line entries accept at most 16384 Unicode scalar values and
+  // multi-line text areas at most 262144. Text areas use "\n" line endings.
   Result widget(const std::string &kind, std::int64_t parent, const std::string &label);
   Result grid_attach(std::int64_t grid, std::int64_t child, std::int64_t column,
                      std::int64_t row, std::int64_t column_span, std::int64_t row_span);
   Result set_text(std::int64_t handle, const std::string &text);
   Result read_text(std::int64_t handle);
+  // Loads a PNG or JPEG file into an image widget. The file is at most 32 MiB
+  // and its sides at most 8192 pixels. Failure keeps the previous picture.
+  Result set_image(std::int64_t handle, const std::string &path);
   // Setter flags require exactly 0/1: visible, sensitive, hexpand, vexpand,
   // checked (checkbox only). focus accepts only 1 and requests keyboard focus.
   // Bounds: spacing/margin/margin_start/margin_end/
@@ -54,7 +60,12 @@ public:
   // (allocated widget size, or requested window size before realization).
   // effective_visible/effective_sensitive include ancestor flags. focus reads
   // the window's focus target, including a compound widget's internal child.
-  // kind codes: window=0,column=1,row=2,grid=3,label=4,button=5,entry=6,checkbox=7.
+  // request_width/request_height 0..16384 (text area, scroll area and image;
+  // 0 restores the default). scroll_y sets a scroll area's offset in pixels and
+  // is limited to the content once it is laid out; scroll_max reads the limit.
+  // image_width/image_height read the loaded picture's pixels, or 0.
+  // kind codes: window=0,column=1,row=2,grid=3,label=4,button=5,entry=6,
+  // checkbox=7,text_area=8,scroll=9,image=10.
   Result set_number(std::int64_t handle, const std::string &property, std::int64_t value);
   Result read_number(std::int64_t handle, const std::string &property);
   // Button/checkbox activation uses the platform's actual control activation path.
@@ -63,8 +74,9 @@ public:
   // event for this window. number==0 means no event, solely in this private ABI.
   Result poll(std::int64_t window);
   // Immutable snapshot fields: kind, target, window, checked. Event kinds:
-  // 1 button activation; 2 entry changed; 3 checkbox toggled; 4 close requested.
+  // 1 button activation; 2 entry or text area changed; 3 checkbox toggled; 4 close requested.
   // Programmatic set_text/set_number(checked) suppress change notifications.
+  // Consecutive unread changes of one text area are delivered as the last one.
   Result event_number(std::int64_t snapshot, const std::string &field);
   Result event_text(std::int64_t snapshot);
   Result release_event(std::int64_t snapshot);

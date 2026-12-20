@@ -16,6 +16,7 @@
 // provider to be used.
 #include "ui_runtime.hpp"
 #include "ui_layout_provider_contract.hpp"
+#include "ui_content_provider_contract.hpp"
 
 #include <iostream>
 #include <string>
@@ -386,12 +387,12 @@ int main(int argc, char **argv) {
   if (mode == "--display") {
     require(desktop, "--display requires a window server session");
     contract();
-    ui_layout_provider_contract(require);
+    ui_layout_provider_contract(require); ui_content_provider_contract(require);
     interaction_state_contract();
     std::cout << "UI runtime: " << checks << " checks passed (--display)\n";
     return 0;
   }
-  if (desktop) { contract(); interaction_state_contract(); ui_layout_provider_contract(require); }
+  if (desktop) { contract(); interaction_state_contract(); ui_layout_provider_contract(require); ui_content_provider_contract(require); }
   else {
     ny::ui::Context context;
     rejected(context.window("no session", 320, 240), "window server",

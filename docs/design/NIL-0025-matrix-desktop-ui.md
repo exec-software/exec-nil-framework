@@ -113,3 +113,27 @@ accessibility support, bare-host installation or release qualification.
 See the [UI contract](../standard-library/ui.md) and
 [platform matrix](../platform-support.md) for the current deployment requirements
 and separately recorded editor acceptance.
+
+## Addendum: text areas, scroll areas and images
+
+Three widget kinds extend `ui.v1` without changing an existing operation:
+`text_area` (8), `scroll` (9) and `image` (10). One intrinsic is new,
+`ui.v1.set_image(handle, path)`; sizes and scroll offsets are numeric
+properties. Programs built against the earlier contract are unaffected.
+
+- A scroll area is a container rather than a property of a column. It owns an
+  inner column, as a window does, so children, grids and subtree removal keep
+  one parent model. GTK applies an offset again after its next layout; Win32
+  and AppKit lay out synchronously. The observable rule is the same: an offset
+  past the end shows the end, including rows added immediately before it.
+- Text crosses the boundary with single newlines. Each provider converts at
+  its toolkit, so a model never compares unequal because of the platform.
+- Unread changes of one text area collapse to the last. Every change copies the
+  whole text, which would otherwise exhaust the event budget while typing.
+- Image bytes are read, bounded and checked for PNG or JPEG dimensions in
+  shared code before a platform decoder allocates pixels. Decoders are the
+  platform's own: GdkTexture, Windows Imaging Component loaded on first use,
+  and NSBitmapImageRep. No program gains a link dependency.
+
+`tests/ui_content_provider_contract.hpp` holds the assertions which every
+provider must pass.

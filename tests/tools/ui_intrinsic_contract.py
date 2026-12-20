@@ -43,6 +43,7 @@ def main():
             'number-result': (imported + '@intrinsic("ui.v1.poll")\nfn provider(handle: i64) -> Result<bool,text>\n', 'exact UI ABI'),
             'text-result': (imported + '@intrinsic("ui.v1.read_text")\nfn provider(handle: i64) -> Result<i64,text>\n', 'exact UI ABI'),
             'error-payload': (imported + '@intrinsic("ui.v1.poll")\nfn provider(handle: i64) -> Result<i64,i64>\n', 'exact UI ABI'),
+            'image-result': (imported + '@intrinsic("ui.v1.set_image")\nfn provider(handle: i64, path: text) -> Result<bool,text>\n', 'exact UI ABI'),
             'reference': (imported + '@intrinsic("ui.v1.read_text")\nfn provider(ref handle: i64) -> Result<text,text>\n', 'exact UI ABI'),
             'default': (imported + '@intrinsic("ui.v1.read_text")\nfn provider(handle: i64 = 0) -> Result<text,text>\n', 'exact UI ABI'),
             'variadic': (imported + '@intrinsic("ui.v1.read_text")\nfn provider(..handles: i64) -> Result<text,text>\n', 'exact UI ABI'),
@@ -152,8 +153,15 @@ fn provider_available() -> flag
 fn provider_text(handle: i64) -> Result<text,text>
 @intrinsic("ui.v1.destroy_widget")
 fn provider_destroy(handle: i64) -> Result<i64,text>
+@intrinsic("ui.v1.set_image")
+fn provider_image(handle: i64, path: text) -> Result<i64,text>
 fn main() -> i32
  let capability: bool = provider_available()
+ let pictured = provider_image(0, "unused.png")
+ match pictured
+  Result.Ok(status) -> return 7
+  Result.Error(message) -> println("checked image failure")
+ end match
  let destroyed = provider_destroy(0)
  match destroyed
   Result.Ok(status) -> return 8
@@ -176,7 +184,7 @@ end fn
             if route != 'jit':
                 command = [interpreter, '--no-ai', output] if route in ('text', 'binary') else [output]
                 result = run(command)
-            assert result.stdout == 'checked destroy failure\nchecked UI failure\n', (route, result.stdout, result.stderr)
+            assert result.stdout == 'checked image failure\nchecked destroy failure\nchecked UI failure\n', (route, result.stdout, result.stderr)
     print(f'UI intrinsic ABI: {checks} checks passed')
 
 

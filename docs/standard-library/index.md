@@ -89,12 +89,13 @@ execution routes, and editor integration.
 ## Desktop UI
 
 `nil.std.ui` supplies checked windows, rows, columns, grids, labels, buttons,
-text entries, and checkboxes. Copied typed events and explicit text/flag models
+text entries, checkboxes, multi-line text areas, scroll areas and images. Copied typed events and explicit text/flag models
 keep application logic in Matrix; the shared runtime owns native resources.
 The provider uses GTK4 on Linux, Win32 on Windows and AppKit on macOS, returning
 an explanatory error when the required provider or a display is unavailable.
 See the [UI reference](ui.md)
-and [NIL² counter application](../../examples/projects/nil2-counter).
+and the NIL² [counter](../../examples/projects/nil2-counter) and
+[notes](../../examples/projects/nil2-notes) applications.
 
 ## NILData
 

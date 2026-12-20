@@ -740,6 +740,10 @@ std::int32_t nyrt_ui_v1_set_text(std::int64_t handle, const char *text,
     std::int64_t *value, const char **error) noexcept {
   return ui_number_result(value, error, [&] { return context.ui.set_text(handle, ui_text_argument(text)); });
 }
+std::int32_t nyrt_ui_v1_set_image(std::int64_t handle, const char *path,
+    std::int64_t *value, const char **error) noexcept {
+  return ui_number_result(value, error, [&] { return context.ui.set_image(handle, ui_text_argument(path)); });
+}
 std::int32_t nyrt_ui_v1_read_text(std::int64_t handle,
     const char **value, const char **error) noexcept {
   return ui_text_result(value, error, [&] { return context.ui.read_text(handle); });

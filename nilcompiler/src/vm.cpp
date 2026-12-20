@@ -5832,6 +5832,7 @@ void VM::executeInstruction(const Instruction &instr) {
       else if (op == "widget") result = ui_.widget(text_arg(0), word_arg(1), text_arg(2));
       else if (op == "grid_attach") result = ui_.grid_attach(word_arg(0), word_arg(1), word_arg(2), word_arg(3), word_arg(4), word_arg(5));
       else if (op == "set_text") result = ui_.set_text(word_arg(0), text_arg(1));
+      else if (op == "set_image") result = ui_.set_image(word_arg(0), text_arg(1));
       else if (op == "read_text") result = ui_.read_text(word_arg(0));
       else if (op == "set_number") result = ui_.set_number(word_arg(0), text_arg(1), word_arg(2));
       else if (op == "read_number") result = ui_.read_number(word_arg(0), text_arg(1));

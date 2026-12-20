@@ -15,18 +15,22 @@ plain-text spelling. This presentation does not change numeric release or
 artifact identities in `VERSION`.
 
 This first version supports real windows, row and column layouts, grids,
-labels, buttons, text entries and checkboxes. Application logic stays in Matrix;
+labels, buttons, text entries, checkboxes, multi-line text areas, vertically
+scrolling areas and PNG or JPEG images. Application logic stays in Matrix;
 the provider implements widget operations and copies events across the runtime
 boundary. It does not call application code from GTK callbacks.
 
-## Run the example
+## Run the examples
 
 The [counter and settings project](../../examples/projects/nil2-counter/README.md)
 contains a complete event loop. Editing the name updates its greeting, the
 checkbox changes the increment from one to ten, and the buttons increment,
 reset and close the application.
 
-With a current SDK on `PATH`, run from `examples/projects/nil2-counter`:
+The [notes project](../../examples/projects/nil2-notes/README.md) combines a
+picture, a multi-line editor and a list which scrolls to its newest row.
+
+With a current SDK on `PATH`, run from either project's directory:
 
 ```sh
 nilbuild run
@@ -104,6 +108,9 @@ second window or widget.
 | `create-column(parent)`, `create-row(parent)`, `create-grid(parent)` | `Result<Widget,text>`; nested layout containers. |
 | `create-label(parent, text)`, `create-button(parent, text)` | `Result<Widget,text>`; labeled controls. |
 | `create-entry(parent, text)`, `create-checkbox(parent, text)` | `Result<Widget,text>`; initial entry content or checkbox label. A new checkbox is unchecked. |
+| `create-text-area(parent, text)` | `Result<Widget,text>`; multi-line editable text. |
+| `create-scroll-area(parent)` | `Result<Widget,text>`; a container whose children form a vertically scrolling column. |
+| `create-image(parent, path, description)` | `Result<Widget,text>`; a picture loaded from a file, with the description assistive technology reads. |
 | `show-window(window)`, `close-window(window)` | `Result<boolean,text>`; present or destroy the window. |
 | `set-widget-text(widget, text)`, `widget-text(widget)` | Write or read label/entry text; reading returns `Result<text,text>`. |
 | `set-checked(widget, boolean)`, `widget-checked(widget)` | Checkbox state; reading returns `Result<boolean,text>`. |
@@ -111,6 +118,9 @@ second window or widget.
 | `set-margin(widget, pixels)`, `set-spacing(container, pixels)` | Equal outer margins or spacing between children. For the window root, affect its automatic column. |
 | `set-expansion(widget, horizontal, vertical)` | Set the two layout expansion flags. The writes are sequential, not transactional. |
 | `attach-grid(grid, child, column, row, column-span, row-span)` | Reposition an existing child of that grid; it cannot reparent a widget. |
+| `set-requested-size(widget, width, height)` | Layout size of a text area, scroll area or image, 0–16,384 pixels. Zero restores that side's default. |
+| `set-scroll-position(area, pixels)`, `scroll-position(area)`, `scroll-limit(area)` | Set or read a scroll area's offset, and read its largest offset. |
+| `set-image(image, path)`, `image-width(image)`, `image-height(image)` | Replace a picture; read its size in pixels, or zero without one. |
 | `focus-widget(widget)` | Request keyboard focus, normally after showing the window. |
 | `activate-widget(widget)` | Request the provider's real activation of an enabled button or checkbox. |
 | `widget-width(widget)`, `widget-height(widget)` | `Result<number,text>`; current allocation in pixels, which can be zero before layout. |
@@ -124,6 +134,44 @@ Grid children initially occupy successive rows in column zero, each spanning
 one cell. `attach-grid` validates the new rectangle against existing child
 rectangles. When rearranging a grid, choose an order that does not temporarily
 overlap another child.
+
+### Text areas
+
+A text area wraps long lines and scrolls vertically. `widget-text` and change
+events always separate lines with a single newline, whatever the platform
+stores or a user pastes, so `sync-text` and `TextModel` work as they do for an
+entry. Enter inserts a line; Tab moves keyboard focus and is never typed.
+Content copied from a model can still contain tabs.
+
+Each change event carries the complete text. Consecutive changes of one text
+area which the application has not read yet are delivered as the last one.
+
+### Scroll areas
+
+A scroll area accepts children, spacing and expansion as a column does. It asks
+for the width of its content and a default height of 96 pixels: give it a
+requested height, or let it expand. A requested width is a minimum. Expanding
+children fill a scroll area that is taller than its content.
+
+A position past the end shows the end. Positions are applied once new children
+are laid out, so adding a row and then setting a very large position shows that
+row. `scroll-position` and `scroll-limit` read the current layout, which can
+take a few polls to include recent changes. Areas scroll vertically only, and
+every child is a real widget which counts against the widget limit.
+
+### Images
+
+Pictures are PNG or JPEG files. Relative paths resolve against the process's
+working directory. A picture is scaled to fit its space without changing its
+proportions, and centered there. It asks for its own pixel size by default;
+requesting one side sizes the other in proportion, and requesting both reserves
+that box. Pictures do not shrink to fit a window, so request a size for large
+ones. Resolution and orientation metadata in the file are ignored.
+
+A file that cannot be read or decoded is an error: `create-image` then leaves
+no widget, and `set-image` keeps the previous picture. `set-widget-text` and
+`widget-text` change and read the description. Images need GTK 4.6 or newer on
+Linux; an older GTK 4 reports an error for them and keeps every other control.
 
 Closing a window invalidates its children and queued provider events. Calling
 close again is an error. Runtime teardown closes any remaining windows, but
@@ -142,7 +190,7 @@ An `Event` contains `kind`, `window`, `target`, `content` and `checked`:
 | Kind | Target | Event data |
 | --- | --- | --- |
 | `EventKind.Clicked` | `Option.Some` containing the button | Empty content. |
-| `EventKind.TextChanged` | `Option.Some` containing the entry | A copy of the new text in `content`. |
+| `EventKind.TextChanged` | `Option.Some` containing the entry or text area | A copy of the new text in `content`. |
 | `EventKind.Toggled` | `Option.Some` containing the checkbox | The new Boolean state in `checked`. |
 | `EventKind.CloseRequested` | `Option.None` | A window-manager close request. The window remains open until `close-window` is called. |
 
@@ -181,20 +229,24 @@ automatic subscription or asynchronous command system.
 ## Bounds and errors
 
 The provider validates text as NUL-free UTF-8. A value is limited to 1 MiB;
-entries additionally accept at most 16,384 Unicode scalar values. Window
+entries additionally accept at most 16,384 Unicode scalar values, and text
+areas 262,144. Input typed on Windows is bounded in UTF-16 units, where a line
+break counts as two. One very long unbroken line can be slow to wrap. Window
 dimensions are 1–16,384 pixels, margins and spacing are 0–4,096 pixels, and grid
 coordinates and extents must remain within the provider's 0–65,535 range.
 
 Each context allows 64 windows and 4,096 registered nodes, including windows.
 It bounds queued events and outstanding snapshots at 4,096 each, with separate
-16 MiB budgets for retained labels and event text. Queue overflow is reported
+16 MiB budgets for retained labels and event text. An image file is at most
+32 MiB, 8,192 pixels on a side and 33,554,432 pixels in total, and a context
+retains at most 67,108,864 decoded pixels. Queue overflow is reported
 as an error rather than silently presenting a complete event stream. Handle
 validation and these limits apply equally to VM and native execution.
 
 Errors describe the failed operation or violated bound. Handle errors do not
 grant access to another context's objects. GTK supplies system styling, fonts
 and baseline accessibility behavior. Custom drawing, menus and dialogs,
-virtualized views, a visual designer, and providers for other operating systems
+virtualized views, horizontal scrolling, label wrapping, a visual designer, and providers for other operating systems
 are outside this initial release.
 
 ## Testing
