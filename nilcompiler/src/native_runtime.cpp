@@ -7,6 +7,7 @@
 #include "dynamic_type.hpp"
 #include "database_runtime.hpp"
 #include "ui_runtime.hpp"
+#include "game_runtime.hpp"
 #include "webview_runtime.hpp"
 #include "integer_conversion.hpp"
 #include "memory_profile.hpp"
@@ -100,6 +101,7 @@ struct runtime_context {
   ny::memory_profile::Session profile;
   ny::database::Context databases;
   ny::ui::Context ui;
+  ny::game::Context game;
   ny::detail::FileLockRegistry file_locks;
   ny::webview::Context webview;
   struct file {
@@ -619,6 +621,25 @@ const char *integer_to_text(Integer value) noexcept {
 } // namespace
 
 namespace {
+template <typename Value, typename Invoke>
+std::int32_t game_result(Value *value, const char **error, Invoke invoke) noexcept {
+  if (!value || !error) return 0;
+  *value = 0; *error = nullptr;
+  try {
+    const auto result = invoke();
+    if (!result) { set_error(error, result.error); return 0; }
+    if constexpr (std::is_same<Value, double>::value) *value = result.real;
+    else *value = result.number;
+    return 1;
+  } catch (const std::invalid_argument &invalid) { set_error(error, invalid.what()); return 0; }
+  catch (...) { *error = "game: host allocation failed"; return 0; }
+}
+const char *game_text(const char *text) {
+  if (!text) throw std::invalid_argument("game: text argument is null");
+  return text;
+}
+} // namespace
+namespace {
 template <typename Invoke>
 std::int32_t ui_number_result(std::int64_t *value, const char **error,
                              Invoke invoke) noexcept {
@@ -721,6 +742,59 @@ std::int32_t nyrt_webview_v1_event_number(std::int64_t handle, const char *text,
 }
 std::int32_t nyrt_webview_v1_event_text(std::int64_t handle, const char *text, const char **value, const char **error) noexcept {
   return webview_text_result(value, error, [&] { return context.webview.event_text(handle, webview_text_argument(text)); });
+}
+
+std::int64_t nyrt_game_v1_available() noexcept { return ny::game::available() ? 1 : 0; }
+std::int32_t nyrt_game_v1_open(const char *a0, std::int64_t a1, std::int64_t a2, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.open(game_text(a0), a1, a2); });
+}
+std::int32_t nyrt_game_v1_load(std::int64_t a0, const char *a1, const char *a2, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.load(a0, game_text(a1), game_text(a2)); });
+}
+std::int32_t nyrt_game_v1_begin_frame(std::int64_t a0, std::int64_t a1, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.begin_frame(a0, a1); });
+}
+std::int32_t nyrt_game_v1_end_frame(std::int64_t a0, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.end_frame(a0); });
+}
+std::int32_t nyrt_game_v1_close(std::int64_t a0, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.close(a0); });
+}
+std::int32_t nyrt_game_v1_release(std::int64_t a0, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.release(a0); });
+}
+std::int32_t nyrt_game_v1_camera(std::int64_t a0, double a1, double a2, double a3, double a4, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.camera(a0, a1, a2, a3, a4); });
+}
+std::int32_t nyrt_game_v1_sprite(std::int64_t a0, std::int64_t a1, double a2, double a3, double a4, double a5, double a6, std::int64_t a7, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.sprite(a0, a1, a2, a3, a4, a5, a6, a7); });
+}
+std::int32_t nyrt_game_v1_region(std::int64_t a0, std::int64_t a1, std::int64_t a2, std::int64_t a3, std::int64_t a4, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.region(a0, a1, a2, a3, a4); });
+}
+std::int32_t nyrt_game_v1_shape(std::int64_t a0, const char *a1, double a2, double a3, double a4, double a5, double a6, std::int64_t a7, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.shape(a0, game_text(a1), a2, a3, a4, a5, a6, a7); });
+}
+std::int32_t nyrt_game_v1_text(std::int64_t a0, std::int64_t a1, const char *a2, double a3, double a4, double a5, std::int64_t a6, std::int64_t a7, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.text(a0, a1, game_text(a2), a3, a4, a5, a6, a7); });
+}
+std::int32_t nyrt_game_v1_text_width(std::int64_t a0, std::int64_t a1, const char *a2, double a3, double *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.text_width(a0, a1, game_text(a2), a3); });
+}
+std::int32_t nyrt_game_v1_read(std::int64_t a0, const char *a1, std::int64_t a2, double *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.read(a0, game_text(a1), a2); });
+}
+std::int32_t nyrt_game_v1_key(std::int64_t a0, const char *a1, std::int64_t a2, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.key(a0, game_text(a1), a2); });
+}
+std::int32_t nyrt_game_v1_play(std::int64_t a0, double a1, std::int64_t a2, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.play(a0, a1, a2); });
+}
+std::int32_t nyrt_game_v1_set_volume(std::int64_t a0, double a1, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.set_volume(a0, a1); });
+}
+std::int32_t nyrt_game_v1_stop(std::int64_t a0, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.stop(a0); });
 }
 
 std::int64_t nyrt_ui_v1_available() noexcept { return ny::ui::available() ? 1 : 0; }
@@ -969,6 +1043,7 @@ void nyrt_context_end() noexcept {
     nyrt_fail("NIL native runtime error: memory capture failed\n");
   context.databases.clear();
   context.ui.clear();
+  context.game.reset();
   context.webview.clear();
   context.files.clear();
   context.file_locks.clear();
@@ -993,6 +1068,7 @@ void nyrt_profile_site(const char *file, const char *function,
 
 [[noreturn]] void nyrt_fail(const char *message) noexcept {
   context.ui.clear();
+  context.game.reset();
   context.webview.clear();
   (void)context.profile.finish("failed", false);
   if (message != nullptr)
