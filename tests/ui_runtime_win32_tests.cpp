@@ -16,6 +16,7 @@
 #include "ui_runtime.hpp"
 #include "ui_layout_provider_contract.hpp"
 #include "ui_content_provider_contract.hpp"
+#include "ui_controls_provider_contract.hpp"
 
 #include <cstring>
 #include <iostream>
@@ -172,7 +173,7 @@ void contract() {
   ok(context.grid_attach(grid, second, 1, 0, 1, 1), "attach second grid child");
 
   // Rejected inputs keep their published wording.
-  rejected(context.widget("menu", window, ""), "widget kind", "unknown widget kind");
+  rejected(context.widget("calendar", window, ""), "widget kind", "unknown widget kind");
   rejected(context.widget("label", 0, ""), "handle", "unknown parent handle");
   rejected(context.set_number(button, "visible", 2), "0 or 1", "non-boolean flag");
   rejected(context.set_number(column, "spacing", 9000), "4096", "out-of-range spacing");
@@ -317,12 +318,12 @@ int main(int argc, char **argv) {
   if (mode == "--display") {
     require(desktop, "--display requires an interactive window station");
     contract();
-    ui_layout_provider_contract(require); ui_content_provider_contract(require);
+    ui_layout_provider_contract(require); ui_content_provider_contract(require); ui_controls_provider_contract(require);
     input_probe(false);
     std::cout << "UI runtime: " << checks << " checks passed (--display)\n";
     return 0;
   }
-  if (desktop) { contract(); ui_layout_provider_contract(require); ui_content_provider_contract(require); }
+  if (desktop) { contract(); ui_layout_provider_contract(require); ui_content_provider_contract(require); ui_controls_provider_contract(require); }
   else {
     // A service session has no desktop: creation must fail, and say why.
     ny::ui::Context context;

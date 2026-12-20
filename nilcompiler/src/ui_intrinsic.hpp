@@ -33,12 +33,15 @@ inline std::optional<Intrinsic> intrinsic(const std::string &name) {
   else if (op == "window") value.parameters = {"text", "i64", "i64"};
   else if (op == "widget") value.parameters = {"text", "i64", "text"};
   else if (op == "grid_attach") value.parameters = {"i64", "i64", "i64", "i64", "i64", "i64"};
-  else if (op == "set_text" || op == "set_image" || op == "read_number" || op == "event_number")
+  else if (op == "set_text" || op == "set_image" || op == "set_clipboard" || op == "open_link" || op == "read_number" || op == "event_number")
     value.parameters = {"i64", "text"};
+  else if (op == "set_string") value.parameters = {"i64", "text", "text"};
+  else if (op == "dialog") value.parameters = {"i64", "text", "text", "text"};
   else if (op == "set_number") value.parameters = {"i64", "text", "i64"};
   else if (op == "read_text" || op == "event_text") {
     value.parameters = {"i64"}; value.output = Output::text;
-  } else if (op == "activate" || op == "poll" || op == "release_event" || op == "close" || op == "destroy_widget")
+  } else if (op == "activate" || op == "poll" || op == "release_event" || op == "close" || op == "destroy_widget" ||
+           op == "dismiss_dialog" || op == "request_clipboard")
     value.parameters = {"i64"};
   else return std::nullopt;
   return value;

@@ -744,6 +744,30 @@ std::int32_t nyrt_ui_v1_set_image(std::int64_t handle, const char *path,
     std::int64_t *value, const char **error) noexcept {
   return ui_number_result(value, error, [&] { return context.ui.set_image(handle, ui_text_argument(path)); });
 }
+std::int32_t nyrt_ui_v1_set_string(std::int64_t handle, const char *property, const char *text,
+    std::int64_t *value, const char **error) noexcept {
+  return ui_number_result(value, error, [&] { return context.ui.set_string(handle, ui_text_argument(property), ui_text_argument(text)); });
+}
+std::int32_t nyrt_ui_v1_dialog(std::int64_t window, const char *kind, const char *title, const char *detail,
+    std::int64_t *value, const char **error) noexcept {
+  return ui_number_result(value, error, [&] { return context.ui.dialog(window, ui_text_argument(kind), ui_text_argument(title), ui_text_argument(detail)); });
+}
+std::int32_t nyrt_ui_v1_dismiss_dialog(std::int64_t dialog,
+    std::int64_t *value, const char **error) noexcept {
+  return ui_number_result(value, error, [&] { return context.ui.dismiss_dialog(dialog); });
+}
+std::int32_t nyrt_ui_v1_set_clipboard(std::int64_t window, const char *text,
+    std::int64_t *value, const char **error) noexcept {
+  return ui_number_result(value, error, [&] { return context.ui.set_clipboard(window, ui_text_argument(text)); });
+}
+std::int32_t nyrt_ui_v1_request_clipboard(std::int64_t window,
+    std::int64_t *value, const char **error) noexcept {
+  return ui_number_result(value, error, [&] { return context.ui.request_clipboard(window); });
+}
+std::int32_t nyrt_ui_v1_open_link(std::int64_t window, const char *address,
+    std::int64_t *value, const char **error) noexcept {
+  return ui_number_result(value, error, [&] { return context.ui.open_link(window, ui_text_argument(address)); });
+}
 std::int32_t nyrt_ui_v1_read_text(std::int64_t handle,
     const char **value, const char **error) noexcept {
   return ui_text_result(value, error, [&] { return context.ui.read_text(handle); });

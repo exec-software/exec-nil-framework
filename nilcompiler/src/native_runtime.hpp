@@ -34,6 +34,18 @@ std::int32_t nyrt_ui_v1_set_text(std::int64_t handle, const char *text,
     std::int64_t *value, const char **error) noexcept;
 std::int32_t nyrt_ui_v1_set_image(std::int64_t handle, const char *path,
     std::int64_t *value, const char **error) noexcept;
+std::int32_t nyrt_ui_v1_set_string(std::int64_t handle, const char *property, const char *text,
+    std::int64_t *value, const char **error) noexcept;
+std::int32_t nyrt_ui_v1_dialog(std::int64_t window, const char *kind, const char *title, const char *detail,
+    std::int64_t *value, const char **error) noexcept;
+std::int32_t nyrt_ui_v1_dismiss_dialog(std::int64_t dialog,
+    std::int64_t *value, const char **error) noexcept;
+std::int32_t nyrt_ui_v1_set_clipboard(std::int64_t window, const char *text,
+    std::int64_t *value, const char **error) noexcept;
+std::int32_t nyrt_ui_v1_request_clipboard(std::int64_t window,
+    std::int64_t *value, const char **error) noexcept;
+std::int32_t nyrt_ui_v1_open_link(std::int64_t window, const char *address,
+    std::int64_t *value, const char **error) noexcept;
 std::int32_t nyrt_ui_v1_read_text(std::int64_t handle,
     const char **value, const char **error) noexcept;
 std::int32_t nyrt_ui_v1_set_number(std::int64_t handle, const char *property, std::int64_t number,

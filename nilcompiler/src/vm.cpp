@@ -5833,6 +5833,12 @@ void VM::executeInstruction(const Instruction &instr) {
       else if (op == "grid_attach") result = ui_.grid_attach(word_arg(0), word_arg(1), word_arg(2), word_arg(3), word_arg(4), word_arg(5));
       else if (op == "set_text") result = ui_.set_text(word_arg(0), text_arg(1));
       else if (op == "set_image") result = ui_.set_image(word_arg(0), text_arg(1));
+      else if (op == "set_string") result = ui_.set_string(word_arg(0), text_arg(1), text_arg(2));
+      else if (op == "dialog") result = ui_.dialog(word_arg(0), text_arg(1), text_arg(2), text_arg(3));
+      else if (op == "dismiss_dialog") result = ui_.dismiss_dialog(word_arg(0));
+      else if (op == "set_clipboard") result = ui_.set_clipboard(word_arg(0), text_arg(1));
+      else if (op == "request_clipboard") result = ui_.request_clipboard(word_arg(0));
+      else if (op == "open_link") result = ui_.open_link(word_arg(0), text_arg(1));
       else if (op == "read_text") result = ui_.read_text(word_arg(0));
       else if (op == "set_number") result = ui_.set_number(word_arg(0), text_arg(1), word_arg(2));
       else if (op == "read_number") result = ui_.read_number(word_arg(0), text_arg(1));

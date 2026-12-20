@@ -39,6 +39,7 @@
 
 namespace ny::ui {
 namespace {
+const char *not_on_macos = "this control or operation is not available on macOS yet";
 
 // Control metrics. The provider owns layout, so natural sizes come from each
 // control's own fitting size with the padding AppKit expects around it.
@@ -743,6 +744,7 @@ Result Context::widget(const std::string &kind, std::int64_t parent, const std::
   if (!impl_) return failure("context allocation failed");
   if (auto result = impl_->check(); !result) return result;
   if (!valid_text(supplied)) return failure(text_error);
+  if (Kind named; kind_named(kind, named) && named > Kind::image) return failure(not_on_macos);
   const std::string label = kind == "text_area" ? normalize_lines(supplied) : supplied;
   if (label.size() > max_event_text_bytes - impl_->text_bytes) return failure("stored text limit exceeded (16 MiB per context)");
   if (kind == "entry" && !entry_text_fits(label)) return failure(entry_error);
@@ -975,6 +977,15 @@ Result Context::set_image(std::int64_t handle, const std::string &path) {
   return success();
 }
 
+// Menus, dialogs, the clipboard and the newer controls are not implemented for
+// AppKit yet. They report that instead of behaving differently.
+Result Context::set_string(std::int64_t, const std::string &, const std::string &) { return failure(not_on_macos); }
+Result Context::dialog(std::int64_t, const std::string &, const std::string &, const std::string &) { return failure(not_on_macos); }
+Result Context::dismiss_dialog(std::int64_t) { return failure(not_on_macos); }
+Result Context::set_clipboard(std::int64_t, const std::string &) { return failure(not_on_macos); }
+Result Context::request_clipboard(std::int64_t) { return failure(not_on_macos); }
+Result Context::open_link(std::int64_t, const std::string &) { return failure(not_on_macos); }
+
 Result Context::set_number(std::int64_t handle, const std::string &property, std::int64_t value) {
   if (!impl_) return failure("context allocation failed");
   if (auto result = impl_->check(); !result) return result;
@@ -1165,7 +1176,8 @@ Result Context::event_number(std::int64_t snapshot, const std::string &field) {
   if (field == "target") return success(event.target);
   if (field == "window") return success(event.window);
   if (field == "checked") return success(event.checked);
-  return failure("event field must be kind, target, window, or checked");
+  if (field == "value") return success(event.value);
+  return failure("event field must be kind, target, window, checked, or value");
 }
 
 Result Context::event_text(std::int64_t snapshot) {

@@ -24,6 +24,24 @@ ui-provider-set-text receives handle as number, content as text returns Result o
 note intrinsic "ui.v1.set_image"
 ui-provider-set-image receives handle as number, path as text returns Result of number, text
 
+note intrinsic "ui.v1.set_string"
+ui-provider-set-string receives handle as number, property as text, content as text returns Result of number, text
+
+note intrinsic "ui.v1.dialog"
+ui-provider-dialog receives surface as number, kind as text, title as text, detail as text returns Result of number, text
+
+note intrinsic "ui.v1.dismiss_dialog"
+ui-provider-dismiss-dialog receives handle as number returns Result of number, text
+
+note intrinsic "ui.v1.set_clipboard"
+ui-provider-set-clipboard receives surface as number, content as text returns Result of number, text
+
+note intrinsic "ui.v1.request_clipboard"
+ui-provider-request-clipboard receives surface as number returns Result of number, text
+
+note intrinsic "ui.v1.open_link"
+ui-provider-open-link receives surface as number, address as text returns Result of number, text
+
 note intrinsic "ui.v1.read_text"
 ui-provider-read-text receives handle as number returns Result of text, text
 
@@ -131,6 +149,186 @@ end paragraph
 !!! A container whose children form a column that scrolls vertically.
 public create-scroll-area receives parent as Widget returns Result of Widget, text begin paragraph
     give ui-create-widget with "scroll", parent, ""
+end paragraph
+
+!!! A single-line entry which hides what is typed.
+public create-password-entry receives parent as Widget, content as text returns Result of Widget, text begin paragraph
+    give ui-create-widget with "password", parent, content
+end paragraph
+
+!!! One choice from a list that opens on demand. Each line is one choice; the
+!!! first one starts out selected.
+public create-drop-down receives parent as Widget, choices as text returns Result of Widget, text begin paragraph
+    give ui-create-widget with "select", parent, choices
+end paragraph
+
+!!! A scrolling list with at most one selected line. Nothing is selected at first.
+public create-list receives parent as Widget, lines as text returns Result of Widget, text begin paragraph
+    give ui-create-widget with "list", parent, lines
+end paragraph
+
+!!! Radio buttons with the same parent exclude each other.
+public create-radio-button receives parent as Widget, label as text returns Result of Widget, text begin paragraph
+    give ui-create-widget with "radio", parent, label
+end paragraph
+
+!!! A thin line, across a column or menu and upright in a row.
+public create-separator receives parent as Widget returns Result of Widget, text begin paragraph
+    give ui-create-widget with "separator", parent, ""
+end paragraph
+
+!!! The label is what assistive technology reads. The value starts at the minimum.
+ui-create-range receives kind as text, parent as Widget, label as text, minimum as number, maximum as number returns Result of Widget, text begin paragraph
+    consider ui-create-widget with kind, parent, label
+        when Result.Error holding failure then give Result.Error holding failure
+        when Result.Ok holding control then begin block
+            consider set-control-range with control, minimum, maximum
+                when Result.Ok holding changed then begin block
+                    consider set-control-value with control, minimum
+                        when Result.Ok holding placed then give Result.Ok holding control
+                        when Result.Error holding failure then give Result.Error holding failure
+                    end consider
+                end block
+                when Result.Error holding failure then begin block
+                    consider destroy-widget with control
+                        when Result.Ok holding removed then give Result.Error holding failure
+                        when Result.Error holding removal-failure then give Result.Error holding (failure plus "; control removal failed: " plus removal-failure)
+                    end consider
+                end block
+            end consider
+        end block
+    end consider
+end paragraph
+
+public create-slider receives parent as Widget, label as text, minimum as number, maximum as number returns Result of Widget, text begin paragraph
+    give ui-create-range with "slider", parent, label, minimum, maximum
+end paragraph
+
+public create-progress-bar receives parent as Widget, label as text, maximum as number returns Result of Widget, text begin paragraph
+    give ui-create-range with "progress", parent, label, 0, maximum
+end paragraph
+
+public set-control-range receives control as Widget, minimum as number, maximum as number returns Result of boolean, text begin paragraph
+    when minimum is at least maximum then give Result.Error holding "a range needs a maximum above its minimum" end when
+    consider ui-provider-set-number with control.handle, "minimum", minimum
+        when Result.Error holding failure then give Result.Error holding failure
+        when Result.Ok holding changed then give ui-success with (ui-provider-set-number with control.handle, "maximum", maximum)
+    end consider
+end paragraph
+
+public set-control-value receives control as Widget, position as number returns Result of boolean, text begin paragraph
+    give ui-success with (ui-provider-set-number with control.handle, "value", position)
+end paragraph
+
+public control-value receives control as Widget returns Result of number, text begin paragraph
+    give ui-provider-read-number with control.handle, "value"
+end paragraph
+
+!!! Replace the choices of a drop-down or the lines of a list. The selection
+!!! starts over.
+public set-items receives control as Widget, lines as text returns Result of boolean, text begin paragraph
+    give set-widget-text with control, lines
+end paragraph
+
+!!! Items count from zero. A list accepts -1 for no selection.
+public select-item receives control as Widget, position as number returns Result of boolean, text begin paragraph
+    give ui-success with (ui-provider-set-number with control.handle, "selected", position)
+end paragraph
+
+public selected-item receives control as Widget returns Result of number, text begin paragraph
+    give ui-provider-read-number with control.handle, "selected"
+end paragraph
+
+!!! Menus appear in the window's menu bar, or where the platform keeps an
+!!! application's menu.
+public create-menu receives surface as Window, label as text returns Result of Widget, text begin paragraph
+    give ui-create-widget with "menu", (window-root with surface), label
+end paragraph
+
+ui-create-menu-entry receives kind as text, menu as Widget, label as text, shortcut as text returns Result of Widget, text begin paragraph
+    consider ui-create-widget with kind, menu, label
+        when Result.Error holding failure then give Result.Error holding failure
+        when Result.Ok holding item then begin block
+            when shortcut equals "" then give Result.Ok holding item end when
+            consider ui-provider-set-string with item.handle, "shortcut", shortcut
+                when Result.Ok holding changed then give Result.Ok holding item
+                when Result.Error holding failure then begin block
+                    consider destroy-widget with item
+                        when Result.Ok holding removed then give Result.Error holding failure
+                        when Result.Error holding removal-failure then give Result.Error holding (failure plus "; menu item removal failed: " plus removal-failure)
+                    end consider
+                end block
+            end consider
+        end block
+    end consider
+end paragraph
+
+!!! A shortcut such as "Ctrl+S" or "F5" is optional; pass "" for none. Choosing
+!!! the item or pressing its shortcut sends a click.
+public create-menu-item receives menu as Widget, label as text, shortcut as text returns Result of Widget, text begin paragraph
+    give ui-create-menu-entry with "menu_item", menu, label, shortcut
+end paragraph
+
+!!! A menu item with a check mark, which behaves as a checkbox.
+public create-menu-check receives menu as Widget, label as text, shortcut as text returns Result of Widget, text begin paragraph
+    give ui-create-menu-entry with "menu_check", menu, label, shortcut
+end paragraph
+
+public set-tooltip receives control as Widget, hint as text returns Result of boolean, text begin paragraph
+    give ui-success with (ui-provider-set-string with control.handle, "tooltip", hint)
+end paragraph
+
+!!! Shown in an empty entry or password field.
+public set-placeholder receives control as Widget, hint as text returns Result of boolean, text begin paragraph
+    give ui-success with (ui-provider-set-string with control.handle, "placeholder", hint)
+end paragraph
+
+ui-create-dialog receives kind as text, surface as Window, title as text, detail as text returns Result of Widget, text begin paragraph
+    consider ui-provider-dialog with surface.handle, kind, title, detail
+        when Result.Ok holding handle then give Result.Ok holding (build nil.std.ui.Widget with handle being handle)
+        when Result.Error holding failure then give Result.Error holding failure
+    end consider
+end paragraph
+
+!!! Dialogs block their window but not the program. The result identifies the
+!!! dialog in the DialogFinished event, whose checked field tells whether the
+!!! user accepted. Only dismiss-dialog accepts it as an argument.
+public show-message receives surface as Window, title as text, message as text returns Result of Widget, text begin paragraph
+    give ui-create-dialog with "message", surface, title, message
+end paragraph
+
+public ask-confirmation receives surface as Window, title as text, question as text returns Result of Widget, text begin paragraph
+    give ui-create-dialog with "confirm", surface, title, question
+end paragraph
+
+!!! File types are comma-separated extensions such as "png,jpg", or "" for all.
+!!! The event's content is the path to read.
+public choose-file receives surface as Window, title as text, file-types as text returns Result of Widget, text begin paragraph
+    give ui-create-dialog with "open", surface, title, file-types
+end paragraph
+
+!!! The event's content is the path to write.
+public choose-save-file receives surface as Window, title as text, suggested-name as text returns Result of Widget, text begin paragraph
+    give ui-create-dialog with "save", surface, title, suggested-name
+end paragraph
+
+!!! The DialogFinished event still follows, as if the user had declined.
+public dismiss-dialog receives dialog as Widget returns Result of boolean, text begin paragraph
+    give ui-success with (ui-provider-dismiss-dialog with dialog.handle)
+end paragraph
+
+public copy-to-clipboard receives surface as Window, content as text returns Result of boolean, text begin paragraph
+    give ui-success with (ui-provider-set-clipboard with surface.handle, content)
+end paragraph
+
+!!! A ClipboardText event follows, with empty content if there is no text.
+public request-clipboard-text receives surface as Window returns Result of boolean, text begin paragraph
+    give ui-success with (ui-provider-request-clipboard with surface.handle)
+end paragraph
+
+!!! Open an https, http or mailto address in the user's own program for it.
+public open-link receives surface as Window, address as text returns Result of boolean, text begin paragraph
+    give ui-success with (ui-provider-open-link with surface.handle, address)
 end paragraph
 
 !!! Replace the picture with a PNG or JPEG file. Failure keeps the old one.
@@ -298,7 +496,17 @@ ui-event-kind receives code as number returns Result of EventKind, text begin pa
     when code equals 2 then give Result.Ok holding EventKind.TextChanged end when
     when code equals 3 then give Result.Ok holding EventKind.Toggled end when
     when code equals 4 then give Result.Ok holding EventKind.CloseRequested end when
+    when code equals 5 then give Result.Ok holding EventKind.SelectionChanged end when
+    when code equals 6 then give Result.Ok holding EventKind.ValueChanged end when
+    when code equals 7 then give Result.Ok holding EventKind.DialogFinished end when
+    when code equals 8 then give Result.Ok holding EventKind.ClipboardText end when
+    when code equals 9 then give Result.Ok holding EventKind.Suspended end when
+    when code equals 10 then give Result.Ok holding EventKind.Resumed end when
     give Result.Error holding "UI provider returned an unknown event kind"
+end paragraph
+
+ui-window-event receives code as number returns boolean begin paragraph
+    give code equals 4 or code is at least 8
 end paragraph
 
 ui-copy-event receives snapshot as number, surface as Window returns Result of Event, text begin paragraph
@@ -319,15 +527,20 @@ ui-copy-event receives snapshot as number, surface as Window returns Result of E
                                         when Result.Error holding failure then give Result.Error holding failure
                                         when Result.Ok holding checked-value then begin block
                                             when checked-value does not equal 0 and checked-value does not equal 1 then give Result.Error holding "UI event has an invalid checked state" end when
-                                            consider ui-provider-event-text with snapshot
+                                            consider ui-provider-event-number with snapshot, "value"
                                                 when Result.Error holding failure then give Result.Error holding failure
-                                                when Result.Ok holding content then begin block
-                                                    variable target as Option of Widget is Option.None
-                                                    when kind-code does not equal 4 then
-                                                        when target-handle is at most 0 then give Result.Error holding "UI event has an invalid widget target" end when
-                                                        set target to Option.Some holding (build nil.std.ui.Widget with handle being target-handle)
-                                                    end when
-                                                    give Result.Ok holding (build nil.std.ui.Event with kind being snapshot-kind, window being surface, target being target, content being content, checked being (checked-value equals 1))
+                                                when Result.Ok holding position then begin block
+                                                    consider ui-provider-event-text with snapshot
+                                                        when Result.Error holding failure then give Result.Error holding failure
+                                                        when Result.Ok holding content then begin block
+                                                            variable target as Option of Widget is Option.None
+                                                            when not (ui-window-event with kind-code) then
+                                                                when target-handle is at most 0 then give Result.Error holding "UI event has an invalid widget target" end when
+                                                                set target to Option.Some holding (build nil.std.ui.Widget with handle being target-handle)
+                                                            end when
+                                                            give Result.Ok holding (build nil.std.ui.Event with kind being snapshot-kind, window being surface, target being target, content being content, checked being (checked-value equals 1), position being position)
+                                                        end block
+                                                    end consider
                                                 end block
                                             end consider
                                         end block
@@ -400,6 +613,48 @@ end paragraph
 public is-close-request receives notification as Event returns boolean begin paragraph
     consider notification.kind
         when EventKind.CloseRequested then give yes
+        when _ then give no
+    end consider
+end paragraph
+
+public is-selection-change receives notification as Event returns boolean begin paragraph
+    consider notification.kind
+        when EventKind.SelectionChanged then give yes
+        when _ then give no
+    end consider
+end paragraph
+
+public is-value-change receives notification as Event returns boolean begin paragraph
+    consider notification.kind
+        when EventKind.ValueChanged then give yes
+        when _ then give no
+    end consider
+end paragraph
+
+public is-dialog-result receives notification as Event returns boolean begin paragraph
+    consider notification.kind
+        when EventKind.DialogFinished then give yes
+        when _ then give no
+    end consider
+end paragraph
+
+public is-clipboard-text receives notification as Event returns boolean begin paragraph
+    consider notification.kind
+        when EventKind.ClipboardText then give yes
+        when _ then give no
+    end consider
+end paragraph
+
+public is-suspend receives notification as Event returns boolean begin paragraph
+    consider notification.kind
+        when EventKind.Suspended then give yes
+        when _ then give no
+    end consider
+end paragraph
+
+public is-resume receives notification as Event returns boolean begin paragraph
+    consider notification.kind
+        when EventKind.Resumed then give yes
         when _ then give no
     end consider
 end paragraph
