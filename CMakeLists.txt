@@ -867,6 +867,11 @@ if(BUILD_TESTING)
                 --appkit-compile-driver $<TARGET_FILE:nil_ui_appkit_compile_driver>
                 --appkit-evidence-directory "${CMAKE_CURRENT_BINARY_DIR}/appkit-input-evidence")
         endif()
+        set(NIL_UI_DISPLAY_CONTROLS_ARGS)
+        if(NOT APPLE) # The AppKit provider does not have these controls yet.
+            set(NIL_UI_DISPLAY_CONTROLS_ARGS
+                --controls-source "${CMAKE_CURRENT_SOURCE_DIR}/tests/ui/desktop_controls.matrix")
+        endif()
         if(WIN32)
             set(NIL_UI_DISPLAY_CONTRACT "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/windows_ui_display_contract.py")
             set(NIL_UI_DISPLAY_TIMEOUT 660)
@@ -881,7 +886,7 @@ if(BUILD_TESTING)
                 --interaction-source "${CMAKE_CURRENT_SOURCE_DIR}/tests/ui/gtk_interaction.matrix"
                 --provider-test $<TARGET_FILE:${NIL_UI_PROVIDER_TEST}>
                 --lifecycle-test $<TARGET_FILE:nil_ui_lifecycle_tests>
-                --llvm "${NIL_ENABLE_LLVM}" ${NIL_UI_DISPLAY_APPKIT_ARGS})
+                --llvm "${NIL_ENABLE_LLVM}" ${NIL_UI_DISPLAY_CONTROLS_ARGS} ${NIL_UI_DISPLAY_APPKIT_ARGS})
         set_tests_properties(nil.ui-display PROPERTIES LABELS "ui;routes" SKIP_RETURN_CODE 77 TIMEOUT "${NIL_UI_DISPLAY_TIMEOUT}")
         add_test(NAME nil.webview-intrinsic-contract
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/webview_intrinsic_contract.py"

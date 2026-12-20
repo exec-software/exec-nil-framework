@@ -15,8 +15,12 @@ plain-text spelling. This presentation does not change numeric release or
 artifact identities in `VERSION`.
 
 This first version supports real windows, row and column layouts, grids,
-labels, buttons, text entries, checkboxes, multi-line text areas, vertically
-scrolling areas and PNG or JPEG images. Application logic stays in Matrix;
+labels, buttons, text and password entries, checkboxes, radio buttons,
+drop-downs, lists, sliders, progress bars, separators, multi-line text areas,
+vertically scrolling areas and PNG or JPEG images, with menus, message and file
+dialogs, and the clipboard. The controls added after the first release, from
+password entries to the clipboard, are implemented for Linux and Windows; on
+macOS creating or calling them returns an error. Application logic stays in Matrix;
 the provider implements widget operations and copies events across the runtime
 boundary. It does not call application code from GTK callbacks.
 
@@ -111,18 +115,27 @@ second window or widget.
 | `create-text-area(parent, text)` | `Result<Widget,text>`; multi-line editable text. |
 | `create-scroll-area(parent)` | `Result<Widget,text>`; a container whose children form a vertically scrolling column. |
 | `create-image(parent, path, description)` | `Result<Widget,text>`; a picture loaded from a file, with the description assistive technology reads. |
+| `create-password-entry(parent, text)` | `Result<Widget,text>`; an entry which hides what is typed. |
+| `create-radio-button(parent, text)` | `Result<Widget,text>`; excludes the other radio buttons with the same parent. |
+| `create-drop-down(parent, choices)`, `create-list(parent, lines)` | `Result<Widget,text>`; one choice from lines of text. |
+| `create-slider(parent, label, minimum, maximum)` | `Result<Widget,text>`; a whole number chosen from a range. |
+| `create-progress-bar(parent, label, maximum)` | `Result<Widget,text>`; starts at zero. |
+| `create-separator(parent)` | `Result<Widget,text>`; a line across a column or menu, upright in a row. |
 | `show-window(window)`, `close-window(window)` | `Result<boolean,text>`; present or destroy the window. |
 | `set-widget-text(widget, text)`, `widget-text(widget)` | Write or read label/entry text; reading returns `Result<text,text>`. |
-| `set-checked(widget, boolean)`, `widget-checked(widget)` | Checkbox state; reading returns `Result<boolean,text>`. |
+| `set-checked(widget, boolean)`, `widget-checked(widget)` | Checkbox, radio button or checkable menu item state; reading returns `Result<boolean,text>`. |
 | `set-sensitive(widget, boolean)`, `set-visible(widget, boolean)` | Enable/disable interaction or show/hide a widget. |
 | `set-margin(widget, pixels)`, `set-spacing(container, pixels)` | Equal outer margins or spacing between children. For the window root, affect its automatic column. |
 | `set-expansion(widget, horizontal, vertical)` | Set the two layout expansion flags. The writes are sequential, not transactional. |
 | `attach-grid(grid, child, column, row, column-span, row-span)` | Reposition an existing child of that grid; it cannot reparent a widget. |
-| `set-requested-size(widget, width, height)` | Layout size of a text area, scroll area or image, 0–16,384 pixels. Zero restores that side's default. |
+| `set-requested-size(widget, width, height)` | Layout size of a text area, scroll area, image, drop-down, list, slider or progress bar, 0–16,384 pixels. Zero restores that side's default. |
 | `set-scroll-position(area, pixels)`, `scroll-position(area)`, `scroll-limit(area)` | Set or read a scroll area's offset, and read its largest offset. |
 | `set-image(image, path)`, `image-width(image)`, `image-height(image)` | Replace a picture; read its size in pixels, or zero without one. |
 | `focus-widget(widget)` | Request keyboard focus, normally after showing the window. |
-| `activate-widget(widget)` | Request the provider's real activation of an enabled button or checkbox. |
+| `activate-widget(widget)` | Request the provider's real activation of an enabled button, checkbox, radio button or menu item. |
+| `set-items(widget, lines)`, `select-item(widget, position)`, `selected-item(widget)` | Replace the lines of a drop-down or list; choose one or read which is chosen. |
+| `set-control-value(widget, number)`, `control-value(widget)`, `set-control-range(widget, minimum, maximum)` | A slider's or progress bar's value and range. |
+| `set-tooltip(widget, text)`, `set-placeholder(entry, text)` | A hint beside the pointer, or inside an empty entry; empty text removes it. |
 | `widget-width(widget)`, `widget-height(widget)` | `Result<number,text>`; current allocation in pixels, which can be zero before layout. |
 
 Mutation operations return `Result<boolean,text>` with `yes` on success unless
@@ -173,6 +186,58 @@ no widget, and `set-image` keeps the previous picture. `set-widget-text` and
 `widget-text` change and read the description. Images need GTK 4.6 or newer on
 Linux; an older GTK 4 reports an error for them and keeps every other control.
 
+### Choices and ranges
+
+Each line of a drop-down's or list's text is one item; build it with Matrix's
+`newline`. Items count from zero. A drop-down starts at its first item. A list
+starts without a selection, and `select-item` with -1 clears it. Replacing the
+items starts the selection over. Lists create widgets only for visible rows on
+GTK, so thousands of lines stay cheap, unlike children of a scroll area.
+
+Choosing a radio button clears the others with the same parent. Only the chosen
+one sends an event, and `set-checked` with `no` is an error: choose another.
+
+Ranges are whole numbers from -1,000,000,000 to 1,000,000,000. Changing a range
+moves the value inside it.
+
+### Menus
+
+| Operation | Result and behavior |
+| --- | --- |
+| `create-menu(window, label)` | `Result<Widget,text>`; a menu in the window's menu bar. |
+| `create-menu-item(menu, label, shortcut)` | `Result<Widget,text>`; sends a click when chosen. |
+| `create-menu-check(menu, label, shortcut)` | `Result<Widget,text>`; an item with a check mark, which behaves as a checkbox. |
+
+`create-separator` with a menu as its parent divides its items. A shortcut is
+`Ctrl+`, `Shift+` and `Alt+` in that order, then a letter or digit, `F1` to
+`F12` or `Delete`; a letter or digit needs `Ctrl+` or `Alt+`. An empty shortcut
+means none, and two items of one window cannot share one. Menus have no layout:
+only their text, sensitivity, checked state and shortcut can change. Menus
+cannot contain menus.
+
+### Dialogs
+
+| Operation | Event when it is answered |
+| --- | --- |
+| `show-message(window, title, message)` | `checked` is `yes` for OK. |
+| `ask-confirmation(window, title, question)` | `checked` is `yes` for OK, `no` for Cancel. |
+| `choose-file(window, title, file-types)` | `content` is the path to read. File types are extensions such as `"png,jpg"`, or empty for every file. |
+| `choose-save-file(window, title, suggested-name)` | `content` is the path to write. |
+| `dismiss-dialog(dialog)` | Closes it as if the user had declined. |
+
+Dialogs block their window, not the program: opening one returns a `Widget`
+which identifies it in the later `DialogFinished` event and to `dismiss-dialog`,
+and to nothing else. A window has at most one open dialog and must be visible.
+Closing the window discards its dialog without an event.
+
+### Clipboard and links
+
+`copy-to-clipboard(window, text)` replaces the clipboard.
+`request-clipboard-text(window)` is answered by a `ClipboardText` event, which
+is empty when the clipboard holds no text. `open-link(window, address)` opens an
+`https`, `http` or `mailto` address in the user's own program for it; any other
+address is an error, because it could start an arbitrary program.
+
 Closing a window invalidates its children and queued provider events. Calling
 close again is an error. Runtime teardown closes any remaining windows, but
 applications should close windows explicitly when they are finished.
@@ -185,18 +250,32 @@ applications should close windows explicitly when they are finished.
 the queue is currently empty. `Result.Error` reports a provider or resource
 failure. No public null or sentinel handle represents an empty queue.
 
-An `Event` contains `kind`, `window`, `target`, `content` and `checked`:
+An `Event` contains `kind`, `window`, `target`, `content`, `checked`
+and `position`:
 
 | Kind | Target | Event data |
 | --- | --- | --- |
-| `EventKind.Clicked` | `Option.Some` containing the button | Empty content. |
+| `EventKind.Clicked` | `Option.Some` containing the button or menu item | Empty content. |
 | `EventKind.TextChanged` | `Option.Some` containing the entry or text area | A copy of the new text in `content`. |
-| `EventKind.Toggled` | `Option.Some` containing the checkbox | The new Boolean state in `checked`. |
+| `EventKind.Toggled` | `Option.Some` containing the checkbox, radio button or menu item | The new Boolean state in `checked`. |
+| `EventKind.SelectionChanged` | `Option.Some` containing the drop-down or list | The chosen item in `position`. |
+| `EventKind.ValueChanged` | `Option.Some` containing the slider | The new value in `position`. |
+| `EventKind.DialogFinished` | `Option.Some` containing the dialog | The answer in `checked`, and a chosen path in `content`. |
+| `EventKind.ClipboardText` | `Option.None` | The clipboard's text in `content`. |
+| `EventKind.Suspended`, `EventKind.Resumed` | `Option.None` | The window is no longer visible to the user, or is again. |
 | `EventKind.CloseRequested` | `Option.None` | A window-manager close request. The window remains open until `close-window` is called. |
 
 Use `event-for(event, widget)` to match a target, and `is-click`,
-`is-text-change`, `is-toggle` or `is-close-request` to test the kind. `content`
-is empty for other event kinds; `checked` is `no` for kinds other than a toggle.
+`is-text-change`, `is-toggle`, `is-close-request`, `is-selection-change`,
+`is-value-change`, `is-dialog-result`, `is-clipboard-text`, `is-suspend` or
+`is-resume` to test the kind. Fields without a meaning for a kind are empty,
+`no` or zero. Consecutive selection or value changes of one control which the
+application has not read yet are delivered as the last one.
+
+A suspended window is a good moment to save work and stop animations. Windows
+reports it for minimized windows. On Linux it needs GTK 4.12 and a desktop which
+tells applications about it. Never rely on it to run before the program ends.
+
 Fields are copied before the provider snapshot is released, including cleanup
 when a field cannot be read. A retained event therefore describes the original
 event even after another mutation or window close. Its copied target handle
@@ -230,7 +309,8 @@ automatic subscription or asynchronous command system.
 
 The provider validates text as NUL-free UTF-8. A value is limited to 1 MiB;
 entries additionally accept at most 16,384 Unicode scalar values, and text
-areas 262,144. Input typed on Windows is bounded in UTF-16 units, where a line
+areas 262,144. A drop-down or list holds at most 65,536 lines, tooltips and
+placeholders 1,024 characters and a dialog 16,384. Input typed on Windows is bounded in UTF-16 units, where a line
 break counts as two. One very long unbroken line can be slow to wrap. Window
 dimensions are 1–16,384 pixels, margins and spacing are 0–4,096 pixels, and grid
 coordinates and extents must remain within the provider's 0–65,535 range.
@@ -245,16 +325,18 @@ validation and these limits apply equally to VM and native execution.
 
 Errors describe the failed operation or violated bound. Handle errors do not
 grant access to another context's objects. GTK supplies system styling, fonts
-and baseline accessibility behavior. Custom drawing, menus and dialogs,
-virtualized views, horizontal scrolling, label wrapping, a visual designer, and providers for other operating systems
-are outside this initial release.
+and baseline accessibility behavior. Custom drawing, nested menus,
+tabs, tables, horizontal scrolling, label wrapping, a visual designer, and
+providers for other operating systems are outside this release.
 
 ## Testing
 
 The pure model tests are colocated in `nilstd/src/ui/models.matrix` and need no
 display. The `nil.std.ui.gtk.desktop` suite in `tests/ui/gtk_desktop.matrix`
 exercises real controls, layouts, bindings, immutable event copies, errors and
-closed handles. The separate `nil.std.ui.gtk.interaction` suite checks actual
+closed handles. `nil.std.ui.desktop.controls` in `tests/ui/desktop_controls.matrix`
+does so for choices, ranges, menus, dialogs and the clipboard, except on macOS.
+The separate `nil.std.ui.gtk.interaction` suite checks actual
 keyboard input and a window-manager close request.
 
 `nil.ui-display` runs the desktop suites through both routes when native

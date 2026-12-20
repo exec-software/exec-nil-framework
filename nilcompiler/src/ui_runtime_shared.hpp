@@ -82,20 +82,34 @@ std::string normalize_lines(const std::string &text) {
   return result;
 }
 enum class Kind { window = 0, column = 1, row = 2, grid = 3, label = 4, button = 5, entry = 6, checkbox = 7,
-                  text_area = 8, scroll = 9, image = 10 };
+                  text_area = 8, scroll = 9, image = 10, password = 11, select = 12, radio = 13, slider = 14,
+                  progress = 15, separator = 16, list = 17, menu = 18, menu_item = 19, menu_check = 20 };
+[[maybe_unused]] bool kind_named(const std::string &name, Kind &kind) {
+  static const char *const names[] = {"", "column", "row", "grid", "label", "button", "entry", "checkbox", "text_area",
+      "scroll", "image", "password", "select", "radio", "slider", "progress", "separator", "list", "menu", "menu_item", "menu_check"};
+  for (std::size_t index = 1; index < sizeof names / sizeof *names; ++index)
+    if (name == names[index]) { kind = static_cast<Kind>(index); return true; }
+  return false;
+}
+[[maybe_unused]] bool text_entry(Kind kind) { return kind == Kind::entry || kind == Kind::password; }
+[[maybe_unused]] bool has_items(Kind kind) { return kind == Kind::select || kind == Kind::list; }
+[[maybe_unused]] bool has_range(Kind kind) { return kind == Kind::slider || kind == Kind::progress; }
+[[maybe_unused]] bool menu_entry(Kind kind) { return kind == Kind::menu || kind == Kind::menu_item || kind == Kind::menu_check; }
+[[maybe_unused]] bool has_checked(Kind kind) { return kind == Kind::checkbox || kind == Kind::radio || kind == Kind::menu_check; }
+[[maybe_unused]] bool activatable(Kind kind) { return kind == Kind::button || kind == Kind::menu_item || has_checked(kind); }
 bool container(Kind kind) {
   return kind == Kind::window || kind == Kind::column || kind == Kind::row || kind == Kind::grid || kind == Kind::scroll;
 }
 // Kinds whose content does not determine a useful size accept a request.
-bool accepts_size_request(Kind kind) { return kind == Kind::text_area || kind == Kind::scroll || kind == Kind::image; }
-const char *kind_error = "widget kind must be column, row, grid, label, button, entry, checkbox, text_area, scroll, or image";
+bool accepts_size_request(Kind kind) { return kind == Kind::text_area || kind == Kind::scroll || kind == Kind::image || has_items(kind) || has_range(kind); }
+const char *kind_error = "unknown widget kind";
 const char *parent_error = "parent must be a window, row, column, grid, or scroll area";
 const char *spacing_error = "spacing requires a window, row, column, grid, or scroll area";
 const char *entry_error = "entry text exceeds 16384 Unicode characters";
 const char *area_error = "text area content exceeds 262144 Unicode characters";
-const char *request_error = "requested size requires a text area, scroll area, or image";
+const char *request_error = "requested size requires a text area, scroll area, image, drop-down, list, slider, or progress bar";
 const char *scroll_error = "scroll position requires a scroll area";
-struct Event { std::int64_t kind, target, window, checked; std::string text; };
+struct Event { std::int64_t kind, target, window, checked; std::string text; std::int64_t value = 0; };
 struct Placement { std::int64_t column = 0, row = 0, columns = 1, rows = 1; };
 bool overlaps(const Placement &a, const Placement &b) {
   return a.column < b.column + b.columns && b.column < a.column + a.columns &&
