@@ -28,7 +28,7 @@ from sdk_qualification_tests import fixture as qualification_fixture
 
 
 REVISION = "a" * 40
-VERSION = "1.0.0-rc.1"
+VERSION = "1.0.0"
 NOTICES = b"LLVM upstream license\nGCC runtime notices\n"
 BUILD = {"cxx_id": "GNU", "cxx_version": "13.3.0", "llvm_version": "18.1.3"}
 INVENTORY = {"needed": ["libc.so.6", "libstdc++.so.6"],

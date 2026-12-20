@@ -1,9 +1,32 @@
 # NIL Framework v1 release profile
 
-The current product identity is **1.0.0-rc.1**. `VERSION` is the authority for
+The current product identity is **1.0.0**. `VERSION` is the authority for
 the SDK tools and editor extension. This document defines the bounded first
 release; it does not promote every design document to an implemented promise.
-No stable v1 tag or publication is implied by building a candidate.
+
+**1.0.0 is a source release.** Build the SDK from the `v1.0.0` tag with
+`./scripts/build-sdk.sh`. No prebuilt SDK or VSIX is published with it; the
+binary requirements below apply to any that follow.
+
+## Known limitations in 1.0.0
+
+These open findings are explicitly outside the 1.0.0 profile. The
+[findings log](../../matrix/docs/next-version-findings.md) has the evidence for each.
+
+- **Ny locals read before assignment (F21).** Reading a declared but unassigned
+  Ny local, such as a `text` value, is not reported by source checking. It fails at
+  execution or native compilation instead. Matrix requires an initializer.
+- **Native collection layouts (F07).** Some aggregate and nested array layouts are
+  not supported by the native backend, and the error can be misleading (F13).
+- **Raw array indexing (F04).** Reads outside an array return a default value and
+  writes are ignored. Use the checked library functions where that matters.
+- **Interpreter-only APIs.** Sockets, OS entropy and binary-text values do not yet
+  run natively or under the JIT.
+- **Conversions (F20, F24, F30).** Some unsupported Ny escapes are not diagnosed,
+  some numeric-to-text conversions are rejected by the native backend, and some
+  large integer expressions can narrow before an `i64` conversion.
+- **Editor and debugger (F08, F09, F22, F23, F42).** Completion and refactoring have
+  limited scope, and debugger names can show lowered Matrix spelling.
 
 Development capability has advanced beyond the earlier reviewed RC binaries.
 The [platform support matrix](../platform-support.md) records installed SDK,
@@ -152,12 +175,10 @@ The [assembler](../../release/README.md) verifies the exact release assets and
 independently retained hash anchors, and refuses to overwrite an existing
 release directory. It prints verification commands but never publishes
 automatically. `latest` means newest publication and may be an RC; publication
-and a stable `v1.0.0` tag remain separate, deliberate release actions.
+and version tags remain separate, deliberate release actions.
 
 See the [findings log](../../matrix/docs/next-version-findings.md) for open
-correctness issues, including Ny local reads before definite assignment (F21),
-alongside the remaining native array and diagnostic
-limitations. Resolve or explicitly exclude affected behavior from the stable
-profile and qualify the final source revision before selecting a stable tag.
+correctness issues. Before each stable tag, resolve affected behavior or list it
+under the known limitations above, and qualify the final source revision.
 Preparing or publishing the source repository does not satisfy these binary
 release gates.

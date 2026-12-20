@@ -2,7 +2,7 @@
 
 All notable changes to the NIL Framework VS Code extension are documented here.
 
-## 1.0.0-rc.1
+## 1.0.0
 
 - Publish compiler and tolerant completion suggestions through one result path,
   preventing duplicate names when their asynchronous checks finish differently.

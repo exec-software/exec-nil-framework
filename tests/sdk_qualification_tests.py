@@ -614,7 +614,7 @@ class RuntimeLayoutTests(unittest.TestCase):
             self.assertIsNone(validator.tool_identity_error(
                 self.root / "aperture", "aperture", "Usage: aperture", self.root, {},
                 version_suffix=" (NIL Framework)"))
-        outputs[-1] = subprocess.CompletedProcess([], 0, "nilcompiler 1.0.0-rc.1\n", "")
+        outputs[-1] = subprocess.CompletedProcess([], 0, "nilcompiler 1.0.0\n", "")
         with patch.object(validator.subprocess, "run", side_effect=outputs):
             self.assertIn("version identity failed", validator.tool_identity_error(
                 self.root / "aperture", "aperture", "Usage: aperture", self.root, {},

@@ -249,7 +249,9 @@ such as `say formatted "value={5}"`; it works on interpreted and native routes.
 
 ## Project status
 
-The current version is **1.0.0-rc.1**. Development coverage spans Linux x86_64,
+The current version is **1.0.0**, published as source. The
+[v1 release profile](docs/release/v1-profile.md) lists what it supports and its known
+limitations. Development coverage spans Linux x86_64,
 Windows x86_64, Intel macOS and Apple Silicon macOS. Relocated development SDKs
 on all four hosts pass 1,184 installed standard-library routes, twelve PostgreSQL
 source/binary routes, 146 debugger checks and same-process execution checkpoints.
