@@ -105,8 +105,9 @@ ImageExtent image_extent(std::int64_t width, std::int64_t height,
 }
 
 // The largest centered rectangle with the image's proportions.
+// Toolkits which fit pictures themselves do not need it.
 struct ImageFrame { double x = 0, y = 0, width = 0, height = 0; };
-ImageFrame image_frame(std::int64_t width, std::int64_t height, double area_width, double area_height) {
+[[maybe_unused]] ImageFrame image_frame(std::int64_t width, std::int64_t height, double area_width, double area_height) {
   if (width < 1 || height < 1 || area_width <= 0 || area_height <= 0) return {};
   const double scale = std::min(area_width / static_cast<double>(width), area_height / static_cast<double>(height));
   const double shown_width = static_cast<double>(width) * scale, shown_height = static_cast<double>(height) * scale;

@@ -191,7 +191,7 @@ text_areas_scrolling_and_images begin test
         set count to count plus 1
     end repeat
     evaluate require-ok of boolean, text with (show-window with surface), "show content window"
-    evaluate require-ok of boolean, text with (set-scroll-position with area, 1000000), "scroll to the end"
+    evaluate require-ok of boolean, text with (set-scroll-position with area, 2147483647), "scroll to the end"
     evaluate expect-scroll-end with surface, area
     value last is require-ok of Widget, text with (create-button with area, "Last row"), "append row"
     evaluate require-ok of boolean, text with (activate-widget with last), "activate row"
