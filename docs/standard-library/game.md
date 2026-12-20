@@ -47,6 +47,11 @@ not pixels. It is scaled to fit the window, keeping its proportions, with black
 beside it where the window has another shape. Input arrives in the same units.
 Text and shapes are drawn at the window's full resolution.
 
+The window opens as large as the canvas, enlarged by the
+desktop's scaling (such as 150%) and drawn at the screen's full resolution, or
+as large as fits. It can be resized. F11 fills the screen and returns, as does
+Alt+Enter on Windows; these keys are not reported to the game.
+
 Positions start at the top left and y grows downward. Angles are radians,
 clockwise. Positions, sizes and angles are doubles. A color is `rgb`, `rgba`, or
 a number written as 0xRRGGBBAA.

@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <atomic>
 #include <clocale>
+#include <cstdlib>
 #include <cstring>
 #include <dlfcn.h>
 #include <fstream>
@@ -54,7 +55,8 @@ struct Libraries {
   X(int, XConnectionNumber, (Display *)) X(Atom, XInternAtom, (Display *, const char *, int)) \
   X(int, XSetWMProtocols, (Display *, XID, Atom *, int)) X(int, XSetClassHint, (Display *, XID, XClassHint *)) \
   X(int, XChangeProperty, (Display *, XID, Atom, Atom, int, int, const unsigned char *, int)) \
-  X(unsigned long, XLookupKeysym, (XPointer *, int))
+  X(unsigned long, XLookupKeysym, (XPointer *, int)) X(char *, XResourceManagerString, (Display *)) \
+  X(int, XSendEvent, (Display *, XID, int, long, XEvent *))
 #define NIL_EGL_FUNCTIONS(X) \
   X(void *, eglGetDisplay, (void *)) X(unsigned, eglInitialize, (void *, int *, int *)) X(unsigned, eglTerminate, (void *)) \
   X(unsigned, eglBindAPI, (unsigned)) X(unsigned, eglChooseConfig, (void *, const int *, void **, int, int *)) \
@@ -151,8 +153,9 @@ public:
     auto *visual = api.XGetVisualInfo(display_, 1, &match, &count);
     if (!visual || !count) { error = "the display has no suitable color format"; return false; }
     const int screen = api.XDefaultScreen(display_);
-    // The window starts as large as the canvas, or as fits on this screen.
-    const double fit = std::min({1.0, api.XDisplayWidth(display_, screen) * 0.9 / width, api.XDisplayHeight(display_, screen) * 0.85 / height});
+    // The window starts as large as the canvas, enlarged as the desktop
+    // enlarges everything on a dense screen, or as large as fits.
+    const double fit = std::min({scale(), api.XDisplayWidth(display_, screen) * 0.9 / width, api.XDisplayHeight(display_, screen) * 0.85 / height});
     width_ = std::max(64, int(width * fit)); height_ = std::max(64, int(height * fit));
     const XID root = api.XDefaultRootWindow(display_);
     XSetWindowAttributes attributes{};
@@ -197,6 +200,8 @@ public:
             api.XNextEvent(display_, &next); break;
           }
         }
+        // F11 is the desktop's own key for full screen, so it is not the game's.
+        if (api.XLookupKeysym(&event.pointer, 0) == 0xffc8) { if (event.type == KeyPress) toggle_full_screen(); break; }
         const auto name = key_name(api.XLookupKeysym(&event.pointer, 0));
         if (!name.empty()) { Input input{Input::Kind::key}; input.name = name; input.down = event.type == KeyPress; events.push_back(input); }
         break;
@@ -246,6 +251,25 @@ public:
   }
 
 private:
+  // Xft.dpi is how much the desktop enlarges text and windows; 96 is none.
+  double scale() {
+    const char *resources = libraries().XResourceManagerString(display_);
+    const char *found = resources ? std::strstr(resources, "Xft.dpi:") : nullptr;
+    const double dpi = found ? std::atof(found + 8) : 96;
+    return dpi > 96 && dpi < 960 ? dpi / 96 : 1.0;
+  }
+  void toggle_full_screen() {
+    auto &api = libraries();
+    XEvent request{};
+    request.client.any.type = ClientMessage; request.client.any.window = window_;
+    request.client.message = api.XInternAtom(display_, "_NET_WM_STATE", 0); request.client.format = 32;
+    request.client.data[0] = 2; // toggle
+    request.client.data[1] = long(api.XInternAtom(display_, "_NET_WM_STATE_FULLSCREEN", 0));
+    request.client.data[3] = 1; // asked for by the user
+    // SubstructureRedirectMask | SubstructureNotifyMask, as the window manager expects.
+    api.XSendEvent(display_, api.XDefaultRootWindow(display_), 0, (1L << 20) | (1L << 19), &request);
+    api.XFlush(display_);
+  }
   void pointer(std::vector<Input> &events, const XEvent &event) {
     Input input{Input::Kind::pointer};
     input.x = event.pointer.x; input.y = event.pointer.y; input.down = held_;
