@@ -279,11 +279,16 @@ def main() -> None:
                     checks += 1
 
         if args.llvm == 'ON':
+            # Records are elements too, and have no default value either.
+            path, artifact = root / 'record-past-end.ny', root / 'record-past-end'
+            path.write_text(program('ny', 'let items = [Record { value: 1 }]\nlet missing = items[1]',
+                                    'struct Record\nvalue: i32\nend struct\n'), newline='\n')
+            run([compiler, '--quiet', '--no-stdlib', '--native', '-o', artifact, path])
+            output = subprocess.run([artifact], cwd=root, env=environment, text=True, capture_output=True, timeout=30)
+            assert output.returncode != 0 and 'record' in output.stderr and not output.stdout, output
+            checks += 1
+
             unsupported = [
-                ('records', 'struct Record\nvalue: i32\nend struct\n',
-                 'record-value begin record\nfield item as override integer\nend record\n',
-                 'let items = [Record { value: 1 }]',
-                 'value items is [(build record-value with item being 1)]'),
                 ('enums', 'enum Choice\nOne\nend enum\n',
                  'choice-value begin choice\nwhen One\nend choice\n',
                  'let items = [Choice.One]', 'value items is [choice-value.One]'),
