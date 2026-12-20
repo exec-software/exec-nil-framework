@@ -137,3 +137,28 @@ properties. Programs built against the earlier contract are unaffected.
 
 `tests/ui_content_provider_contract.hpp` holds the assertions which every
 provider must pass.
+
+## Addendum: choices, ranges, menus, dialogs and the clipboard
+
+Ten widget kinds (11–20) and six operations (`set_string`, `dialog`,
+`dismiss_dialog`, `set_clipboard`, `request_clipboard`, `open_link`) extend
+`ui.v1`, again without changing an existing operation. Event snapshots gain a
+`value` field. GTK and Win32 implement them. AppKit links and returns an error.
+
+- Items are the lines of a control's text, so they need no new storage, limits
+  or operations, and reading them back is `read_text`.
+- Menus are nodes of the same tree with a window or menu as parent. They have
+  no layout. Each provider rebuilds its native menu bar from the nodes before
+  it next polls, so building a menu costs one rebuild rather than one per item.
+- A shortcut belongs to a menu item. This keeps every shortcut discoverable,
+  and leaves one place where duplicates are refused.
+- Dialogs are asynchronous everywhere. A blocking call would stop the
+  application's own event loop on GTK and differ between platforms. Win32
+  dialogs run their own message loop, so each gets a thread and posts its
+  answer to the window's thread.
+- Reading the clipboard is asynchronous because GTK's is.
+- Links are restricted to `https`, `http` and `mailto`: handing an arbitrary
+  string to a desktop's opener can start a program.
+- Rules, limits, shortcut syntax and error text live in `ui_controls.hpp`,
+  shared by the providers. `tests/ui_controls_provider_contract.hpp` holds the
+  assertions which every implementing provider must pass.

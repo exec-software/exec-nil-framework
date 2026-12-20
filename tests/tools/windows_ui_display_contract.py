@@ -31,6 +31,7 @@ WM_CLOSE, WM_KEYDOWN, WM_KEYUP, WM_CHAR = 0x10, 0x100, 0x101, 0x102
 VK_PACKET, VK_TAB, VK_SPACE = 0xE7, 0x09, 0x20
 DESKTOP_NAMES = {'widgets_layout_and_model_binding', 'window_ownership_and_size_errors',
                  'dynamic_subtrees_and_effective_state', 'text_areas_scrolling_and_images'}
+CONTROLS_NAMES = {'choices_ranges_and_passwords', 'menus_dialogs_and_clipboard'}
 INTERACTION_NAMES = {'keyboard_events', 'close_request'}
 
 
@@ -450,7 +451,7 @@ def main():
     parser.add_argument('--probe', action='store_true')
     parser.add_argument('--require-display', action='store_true',
                         help='Qualification mode: known unavailable desktop is a failure, never a skip.')
-    for name in ('tester', 'compiler', 'interpreter', 'sdk', 'source', 'interaction-source',
+    for name in ('tester', 'compiler', 'interpreter', 'sdk', 'source', 'interaction-source', 'controls-source',
                  'provider-test', 'lifecycle-test', 'evidence-directory'):
         parser.add_argument('--' + name, type=Path)
     parser.add_argument('--llvm', choices=('ON', 'OFF'), default='OFF')
@@ -469,6 +470,8 @@ def main():
         return 0
     required = ('tester', 'compiler', 'interpreter', 'sdk', 'source', 'interaction_source',
                 'provider_test', 'lifecycle_test')
+    if args.controls_source:
+        required += ('controls_source',)
     if not all(getattr(args, name) for name in required):
         parser.error('full contract requires all tools, SDK, fixtures and both C++ test executables')
     if args.evidence_directory:
@@ -514,6 +517,10 @@ def main():
         desktop = run('desktop', [*base, '--target', 'all' if args.llvm == 'ON' else 'vm',
                                  '--filter', 'nil.std.ui.gtk.desktop', paths['source']])
         tests = validate_report(desktop, DESKTOP_NAMES, routes)['tests']
+        if args.controls_source:
+            controls = run('controls', [*base, '--target', 'all' if args.llvm == 'ON' else 'vm',
+                                        '--filter', 'nil.std.ui.desktop.controls', paths['controls_source']])
+            tests += validate_report(controls, CONTROLS_NAMES, routes)['tests']
         for route in routes:
             output = run('interaction-' + route, [*base, '--target', route, '--filter',
                          'nil.std.ui.gtk.interaction', paths['interaction_source']], drive=True)

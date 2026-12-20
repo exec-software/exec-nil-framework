@@ -8,6 +8,7 @@
 #include "ui_runtime.hpp"
 #include "ui_runtime_shared.hpp"
 #include "ui_image.hpp"
+#include "ui_controls.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -21,6 +22,7 @@
 #include <utility>
 #include <vector>
 #include <dlfcn.h>
+#include <unistd.h>
 
 namespace ny::ui {
 namespace {
@@ -30,6 +32,18 @@ struct GtkWidget; struct GtkWindow; struct GtkBox; struct GtkGrid;
 struct GtkLabel; struct GtkButton; struct GtkEditable; struct GtkCheckButton; struct GtkEntry;
 struct GtkScrolledWindow; struct GtkTextView; struct GtkTextBuffer; struct GtkAdjustment; struct GtkPicture;
 struct GObject; struct GClosure; struct GMainContext; struct GdkPaintable; struct GBytes; struct GtkOverlay;
+struct GListModel; struct GtkExpression; struct GtkDropDown; struct GtkRange; struct GtkScale; struct GtkProgressBar;
+struct GtkSingleSelection; struct GtkListItemFactory; struct GtkListItem; struct GtkAccessible;
+struct GMenu; struct GMenuModel; struct GMenuItem; struct GAction; struct GSimpleAction; struct GSimpleActionGroup;
+struct GVariant; struct GActionMap; struct GActionGroup; struct GtkEventController; struct GtkShortcut;
+struct GtkNativeDialog; struct GtkFileChooser; struct GtkFileFilter; struct GFile;
+struct GdkDisplay; struct GdkClipboard; struct GAsyncResult; struct GParamSpec;
+using AsyncCallback = void (*)(void *, GAsyncResult *, void *);
+// Values of the toolkit's public enumerations.
+constexpr unsigned no_position = 0xffffffffu;
+constexpr int accessible_label = 4, purpose_password = 8, modal_with_parent = 3;
+constexpr int message_info = 0, message_question = 2, buttons_ok = 1, buttons_ok_cancel = 5;
+constexpr int response_accept = -3, response_ok = -5, chooser_open = 0, chooser_save = 1, scope_global = 2;
 // GtkTextIter is a caller-allocated value of 80 bytes whose fields are private.
 struct GtkTextIter { alignas(16) unsigned char storage[256]; };
 enum GtkOrientation { horizontal = 0, vertical = 1 };
@@ -81,6 +95,86 @@ struct Api {
   X(int, gtk_check_button_get_active, (GtkCheckButton *)) \
   X(void, gtk_check_button_set_active, (GtkCheckButton *, int)) \
   X(void, gtk_check_button_set_label, (GtkCheckButton *, const char *)) \
+  X(void, gtk_check_button_set_group, (GtkCheckButton *, GtkCheckButton *)) \
+  X(void, gtk_entry_set_visibility, (GtkEntry *, int)) \
+  X(void, gtk_entry_set_input_purpose, (GtkEntry *, int)) \
+  X(void, gtk_entry_set_placeholder_text, (GtkEntry *, const char *)) \
+  X(GListModel *, gtk_string_list_new, (const char *const *)) \
+  X(const char *, gtk_string_object_get_string, (void *)) \
+  X(GtkWidget *, gtk_drop_down_new, (GListModel *, GtkExpression *)) \
+  X(void, gtk_drop_down_set_model, (GtkDropDown *, GListModel *)) \
+  X(void, gtk_drop_down_set_selected, (GtkDropDown *, unsigned)) \
+  X(unsigned, gtk_drop_down_get_selected, (GtkDropDown *)) \
+  X(GtkSingleSelection *, gtk_single_selection_new, (GListModel *)) \
+  X(void, gtk_single_selection_set_model, (GtkSingleSelection *, GListModel *)) \
+  X(void, gtk_single_selection_set_autoselect, (GtkSingleSelection *, int)) \
+  X(void, gtk_single_selection_set_can_unselect, (GtkSingleSelection *, int)) \
+  X(void, gtk_single_selection_set_selected, (GtkSingleSelection *, unsigned)) \
+  X(unsigned, gtk_single_selection_get_selected, (GtkSingleSelection *)) \
+  X(GtkListItemFactory *, gtk_signal_list_item_factory_new, ()) \
+  X(void, gtk_list_item_set_child, (GtkListItem *, GtkWidget *)) \
+  X(GtkWidget *, gtk_list_item_get_child, (GtkListItem *)) \
+  X(void *, gtk_list_item_get_item, (GtkListItem *)) \
+  X(GtkWidget *, gtk_list_view_new, (GtkSingleSelection *, GtkListItemFactory *)) \
+  X(const char *, g_get_prgname, ()) \
+  X(void, g_set_prgname, (const char *)) \
+  X(int, gtk_widget_activate_action, (GtkWidget *, const char *, const char *, ...)) \
+  X(GtkWidget *, gtk_scale_new_with_range, (GtkOrientation, double, double, double)) \
+  X(void, gtk_scale_set_draw_value, (GtkScale *, int)) \
+  X(void, gtk_scale_set_digits, (GtkScale *, int)) \
+  X(void, gtk_range_set_range, (GtkRange *, double, double)) \
+  X(void, gtk_range_set_value, (GtkRange *, double)) \
+  X(double, gtk_range_get_value, (GtkRange *)) \
+  X(GtkWidget *, gtk_progress_bar_new, ()) \
+  X(void, gtk_progress_bar_set_fraction, (GtkProgressBar *, double)) \
+  X(GtkWidget *, gtk_separator_new, (GtkOrientation)) \
+  X(void, gtk_accessible_update_property, (GtkAccessible *, int, ...)) \
+  X(void, gtk_widget_set_tooltip_text, (GtkWidget *, const char *)) \
+  X(GMenu *, g_menu_new, ()) \
+  X(void, g_menu_append_submenu, (GMenu *, const char *, GMenuModel *)) \
+  X(void, g_menu_append_section, (GMenu *, const char *, GMenuModel *)) \
+  X(void, g_menu_append_item, (GMenu *, GMenuItem *)) \
+  X(GMenuItem *, g_menu_item_new, (const char *, const char *)) \
+  X(void, g_menu_item_set_attribute, (GMenuItem *, const char *, const char *, ...)) \
+  X(GVariant *, g_variant_new_boolean, (int)) \
+  X(GSimpleAction *, g_simple_action_new, (const char *, const void *)) \
+  X(GSimpleAction *, g_simple_action_new_stateful, (const char *, const void *, GVariant *)) \
+  X(void, g_simple_action_set_enabled, (GSimpleAction *, int)) \
+  X(void, g_simple_action_set_state, (GSimpleAction *, GVariant *)) \
+  X(GSimpleActionGroup *, g_simple_action_group_new, ()) \
+  X(void, g_action_map_add_action, (GActionMap *, GAction *)) \
+  X(void, g_action_map_remove_action, (GActionMap *, const char *)) \
+  X(void, g_action_activate, (GAction *, GVariant *)) \
+  X(void, gtk_widget_insert_action_group, (GtkWidget *, const char *, GActionGroup *)) \
+  X(GtkWidget *, gtk_popover_menu_bar_new_from_model, (GMenuModel *)) \
+  X(void, gtk_popover_menu_bar_set_menu_model, (GtkWidget *, GMenuModel *)) \
+  X(GtkEventController *, gtk_shortcut_controller_new, ()) \
+  X(void, gtk_shortcut_controller_set_scope, (GtkEventController *, int)) \
+  X(void, gtk_shortcut_controller_add_shortcut, (GtkEventController *, GtkShortcut *)) \
+  X(GtkShortcut *, gtk_shortcut_new, (void *, void *)) \
+  X(void *, gtk_shortcut_trigger_parse_string, (const char *)) \
+  X(void *, gtk_named_action_new, (const char *)) \
+  X(void, gtk_widget_add_controller, (GtkWidget *, GtkEventController *)) \
+  X(void, gtk_widget_remove_controller, (GtkWidget *, GtkEventController *)) \
+  X(GtkWidget *, gtk_message_dialog_new, (GtkWindow *, int, int, int, const char *, ...)) \
+  X(void, gtk_message_dialog_format_secondary_text, (GtkWidget *, const char *, ...)) \
+  X(void *, gtk_file_chooser_native_new, (const char *, GtkWindow *, int, const char *, const char *)) \
+  X(void, gtk_file_chooser_set_current_name, (GtkFileChooser *, const char *)) \
+  X(void, gtk_file_chooser_add_filter, (GtkFileChooser *, GtkFileFilter *)) \
+  X(GFile *, gtk_file_chooser_get_file, (GtkFileChooser *)) \
+  X(GtkFileFilter *, gtk_file_filter_new, ()) \
+  X(void, gtk_file_filter_set_name, (GtkFileFilter *, const char *)) \
+  X(void, gtk_file_filter_add_pattern, (GtkFileFilter *, const char *)) \
+  X(void, gtk_native_dialog_set_modal, (GtkNativeDialog *, int)) \
+  X(void, gtk_native_dialog_show, (GtkNativeDialog *)) \
+  X(void, gtk_native_dialog_destroy, (GtkNativeDialog *)) \
+  X(char *, g_file_get_path, (GFile *)) \
+  X(GdkDisplay *, gtk_widget_get_display, (GtkWidget *)) \
+  X(GdkClipboard *, gdk_display_get_clipboard, (GdkDisplay *)) \
+  X(void, gdk_clipboard_set_text, (GdkClipboard *, const char *)) \
+  X(void, gdk_clipboard_read_text_async, (GdkClipboard *, void *, AsyncCallback, void *)) \
+  X(char *, gdk_clipboard_read_text_finish, (GdkClipboard *, GAsyncResult *, void **)) \
+  X(void, gtk_show_uri, (GtkWindow *, const char *, std::uint32_t)) \
   X(GtkWidget *, gtk_scrolled_window_new, ()) \
   X(void, gtk_scrolled_window_set_policy, (GtkScrolledWindow *, int, int)) \
   X(void, gtk_scrolled_window_set_child, (GtkScrolledWindow *, GtkWidget *)) \
@@ -143,6 +237,7 @@ struct Api {
   UI_SYMBOLS(DECLARE_SYMBOL)
 #undef DECLARE_SYMBOL
   void *(*gdk_texture_new_from_bytes)(GBytes *, void **) = nullptr;
+  int (*gtk_window_is_suspended)(GtkWindow *) = nullptr;
   Api() noexcept {
     // Keep these libraries loaded: GTK owns process-wide types, callbacks and
     // caches which must not outlive their code. No display is opened here.
@@ -160,6 +255,8 @@ struct Api {
     // Added in GTK 4.6. An older GTK 4 keeps every other control.
     gdk_texture_new_from_bytes = reinterpret_cast<decltype(gdk_texture_new_from_bytes)>(
         dlsym(gtk, "gdk_texture_new_from_bytes"));
+    // Added in GTK 4.12. Without it no suspend events are sent.
+    gtk_window_is_suspended = reinterpret_cast<decltype(gtk_window_is_suspended)>(dlsym(gtk, "gtk_window_is_suspended"));
     loaded = gtk_get_major_version() == 4;
   }
 #undef UI_SYMBOLS
@@ -186,11 +283,22 @@ struct Context::Impl : std::enable_shared_from_this<Impl> {
     Placement placement;
     unsigned suppress = 0;
     bool event_failure = false; // Window-local: another window must not consume this error.
+    GtkSingleSelection *selection = nullptr; // A list's selection, owned by its view.
+    Range range;
+    std::string shortcut;
+    bool in_menu = false;              // A separator whose parent is a menu.
+    // Window only. The menu bar exists once the window has a menu.
+    GtkWidget *menu_bar = nullptr;
+    GSimpleActionGroup *actions = nullptr;
+    GtkEventController *shortcuts = nullptr;
+    bool menus_changed = false, suspended = false;
   };
+  struct Dialog { std::int64_t window; void *object; bool native; };
   struct SignalData { std::weak_ptr<Impl> context; std::int64_t handle; std::int64_t kind; };
   struct ScrollData { std::weak_ptr<Impl> context; std::int64_t handle; unsigned frames; };
   std::thread::id owner = std::this_thread::get_id();
   std::map<std::int64_t, Node> nodes;
+  std::map<std::int64_t, Dialog> dialogs;
   std::deque<Event> events;
   std::map<std::int64_t, Event> snapshots;
   std::size_t event_bytes = 0, snapshot_bytes = 0;
@@ -234,6 +342,13 @@ struct Context::Impl : std::enable_shared_from_this<Impl> {
         return failure("GTK must be used on the process UI thread");
       return success();
     }
+    // Desktops find a window's icon and launcher by this name.
+    if (!a.g_get_prgname()) {
+      char path[4096];
+      const auto length = readlink("/proc/self/exe", path, sizeof path);
+      const std::string program(path, length > 0 ? static_cast<std::size_t>(length) : 0);
+      if (!program.empty()) a.g_set_prgname(program.substr(program.rfind('/') + 1).c_str());
+    }
     if (!a.gtk_init_check()) {
       return failure("GTK could not open a display; a working Wayland or X11 session is required");
     }
@@ -250,6 +365,189 @@ struct Context::Impl : std::enable_shared_from_this<Impl> {
   static void notify(void *, void *raw) noexcept {
     auto *data = static_cast<SignalData *>(raw);
     if (auto context = data->context.lock(); context && context->active.load()) context->enqueue(data->handle, data->kind);
+  }
+  // Signals which pass one more argument before the user data.
+  static void notify_detail(void *, void *, void *raw) noexcept { notify(nullptr, raw); }
+  static void notify_suspended(GtkWindow *window, GParamSpec *, void *raw) noexcept {
+    auto *data = static_cast<SignalData *>(raw);
+    auto context = data->context.lock();
+    auto *node = context && context->active.load() ? context->find(data->handle) : nullptr;
+    if (!node) return;
+    // A window also counts as suspended before it is first mapped.
+    const bool now = api().gtk_window_is_suspended(window) != 0 && api().gtk_widget_get_visible(node->object);
+    if (now != node->suspended) { node->suspended = now; context->enqueue(data->handle, now ? 9 : 10); }
+  }
+  static void setup_row(void *, GtkListItem *item, void *) noexcept {
+    auto &a = api();
+    auto *label = a.gtk_label_new("");
+    a.gtk_label_set_xalign(reinterpret_cast<GtkLabel *>(label), 0);
+    a.gtk_list_item_set_child(item, label);
+  }
+  static void bind_row(void *, GtkListItem *item, void *) noexcept {
+    auto &a = api();
+    const char *text = a.gtk_string_object_get_string(a.gtk_list_item_get_item(item));
+    a.gtk_label_set_text(reinterpret_cast<GtkLabel *>(a.gtk_list_item_get_child(item)), text ? text : "");
+  }
+  static GListModel *string_list(const std::string &text) {
+    const auto items = split_items(text);
+    std::vector<const char *> pointers;
+    pointers.reserve(items.size() + 1);
+    for (const auto &item : items) pointers.push_back(item.c_str());
+    pointers.push_back(nullptr);
+    return api().gtk_string_list_new(pointers.data());
+  }
+  static std::int64_t selected(const Node &node) {
+    const auto position = node.kind == Kind::select
+        ? api().gtk_drop_down_get_selected(reinterpret_cast<GtkDropDown *>(node.object))
+        : api().gtk_single_selection_get_selected(node.selection);
+    return position == no_position ? -1 : static_cast<std::int64_t>(position);
+  }
+  static void apply_range(const Node &node) {
+    auto &a = api();
+    const auto &range = node.range;
+    if (node.kind == Kind::slider) {
+      a.gtk_range_set_range(reinterpret_cast<GtkRange *>(node.object), static_cast<double>(range.minimum), static_cast<double>(range.maximum));
+      a.gtk_range_set_value(reinterpret_cast<GtkRange *>(node.object), static_cast<double>(range.value));
+    } else {
+      const auto span = range.maximum - range.minimum;
+      a.gtk_progress_bar_set_fraction(reinterpret_cast<GtkProgressBar *>(node.object),
+          span ? static_cast<double>(range.value - range.minimum) / static_cast<double>(span) : 0);
+    }
+  }
+  static void apply_name(const Node &node) {
+    api().gtk_accessible_update_property(reinterpret_cast<GtkAccessible *>(node.object), accessible_label, node.text.c_str(), -1);
+  }
+
+  // ---- menus --------------------------------------------------------------
+  // Every item is an action of its window. The menu bar is a model of those
+  // actions, rebuilt before the next event is read when anything changed.
+  static std::string action_name(std::int64_t handle) { return "h" + std::to_string(handle); }
+  static std::string menu_label(const std::string &text) { // "_" marks a mnemonic.
+    std::string result;
+    for (const char letter : text) { if (letter == '_') result.push_back('_'); result.push_back(letter); }
+    return result;
+  }
+  static std::string accelerator(const Shortcut &shortcut) {
+    std::string result;
+    if (shortcut.control) result += "<Control>";
+    if (shortcut.shift) result += "<Shift>";
+    if (shortcut.alt) result += "<Alt>";
+    if (shortcut.key == Shortcut::erase) return result + "Delete";
+    if (shortcut.key > Shortcut::function) return result + "F" + std::to_string(shortcut.key - Shortcut::function);
+    const char key = static_cast<char>(shortcut.key);
+    return result + (key >= 'A' && key <= 'Z' ? static_cast<char>(key - 'A' + 'a') : key);
+  }
+  Result add_menu_bar(Node &window) {
+    if (window.menu_bar) return success();
+    auto &a = api();
+    auto *model = a.g_menu_new();
+    auto *bar = a.gtk_popover_menu_bar_new_from_model(reinterpret_cast<GMenuModel *>(model));
+    a.g_object_unref(model);
+    auto *outer = a.gtk_box_new(vertical, 0);
+    auto *actions = a.g_simple_action_group_new();
+    a.gtk_widget_insert_action_group(window.object, "nil", reinterpret_cast<GActionGroup *>(actions));
+    a.gtk_box_append(reinterpret_cast<GtkBox *>(outer), bar);
+    a.g_object_ref(window.root);
+    a.gtk_window_set_child(reinterpret_cast<GtkWindow *>(window.object), nullptr);
+    a.gtk_widget_set_vexpand(window.root, 1);
+    a.gtk_box_append(reinterpret_cast<GtkBox *>(outer), window.root);
+    a.g_object_unref(window.root);
+    a.gtk_window_set_child(reinterpret_cast<GtkWindow *>(window.object), outer);
+    window.menu_bar = bar; window.actions = actions;
+    return success();
+  }
+  bool item_enabled(const Node &node) {
+    const auto *menu = find(node.parent);
+    return requested(node, "insensitive") == 0 && (!menu || requested(*menu, "insensitive") == 0);
+  }
+  void rebuild_menus(std::int64_t handle, Node &window) {
+    if (!window.menus_changed) return;
+    window.menus_changed = false;
+    auto &a = api();
+    if (window.shortcuts) a.gtk_widget_remove_controller(window.object, window.shortcuts);
+    window.shortcuts = a.gtk_shortcut_controller_new();
+    a.gtk_shortcut_controller_set_scope(window.shortcuts, scope_global);
+    auto *bar = a.g_menu_new();
+    for (const auto &[menu_id, menu] : nodes) {
+      if (menu.kind != Kind::menu || menu.window != handle) continue;
+      auto *items = a.g_menu_new();
+      auto *section = a.g_menu_new();
+      const auto end_section = [&] {
+        a.g_menu_append_section(items, nullptr, reinterpret_cast<GMenuModel *>(section));
+        a.g_object_unref(section);
+      };
+      for (auto it = nodes.upper_bound(menu_id); it != nodes.end(); ++it) {
+        const auto &node = it->second;
+        if (node.parent != menu_id) continue;
+        if (node.in_menu) { end_section(); section = a.g_menu_new(); continue; }
+        const auto action = "nil." + action_name(it->first);
+        auto *item = a.g_menu_item_new(menu_label(node.text).c_str(), action.c_str());
+        if (const auto shortcut = parse_shortcut(node.shortcut)) {
+          const auto keys = accelerator(*shortcut);
+          a.g_menu_item_set_attribute(item, "accel", "s", keys.c_str());
+          a.gtk_shortcut_controller_add_shortcut(window.shortcuts, a.gtk_shortcut_new(
+              a.gtk_shortcut_trigger_parse_string(keys.c_str()), a.gtk_named_action_new(action.c_str())));
+        }
+        a.g_menu_append_item(section, item);
+        a.g_object_unref(item);
+      }
+      end_section();
+      a.g_menu_append_submenu(bar, menu_label(menu.text).c_str(), reinterpret_cast<GMenuModel *>(items));
+      a.g_object_unref(items);
+    }
+    a.gtk_widget_add_controller(window.object, window.shortcuts);
+    a.gtk_popover_menu_bar_set_menu_model(window.menu_bar, reinterpret_cast<GMenuModel *>(bar));
+    a.g_object_unref(bar);
+  }
+
+  // ---- dialogs ------------------------------------------------------------
+  void push(Event event, std::int64_t window) noexcept {
+    auto *node = find(window);
+    try {
+      if (events.size() < max_events && valid_text(event.text) && event.text.size() <= max_event_text_bytes - event_bytes) {
+        events.push_back(std::move(event));
+        event_bytes += events.back().text.size();
+        return;
+      }
+    } catch (...) {}
+    if (node) node->event_failure = true;
+  }
+  static void close_dialog(const Dialog &dialog) noexcept {
+    auto &a = api();
+    if (dialog.native) { a.gtk_native_dialog_destroy(static_cast<GtkNativeDialog *>(dialog.object)); a.g_object_unref(dialog.object); }
+    else a.gtk_window_destroy(static_cast<GtkWindow *>(dialog.object));
+  }
+  void finish_dialog(std::int64_t handle, bool accepted, std::string path) noexcept {
+    const auto found = dialogs.find(handle);
+    if (found == dialogs.end()) return;
+    const auto dialog = found->second;
+    dialogs.erase(found); // First: closing a dialog can signal a response.
+    push(Event{7, handle, dialog.window, accepted ? 1 : 0, std::move(path)}, dialog.window);
+    close_dialog(dialog);
+  }
+  static void dialog_response(void *object, int response, void *raw) noexcept {
+    auto *data = static_cast<SignalData *>(raw);
+    const auto context = data->context.lock();
+    if (!context || !context->active.load() || !context->dialogs.count(data->handle)) return;
+    auto &a = api();
+    const bool accepted = response == response_ok || response == response_accept;
+    std::string path;
+    if (accepted && context->dialogs.at(data->handle).native) {
+      GFile *file = a.gtk_file_chooser_get_file(static_cast<GtkFileChooser *>(object));
+      char *chosen = file ? a.g_file_get_path(file) : nullptr;
+      try { if (chosen) path = chosen; } catch (...) {}
+      if (chosen) a.g_free(chosen);
+      if (file) a.g_object_unref(file);
+      context->finish_dialog(data->handle, !path.empty(), std::move(path));
+    } else context->finish_dialog(data->handle, accepted, {});
+  }
+  static void clipboard_ready(void *source, GAsyncResult *result, void *raw) noexcept {
+    const std::unique_ptr<SignalData> data(static_cast<SignalData *>(raw));
+    char *text = api().gdk_clipboard_read_text_finish(static_cast<GdkClipboard *>(source), result, nullptr);
+    if (const auto context = data->context.lock(); context && context->active.load() && context->find(data->handle)) {
+      try { context->push(Event{8, data->handle, data->handle, 0, normalize_lines(text ? text : "")}, data->handle); } catch (...) {}
+    }
+    if (text) api().g_free(text);
   }
   static int close_requested(GtkWindow *, void *raw) noexcept {
     notify(nullptr, raw);
@@ -319,6 +617,12 @@ struct Context::Impl : std::enable_shared_from_this<Impl> {
     else if (node.kind == Kind::scroll)
       a.gtk_widget_set_size_request(node.object, width ? static_cast<int>(width) : -1,
                                     static_cast<int>(height ? height : default_scroll_height));
+    else if (node.kind == Kind::list)
+      a.gtk_widget_set_size_request(node.object, static_cast<int>(width ? width : default_list_width),
+                                    static_cast<int>(height ? height : default_list_height));
+    else if (has_range(node.kind) || node.kind == Kind::select)
+      a.gtk_widget_set_size_request(node.object, width ? static_cast<int>(width) : has_range(node.kind) ? static_cast<int>(default_range_width) : -1,
+                                    height ? static_cast<int>(height) : -1);
     else if (node.kind == Kind::image) {
       const auto extent = image_extent(node.image_width, node.image_height, width, height);
       a.gtk_widget_set_size_request(node.sizer, static_cast<int>(extent.width), static_cast<int>(extent.height));
@@ -329,6 +633,7 @@ struct Context::Impl : std::enable_shared_from_this<Impl> {
     text_bytes -= node.text.size();
     image_pixels -= node.image_width * node.image_height;
     if (node.texture) api().g_object_unref(node.texture);
+    if (node.actions) api().g_object_unref(node.actions);
     api().g_object_unref(node.object);
   }
   void connect(std::int64_t handle, const char *name, std::int64_t kind, bool closing = false) {
@@ -337,8 +642,11 @@ struct Context::Impl : std::enable_shared_from_this<Impl> {
     // Reserve before GTK takes ownership, so allocation failure cannot leave an
     // untracked live signal attached to a widget being rolled back.
     node.signals.reserve(node.signals.size() + 1);
-    void *source = node.kind == Kind::text_area ? static_cast<void *>(buffer(node)) : node.object;
-    auto callback = closing ? reinterpret_cast<Callback>(&close_requested) : reinterpret_cast<Callback>(&notify);
+    void *source = node.kind == Kind::text_area ? static_cast<void *>(buffer(node))
+        : node.selection ? static_cast<void *>(node.selection) : node.object;
+    auto callback = closing ? reinterpret_cast<Callback>(&close_requested)
+        : kind == 9 ? reinterpret_cast<Callback>(&notify_suspended)
+        : kind == 5 || menu_entry(node.kind) ? reinterpret_cast<Callback>(&notify_detail) : reinterpret_cast<Callback>(&notify);
     auto signal = api().g_signal_connect_data(source, name, callback, data.get(), &destroy_signal, connect_default);
     data.release();
     node.signals.emplace_back(source, signal);
@@ -361,12 +669,24 @@ struct Context::Impl : std::enable_shared_from_this<Impl> {
           event.text = value;
         }
         if (!valid_text(event.text)) { mark_failure(); return; }
-      } else if (kind == 3)
+      } else if (kind == 3 && node->kind == Kind::menu_check) {
+        // Connecting to an action replaces its default toggling.
+        event.checked = node->properties["checked"] ? 0 : 1;
+        node->properties["checked"] = event.checked;
+        api().g_simple_action_set_state(reinterpret_cast<GSimpleAction *>(node->object), api().g_variant_new_boolean(static_cast<int>(event.checked)));
+      } else if (kind == 3) {
         event.checked = api().gtk_check_button_get_active(reinterpret_cast<GtkCheckButton *>(node->object)) ? 1 : 0;
+        if (node->kind == Kind::radio && !event.checked) return; // The newly chosen button reports.
+      } else if (kind == 5) event.value = selected(*node);
+      else if (kind == 6) {
+        event.value = std::llround(api().gtk_range_get_value(reinterpret_cast<GtkRange *>(node->object)));
+        if (event.value == node->range.value) return;
+        node->range.value = event.value;
+      }
       // Each change carries the whole text. Keep only the last of an unread run
       // so typing in a long document cannot exhaust the event text budget.
-      if (kind == 2 && node->kind == Kind::text_area && !events.empty() &&
-          events.back().kind == 2 && events.back().target == handle) {
+      if (replaces_last(kind, node->kind) && !events.empty() &&
+          events.back().kind == kind && events.back().target == handle) {
         event_bytes -= events.back().text.size(); events.pop_back();
       }
       if (events.size() >= max_events || event.text.size() > max_event_text_bytes - event_bytes) {
@@ -389,6 +709,7 @@ struct Context::Impl : std::enable_shared_from_this<Impl> {
     if (!nodes.empty()) {
       auto &a = api();
       for (auto &[id, node] : nodes) disconnect(node);
+      for (const auto &item : std::exchange(dialogs, {})) close_dialog(item.second);
       for (auto &[id, node] : nodes) if (node.kind == Kind::window)
         a.gtk_window_destroy(reinterpret_cast<GtkWindow *>(node.object));
       for (auto &[id, node] : nodes) release(node);
@@ -438,6 +759,7 @@ Result Context::window(const std::string &title, std::int64_t width, std::int64_
     a.gtk_window_set_default_size(reinterpret_cast<GtkWindow *>(node.object), static_cast<int>(width), static_cast<int>(height));
     impl_->nodes.emplace(handle, std::move(node));
     impl_->connect(handle, "close-request", 4, true);
+    if (a.gtk_window_is_suspended) impl_->connect(handle, "notify::suspended", 9);
     impl_->text_bytes += title.size();
   } catch (...) {
     auto found = impl_->nodes.find(handle);
@@ -453,13 +775,14 @@ Result Context::widget(const std::string &kind, std::int64_t parent, const std::
   if (!impl_) return failure("context allocation failed");
   if (auto result = impl_->check(); !result) return result;
   if (!valid_text(supplied)) return failure(text_error);
-  const std::string label = kind == "text_area" ? normalize_lines(supplied) : supplied;
+  Kind named;
+  if (!kind_named(kind, named)) return failure(kind_error);
+  const std::string label = named == Kind::text_area || has_items(named) ? normalize_lines(supplied) : supplied;
   if (label.size() > max_event_text_bytes - impl_->text_bytes) return failure("stored text limit exceeded (16 MiB per context)");
-  if (kind == "entry" && !entry_text_fits(label)) return failure(entry_error);
-  if (kind == "text_area" && !area_text_fits(label)) return failure(area_error);
+  if (auto result = check_content(named, label); !result) return result;
   auto *owner = impl_->find(parent);
   if (!owner) return Impl::bad_handle();
-  if (!container(owner->kind)) return failure(parent_error);
+  if (auto result = check_parent(named, owner->kind); !result) return result;
   if (impl_->nodes.size() >= max_widgets) return failure("widget limit exceeded (4096 per context)");
   Impl::Node node; node.parent = parent; node.window = owner->window; node.text = label;
   auto &a = api();
@@ -510,16 +833,66 @@ Result Context::widget(const std::string &kind, std::int64_t parent, const std::
       if (node.view) a.gtk_overlay_add_overlay(reinterpret_cast<GtkOverlay *>(node.object), node.view);
     }
   }
-  else return failure(kind_error);
+  else if (kind == "password") {
+    node.kind = Kind::password; node.object = a.gtk_entry_new();
+    if (node.object) {
+      a.gtk_entry_set_visibility(reinterpret_cast<GtkEntry *>(node.object), 0);
+      a.gtk_entry_set_input_purpose(reinterpret_cast<GtkEntry *>(node.object), purpose_password);
+    }
+  } else if (kind == "radio") {
+    node.kind = Kind::radio; node.object = a.gtk_check_button_new_with_label(label.c_str());
+    for (const auto &[id, sibling] : impl_->nodes)
+      if (node.object && sibling.parent == parent && sibling.kind == Kind::radio) {
+        a.gtk_check_button_set_group(reinterpret_cast<GtkCheckButton *>(node.object), reinterpret_cast<GtkCheckButton *>(sibling.object));
+        break;
+      }
+  } else if (kind == "select") {
+    node.kind = Kind::select; node.object = a.gtk_drop_down_new(Impl::string_list(label), nullptr);
+  } else if (kind == "list") {
+    // Rows exist only while they are visible, so a long list stays cheap.
+    node.kind = Kind::list; node.object = a.gtk_scrolled_window_new();
+    node.selection = a.gtk_single_selection_new(nullptr);
+    auto *factory = a.gtk_signal_list_item_factory_new();
+    a.g_signal_connect_data(factory, "setup", reinterpret_cast<Callback>(&Impl::setup_row), nullptr, nullptr, connect_default);
+    a.g_signal_connect_data(factory, "bind", reinterpret_cast<Callback>(&Impl::bind_row), nullptr, nullptr, connect_default);
+    a.gtk_single_selection_set_autoselect(node.selection, 0);
+    a.gtk_single_selection_set_can_unselect(node.selection, 1);
+    auto *model = Impl::string_list(label);
+    a.gtk_single_selection_set_model(node.selection, model);
+    a.g_object_unref(model);
+    a.gtk_single_selection_set_selected(node.selection, no_position);
+    node.view = a.gtk_list_view_new(node.selection, factory);
+    auto *frame = reinterpret_cast<GtkScrolledWindow *>(node.object);
+    a.gtk_scrolled_window_set_policy(frame, scroll_automatic, scroll_automatic);
+    a.gtk_scrolled_window_set_has_frame(frame, 1);
+    a.gtk_scrolled_window_set_child(frame, node.view);
+  } else if (kind == "slider") {
+    node.kind = Kind::slider; node.object = a.gtk_scale_new_with_range(horizontal, 0, 100, 1);
+    if (node.object) {
+      a.gtk_scale_set_digits(reinterpret_cast<GtkScale *>(node.object), 0);
+      a.gtk_scale_set_draw_value(reinterpret_cast<GtkScale *>(node.object), 0);
+    }
+  } else if (kind == "progress") { node.kind = Kind::progress; node.object = a.gtk_progress_bar_new(); }
+  else if (kind == "separator" || kind == "menu") {
+    // Inside menus nothing is drawn by this widget; it only stands for the node.
+    node.kind = named; node.in_menu = owner->kind == Kind::menu;
+    node.object = a.gtk_separator_new(owner->kind == Kind::row ? vertical : horizontal);
+  } else {
+    node.kind = named; node.object = nullptr;
+    const auto name = "pending";
+    node.object = reinterpret_cast<GtkWidget *>(named == Kind::menu_check
+        ? a.g_simple_action_new_stateful(name, nullptr, a.g_variant_new_boolean(0)) : a.g_simple_action_new(name, nullptr));
+  }
   if (!node.object) return failure("GTK could not create the widget");
-  a.g_object_ref_sink(node.object);
+  const bool action = node.kind == Kind::menu_item || node.kind == Kind::menu_check;
+  if (!action) a.g_object_ref_sink(node.object); // An action starts with an ordinary reference.
   if (((node.kind == Kind::text_area || node.kind == Kind::image) && !node.view) || (node.kind == Kind::scroll && !node.root)) {
     a.g_object_unref(node.object); return failure("GTK could not create the widget");
   }
   const auto handle = fresh_handle();
   if (!handle) { a.g_object_unref(node.object); return failure("handle space exhausted"); }
   try {
-    if (node.kind == Kind::entry) {
+    if (text_entry(node.kind)) {
       a.gtk_entry_set_max_length(reinterpret_cast<GtkEntry *>(node.object), static_cast<int>(max_entry_characters));
       a.gtk_editable_set_text(reinterpret_cast<GtkEditable *>(node.object), label.c_str());
     } else if (node.kind == Kind::text_area) {
@@ -527,7 +900,18 @@ Result Context::widget(const std::string &kind, std::int64_t parent, const std::
     } else if (node.kind == Kind::image) {
       a.gtk_picture_set_alternative_text(reinterpret_cast<GtkPicture *>(node.view), label.c_str());
     }
+    if (has_range(node.kind) || (node.kind == Kind::separator && !node.in_menu)) Impl::apply_name(node);
     if (accepts_size_request(node.kind)) Impl::apply_request(node);
+    const bool menu = node.in_menu || menu_entry(node.kind);
+    if (menu) {
+      if (auto result = impl_->add_menu_bar(impl_->nodes.at(node.window)); !result) { a.g_object_unref(node.object); return result; }
+      if (action) { // Named after the handle, which did not exist above.
+        a.g_object_unref(node.object);
+        node.object = reinterpret_cast<GtkWidget *>(node.kind == Kind::menu_check
+            ? a.g_simple_action_new_stateful(Impl::action_name(handle).c_str(), nullptr, a.g_variant_new_boolean(0))
+            : a.g_simple_action_new(Impl::action_name(handle).c_str(), nullptr));
+      }
+    }
     if (owner->kind == Kind::grid) {
       // Reuse the first free cell in column zero. A child explicitly placed at
       // the last row must not make all the empty rows before it unusable, and
@@ -546,8 +930,14 @@ Result Context::widget(const std::string &kind, std::int64_t parent, const std::
     impl_->nodes.emplace(handle, std::move(node));
     auto &stored = impl_->nodes.at(handle);
     if (stored.kind == Kind::button) impl_->connect(handle, "clicked", 1);
-    if (stored.kind == Kind::entry) impl_->connect(handle, "changed", 2);
-    if (stored.kind == Kind::checkbox) impl_->connect(handle, "toggled", 3);
+    if (text_entry(stored.kind)) impl_->connect(handle, "changed", 2);
+    if (stored.kind == Kind::checkbox || stored.kind == Kind::radio) impl_->connect(handle, "toggled", 3);
+    if (has_items(stored.kind)) impl_->connect(handle, "notify::selected", 5);
+    if (stored.kind == Kind::slider) impl_->connect(handle, "value-changed", 6);
+    if (action) {
+      impl_->connect(handle, "activate", stored.kind == Kind::menu_check ? 3 : 1);
+      a.g_action_map_add_action(reinterpret_cast<GActionMap *>(impl_->nodes.at(stored.window).actions), reinterpret_cast<GAction *>(stored.object));
+    }
     if (stored.kind == Kind::text_area) {
       impl_->connect(handle, "changed", 2);
       stored.signals.reserve(stored.signals.size() + 1);
@@ -555,7 +945,10 @@ Result Context::widget(const std::string &kind, std::int64_t parent, const std::
       stored.signals.emplace_back(source, a.g_signal_connect_data(source, "insert-text",
           reinterpret_cast<Callback>(&Impl::insert_text), nullptr, nullptr, connect_default));
     }
-    if (owner->kind == Kind::grid)
+    if (menu) {
+      impl_->nodes.at(stored.window).menus_changed = true;
+      if (action) a.g_simple_action_set_enabled(reinterpret_cast<GSimpleAction *>(stored.object), impl_->item_enabled(stored));
+    } else if (owner->kind == Kind::grid)
       a.gtk_grid_attach(reinterpret_cast<GtkGrid *>(owner->object), stored.object, 0, static_cast<int>(stored.placement.row), 1, 1);
     else a.gtk_box_append(reinterpret_cast<GtkBox *>(Impl::content(*owner)), stored.object);
     impl_->text_bytes += label.size();
@@ -596,10 +989,9 @@ Result Context::set_text(std::int64_t handle, const std::string &supplied) {
   if (auto result = impl_->check(); !result) return result;
   if (!valid_text(supplied)) return failure(text_error);
   auto *node = impl_->find(handle); if (!node) return Impl::bad_handle();
-  const std::string text = node->kind == Kind::text_area ? normalize_lines(supplied) : supplied;
+  const std::string text = node->kind == Kind::text_area || has_items(node->kind) ? normalize_lines(supplied) : supplied;
   if (container(node->kind) && node->kind != Kind::window) return failure("container does not have a text property");
-  if (node->kind == Kind::entry && !entry_text_fits(text)) return failure(entry_error);
-  if (node->kind == Kind::text_area && !area_text_fits(text)) return failure(area_error);
+  if (auto result = check_content(node->kind, text); !result) return result;
   if (text.size() > max_event_text_bytes - (impl_->text_bytes - node->text.size())) return failure("stored text limit exceeded (16 MiB per context)");
   // Allocate before touching GTK, keeping the operation unchanged on failure.
   std::string copy = text;
@@ -609,17 +1001,29 @@ Result Context::set_text(std::int64_t handle, const std::string &supplied) {
   case Kind::window: a.gtk_window_set_title(reinterpret_cast<GtkWindow *>(node->object), copy.c_str()); break;
   case Kind::label: a.gtk_label_set_text(reinterpret_cast<GtkLabel *>(node->object), copy.c_str()); break;
   case Kind::button: a.gtk_button_set_label(reinterpret_cast<GtkButton *>(node->object), copy.c_str()); break;
-  case Kind::entry: a.gtk_editable_set_text(reinterpret_cast<GtkEditable *>(node->object), copy.c_str()); break;
-  case Kind::checkbox: a.gtk_check_button_set_label(reinterpret_cast<GtkCheckButton *>(node->object), copy.c_str()); break;
+  case Kind::entry: case Kind::password: a.gtk_editable_set_text(reinterpret_cast<GtkEditable *>(node->object), copy.c_str()); break;
+  case Kind::checkbox: case Kind::radio: a.gtk_check_button_set_label(reinterpret_cast<GtkCheckButton *>(node->object), copy.c_str()); break;
   case Kind::text_area:
     a.gtk_text_buffer_set_text(Impl::buffer(*node), copy.c_str(), static_cast<int>(copy.size())); break;
   case Kind::image:
     a.gtk_picture_set_alternative_text(reinterpret_cast<GtkPicture *>(node->view), copy.c_str()); break;
+  case Kind::select: case Kind::list: {
+    auto *model = Impl::string_list(copy);
+    if (node->kind == Kind::select) a.gtk_drop_down_set_model(reinterpret_cast<GtkDropDown *>(node->object), model);
+    else {
+      a.gtk_single_selection_set_model(node->selection, model);
+      a.gtk_single_selection_set_selected(node->selection, no_position);
+    }
+    a.g_object_unref(model);
+    break;
+  }
   default: break;
   }
   --node->suppress;
   impl_->text_bytes = impl_->text_bytes - node->text.size() + copy.size();
   node->text = std::move(copy);
+  if (has_range(node->kind) || (node->kind == Kind::separator && !node->in_menu)) Impl::apply_name(*node);
+  if (menu_entry(node->kind)) impl_->nodes.at(node->window).menus_changed = true;
   return success();
 }
 Result Context::read_text(std::int64_t handle) {
@@ -633,7 +1037,7 @@ Result Context::read_text(std::int64_t handle) {
     if (!valid_text(area.text)) return failure(text_error);
     return area;
   }
-  const char *text = node->kind == Kind::entry
+  const char *text = text_entry(node->kind)
       ? api().gtk_editable_get_text(reinterpret_cast<GtkEditable *>(node->object)) : node->text.c_str();
   if (!text) return failure("GTK returned invalid text");
   Result result; result.text = text;
@@ -666,13 +1070,158 @@ Result Context::set_image(std::int64_t handle, const std::string &path) {
   return success();
 }
 
+Result Context::set_string(std::int64_t handle, const std::string &property, const std::string &text) {
+  if (!impl_) return failure("context allocation failed");
+  if (auto result = impl_->check(); !result) return result;
+  if (!valid_text(text)) return failure(text_error);
+  auto *node = impl_->find(handle); if (!node) return Impl::bad_handle();
+  if (node->in_menu) return failure(menu_property_error);
+  if (auto result = check_string(node->kind, property, text); !result) return result;
+  auto &a = api();
+  if (property == "tooltip") a.gtk_widget_set_tooltip_text(node->object, text.empty() ? nullptr : text.c_str());
+  else if (property == "placeholder") a.gtk_entry_set_placeholder_text(reinterpret_cast<GtkEntry *>(node->object), text.empty() ? nullptr : text.c_str());
+  else {
+    for (const auto &[id, other] : impl_->nodes)
+      if (!text.empty() && id != handle && other.window == node->window && other.shortcut == text) return failure(shortcut_used_error);
+    node->shortcut = text;
+    impl_->nodes.at(node->window).menus_changed = true;
+  }
+  return success();
+}
+
+Result Context::dialog(std::int64_t window, const std::string &kind, const std::string &title, const std::string &detail) {
+  if (!impl_) return failure("context allocation failed");
+  if (auto result = impl_->check(); !result) return result;
+  auto *node = impl_->find(window); if (!node) return Impl::bad_handle();
+  DialogRequest request;
+  if (auto result = check_dialog(kind, title, detail, request); !result) return result;
+  auto &a = api();
+  if (node->kind != Kind::window || !a.gtk_widget_get_visible(node->object) ||
+      std::any_of(impl_->dialogs.begin(), impl_->dialogs.end(), [&](const auto &item) { return item.second.window == window; }))
+    return failure(dialog_window_error);
+  const auto handle = fresh_handle(); if (!handle) return failure("handle space exhausted");
+  auto *owner = reinterpret_cast<GtkWindow *>(node->object);
+  Impl::Dialog dialog{window, nullptr, request.kind == DialogKind::open || request.kind == DialogKind::save};
+  if (dialog.native) {
+    const bool saving = request.kind == DialogKind::save;
+    dialog.object = a.gtk_file_chooser_native_new(title.c_str(), owner, saving ? chooser_save : chooser_open, nullptr, nullptr);
+    if (!dialog.object) return failure("GTK could not create the dialog");
+    auto *chooser = static_cast<GtkFileChooser *>(dialog.object);
+    if (saving && !detail.empty()) a.gtk_file_chooser_set_current_name(chooser, detail.c_str());
+    if (!request.extensions.empty()) {
+      auto *filter = a.gtk_file_filter_new();
+      std::string name;
+      for (const auto &extension : request.extensions) {
+        std::string pattern = "*."; // Both cases of each letter, as file systems here distinguish them.
+        for (const char letter : extension) {
+          const bool alphabetic = letter > '9';
+          if (alphabetic) { pattern += '['; pattern += static_cast<char>(letter | 32); pattern += static_cast<char>(letter & ~32); pattern += ']'; }
+          else pattern += letter;
+        }
+        a.gtk_file_filter_add_pattern(filter, pattern.c_str());
+        name += (name.empty() ? "*." : ", *.") + extension;
+      }
+      a.gtk_file_filter_set_name(filter, name.c_str());
+      a.gtk_file_chooser_add_filter(chooser, filter);
+      a.g_object_unref(filter);
+    }
+    a.gtk_native_dialog_set_modal(static_cast<GtkNativeDialog *>(dialog.object), 1);
+  } else {
+    const bool asking = request.kind == DialogKind::confirm;
+    auto *box = a.gtk_message_dialog_new(owner, modal_with_parent, asking ? message_question : message_info,
+                                         asking ? buttons_ok_cancel : buttons_ok, "%s", title.c_str());
+    if (!box) return failure("GTK could not create the dialog");
+    if (!detail.empty()) a.gtk_message_dialog_format_secondary_text(box, "%s", detail.c_str());
+    dialog.object = box;
+  }
+  try {
+    auto data = std::make_unique<Impl::SignalData>(Impl::SignalData{impl_, handle, 7});
+    impl_->dialogs.emplace(handle, dialog);
+    a.g_signal_connect_data(dialog.object, "response", reinterpret_cast<Callback>(&Impl::dialog_response), data.get(), &Impl::destroy_signal, connect_default);
+    data.release();
+  } catch (...) { impl_->dialogs.erase(handle); Impl::close_dialog(dialog); return failure("dialog allocation failed"); }
+  if (dialog.native) a.gtk_native_dialog_show(static_cast<GtkNativeDialog *>(dialog.object));
+  else a.gtk_window_present(static_cast<GtkWindow *>(dialog.object));
+  return success(handle);
+}
+Result Context::dismiss_dialog(std::int64_t dialog) {
+  if (!impl_) return failure("context allocation failed");
+  if (auto result = impl_->check(); !result) return result;
+  if (!impl_->dialogs.count(dialog)) return failure(dialog_handle_error);
+  impl_->finish_dialog(dialog, false, {});
+  return success();
+}
+Result Context::set_clipboard(std::int64_t window, const std::string &text) {
+  if (!impl_) return failure("context allocation failed");
+  if (auto result = impl_->check(); !result) return result;
+  if (!valid_text(text)) return failure(text_error);
+  auto *node = impl_->find(window); if (!node) return Impl::bad_handle();
+  if (node->kind != Kind::window) return failure("the clipboard requires a window");
+  auto &a = api();
+  a.gdk_clipboard_set_text(a.gdk_display_get_clipboard(a.gtk_widget_get_display(node->object)), text.c_str());
+  return success();
+}
+Result Context::request_clipboard(std::int64_t window) {
+  if (!impl_) return failure("context allocation failed");
+  if (auto result = impl_->check(); !result) return result;
+  auto *node = impl_->find(window); if (!node) return Impl::bad_handle();
+  if (node->kind != Kind::window) return failure("the clipboard requires a window");
+  auto &a = api();
+  auto data = std::make_unique<Impl::SignalData>(Impl::SignalData{impl_, window, 8});
+  a.gdk_clipboard_read_text_async(a.gdk_display_get_clipboard(a.gtk_widget_get_display(node->object)), nullptr, &Impl::clipboard_ready, data.release());
+  return success();
+}
+Result Context::open_link(std::int64_t window, const std::string &address) {
+  if (!impl_) return failure("context allocation failed");
+  if (auto result = impl_->check(); !result) return result;
+  auto *node = impl_->find(window); if (!node) return Impl::bad_handle();
+  if (node->kind != Kind::window) return failure("opening a link requires a window");
+  if (auto result = check_link(address); !result) return result;
+  api().gtk_show_uri(reinterpret_cast<GtkWindow *>(node->object), address.c_str(), 0);
+  return success();
+}
+
 Result Context::set_number(std::int64_t handle, const std::string &property, std::int64_t value) {
   if (!impl_) return failure("context allocation failed");
   if (auto result = impl_->check(); !result) return result;
   auto *node = impl_->find(handle); if (!node) return Impl::bad_handle();
+  if (node->in_menu || menu_entry(node->kind)) {
+    if (value != 0 && value != 1) return failure("flag properties require exactly 0 or 1");
+    if (property == "checked" && node->kind == Kind::menu_check) {
+      node->properties["checked"] = value;
+      api().g_simple_action_set_state(reinterpret_cast<GSimpleAction *>(node->object), api().g_variant_new_boolean(static_cast<int>(value)));
+      return success();
+    }
+    if (property != "sensitive") return failure(property == "checked" ? checked_error : menu_property_error);
+    node->properties["insensitive"] = 1 - value;
+    for (auto &[id, item] : impl_->nodes)
+      if ((id == handle || item.parent == handle) && (item.kind == Kind::menu_item || item.kind == Kind::menu_check))
+        api().g_simple_action_set_enabled(reinterpret_cast<GSimpleAction *>(item.object), impl_->item_enabled(item));
+    return success();
+  }
+  if (property == "selected") {
+    if (!has_items(node->kind)) return failure(selection_error);
+    if (value < (node->kind == Kind::list ? -1 : 0) || value >= count_items(node->text)) return failure("selected is outside the items");
+    const auto position = value < 0 ? no_position : static_cast<unsigned>(value);
+    ++node->suppress;
+    if (node->kind == Kind::select) api().gtk_drop_down_set_selected(reinterpret_cast<GtkDropDown *>(node->object), position);
+    else {
+      api().gtk_single_selection_set_selected(node->selection, position);
+      if (value >= 0) api().gtk_widget_activate_action(node->view, "list.scroll-to-item", "u", position);
+    }
+    --node->suppress;
+    return success();
+  }
+  if (range_property(property)) {
+    if (!has_range(node->kind)) return failure(range_error);
+    if (auto result = change_range(node->range, property, value); !result) return result;
+    ++node->suppress; Impl::apply_range(*node); --node->suppress;
+    return success();
+  }
   if (property == "focus") {
     if (value != 1) return failure("focus accepts only 1 to request keyboard focus");
-    if (node->kind == Kind::scroll || node->kind == Kind::image) return failure("widget cannot receive keyboard focus");
+    if (node->kind == Kind::scroll || node->kind == Kind::image || node->kind == Kind::progress || node->kind == Kind::separator)
+      return failure("widget cannot receive keyboard focus");
     return api().gtk_widget_grab_focus(node->view ? node->view : node->object) ? success() : failure("widget cannot receive keyboard focus");
   }
   const bool flag = property == "visible" || property == "sensitive" || property == "hexpand" || property == "vexpand" || property == "checked";
@@ -692,7 +1241,8 @@ Result Context::set_number(std::int64_t handle, const std::string &property, std
   if (flag && value != 0 && value != 1) return failure("flag properties require exactly 0 or 1");
   if ((margin || property == "spacing") && (value < 0 || value > 4096)) return failure("margins and spacing must be between 0 and 4096");
   if (size && (node->kind != Kind::window || value < 1 || value > 16384)) return failure("width and height are window properties between 1 and 16384");
-  if (property == "checked" && node->kind != Kind::checkbox) return failure("checked requires a checkbox");
+  if (property == "checked" && !has_checked(node->kind)) return failure(checked_error);
+  if (property == "checked" && node->kind == Kind::radio && !value) return failure("choose another radio button to clear this one");
   if (property == "spacing" && !container(node->kind)) return failure(spacing_error);
   node->properties[property] = value;
   if (property == "margin")
@@ -700,6 +1250,7 @@ Result Context::set_number(std::int64_t handle, const std::string &property, std
   auto &a = api(); const int number = static_cast<int>(value);
   if (request) Impl::apply_request(*node);
   else if (property == "visible") {
+    if (value && node->kind == Kind::window) impl_->rebuild_menus(handle, *node);
     if (value && node->kind == Kind::window) a.gtk_window_present(reinterpret_cast<GtkWindow *>(node->object));
     else a.gtk_widget_set_visible(node->object, number);
   } else if (property == "sensitive") a.gtk_widget_set_sensitive(node->object, number);
@@ -732,8 +1283,19 @@ Result Context::read_number(std::int64_t handle, const std::string &property) {
   auto &a = api();
   if (property == "kind") return success(static_cast<std::int64_t>(node->kind));
   if (property == "parent") return success(node->parent);
+  if (property == "selected") return has_items(node->kind) ? success(Impl::selected(*node)) : failure(selection_error);
+  if (range_property(property)) {
+    if (!has_range(node->kind)) return failure(range_error);
+    return success(property == "minimum" ? node->range.minimum : property == "maximum" ? node->range.maximum : node->range.value);
+  }
+  if (node->in_menu || menu_entry(node->kind)) {
+    if (property == "sensitive") return success(1 - Impl::requested(*node, "insensitive"));
+    if (property == "effective_sensitive") return success(impl_->item_enabled(*node) ? 1 : 0);
+    if (property == "checked" && node->kind == Kind::menu_check) return success(Impl::requested(*node, "checked"));
+    return failure(property == "checked" ? checked_error : menu_property_error);
+  }
   if (property == "checked") {
-    if (node->kind != Kind::checkbox) return failure("checked requires a checkbox");
+    if (!has_checked(node->kind)) return failure(checked_error);
     return success(a.gtk_check_button_get_active(reinterpret_cast<GtkCheckButton *>(node->object)) ? 1 : 0);
   }
   if (property == "visible") return success(a.gtk_widget_get_visible(node->object) ? 1 : 0);
@@ -785,7 +1347,12 @@ Result Context::activate(std::int64_t handle) {
   if (!impl_) return failure("context allocation failed");
   if (auto result = impl_->check(); !result) return result;
   auto *node = impl_->find(handle); if (!node) return Impl::bad_handle();
-  if (node->kind != Kind::button && node->kind != Kind::checkbox) return failure("activate requires a button or checkbox");
+  if (!activatable(node->kind)) return failure(activate_error);
+  if (menu_entry(node->kind)) {
+    if (!impl_->item_enabled(*node)) return failure("cannot activate an insensitive widget or a child of an insensitive container");
+    api().g_action_activate(reinterpret_cast<GAction *>(node->object), nullptr);
+    return success();
+  }
   if (!api().gtk_widget_is_sensitive(node->object)) return failure("cannot activate an insensitive widget or a child of an insensitive container");
   return api().gtk_widget_activate(node->object) ? success() : failure("GTK could not activate the widget");
 }
@@ -794,6 +1361,7 @@ Result Context::poll(std::int64_t window) {
   if (auto result = impl_->check(); !result) return result;
   auto *node = impl_->find(window); if (!node) return Impl::bad_handle();
   if (node->kind != Kind::window) return failure("poll requires a window");
+  impl_->rebuild_menus(window, *node);
   for (unsigned count = 0; count < 128; ++count) if (!api().g_main_context_iteration(nullptr, 0)) break;
   if (node->event_failure) {
     node->event_failure = false;
@@ -819,7 +1387,8 @@ Result Context::event_number(std::int64_t snapshot, const std::string &field) {
   if (field == "target") return success(event.target);
   if (field == "window") return success(event.window);
   if (field == "checked") return success(event.checked);
-  return failure("event field must be kind, target, window, or checked");
+  if (field == "value") return success(event.value);
+  return failure("event field must be kind, target, window, checked, or value");
 }
 Result Context::event_text(std::int64_t snapshot) {
   if (!impl_) return failure("context allocation failed");
@@ -843,7 +1412,8 @@ Result Context::destroy_widget(std::int64_t handle) {
   if (node->kind == Kind::window)
     return failure("destroy_widget requires a non-window widget; use close for windows");
   auto *parent = impl_->find(node->parent);
-  if (!parent || !container(parent->kind)) return failure("widget parent is no longer a live container");
+  const bool menu = node->in_menu || menu_entry(node->kind);
+  if (!parent || (!menu && !container(parent->kind))) return failure("widget parent is no longer a live container");
 
   // Handles increase monotonically and children are always created after their
   // parent. A single ordered pass therefore collects the complete subtree.
@@ -858,7 +1428,13 @@ Result Context::destroy_widget(std::int64_t handle) {
   for (auto id : removed) impl_->disconnect(impl_->nodes.at(id));
 
   auto &a = api();
-  if (parent->kind == Kind::grid)
+  if (menu) {
+    auto &window = impl_->nodes.at(node->window);
+    window.menus_changed = true;
+    for (auto id : removed)
+      if (const auto kind = impl_->nodes.at(id).kind; kind == Kind::menu_item || kind == Kind::menu_check)
+        a.g_action_map_remove_action(reinterpret_cast<GActionMap *>(window.actions), Impl::action_name(id).c_str());
+  } else if (parent->kind == Kind::grid)
     a.gtk_grid_remove(reinterpret_cast<GtkGrid *>(parent->object), node->object);
   else
     a.gtk_box_remove(reinterpret_cast<GtkBox *>(Impl::content(*parent)), node->object);
@@ -887,6 +1463,12 @@ Result Context::close(std::int64_t window) {
   auto *node = impl_->find(window); if (!node) return Impl::bad_handle();
   if (node->kind != Kind::window) return failure("close requires a window");
   for (auto &[id, child] : impl_->nodes) if (child.window == window) impl_->disconnect(child);
+  for (auto it = impl_->dialogs.begin(); it != impl_->dialogs.end();) {
+    if (it->second.window != window) { ++it; continue; }
+    const auto dialog = it->second;
+    it = impl_->dialogs.erase(it);
+    Impl::close_dialog(dialog);
+  }
   api().gtk_window_destroy(reinterpret_cast<GtkWindow *>(node->object));
   for (auto it = impl_->nodes.begin(); it != impl_->nodes.end();) {
     if (it->second.window != window) { ++it; continue; }

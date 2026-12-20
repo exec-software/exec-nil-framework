@@ -178,11 +178,11 @@ note suite "nil.std.ui.gtk.desktop"
 text_areas_scrolling_and_images begin test
     value surface is require-ok of Window, text with (create-window with "NIL2 content controls", 420, 360), "create content window"
     value root is window-root with surface
-    value notes is require-ok of Widget, text with (create-text-area with root, "first\nsecond"), "create text area"
-    value model is create-text-model with "one\n\nthree"
+    value notes is require-ok of Widget, text with (create-text-area with root, "first" plus newline plus "second"), "create text area"
+    value model is create-text-model with ("one" plus newline plus newline plus "three")
     expect require-ok of boolean, text with (sync-text with notes, model), "sync changed lines"
     expect not (require-ok of boolean, text with (sync-text with notes, model), "sync equal lines")
-    expect (require-ok of text, text with (widget-text with notes), "read lines") equals "one\n\nthree"
+    expect (require-ok of text, text with (widget-text with notes), "read lines") equals ("one" plus newline plus newline plus "three")
     value area is require-ok of Widget, text with (create-scroll-area with root), "create scroll area"
     evaluate require-ok of boolean, text with (set-requested-size with area, 0, 90), "request scroll height"
     variable count as number is 0

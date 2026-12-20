@@ -1,0 +1,137 @@
+book nil2.ui.controls
+
+read nil.std.ui
+read nil.std.testing
+read nil.std.threading
+read nil.std.core.option
+read nil.std.core.result
+
+expect-refused of type T receives outcome as Result of T, text begin paragraph
+    consider outcome
+        when Result.Error holding failure then expect (the length of failure) is greater than 0
+        when Result.Ok holding unexpected then expect no
+    end consider
+end paragraph
+
+expect-done receives outcome as Result of boolean, text, operation as text begin paragraph
+    evaluate require-ok of boolean, text with outcome, operation
+end paragraph
+
+next-control-event receives surface as Window returns Event begin paragraph
+    variable attempts as number is 0
+    repeat while attempts is less than 1000
+        value pending is require-ok of PendingEvent, text with (poll-event with surface), "poll control event"
+        consider pending
+            when Option.Some holding notification then give notification
+            when Option.None then evaluate sleep-ms with 5
+        end consider
+        set attempts to attempts plus 1
+    end repeat
+    evaluate panic with "a control did not produce an event"
+end paragraph
+
+expect-no-event receives surface as Window begin paragraph
+    variable checks as number is 0
+    repeat while checks is less than 3
+        value pending is require-ok of PendingEvent, text with (poll-event with surface), "poll quiet window"
+        consider pending
+            when Option.None then expect yes
+            when Option.Some holding unexpected then expect no
+        end consider
+        evaluate sleep-ms with 5
+        set checks to checks plus 1
+    end repeat
+end paragraph
+
+note suite "nil.std.ui.desktop.controls"
+choices_ranges_and_passwords begin test
+    value surface is require-ok of Window, text with (create-window with "NIL2 choices", 420, 420), "create choices window"
+    value root is window-root with surface
+    value secret is require-ok of Widget, text with (create-password-entry with root, "hidden"), "create password"
+    evaluate expect-done with (set-placeholder with secret, "Passphrase"), "set placeholder"
+    evaluate expect-done with (set-tooltip with secret, "Never shown as typed"), "set tooltip"
+    expect (require-ok of text, text with (widget-text with secret), "read password") equals "hidden"
+
+    value colour is require-ok of Widget, text with (create-drop-down with root, "Red" plus newline plus "Green" plus newline plus "Blue"), "create drop-down"
+    expect (require-ok of number, text with (selected-item with colour), "first choice") equals 0
+    evaluate expect-done with (select-item with colour, 2), "choose blue"
+    expect (require-ok of number, text with (selected-item with colour), "last choice") equals 2
+    evaluate expect-refused of boolean with (select-item with colour, 3)
+    evaluate expect-refused of boolean with (select-item with colour, -1)
+    evaluate expect-done with (set-items with colour, ("One" plus newline plus "Two")), "replace choices"
+    expect (require-ok of number, text with (selected-item with colour), "choice starts over") equals 0
+
+    value lines is require-ok of Widget, text with (create-list with root, "a" plus newline plus "b" plus newline plus "c"), "create list"
+    expect (require-ok of number, text with (selected-item with lines), "no line") equals -1
+    evaluate expect-done with (select-item with lines, 1), "select a line"
+    evaluate expect-done with (select-item with lines, -1), "clear the line"
+    expect (require-ok of number, text with (selected-item with lines), "cleared line") equals -1
+    evaluate expect-refused of number with (selected-item with secret)
+
+    value group is require-ok of Widget, text with (create-row with root), "create radio group"
+    value small is require-ok of Widget, text with (create-radio-button with group, "Small"), "create small"
+    value large is require-ok of Widget, text with (create-radio-button with group, "Large"), "create large"
+    evaluate require-ok of Widget, text with (create-separator with group), "create upright separator"
+    evaluate require-ok of Widget, text with (create-separator with root), "create separator"
+    evaluate expect-done with (set-checked with small, yes), "choose small"
+
+    value volume is require-ok of Widget, text with (create-slider with root, "Volume", -10, 10), "create slider"
+    value upload is require-ok of Widget, text with (create-progress-bar with root, "Upload", 8), "create progress bar"
+    expect (require-ok of number, text with (control-value with volume), "slider start") equals -10
+    evaluate expect-done with (set-control-value with volume, 4), "move slider"
+    evaluate expect-done with (set-control-value with upload, 8), "finish progress"
+    expect (require-ok of number, text with (control-value with upload), "progress") equals 8
+    evaluate expect-refused of boolean with (set-control-value with volume, 11)
+    evaluate expect-refused of boolean with (set-control-range with volume, 5, 5)
+    evaluate expect-refused of Widget with (create-slider with root, "Empty", 1, 1)
+
+    evaluate expect-done with (show-window with surface), "show choices window"
+    evaluate expect-no-event with surface
+    evaluate expect-done with (activate-widget with large), "choose large"
+    value chosen is next-control-event with surface
+    expect (is-toggle with chosen) and (event-for with chosen, large) and chosen.checked
+    expect not (require-ok of boolean, text with (widget-checked with small), "small is clear")
+    evaluate expect-no-event with surface
+    evaluate expect-done with (close-window with surface), "close choices window"
+end test
+
+note suite "nil.std.ui.desktop.controls"
+menus_dialogs_and_clipboard begin test
+    value surface is require-ok of Window, text with (create-window with "NIL2 menus", 420, 300), "create menu window"
+    value file is require-ok of Widget, text with (create-menu with surface, "File"), "create file menu"
+    value save is require-ok of Widget, text with (create-menu-item with file, "Save", "Ctrl+S"), "create save item"
+    evaluate require-ok of Widget, text with (create-separator with file), "create menu separator"
+    value wrap is require-ok of Widget, text with (create-menu-check with file, "Wrap lines", ""), "create wrap item"
+    evaluate expect-refused of Widget with (create-menu-item with file, "Again", "Ctrl+S")
+    evaluate expect-refused of Widget with (create-menu-item with file, "Wrong", "S")
+    evaluate expect-refused of Widget with (create-button with file, "Wrong")
+    evaluate expect-refused of Widget with (show-message with surface, "Early", "")
+    evaluate expect-done with (show-window with surface), "show menu window"
+
+    evaluate expect-done with (activate-widget with save), "choose save"
+    value clicked is next-control-event with surface
+    expect (is-click with clicked) and (event-for with clicked, save)
+    evaluate expect-done with (activate-widget with wrap), "choose wrap"
+    value toggled is next-control-event with surface
+    expect (is-toggle with toggled) and (event-for with toggled, wrap) and toggled.checked
+    evaluate expect-done with (set-sensitive with file, no), "disable menu"
+    evaluate expect-refused of boolean with (activate-widget with save)
+
+    value question is require-ok of Widget, text with (ask-confirmation with surface, "Discard changes?", "This cannot be undone."), "ask"
+    evaluate expect-refused of Widget with (show-message with surface, "Second", "")
+    evaluate expect-no-event with surface
+    evaluate expect-done with (dismiss-dialog with question), "dismiss"
+    value answer is next-control-event with surface
+    expect (is-dialog-result with answer) and (event-for with answer, question) and not answer.checked
+    evaluate expect-refused of boolean with (dismiss-dialog with question)
+    evaluate expect-refused of Widget with (choose-file with surface, "Open", "*.png")
+
+    value copied is "first" plus newline plus "second ²"
+    evaluate expect-done with (copy-to-clipboard with surface, copied), "copy"
+    evaluate expect-done with (request-clipboard-text with surface), "request clipboard"
+    value pasted is next-control-event with surface
+    expect is-clipboard-text with pasted
+    expect pasted.content equals copied
+    evaluate expect-refused of boolean with (open-link with surface, "file:///etc/hostname")
+    evaluate expect-done with (close-window with surface), "close menu window"
+end test
