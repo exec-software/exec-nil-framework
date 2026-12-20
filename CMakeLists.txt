@@ -943,6 +943,13 @@ if(BUILD_TESTING)
             set_tests_properties(nil.native-symbol-surface PROPERTIES
                 LABELS "native;abi;rc" SKIP_RETURN_CODE 77 TIMEOUT 180)
         endif()
+        if(NIL_ENABLE_LLVM)
+            add_test(NAME nil.cross-target-objects
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/cross_target_contract.py"
+                    --compiler $<TARGET_FILE:nilcompiler> --assembler $<TARGET_FILE:nilassembler>)
+            set_tests_properties(nil.cross-target-objects PROPERTIES
+                LABELS "native;abi" SKIP_RETURN_CODE 77 TIMEOUT 180)
+        endif()
         # Prove the freestanding boundary closes: object plus runtime, linked
         # with no C library and its own entry, actually runs.
         if(NIL_ENABLE_LLVM AND NOT MSVC)

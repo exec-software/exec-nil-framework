@@ -45,6 +45,7 @@ struct command_line {
   bool no_red_zone = false;
   std::string code_model;
   std::string emit_llvm;
+  std::string target;
   bool embed_context = false;
 };
 
@@ -52,7 +53,7 @@ void print_usage(std::ostream &stream) {
   stream
       << "Usage: nilassembler [-o <output.o>] [--unmanaged] [--freestanding]"
          " [--no-red-zone] [--code-model <model>] [--emit-llvm <ir.ll>]"
-         " [--embed-context] <input.nil>\n"
+         " [--embed-context] [--target <triple>] <input.nil>\n"
       << "\n"
       << "Options:\n"
       << "  -o, --output <path>  Write the host relocatable object to <path>\n"
@@ -62,6 +63,8 @@ void print_usage(std::ostream &stream) {
       << "  --code-model <model> Code model to generate for: small or large.\n"
       << "                       The default keeps the target's own. A target\n"
       << "                       placing this object above 4 GiB needs large.\n"
+      << "  --target <triple>    Generate for another platform, such as\n"
+      << "                       aarch64-linux-gnu. The default is this host.\n"
       << "  --emit-llvm <path>   Also write the generated LLVM IR\n"
       << "  --embed-context      Retain AI annotations in x86_64 ELF/COFF or x86_64/arm64 Mach-O objects\n"
       << "  --version            Show the nilassembler version\n"
@@ -142,6 +145,14 @@ bool parse_command_line(int argc, char **argv, command_line &result,
         return false;
       }
       code_model_seen = true;
+      continue;
+    }
+    if (options && argument == "--target") {
+      if (!result.target.empty() || ++index >= argc || !*argv[index]) {
+        error = "--target requires exactly one target triple";
+        return false;
+      }
+      result.target = argv[index];
       continue;
     }
     if (options && argument == "--emit-llvm") {
@@ -478,6 +489,7 @@ int run_assembler(const command_line &arguments) {
     native.setCodeModel(ny::NativeCodegen::CodeModel::Large);
   }
   native.setEmbedContext(arguments.embed_context);
+  native.setTargetTriple(arguments.target);
   if (!native.initialize()) {
     std::cerr << "nilassembler: failed to initialize the LLVM target\n";
     return 1;

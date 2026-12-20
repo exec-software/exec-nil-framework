@@ -1227,6 +1227,7 @@ struct NativeCodegen::Impl {
   bool freestanding_entry = false;
   bool disable_red_zone = false;
   NativeCodegen::CodeModel code_model = NativeCodegen::CodeModel::Host;
+  std::string requested_triple;
   llvm::Function *current_function = nullptr;
 
   // State matching generateModule usage
@@ -1410,6 +1411,10 @@ void NativeCodegen::setDisableRedZone(bool enabled) {
 
 void NativeCodegen::setCodeModel(CodeModel model) { impl_->code_model = model; }
 
+void NativeCodegen::setTargetTriple(const std::string &triple) {
+  impl_->requested_triple = triple;
+}
+
 bool NativeCodegen::emitLlvmIr(const std::string &path) {
   if (!impl_->module) {
     std::cerr << "[NativeCodegen] no module to write\n";
@@ -1436,7 +1441,19 @@ bool NativeCodegen::initialize() {
   // must remain available on hosts that cannot create an executable JIT
   // session, and the module must have its final target layout before any IR is
   // generated.
-  const std::string target_triple = llvm::sys::getDefaultTargetTriple();
+  const bool cross_target = !impl_->requested_triple.empty();
+#ifdef NIL_LLVM_AARCH64
+  if (cross_target) {
+    LLVMInitializeAArch64TargetInfo();
+    LLVMInitializeAArch64Target();
+    LLVMInitializeAArch64TargetMC();
+    LLVMInitializeAArch64AsmPrinter();
+    LLVMInitializeAArch64AsmParser();
+  }
+#endif
+  const std::string target_triple =
+      cross_target ? llvm::Triple::normalize(impl_->requested_triple)
+                   : llvm::sys::getDefaultTargetTriple();
   std::string target_error;
   const llvm::Target *target =
       llvm::TargetRegistry::lookupTarget(target_triple, target_error);
@@ -1469,7 +1486,8 @@ bool NativeCodegen::initialize() {
   }
   auto target_machine = std::unique_ptr<llvm::TargetMachine>(
       target->createTargetMachine(target_spec, "generic", "", target_options,
-                                  std::optional<llvm::Reloc::Model>(),
+                                  cross_target ? std::optional<llvm::Reloc::Model>(llvm::Reloc::PIC_)
+                                               : std::optional<llvm::Reloc::Model>(),
                                   code_model));
   if (!target_machine) {
     std::cerr << "[NativeCodegen] Failed to create target machine for '"
