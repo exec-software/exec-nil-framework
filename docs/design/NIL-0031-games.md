@@ -1,6 +1,6 @@
 # NIL-0031: Games
 
-Status: implemented for Linux and Windows.
+**Status:** implemented for Linux and Windows.
 
 ## Goal
 

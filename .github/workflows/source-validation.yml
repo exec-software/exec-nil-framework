@@ -39,7 +39,8 @@ jobs:
             build-essential cmake ninja-build python3 pandoc \
             libffi-dev libtinfo-dev libx11-dev zlib1g-dev libzstd-dev \
             libsqlite3-dev libpq-dev postgresql-16 \
-            libgtk-4-1 xvfb xauth libxtst6 dbus-daemon
+            libgtk-4-1 xvfb xauth libxtst6 dbus-daemon \
+            libegl1 libegl-mesa0 libgl1-mesa-dri
           if [ "$NIL_CI_LLVM" = ON ]; then
             sudo apt-get install --no-install-recommends -y llvm-18-dev
           fi
