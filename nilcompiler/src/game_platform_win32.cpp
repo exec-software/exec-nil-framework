@@ -63,6 +63,11 @@ std::string key_name(WPARAM key) {
 
 const wchar_t *const window_class = L"NILFrameworkGame";
 
+// Windows 10 1607 and later; looked up so that older systems still run games.
+template <typename Function> Function user(const char *name) {
+  return reinterpret_cast<Function>(reinterpret_cast<void *>(GetProcAddress(GetModuleHandleW(L"user32.dll"), name)));
+}
+
 class WindowsPlatform final : public Platform {
 public:
   ~WindowsPlatform() override {
@@ -70,6 +75,7 @@ public:
     if (context_) { wgl().current(nullptr, nullptr); wgl().destroy(context_); }
     if (device_) ReleaseDC(window_, device_);
     if (window_) { SetWindowLongPtrW(window_, GWLP_USERDATA, 0); DestroyWindow(window_); }
+    if (previous_) user<HANDLE(WINAPI *)(HANDLE)>("SetThreadDpiAwarenessContext")(previous_);
   }
 
   bool open(const std::string &title, int width, int height, std::string &error) {
@@ -81,15 +87,27 @@ public:
     kind.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(1)); // the program's own icon, when it has one
     RegisterClassW(&kind); // Already registered is fine.
 
-    RECT area{}; SystemParametersInfoW(SPI_GETWORKAREA, 0, &area, 0);
-    const double room_x = std::max(320L, area.right - area.left) * 0.9, room_y = std::max(240L, area.bottom - area.top) * 0.85;
-    const double fit = std::min({1.0, room_x / width, room_y / height});
-    RECT frame{0, 0, std::max(64, int(width * fit)), std::max(64, int(height * fit))};
-    AdjustWindowRect(&frame, WS_OVERLAPPEDWINDOW, FALSE);
+    // The game draws every pixel itself, so Windows must not enlarge its
+    // picture on a scaled screen, which would blur it. Only this thread's
+    // windows change; an application's own controls stay as they were.
+    if (auto aware = user<HANDLE(WINAPI *)(HANDLE)>("SetThreadDpiAwarenessContext"))
+      previous_ = aware(reinterpret_cast<HANDLE>(-4)); // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
     window_ = CreateWindowW(window_class, wide(title).c_str(), WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
-                            frame.right - frame.left, frame.bottom - frame.top, nullptr, nullptr, instance, nullptr);
+                            640, 480, nullptr, nullptr, instance, nullptr);
     if (!window_) { error = "there is no desktop to open a window on"; return false; }
     SetWindowLongPtrW(window_, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
+    // As large as the canvas, enlarged as Windows enlarges everything on this
+    // screen, or as large as fits.
+    const auto dpi_of = user<UINT(WINAPI *)(HWND)>("GetDpiForWindow");
+    const double scale = dpi_of ? std::max(1u, dpi_of(window_)) / 96.0 : 1.0;
+    MONITORINFO screen{}; screen.cbSize = sizeof screen;
+    GetMonitorInfoW(MonitorFromWindow(window_, MONITOR_DEFAULTTONEAREST), &screen);
+    const RECT &area = screen.rcWork;
+    const double room_x = std::max(320L, area.right - area.left) * 0.9, room_y = std::max(240L, area.bottom - area.top) * 0.85;
+    const double fit = std::min({scale, room_x / width, room_y / height});
+    RECT frame{0, 0, std::max(64, int(width * fit)), std::max(64, int(height * fit))};
+    AdjustWindowRect(&frame, WS_OVERLAPPEDWINDOW, FALSE);
+    SetWindowPos(window_, nullptr, 0, 0, frame.right - frame.left, frame.bottom - frame.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     device_ = GetDC(window_);
 
     // A modern context and smooth edges can only be asked for through an old
@@ -212,6 +230,23 @@ private:
     input.x = GET_X_LPARAM(where); input.y = GET_Y_LPARAM(where); input.down = held_;
     events_.push_back(input);
   }
+  // F11, or Alt+Enter, fills the screen without a frame, and returns.
+  void toggle_full_screen() {
+    if (!full_) {
+      saved_.length = sizeof saved_;
+      MONITORINFO screen{}; screen.cbSize = sizeof screen;
+      if (!GetWindowPlacement(window_, &saved_) || !GetMonitorInfoW(MonitorFromWindow(window_, MONITOR_DEFAULTTONEAREST), &screen)) return;
+      full_ = true;
+      SetWindowLongPtrW(window_, GWL_STYLE, WS_POPUP | WS_VISIBLE);
+      const RECT &all = screen.rcMonitor;
+      SetWindowPos(window_, HWND_TOP, all.left, all.top, all.right - all.left, all.bottom - all.top, SWP_FRAMECHANGED);
+    } else {
+      full_ = false;
+      SetWindowLongPtrW(window_, GWL_STYLE, WS_OVERLAPPEDWINDOW | WS_VISIBLE);
+      SetWindowPlacement(window_, &saved_);
+      SetWindowPos(window_, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+    }
+  }
   void tell(Input::Kind kind) { Input input; input.kind = kind; events_.push_back(input); }
 
   static LRESULT CALLBACK receive(HWND window, UINT message, WPARAM first, LPARAM second) {
@@ -221,6 +256,11 @@ private:
     case WM_CLOSE: self->tell(Input::Kind::close); return 0; // The game closes its own window.
     case WM_KEYDOWN: case WM_KEYUP: case WM_SYSKEYDOWN: case WM_SYSKEYUP: {
       const bool down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
+      const bool alt_enter = first == VK_RETURN && message == WM_SYSKEYDOWN;
+      if (first == VK_F11 || alt_enter || (first == VK_RETURN && message == WM_SYSKEYUP)) {
+        if (down && !(second & (1L << 30))) self->toggle_full_screen(); // not when held
+        return 0;
+      }
       Input input; input.name = key_name(first); input.down = down;
       if (!input.name.empty()) self->events_.push_back(input);
       // Alt+F4 and the other system shortcuts keep working; Alt alone and F10
@@ -239,6 +279,13 @@ private:
       }
       return 0;
     case WM_ERASEBKGND: return 1;
+    case 0x02E0: // WM_DPICHANGED: moved to a screen of another density
+      if (!self->full_) {
+        const auto *suggested = reinterpret_cast<const RECT *>(second);
+        SetWindowPos(window, nullptr, suggested->left, suggested->top, suggested->right - suggested->left,
+                     suggested->bottom - suggested->top, SWP_NOZORDER | SWP_NOACTIVATE);
+      }
+      return 0;
     }
     return DefWindowProcW(window, message, first, second);
   }
@@ -247,7 +294,9 @@ private:
   HDC device_ = nullptr;
   HGLRC context_ = nullptr;
   std::vector<Input> events_;
-  bool held_ = false, minimized_ = false;
+  bool held_ = false, minimized_ = false, full_ = false;
+  WINDOWPLACEMENT saved_{};
+  HANDLE previous_ = nullptr; // this thread's scaling before the game
   std::atomic<bool> playing_{false};
   std::thread sound_;
 };
