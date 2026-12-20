@@ -435,6 +435,21 @@ static bool is_native_word_element_type(const std::string &type) {
          normalized == "u8";
 }
 
+// The module being lowered, so that a type name can be recognized as one of its
+// records without passing the module through every type question.
+static thread_local const nil_module *lowering_module = nullptr;
+static const nil_struct_def *find_nil_struct_definition(const nil_module &mod, const std::string &type);
+
+// Elements which an array holds as references to whole objects: tuples and
+// records. Both keep their exact nominal type and are traced by the collector.
+static bool is_array_object_type(const std::string &type) {
+  if (is_array_tuple_type(type)) return true;
+  if (!lowering_module) return false;
+  const auto *definition = find_nil_struct_definition(*lowering_module, type);
+  return definition && std::none_of(lowering_module->classes.begin(), lowering_module->classes.end(),
+                                    [&](const auto &entry) { return entry.name == definition->name; });
+}
+
 static std::optional<std::uint32_t>
 native_array_kind_for_element(const std::string &type) {
   const std::string normalized = normalize_nil_type(type);
@@ -452,7 +467,7 @@ native_array_kind_for_element(const std::string &type) {
     return NYRT_ARRAY_ANYTHING;
   if (normalized == "text" || normalized == "string" || normalized == "str")
     return NYRT_ARRAY_TEXT;
-  if (is_array_tuple_type(type))
+  if (is_array_object_type(type))
     return NYRT_ARRAY_TUPLE;
   return std::nullopt;
 }
@@ -553,7 +568,7 @@ static bool native_handle_types_compatible(const std::string &actual,
     const auto actual_element = native_generic_argument(actual, "array");
     const auto expected_element = native_generic_argument(expected, "array");
     if (actual_element && expected_element &&
-        (is_array_tuple_type(*actual_element) || is_array_tuple_type(*expected_element)))
+        (is_array_object_type(*actual_element) || is_array_object_type(*expected_element)))
       return canonical_array_type(*actual_element) == canonical_array_type(*expected_element);
     return actual_element && expected_element &&
            native_array_kind_for_element(*actual_element) ==
@@ -1489,6 +1504,10 @@ bool NativeCodegen::initialize() {
 }
 
 bool NativeCodegen::generateModule(const nil_module &mod) {
+  struct LoweringScope {
+    explicit LoweringScope(const nil_module *module) { lowering_module = module; }
+    ~LoweringScope() { lowering_module = nullptr; }
+  } lowering_scope(&mod);
   diag_debug("[llvm] Generating module; structs=" +
              std::to_string(mod.structs.size()));
   if (!impl_->context || !impl_->module)
@@ -1947,12 +1966,12 @@ bool NativeCodegen::generateModule(const nil_module &mod) {
       }
       return impl_->builder->CreatePtrToInt(value, i64_type, "nil.anything.bits");
     }
-    if (is_array_tuple_type(element_type)) {
+    if (is_array_object_type(element_type)) {
       if (!value->getType()->isPointerTy() ||
           canonical_array_type(impl_->nilType(value)) != canonical_array_type(element_type) ||
           !is_native_aggregate_nil_type(mod, element_type)) {
         std::cerr << "[NativeCodegen] " << operation
-                  << " requires an exact tuple element of type '" << element_type << "'\n";
+                  << " requires an exact tuple or record element of type '" << element_type << "'\n";
         return nullptr;
       }
       return impl_->builder->CreatePtrToInt(value, i64_type, "ny.array.tuple.bits");
@@ -3860,7 +3879,7 @@ bool NativeCodegen::generateModule(const nil_module &mod) {
               !size_arg->getType()->isIntegerTy() ||
               ((native_handle_kind_for_nil_type(value_type) == native_handle_kind::text ||
                 native_handle_kind_for_nil_type(value_type) == native_handle_kind::anything ||
-                is_array_tuple_type(value_type))
+                is_array_object_type(value_type))
                    ? !val_arg->getType()->isPointerTy()
                    : !val_arg->getType()->isIntegerTy()) ||
               !impl_->current_function->getReturnType()->isPointerTy()) {
@@ -3973,7 +3992,7 @@ bool NativeCodegen::generateModule(const nil_module &mod) {
               !idx_arg->getType()->isIntegerTy() ||
               ((native_handle_kind_for_nil_type(fn.return_type) == native_handle_kind::text ||
                 native_handle_kind_for_nil_type(fn.return_type) == native_handle_kind::anything ||
-                is_array_tuple_type(fn.return_type))
+                is_array_object_type(fn.return_type))
                    ? !impl_->current_function->getReturnType()->isPointerTy()
                    : !impl_->current_function->getReturnType()->isIntegerTy())) {
             std::cerr << "[NativeCodegen] array.get intrinsic '" << fn.name
@@ -4031,7 +4050,7 @@ bool NativeCodegen::generateModule(const nil_module &mod) {
               !idx_arg->getType()->isIntegerTy() ||
               ((native_handle_kind_for_nil_type(value_type) == native_handle_kind::text ||
                 native_handle_kind_for_nil_type(value_type) == native_handle_kind::anything ||
-                is_array_tuple_type(value_type))
+                is_array_object_type(value_type))
                    ? !val_arg->getType()->isPointerTy()
                    : !val_arg->getType()->isIntegerTy()) ||
               !impl_->current_function->getReturnType()->isVoidTy()) {
@@ -8381,7 +8400,7 @@ bool NativeCodegen::generateModule(const nil_module &mod) {
           std::cerr << "[NativeCodegen] NEW_ARRAY_LITERAL in function '"
                     << fn.name
                     << "' requires exact contextual element metadata "
-                       "(i32, i64, bool, u8, f64, text, or tuple); got '"
+                       "(i32, i64, bool, u8, f64, text, tuple, or record); got '"
                     << (minstr.args.size() < 2 ? std::string("<missing>")
                                                : minstr.args[1])
                     << "'\n";

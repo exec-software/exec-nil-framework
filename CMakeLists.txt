@@ -3237,6 +3237,7 @@ if(BUILD_TESTING)
         foreach(parity_fixture IN ITEMS scientific-literals scientific-literals-matrix
                                         formatted-text formatted-text-matrix
                                         tuple-arrays tuple-arrays-matrix
+                                        record-arrays-matrix
                                         text-patterns text-patterns-matrix
                                         pattern-operations pattern-operations-matrix
                                         nildata-roundtrip nildata-roundtrip-matrix

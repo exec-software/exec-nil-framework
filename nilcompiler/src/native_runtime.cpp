@@ -1667,13 +1667,13 @@ std::uint64_t nyrt_array_get(const void *value, std::uint32_t expected_kind,
     if (expected_kind == NYRT_ARRAY_ANYTHING)
       nyrt_fail("NIL native runtime error: anything array read is out of bounds or has an invalid handle\n");
     if (expected_kind == NYRT_ARRAY_TUPLE)
-      nyrt_fail("NIL native runtime error: tuple array read is out of bounds or has an invalid handle\n");
+      nyrt_fail("NIL native runtime error: record or tuple array read is out of bounds or has an invalid handle\n");
     return 0;
   }
   const auto result = load_value(*array, static_cast<std::uint64_t>(index));
   validate_array_value(expected_kind, result);
   if (expected_kind == NYRT_ARRAY_TUPLE && result == 0)
-    nyrt_fail("NIL native runtime error: tuple array read encountered an uninitialized element\n");
+    nyrt_fail("NIL native runtime error: record or tuple array read encountered an uninitialized element\n");
   return result;
 }
 
