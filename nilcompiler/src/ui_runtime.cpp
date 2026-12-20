@@ -70,6 +70,7 @@ struct Api {
   X(void, gtk_grid_set_column_spacing, (GtkGrid *, unsigned)) \
   X(GtkWidget *, gtk_label_new, (const char *)) \
   X(void, gtk_label_set_text, (GtkLabel *, const char *)) \
+  X(void, gtk_label_set_xalign, (GtkLabel *, float)) \
   X(GtkWidget *, gtk_button_new_with_label, (const char *)) \
   X(void, gtk_button_set_label, (GtkButton *, const char *)) \
   X(GtkWidget *, gtk_entry_new, ()) \
@@ -466,7 +467,11 @@ Result Context::widget(const std::string &kind, std::int64_t parent, const std::
     node.kind = kind == "column" ? Kind::column : Kind::row;
     node.object = a.gtk_box_new(kind == "column" ? vertical : horizontal, 0);
   } else if (kind == "grid") { node.kind = Kind::grid; node.object = a.gtk_grid_new(); }
-  else if (kind == "label") { node.kind = Kind::label; node.object = a.gtk_label_new(label.c_str()); }
+  else if (kind == "label") {
+    node.kind = Kind::label; node.object = a.gtk_label_new(label.c_str());
+    // GTK centers a label in a wide cell; every other provider starts at the edge.
+    if (node.object) a.gtk_label_set_xalign(reinterpret_cast<GtkLabel *>(node.object), 0);
+  }
   else if (kind == "button") { node.kind = Kind::button; node.object = a.gtk_button_new_with_label(label.c_str()); }
   else if (kind == "entry") { node.kind = Kind::entry; node.object = a.gtk_entry_new(); }
   else if (kind == "checkbox") { node.kind = Kind::checkbox; node.object = a.gtk_check_button_new_with_label(label.c_str()); }
