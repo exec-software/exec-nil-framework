@@ -4,7 +4,7 @@ NIL Framework provides the shared compiler, runtime, library, and developer
 tools for Ny and Matrix. Both languages compile to NIL and use the same VM
 and native backends.
 
-This documentation covers the first-release candidate and explicitly identified
+This documentation covers the 1.0 release and explicitly identified
 experiments. The [v1 release profile](release/v1-profile.md) defines the candidate's
 supported host and feature boundary. Some design pages describe future work;
 they do not extend that profile. Report disagreements between the reference,
