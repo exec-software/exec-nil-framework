@@ -18,6 +18,10 @@ shared code or hidden.
   more of the world instead can be added without changing existing games.
 - **Frames, not events.** Games ask what is down now, or changed since the last
   frame. Presses between two frames are never lost.
+- **Applications can wait.** After the first frame, `wait-frame` blocks for
+  input, a lifecycle event or an explicit platform repaint. Providers can
+  coalesce repaint requests and wake periodically for maintenance. Empty
+  wakes stay inside the runtime. `next-frame` keeps its continuous behavior.
 - **One pointer.** Mouse and first finger are the same thing, because most games
   treat them alike.
 - **Errors once per frame.** Hundreds of calls per frame cannot each be checked.

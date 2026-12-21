@@ -51,6 +51,9 @@ game-provider-region receives picture as number, x as number, y as number, width
 note intrinsic "game.v1.begin_frame"
 game-provider-begin-frame receives game as number, background as number returns Result of number, text
 
+note intrinsic "game.v1.wait_frame"
+game-provider-wait-frame receives game as number, background as number returns Result of number, text
+
 note intrinsic "game.v1.end_frame"
 game-provider-end-frame receives handle as number returns Result of number, text
 
@@ -141,7 +144,13 @@ public next-frame receives game as GameWindow, background as number returns Resu
     give game-status with (game-provider-begin-frame with game.handle, background)
 end paragraph
 
-!!! Shows what was drawn since `next-frame`.
+!!! Begin the first frame immediately. Later frames wait for input, a window
+!!! change or a repaint. Use next-frame instead while an animation is active.
+public wait-frame receives game as GameWindow, background as number returns Result of boolean, text begin paragraph
+    give game-status with (game-provider-wait-frame with game.handle, background)
+end paragraph
+
+!!! Show the frame begun by next-frame or wait-frame.
 public show-frame receives game as GameWindow returns Result of boolean, text begin paragraph
     give game-status with (game-provider-end-frame with game.handle)
 end paragraph

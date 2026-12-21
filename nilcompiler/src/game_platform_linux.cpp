@@ -36,8 +36,8 @@ struct XPointer { XAny any; XID root, child; unsigned long time; int x, y, x_roo
 struct XConfigure { XAny any; XID window; int x, y, width, height; };
 struct XClient { XAny any; Atom message; int format; long data[5]; };
 union XEvent { int type; XAny any; XPointer pointer; XConfigure configure; XClient client; long room[24]; };
-enum { KeyPress = 2, KeyRelease = 3, ButtonPress = 4, ButtonRelease = 5, MotionNotify = 6, FocusOut = 10, UnmapNotify = 18, MapNotify = 19,
-       ConfigureNotify = 22, ClientMessage = 33 };
+enum { KeyPress = 2, KeyRelease = 3, ButtonPress = 4, ButtonRelease = 5, MotionNotify = 6, FocusOut = 10,
+       Expose = 12, UnmapNotify = 18, MapNotify = 19, ConfigureNotify = 22, ClientMessage = 33 };
 
 using SoundMessage = void (*)(const char *, int, const char *, int, const char *, ...);
 void ignore_message(const char *, int, const char *, int, const char *, ...) {}
@@ -160,7 +160,7 @@ public:
     const XID root = api.XDefaultRootWindow(display_);
     XSetWindowAttributes attributes{};
     attributes.colormap = api.XCreateColormap(display_, root, visual->visual, 0);
-    attributes.event_mask = 0x1 | 0x2 | 0x4 | 0x8 | 0x40 | 0x20000 | 0x200000;
+    attributes.event_mask = 0x1 | 0x2 | 0x4 | 0x8 | 0x40 | 0x8000 /* ExposureMask */ | 0x20000 | 0x200000;
     window_ = api.XCreateWindow(display_, root, 0, 0, unsigned(width_), unsigned(height_), 0, visual->depth, 1, visual->visual,
                                 0x8 | 0x800 | 0x2000, &attributes);
     api.XFree(visual);
@@ -189,6 +189,8 @@ public:
       pollfd ready{api.XConnectionNumber(display_), POLLIN, 0};
       ::poll(&ready, 1, 250);
     }
+    // One full redraw covers all exposed regions and size changes in this batch.
+    bool redraw = false;
     while (api.XPending(display_)) {
       XEvent event; api.XNextEvent(display_, &event);
       switch (event.type) {
@@ -211,12 +213,23 @@ public:
         held_ = event.type == ButtonPress; pointer(events, event); break;
       case MotionNotify: pointer(events, event); break;
       case FocusOut: held_ = false; events.push_back({Input::Kind::cancel}); break;
-      case ConfigureNotify: width_ = event.configure.width; height_ = event.configure.height; break;
+      case Expose: redraw = true; break;
+      case ConfigureNotify:
+        if (width_ != event.configure.width || height_ != event.configure.height) {
+          width_ = event.configure.width; height_ = event.configure.height;
+          redraw = true;
+        }
+        break;
       case UnmapNotify: mapped_ = false; events.push_back({Input::Kind::suspend}); break;
-      case MapNotify: if (!mapped_) events.push_back({Input::Kind::resume}); mapped_ = true; break;
+      case MapNotify:
+        if (!mapped_) events.push_back({Input::Kind::resume});
+        mapped_ = true;
+        redraw = true;
+        break;
       case ClientMessage: if (Atom(event.client.data[0]) == delete_) events.push_back({Input::Kind::close}); break;
       }
     }
+    if (redraw && mapped_) events.push_back({Input::Kind::redraw});
   }
   bool surface(int &width, int &height, bool &) override { width = width_; height = height_; return mapped_; }
   void present() override { libraries().eglSwapBuffers(egl_, surface_); }

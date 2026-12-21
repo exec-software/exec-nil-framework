@@ -754,6 +754,9 @@ std::int32_t nyrt_game_v1_load(std::int64_t a0, const char *a1, const char *a2, 
 std::int32_t nyrt_game_v1_begin_frame(std::int64_t a0, std::int64_t a1, std::int64_t *value, const char **error) noexcept {
   return game_result(value, error, [&] { return context.game.begin_frame(a0, a1); });
 }
+std::int32_t nyrt_game_v1_wait_frame(std::int64_t a0, std::int64_t a1, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.begin_frame(a0, a1, true); });
+}
 std::int32_t nyrt_game_v1_end_frame(std::int64_t a0, std::int64_t *value, const char **error) noexcept {
   return game_result(value, error, [&] { return context.game.end_frame(a0); });
 }

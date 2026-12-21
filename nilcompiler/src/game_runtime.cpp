@@ -132,7 +132,12 @@ struct Context::State {
   std::map<std::string, Press> keys;
   std::vector<Pointer> pointers;
   Press touch;
-  double pointer_x = 0, pointer_y = 0;
+  // Keep surface pixels until prepare() fits this frame. A resize and a
+  // press can arrive in the same batch.
+  double pointer_px = 0, pointer_py = 0;
+  bool pointer_known = false;
+  double canvas_x(double pixels) const { return (pixels - left) / scale; }
+  double canvas_y(double pixels) const { return (pixels - top) / scale; }
 
   Clock::time_point last{};
   double elapsed = 0, total = 0;
@@ -198,11 +203,11 @@ struct Context::State {
         break;
       }
       case Input::Kind::pointer: {
-        const double x = (event.x - left) / scale, y = (event.y - top) / scale;
+        const double x = event.x, y = event.y;
         auto found = std::find_if(pointers.begin(), pointers.end(), [&](const Pointer &one) { return one.id == event.id; });
         // The first finger, or the mouse, is the pointer; later ones are touches.
         const bool leading = pointers.empty() || found == pointers.begin();
-        if (leading) { pointer_x = x; pointer_y = y; }
+        if (leading) { pointer_known = true; pointer_px = x; pointer_py = y; }
         if (event.down) {
           if (found != pointers.end()) { found->x = x; found->y = y; }
           else if (pointers.size() < 16) {
@@ -220,6 +225,7 @@ struct Context::State {
         if (touch.down) touch.released = true;
         touch.down = false; pointers.clear();
         break;
+      case Input::Kind::redraw: break; // Surface changes are applied by prepare().
       case Input::Kind::close: closing = true; break;
       case Input::Kind::suspend: suspended = true; voices.pause(true); break;
       case Input::Kind::resume: suspended = false; told = false; voices.pause(false); break;
@@ -410,7 +416,7 @@ Result Context::release(std::int64_t handle) {
   return success();
 }
 
-Result Context::begin_frame(std::int64_t window, std::int64_t background) {
+Result Context::begin_frame(std::int64_t window, std::int64_t background, bool on_demand) {
   auto &state = *state_;
   if (auto valid = state.check(window); !valid) return valid;
   if (state.in_frame) return failure("end this frame before beginning another");
@@ -418,10 +424,16 @@ Result Context::begin_frame(std::int64_t window, std::int64_t background) {
   for (auto &[name, key] : state.keys) key.pressed = key.released = false;
   state.touch.pressed = state.touch.released = false;
   std::vector<Input> events;
-  state.platform->poll(events, false);
+  // Always paint the first frame. A platform wait can time out for internal
+  // housekeeping. An empty wake must not start a frame or advance the clock.
+  // The first poll itself may resume a previously hidden window.
+  bool slept = state.suspended && state.told;
+  const bool wait = on_demand && state.frames != 0 && !state.closing;
+  do {
+    state.platform->poll(events, wait);
+  } while (wait && events.empty());
   state.take(events);
   // A hidden game gets one frame in which to save, then sleeps until it returns.
-  bool slept = false;
   while (state.suspended && state.told && !state.closing) {
     slept = true; events.clear();
     state.platform->poll(events, true);
@@ -572,10 +584,12 @@ Result Context::read(std::int64_t handle, const std::string &property, std::int6
   if (property == "time") return amount(state.total);
   if (property == "frames") return amount(double(state.frames));
   if (property == "suspended") return amount(state.suspended);
-  if (property == "pointer_x") return amount(state.pointer_x);
-  if (property == "pointer_y") return amount(state.pointer_y);
-  if (property == "world_x") return amount(state.world(state.pointer_x, state.pointer_y).x);
-  if (property == "world_y") return amount(state.world(state.pointer_x, state.pointer_y).y);
+  const auto px = state.pointer_known ? state.canvas_x(state.pointer_px) : 0.0;
+  const auto py = state.pointer_known ? state.canvas_y(state.pointer_py) : 0.0;
+  if (property == "pointer_x") return amount(px);
+  if (property == "pointer_y") return amount(py);
+  if (property == "world_x") return amount(state.world(px, py).x);
+  if (property == "world_y") return amount(state.world(px, py).y);
   if (property == "pointer_down") return amount(state.touch.down);
   if (property == "pointer_pressed") return amount(state.touch.pressed);
   if (property == "pointer_released") return amount(state.touch.released);
@@ -583,7 +597,9 @@ Result Context::read(std::int64_t handle, const std::string &property, std::int6
   if (property == "touch_x" || property == "touch_y" || property == "touch_id") {
     if (index < 0 || std::size_t(index) >= state.pointers.size()) return state_->note(failure("there is no touch with that number"));
     const auto &touch = state.pointers[std::size_t(index)];
-    return amount(property == "touch_x" ? touch.x : property == "touch_y" ? touch.y : double(touch.id));
+    if (property == "touch_x") return amount(state.canvas_x(touch.x));
+    if (property == "touch_y") return amount(state.canvas_y(touch.y));
+    return amount(double(touch.id));
   }
   if (property == "surface_width") return amount(state.surface_width);
   if (property == "surface_height") return amount(state.surface_height);

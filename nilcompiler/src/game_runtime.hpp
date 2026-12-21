@@ -32,7 +32,7 @@ public:
   Result load(std::int64_t window, const std::string &kind, const std::string &path);
   Result region(std::int64_t image, std::int64_t x, std::int64_t y, std::int64_t width, std::int64_t height);
   Result release(std::int64_t handle);
-  Result begin_frame(std::int64_t window, std::int64_t background);
+  Result begin_frame(std::int64_t window, std::int64_t background, bool on_demand = false);
   Result end_frame(std::int64_t window);
   Result camera(std::int64_t window, double x, double y, double zoom, double angle);
   Result sprite(std::int64_t window, std::int64_t image, double x, double y, double width, double height,

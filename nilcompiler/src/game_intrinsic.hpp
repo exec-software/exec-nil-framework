@@ -34,7 +34,7 @@ inline std::optional<Intrinsic> intrinsic(const std::string &name) {
   // kind ("image", "sound" or "font"), path
   else if (op == "load") value.parameters = {"i64", "text", "text"};
   // window, background color: waits for the next frame, 0 once closing
-  else if (op == "begin_frame") value.parameters = {"i64", "i64"};
+  else if (op == "begin_frame" || op == "wait_frame") value.parameters = {"i64", "i64"};
   else if (op == "end_frame" || op == "close" || op == "release") value.parameters = {"i64"};
   // window, x, y, zoom, angle
   else if (op == "camera") value.parameters = {"i64", "f64", "f64", "f64", "f64"};

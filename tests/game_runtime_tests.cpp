@@ -88,8 +88,9 @@ int main(int count, char **arguments) {
 
   auto pixel = [&](int x, int y) { return unsigned(game.read(window, "pixel", (std::int64_t(x) << 16) | y).real); };
   for (int frame = 0; frame < 3; ++frame) {
-    good(game.begin_frame(window, 0x204060FF), "begin");
+    good(game.begin_frame(window, 0x204060FF, frame == 0), "first frame on demand, then continuous");
     fails(game.begin_frame(window, 0), "end this frame");
+    fails(game.begin_frame(window, 0, true), "end this frame");
     good(game.shape(window, "rectangle", 10, 10, 40, 40, 0, 0xFF0000FF), "rectangle");
     good(game.shape(window, "circle", 100, 50, 20, 0, 0, 0x00FF00FF), "circle");
     good(game.shape(window, "line", 0, 170, 320, 170, 6, 0xFFFF00FF), "line");
@@ -130,6 +131,7 @@ int main(int count, char **arguments) {
   good(game.release(tone.number), "release"); fails(game.release(tone.number), "not a loaded"); fails(game.play(tone.number, 1, 0), "not a loaded sound");
   good(game.close(window), "close");
   fails(game.close(window), "closed"); fails(game.begin_frame(window, 0), "closed");
+  fails(game.begin_frame(window, 0, true), "closed");
   const auto again = game.open("Again", 64, 64);
   good(again, "a closed game can open another window"); check(again.number != window, "old handles stay closed");
   std::cout << checks << " game checks, " << failures << " failed\n";

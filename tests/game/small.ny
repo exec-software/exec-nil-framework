@@ -18,13 +18,15 @@ fn main() -> i32
         Result.Error(message) -> println(message)
         Result.Ok(game) ->
             let mut frames = 0
-            while frames < 3 && check(next_frame(game, rgb(0, 0, 0)))
+            let mut ready = check(wait_frame(game, rgb(0, 0, 0)))
+            while ready
                 draw_circle(game, 160.0, 90.0, 20.0, rgb(255, 0, 0))
                 if is_key_down(game, "space") then
                     println("unexpected key")
                 end if
                 check(show_frame(game))
                 frames = frames + 1
+                ready = frames < 3 && check(next_frame(game, rgb(0, 0, 0)))
             end while
             println(frames)
             println(check(close_game(game)))

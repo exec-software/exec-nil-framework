@@ -4,6 +4,9 @@
  */
 #pragma once
 
+// External platform adapters can signal a surface change without fabricating input.
+#define NIL_GAME_HAS_REDRAW 1
+
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -21,7 +24,8 @@ struct Input {
     pointer,   // id, x, y in pixels of the drawing surface, down; id 0 is the mouse or first touch
     cancel,    // the system took every pointer and key away
     close,     // the user asked to close the window
-    suspend, resume
+    suspend, resume,
+    redraw     // surface change or repaint without user input
   };
   Kind kind = Kind::key;
   std::string name = {};

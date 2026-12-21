@@ -145,11 +145,16 @@ public:
   }
 
   void poll(std::vector<Input> &events, bool wait) override {
-    if (wait) MsgWaitForMultipleObjects(0, nullptr, FALSE, 250, QS_ALLINPUT);
+    // Synchronous window messages can arrive outside the pump. Also wake for
+    // queued messages already seen by another Windows API on this thread.
+    if (wait && events_.empty() && !redraw_)
+      MsgWaitForMultipleObjectsEx(0, nullptr, 250, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
     MSG message;
     while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&message); DispatchMessageW(&message); }
     events.insert(events.end(), events_.begin(), events_.end());
     events_.clear();
+    if (redraw_ && !minimized_) events.push_back({Input::Kind::redraw});
+    redraw_ = false;
   }
   bool surface(int &width, int &height, bool &) override {
     RECT area{}; GetClientRect(window_, &area);
@@ -272,14 +277,25 @@ private:
     case WM_LBUTTONUP: self->held_ = false; ReleaseCapture(); self->pointer(second); return 0;
     case WM_MOUSEMOVE: self->pointer(second); return 0;
     case WM_KILLFOCUS: self->held_ = false; self->tell(Input::Kind::cancel); return 0;
+    case WM_PAINT: {
+      // Validate now so PeekMessage can finish draining the queue. The canvas
+      // paints the entire client area once, after dispatch returns.
+      PAINTSTRUCT paint{};
+      BeginPaint(window, &paint);
+      EndPaint(window, &paint);
+      self->redraw_ = true;
+      return 0;
+    }
     case WM_SIZE:
       if ((first == SIZE_MINIMIZED) != self->minimized_) {
         self->minimized_ = !self->minimized_;
         self->tell(self->minimized_ ? Input::Kind::suspend : Input::Kind::resume);
       }
+      self->redraw_ = true;
       return 0;
     case WM_ERASEBKGND: return 1;
     case 0x02E0: // WM_DPICHANGED: moved to a screen of another density
+      self->redraw_ = true;
       if (!self->full_) {
         const auto *suggested = reinterpret_cast<const RECT *>(second);
         SetWindowPos(window, nullptr, suggested->left, suggested->top, suggested->right - suggested->left,
@@ -294,7 +310,7 @@ private:
   HDC device_ = nullptr;
   HGLRC context_ = nullptr;
   std::vector<Input> events_;
-  bool held_ = false, minimized_ = false, full_ = false;
+  bool held_ = false, minimized_ = false, full_ = false, redraw_ = false;
   WINDOWPLACEMENT saved_{};
   HANDLE previous_ = nullptr; // this thread's scaling before the game
   std::atomic<bool> playing_{false};

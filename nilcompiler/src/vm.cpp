@@ -5894,6 +5894,7 @@ void VM::executeInstruction(const Instruction &instr) {
       if (op == "open") result = game_.open(text_arg(0), word_arg(1), word_arg(2));
       else if (op == "load") result = game_.load(word_arg(0), text_arg(1), text_arg(2));
       else if (op == "begin_frame") result = game_.begin_frame(word_arg(0), word_arg(1));
+      else if (op == "wait_frame") result = game_.begin_frame(word_arg(0), word_arg(1), true);
       else if (op == "end_frame") result = game_.end_frame(word_arg(0));
       else if (op == "close") result = game_.close(word_arg(0));
       else if (op == "release") result = game_.release(word_arg(0));

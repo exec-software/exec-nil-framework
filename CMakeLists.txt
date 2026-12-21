@@ -901,6 +901,12 @@ if(BUILD_TESTING)
                     --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/game/contract.matrix"
                     --ny-source "${CMAKE_CURRENT_SOURCE_DIR}/tests/game/small.ny" --llvm "${NIL_ENABLE_LLVM}")
             set_tests_properties(nil.game-display PROPERTIES LABELS "game;routes" SKIP_RETURN_CODE 77 TIMEOUT 180)
+            add_test(NAME nil.game-wait-frame
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/game_wait_contract.py"
+                    --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
+                    --stdlib "${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src"
+                    --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/game/wait_frame.matrix" --llvm "${NIL_ENABLE_LLVM}")
+            set_tests_properties(nil.game-wait-frame PROPERTIES LABELS "game;routes" SKIP_RETURN_CODE 77 TIMEOUT 180)
         endif()
         add_test(NAME nil.webview-intrinsic-contract
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/webview_intrinsic_contract.py"

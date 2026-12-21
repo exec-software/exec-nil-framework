@@ -40,6 +40,20 @@ end paragraph
 `no` once the player closes the window. Multiply speeds by `frame-seconds`, so
 that the game runs equally fast on every display.
 
+### Redraw on demand
+
+For a checklist or another canvas that can sit still, replace `next-frame`
+in the loop above with `wait-frame` (`wait_frame` in Ny). The first frame
+starts immediately. Later calls wait for input, a window change or a repaint.
+A resize updates the mapping from surface pixels to canvas units before you
+read the pointer, even if it has stayed still.
+
+Both calls take the same arguments and return `no` on close. Pair each
+successful `yes` with one `show-frame`. You can switch between the two
+calls at frame boundaries. Use `next-frame` while animating or checking for
+background work. A timer or a change to application data alone cannot wake
+`wait-frame`.
+
 ## The canvas
 
 The size given to `open-game` is the canvas, in units of the game's choosing,
@@ -99,12 +113,13 @@ to `z`, `0` to `9`, `f1` to `f12`, `left`, `right`, `up`, `down`, `space`,
 "Pressed" and "released" describe the time since the previous frame, so a quick
 tap is never missed. Leaving the window releases every key.
 
-When the window is hidden, `next-frame` returns once more with `is-hidden` true,
-which is the moment to save, and then waits until the window returns.
+When the window is hidden, either loop gets one frame with `is-hidden` true
+to save its state. The next call waits for resume or close. On resume,
+`frame-seconds` is zero for the first visible frame.
 
 ## Errors
 
-Opening, loading, closing and the two frame calls return a `Result`. Drawing,
+Opening, loading, closing and all three frame calls return a `Result`. Drawing,
 input and sound calls do not. The first mistake among them, such as an unknown
 key or a picture already released, is kept and becomes the error of that frame's
 `show-frame`.
