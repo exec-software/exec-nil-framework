@@ -74,6 +74,37 @@ def samples(language, example):
         else:
             body.extend([f'    value {name} as array of number is {literal}', f'    say first-negative with {name}'])
         expected.append(next((i for i, v in enumerate(row) if v < 0), len(row)))
+    # Grow a real array and move a single hit through every position.
+    # One final unmodified scan at each size must return the length.
+    body.append('''    let mut readings: array<i64> = []
+    let mut size: i64 = 0
+    while size <= 128
+        let mut hit: i64 = 0
+        while hit < size
+            readings[hit] = -1
+            println(first_negative(readings))
+            readings[hit] = hit
+            hit = hit + 1
+        end while
+        println(first_negative(readings))
+        readings.push(size)
+        size = size + 1
+    end while''' if ny else '''    variable readings as array of number is []
+    variable capacity as number is 0
+    repeat while capacity is at most 128
+        variable hit as number is 0
+        repeat while hit is less than capacity
+            set readings at hit to minus 1
+            say first-negative with readings
+            set readings at hit to hit
+            set hit to hit plus 1
+        end repeat
+        say first-negative with readings
+        append capacity to readings
+        set capacity to capacity plus 1
+    end repeat''')
+    for size in range(129):
+        expected.extend(range(size + 1))
     body.append('    return 0\nend fn\n' if ny else '    give 0\nend paragraph\n')
     return '\n'.join(body), ''.join(f'{v}\n' for v in expected)
 
@@ -338,6 +369,42 @@ end paragraph
     return source, [('unbounded-counter', replace(source, bound, ''), '(?:i32|override integer) overflow.*index=2147483647')]
 
 
+def imported_scan(language):
+    # A caller in the other language must reuse the same symbolic scan exit
+    # for the bounds check and the read, even with only a binary import.
+    if language == 'ny':
+        return '''import helper
+fn checked_read(items: array<i64>) -> i64
+    assert property(r, r <= 0)
+    let index: i64 = helper::first_negative(items)
+    if index == items.len() then return 0 end if
+    return items[index]
+end fn
+fn main() -> i32
+    let items: array<i64> = [1 as i64, -7, -2]
+    println(checked_read(items))
+    println(checked_read([]))
+    return 0
+end fn
+''', '    if index == items.len() then return 0 end if\n'
+    return '''book caller
+read helper
+checked-read receives items as array of number returns number
+    giving r always r is at most 0
+begin paragraph
+    value index as number is helper::first-negative with items
+    when index equals (the length of items) then give 0 end when
+    give items at index
+end paragraph
+main returns override integer begin paragraph
+    value readings as array of number is [1, -7, -2]
+    say checked-read with readings
+    say checked-read with []
+    give 0
+end paragraph
+''', '    when index equals (the length of items) then give 0 end when\n'
+
+
 def ny_call_violations(example):
     # A proof inside a later argument must not forget an earlier overflow
     # or try to report outer parameter values before they have been bound.
@@ -411,8 +478,12 @@ def main():
             assert cp.returncode == code, (cmd, cp.returncode, cp.stdout[-1400:], cp.stderr[-1400:])
             return cp
 
-        def check(source, *, output=None, error=None):
+        def check(source, *, output=None, error=None, library=None):
             base = [compiler, '--no-stdlib']
+            extra = []
+            if library:
+                base.extend(['-I', library])
+                extra = ['--compiler-arg=-I', '--compiler-arg=' + str(library)]
             analysis = run([*base, '--analyze', '--semantic-index', source], int(error is not None))
             report = json.loads(analysis.stdout)
             for kind in ('properties', 'invariants'):
@@ -421,12 +492,14 @@ def main():
                 assert report['success'] and report['reflection']['properties'], source
                 if source.stem == 'scan':
                     check_index(source, report)
+                if library:
+                    assert len(report['reflection']['invariants']) == 2, source
                 oracle = work / 'expected.stdout'
                 oracle.write_text(output, encoding='utf-8', newline='\n')
                 run([sys.executable, REPO / 'tests/routes/ny_route_matrix.py',
                      '--compiler', compiler, '--interpreter', interpreter, '--source', source,
                      '--expected-stdout', oracle, '--expected-exit', '0', '--strict',
-                     '--work-dir', work / 'routes', '--routes', routes, '--timeout', '30'])
+                     '--work-dir', work / 'routes', '--routes', routes, '--timeout', '30', *extra])
                 return
             errors = [d for d in report['diagnostics'] if d['severity'] == 'error']
             assert not report['success'] and any(
@@ -474,6 +547,28 @@ def main():
                 source = work / (name + '.' + language)
                 source.write_text(changed, encoding='utf-8', newline='\n')
                 check(source, error=error)
+
+            other = 'matrix' if language == 'ny' else 'ny'
+            library = work / ('from-' + other)
+            library.mkdir()
+            provider = library / ('helper.' + other)
+            scan = (EXAMPLES / ('scan.' + other)).read_text(encoding='utf-8')
+            if other == 'ny':
+                scan = 'module helper\n' + scan.partition('fn main()')[0]
+            else:
+                scan = replace(scan.partition('main returns')[0], 'book examples.scan', 'book helper')
+            provider.write_text(scan, encoding='utf-8', newline='\n')
+            caller, guard = imported_scan(language)
+            source = work / ('consumer.' + language)
+            for form in ('source', 'binary'):
+                if form == 'binary':
+                    run([compiler, '--quiet', '--no-stdlib', '--no-bundle', '--emit-binary-nil',
+                         '--emit-library', '-o', library / 'helper.nil', provider])
+                    provider.unlink()
+                source.write_text(caller, encoding='utf-8', newline='\n')
+                check(source, output='-7\n0\n', library=library)
+                source.write_text(replace(caller, guard, ''), encoding='utf-8', newline='\n')
+                check(source, error=BOUNDS, library=library)
     print('Array bounds, loop invariants, artifact preservation and enabled scan routes passed.')
 
 
