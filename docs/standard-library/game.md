@@ -173,22 +173,52 @@ already includes pointer events. Use one list for a given control.
 | `pointer-press`, `pointer-move`, `pointer-release` | `input-event-id`, `input-event-x` and `input-event-y` use the same IDs and canvas coordinates as the pointer list. |
 | `pointer-cancel` | Abandon pointer capture and any pending drag. |
 | `input-scroll` | `input-event-lines` gives fractional wheel steps, positive down. Hit-test the viewport at `input-event-x` and `input-event-y`. |
-| `input-key` | `input-event-text` gives the key name. `input-event-shift` records Shift when the key went down, including Shift+Tab. Repeats arrive as additional presses. |
+| `input-key` | `input-event-text` gives the key name. Repeats arrive as additional presses. |
 | `input-text` | `input-event-text` gives one UTF-8 commit, which can contain several characters. |
+| `input-preedit` | Replace the current composition preview with `input-event-text`. An empty string removes the preview. |
 
 All event accessors take the window and a zero-based index. Insert only
 `input-text` into an editor. Use `input-key` for navigation and commands such
 as Backspace and Enter. Turning key names into letters loses keyboard layout
 and composition information and can insert characters twice.
 
+`input-event-shift`, `input-event-control` and `input-event-alt` report the
+modifiers at each event, even when a later event releases a modifier in
+the same frame. For selection, check Shift on arrows and pointer presses.
+For a shortcut such as Ctrl+C, check Control on the `c` key event and
+exclude Alt so an AltGr combination can still enter text.
+
 Call `set-text-input with game, yes` when a field gains focus and pass `no`
 when it loses focus. A touch host can show the keyboard on another tap.
-Linux uses X11 input methods with a Latin-1 fallback. Windows combines
-UTF-16 surrogate pairs. Composition stays on the host until committed.
+Linux requests XIM preedit callbacks when offered, with committed input
+and Latin-1 fallbacks. Windows reads composition updates through IMM and
+combines committed UTF-16 surrogate pairs. Some input methods supply only
+the final commit. Draw previews separately from saved content. Remove them
+on commit, cancellation and focus loss. A preview has no independent caret
+or candidate list in the canvas API.
 The runtime drops malformed UTF-8 and commits containing control characters.
 It limits this history to 4,096 events and 16 KiB of combined key names and
-committed text per frame. On overflow it ends the list with a cancellation
+text, including previews, per frame. On overflow it ends the list with a cancellation
 and drops the rest of the batch. Stored input expires at the next frame.
+
+### Plain-text clipboard
+
+Call `write-clipboard with game, selection` on Copy or Cut. It returns
+`Result of boolean, text`. Delete the selection only after a successful
+write. Call `read-clipboard with game` on Paste. It returns
+`Result of text, text`. Check the receiving field's length and line limits
+before replacing any selection. Key events alone never access the clipboard.
+
+Each transfer is bounded to 16,384 UTF-8 bytes. Tabs and line breaks are
+accepted. Other C0 and C1 controls, DEL, malformed text and oversize
+transfers fail. An unavailable or busy clipboard returns an error directly
+and leaves the frame usable. Suspended and closed windows cannot transfer text.
+
+On X11, the canvas serves its CLIPBOARD selection while it owns it. Keep
+processing frames to answer other applications. Reading from a different
+owner waits up to 250 ms for a direct UTF-8 text response. Incremental
+transfers are unsupported. Windows uses Unicode text and normalizes CRLF
+to LF on read.
 
 ### Current state
 
@@ -211,7 +241,7 @@ to save its state. The next call waits for resume or close. On resume,
 
 ## Errors
 
-Opening, loading, closing and all three frame calls return a `Result`. Drawing,
+Opening, loading, closing, clipboard transfers and all three frame calls return a `Result`. Drawing,
 input and sound calls do not. The first mistake among them, such as an unknown
 key or a picture already released, is kept and becomes the error of that frame's
 `show-frame`.
@@ -224,8 +254,8 @@ loaded things at a time, and 64 sounds at once; a further sound replaces the
 oldest one that does not repeat. A sound is held decoded in memory, about 11 MiB
 a minute.
 
-Gamepads, 3D, custom shaders, drawing into pictures, clipboard access and
-preedit overlays are still open work. Applications can draw their own controls
+Gamepads, 3D, custom shaders and drawing into pictures are still open work.
+Applications can draw their own controls
 on the canvas or use [`nil.std.ui`](ui.md) for platform widgets.
 
 ## Requirements

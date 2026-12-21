@@ -10,11 +10,14 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <clocale>
 #include <cstdlib>
 #include <cstring>
+#include <cwchar>
 #include <dlfcn.h>
 #include <fstream>
+#include <mutex>
 #include <poll.h>
 #include <thread>
 #include <utility>
@@ -31,16 +34,32 @@ struct XSetWindowAttributes {
   long event_mask, do_not_propagate_mask; int override_redirect; XID colormap, cursor;
 };
 struct XClassHint { const char *name, *type; };
+struct XStyles { unsigned short count; unsigned long *styles; };
+struct XIMText {
+  unsigned short length; unsigned long *feedback; int wide;
+  union { const char *bytes; const wchar_t *characters; } string;
+};
+struct XPreeditDraw { int caret, first, length; XIMText *text; };
+template <typename Return> struct XCallback { void *data; Return (*callback)(void *, void *, void *); };
 struct XAny { int type; unsigned long serial; int sent; Display *display; XID window; };
 // Key, button, motion and crossing events share this beginning.
 struct XPointer { XAny any; XID root, child; unsigned long time; int x, y, x_root, y_root; unsigned state, detail; };
 struct XConfigure { XAny any; XID window; int x, y, width, height; };
 struct XProperty { XAny any; Atom atom; };
 struct XClient { XAny any; Atom message; int format; long data[5]; };
-union XEvent { int type; XAny any; XPointer pointer; XConfigure configure; XProperty property; XClient client; long room[24]; };
+struct XSelectionRequest { XAny any; XID requestor; Atom selection, target, property; unsigned long time; };
+struct XSelection { XAny any; Atom selection, target, property; unsigned long time; };
+struct XError { int type; Display *display; XID resource; unsigned long serial; unsigned char error, request, minor; };
+using ErrorHandler = int (*)(Display *, XError *);
+union XEvent {
+  int type; XAny any; XPointer pointer; XConfigure configure; XProperty property; XClient client;
+  XSelectionRequest request; XSelection selection; long room[24];
+};
 enum { KeyPress = 2, KeyRelease = 3, ButtonPress = 4, ButtonRelease = 5, MotionNotify = 6, FocusIn = 9, FocusOut = 10,
-       Expose = 12, UnmapNotify = 18, MapNotify = 19, ConfigureNotify = 22, PropertyNotify = 28, ClientMessage = 33 };
+       Expose = 12, UnmapNotify = 18, MapNotify = 19, ConfigureNotify = 22, PropertyNotify = 28,
+       SelectionClear = 29, SelectionRequest = 30, SelectionNotify = 31, ClientMessage = 33 };
 constexpr Atom resource_manager = 23; // XA_RESOURCE_MANAGER
+constexpr std::size_t text_limit = 16384;
 
 using SoundMessage = void (*)(const char *, int, const char *, int, const char *, ...);
 void ignore_message(const char *, int, const char *, int, const char *, ...) {}
@@ -58,10 +77,15 @@ struct Libraries {
   X(int, XConnectionNumber, (Display *)) X(Atom, XInternAtom, (Display *, const char *, int)) \
   X(int, XSetWMProtocols, (Display *, XID, Atom *, int)) X(int, XSetClassHint, (Display *, XID, XClassHint *)) \
   X(int, XChangeProperty, (Display *, XID, Atom, Atom, int, int, const unsigned char *, int)) \
+  X(int, XSetSelectionOwner, (Display *, Atom, XID, unsigned long)) X(XID, XGetSelectionOwner, (Display *, Atom)) \
+  X(int, XConvertSelection, (Display *, Atom, Atom, Atom, XID, unsigned long)) \
+  X(int, XCheckTypedWindowEvent, (Display *, XID, int, XEvent *)) \
+  X(ErrorHandler, XSetErrorHandler, (ErrorHandler)) X(int, XSync, (Display *, int)) \
   X(unsigned long, XLookupKeysym, (XPointer *, int)) X(int, XSelectInput, (Display *, XID, long)) \
   X(int, XkbSetDetectableAutoRepeat, (Display *, int, int *)) \
   X(int, XLookupString, (XPointer *, char *, int, unsigned long *, void *)) \
   X(char *, XSetLocaleModifiers, (const char *)) X(void *, XOpenIM, (Display *, void *, char *, char *)) \
+  X(char *, XGetIMValues, (void *, ...)) X(void *, XVaCreateNestedList, (int, ...)) \
   X(int, XCloseIM, (void *)) X(void *, XCreateIC, (void *, ...)) X(void, XDestroyIC, (void *)) \
   X(void, XSetICFocus, (void *)) X(void, XUnsetICFocus, (void *)) X(char *, Xutf8ResetIC, (void *)) \
   X(int, XFilterEvent, (XEvent *, XID)) X(int, Xutf8LookupString, (void *, XPointer *, char *, int, unsigned long *, int *)) \
@@ -198,10 +222,34 @@ public:
       api.XSetLocaleModifiers("");
     }
     if (im_) {
-      constexpr unsigned long style = 0x0008 | 0x0400; // XIMPreeditNothing | XIMStatusNothing
-      ic_ = api.XCreateIC(im_, "inputStyle", style, "clientWindow", window_, "focusWindow", window_, nullptr);
+      // The local compose table and some input servers only provide commits.
+      // Prefer a client-drawn preview if the input method advertises it.
+      XStyles *available = nullptr;
+      if (!api.XGetIMValues(im_, "queryInputStyle", &available, nullptr) && available) {
+        for (unsigned i = 0; i < available->count && !ic_; ++i) {
+          const auto style = available->styles[i];
+          if (style != (0x0002 | 0x0400) && style != (0x0002 | 0x0800)) continue;
+          void *attributes = api.XVaCreateNestedList(0, "preeditStartCallback", &start_, "preeditDoneCallback", &done_,
+                                                     "preeditDrawCallback", &draw_, "preeditCaretCallback", &caret_, nullptr);
+          if (!attributes) continue;
+          ic_ = api.XCreateIC(im_, "inputStyle", style, "clientWindow", window_, "focusWindow", window_,
+                              "preeditAttributes", attributes, nullptr);
+          api.XFree(attributes);
+        }
+        api.XFree(available);
+      }
+      if (!ic_) {
+        constexpr unsigned long style = 0x0008 | 0x0400; // XIMPreeditNothing | XIMStatusNothing
+        ic_ = api.XCreateIC(im_, "inputStyle", style, "clientWindow", window_, "focusWindow", window_, nullptr);
+      }
     }
     const Atom utf8 = api.XInternAtom(display_, "UTF8_STRING", 0), name = api.XInternAtom(display_, "_NET_WM_NAME", 0);
+    utf8_ = utf8;
+    clipboard_ = api.XInternAtom(display_, "CLIPBOARD", 0);
+    targets_ = api.XInternAtom(display_, "TARGETS", 0);
+    plain_ = api.XInternAtom(display_, "text/plain;charset=utf-8", 0);
+    plain_text_ = api.XInternAtom(display_, "text/plain", 0);
+    transfer_ = api.XInternAtom(display_, "_NIL_CLIPBOARD_TEXT", 0);
     api.XChangeProperty(display_, window_, name, utf8, 8, 0, reinterpret_cast<const unsigned char *>(title.data()), int(title.size()));
     api.XChangeProperty(display_, window_, 39 /* WM_NAME */, utf8, 8, 0, reinterpret_cast<const unsigned char *>(title.data()), int(title.size()));
     // The program's name lets desktops match the window to its launcher.
@@ -235,7 +283,11 @@ public:
         if (next.type == KeyPress && next.pointer.detail == event.pointer.detail && next.pointer.time == event.pointer.time)
           api.XNextEvent(display_, &event);
       }
-      if (editing_ && ic_ && api.XFilterEvent(&event, 0)) continue;
+      if (editing_ && ic_) {
+        const bool filtered = api.XFilterEvent(&event, 0);
+        preview(events);
+        if (filtered) continue;
+      }
       switch (event.type) {
       case KeyPress: case KeyRelease: {
         // F11 is the desktop's own key for full screen, so it is not the game's.
@@ -277,6 +329,12 @@ public:
         redraw = true;
         break;
       case PropertyNotify: if (event.property.atom == resource_manager) settings_changed = true; break;
+      case SelectionClear:
+        // A new copy may already have reclaimed ownership.
+        if (event.selection.selection == clipboard_ && api.XGetSelectionOwner(display_, clipboard_) != window_)
+          copied_.clear();
+        break;
+      case SelectionRequest: respond(event.request); break;
       case ClientMessage: if (Atom(event.client.data[0]) == delete_) events.push_back({Input::Kind::close}); break;
       }
     }
@@ -287,6 +345,62 @@ public:
     if (redraw && mapped_) events.push_back({Input::Kind::redraw});
   }
   double density() override { return density_; }
+  bool write_clipboard(const std::string &text) override {
+    if (text.size() > text_limit) return false;
+    auto &api = libraries();
+    std::string copy(text);
+    api.XSetSelectionOwner(display_, clipboard_, window_, 0);
+    if (api.XGetSelectionOwner(display_, clipboard_) != window_) return false;
+    copied_.swap(copy);
+    return true;
+  }
+  bool read_clipboard(std::string &text) override {
+    text.clear();
+    auto &api = libraries();
+    const auto owner = api.XGetSelectionOwner(display_, clipboard_);
+    if (!owner) return false;
+    if (owner == window_) { text = copied_; return true; }
+
+    // A distinct requestor prevents a late reply to a timed-out paste from
+    // satisfying a later one. Only pull its SelectionNotify from the queue.
+    const auto receiver = api.XCreateWindow(display_, api.XDefaultRootWindow(display_), 0, 0, 1, 1,
+                                             0, 0, 2 /* InputOnly */, nullptr, 0, nullptr);
+    if (!receiver) return false;
+    struct Receiver {
+      Display *display; XID window;
+      ~Receiver() { libraries().XDestroyWindow(display, window); }
+    } cleanup{display_, receiver};
+    using Clock = std::chrono::steady_clock;
+    const auto deadline = Clock::now() + std::chrono::milliseconds(250);
+    for (const auto target : {utf8_, plain_, plain_text_}) {
+      api.XConvertSelection(display_, clipboard_, target, transfer_, receiver, 0);
+      api.XFlush(display_);
+      while (Clock::now() < deadline) {
+        XEvent reply{};
+        if (!api.XCheckTypedWindowEvent(display_, receiver, SelectionNotify, &reply)) {
+          pollfd fd{api.XConnectionNumber(display_), POLLIN, 0};
+          const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now()).count();
+          if (left <= 0 || ::poll(&fd, 1, int(left)) <= 0) return false;
+          continue;
+        }
+        if (reply.selection.selection != clipboard_ || reply.selection.target != target) continue;
+        if (!reply.selection.property) break; // Try the next text flavor.
+        if (reply.selection.property != transfer_) return false;
+        Atom type = 0;
+        int format = 0;
+        unsigned long size = 0, extra = 0;
+        unsigned char *data = nullptr;
+        const int status = api.XGetWindowProperty(display_, receiver, transfer_, 0, text_limit / 4, 1, 0,
+                                                  &type, &format, &size, &extra, &data);
+        std::unique_ptr<void, decltype(api.XFree)> bytes(data, api.XFree);
+        if (status || extra || format != 8 || size > text_limit || (!data && size) ||
+            (type != utf8_ && type != plain_ && type != plain_text_)) return false;
+        if (size) text.assign(reinterpret_cast<const char *>(data), size);
+        return true;
+      }
+    }
+    return false;
+  }
   void text_input(bool enabled) override {
     if (editing_ == enabled) return;
     editing_ = enabled;
@@ -326,11 +440,100 @@ public:
   }
 
 private:
+  // XIM supplies partial edits indexed in characters, not UTF-8 bytes.
+  // Keep its intermediate line separate from ordinary text commits.
+  void replace_preview(const XPreeditDraw &change) {
+    if (change.first < 0 || change.length < 0 || std::size_t(change.first) > composition_.size() ||
+        std::size_t(change.length) > composition_.size() - std::size_t(change.first)) return;
+    std::wstring replacement;
+    if (const auto *text = change.text) {
+      if (text->length > text_limit || (!text->wide && !text->string.bytes) ||
+          (text->wide && !text->string.characters)) return; // Feedback-only update.
+      if (text->wide) replacement.assign(text->string.characters, text->length);
+      else {
+        std::mbstate_t state{};
+        const char *next = text->string.bytes;
+        for (unsigned i = 0; i < text->length; ++i) {
+          wchar_t scalar;
+          const auto count = std::mbrtowc(&scalar, next, MB_CUR_MAX, &state);
+          if (!count || count > MB_CUR_MAX) return;
+          replacement += scalar;
+          next += count;
+        }
+      }
+    }
+    if (composition_.size() - std::size_t(change.length) + replacement.size() > text_limit) return;
+    composition_.replace(std::size_t(change.first), std::size_t(change.length), replacement);
+    changed_ = true;
+  }
+  void preview(std::vector<Input> &events) {
+    if (!changed_) return;
+    changed_ = false;
+    Input input{Input::Kind::preedit};
+    auto &out = input.name;
+    for (unsigned code : composition_) {
+      if (code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) { out.clear(); break; }
+      if (code < 0x80) out += char(code);
+      else {
+        const int count = code < 0x800 ? 1 : code < 0x10000 ? 2 : 3;
+        out += char((count == 1 ? 0xc0 : count == 2 ? 0xe0 : 0xf0) | (code >> (6 * count)));
+        for (int part = count - 1; part >= 0; --part) out += char(0x80 | ((code >> (6 * part)) & 63));
+      }
+      if (out.size() > text_limit) { out.clear(); break; }
+    }
+    events.push_back(std::move(input));
+  }
+
+  void respond(const XSelectionRequest &request) {
+    if (request.any.sent || request.any.window != window_ || request.selection != clipboard_ || !request.requestor) return;
+    auto &api = libraries();
+    XEvent reply{};
+    reply.selection.any.type = SelectionNotify;
+    reply.selection.any.display = display_;
+    reply.selection.any.window = request.requestor;
+    reply.selection.selection = request.selection;
+    reply.selection.target = request.target;
+    reply.selection.time = request.time;
+    const Atom property = request.property ? request.property : request.target;
+
+    // The peer may close its window between requesting and receiving text.
+    // Xlib normally terminates the process on that asynchronous BadWindow.
+    // Scope the trap to our two requests, forwarding other clients' errors.
+    static std::mutex lock;
+    static std::atomic<ErrorHandler> previous;
+    static thread_local Display *responding;
+    std::lock_guard<std::mutex> guard(lock);
+    api.XSync(display_, 0);
+    responding = display_;
+    previous = api.XSetErrorHandler([](Display *display, XError *event) {
+      if (display == responding && (event->request == 18 /* ChangeProperty */ || event->request == 25 /* SendEvent */))
+        return 0;
+      const auto handler = previous.load();
+      return handler ? handler(display, event) : 0;
+    });
+    if (request.target == targets_) {
+      const Atom offered[] = {targets_, utf8_, plain_, plain_text_};
+      api.XChangeProperty(display_, request.requestor, property, 4 /* XA_ATOM */, 32, 0,
+                          reinterpret_cast<const unsigned char *>(offered), 4);
+      reply.selection.property = property;
+    } else if (request.target == utf8_ || request.target == plain_ || request.target == plain_text_) {
+      api.XChangeProperty(display_, request.requestor, property, request.target, 8, 0,
+                          reinterpret_cast<const unsigned char *>(copied_.data()), int(copied_.size()));
+      reply.selection.property = property;
+    }
+    api.XSendEvent(display_, request.requestor, 0, 0, &reply);
+    api.XSync(display_, 0);
+    api.XSetErrorHandler(previous.load());
+    responding = nullptr;
+  }
+
   void reset_composition() {
     if (!ic_) return;
     auto &api = libraries();
     if (auto *pending = api.Xutf8ResetIC(ic_)) api.XFree(pending);
     api.XUnsetICFocus(ic_);
+    composition_.clear();
+    changed_ = false;
   }
 
   void commit(std::vector<Input> &events, XPointer &key) {
@@ -344,10 +547,12 @@ private:
     if (ic_) {
       int status = 0;
       int size = api.Xutf8LookupString(ic_, &key, buffer, sizeof buffer, &symbol, &status);
+      preview(events);
       if (status == -1 /* XBufferOverflow */) {
         if (size <= 0 || size > 16384) return;
         input.name.resize(std::size_t(size));
         size = api.Xutf8LookupString(ic_, &key, input.name.data(), size, &symbol, &status);
+        preview(events);
         if (size <= 0 || std::size_t(size) > input.name.size()) return;
         input.name.resize(std::size_t(size));
       } else if (size > 0 && std::size_t(size) <= sizeof buffer) input.name.assign(buffer, std::size_t(size));
@@ -401,10 +606,30 @@ private:
   }
   Display *display_ = nullptr;
   void *im_ = nullptr, *ic_ = nullptr;
+  std::wstring composition_;
+  bool changed_ = false;
+  XCallback<int> start_{this, [](void *, void *data, void *) {
+    static_cast<LinuxPlatform *>(data)->composition_.clear();
+    return int(text_limit);
+  }};
+  XCallback<void> done_{this, [](void *, void *data, void *) {
+    auto &self = *static_cast<LinuxPlatform *>(data);
+    self.composition_.clear();
+    self.changed_ = true;
+  }};
+  XCallback<void> draw_{this, [](void *, void *data, void *details) {
+    auto &self = *static_cast<LinuxPlatform *>(data);
+    try {
+      if (details) self.replace_preview(*static_cast<XPreeditDraw *>(details));
+    } catch (...) { self.composition_.clear(); self.changed_ = true; }
+  }};
+  XCallback<void> caret_{this, [](void *, void *, void *) {}};
   bool editing_ = false, detectable_ = false, full_key_ = false;
   void *egl_ = nullptr, *config_ = nullptr, *context_ = nullptr, *surface_ = nullptr, *pcm_ = nullptr;
   XID window_ = 0;
   Atom delete_ = 0;
+  Atom clipboard_ = 0, targets_ = 0, utf8_ = 0, plain_ = 0, plain_text_ = 0, transfer_ = 0;
+  std::string copied_;
   int width_ = 0, height_ = 0;
   double density_ = 1.0;
   bool embedded_ = false, mapped_ = true, held_ = false;

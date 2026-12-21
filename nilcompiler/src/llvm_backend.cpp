@@ -9553,6 +9553,8 @@ int NativeCodegen::executeJIT(const std::vector<std::string> &program_args) {
   expose_runtime_symbol("nyrt_game_v1_key", &nyrt_game_v1_key);
   expose_runtime_symbol("nyrt_game_v1_event_text", &nyrt_game_v1_event_text);
   expose_runtime_symbol("nyrt_game_v1_set_text_input", &nyrt_game_v1_set_text_input);
+  expose_runtime_symbol("nyrt_game_v1_write_clipboard", &nyrt_game_v1_write_clipboard);
+  expose_runtime_symbol("nyrt_game_v1_read_clipboard", &nyrt_game_v1_read_clipboard);
   expose_runtime_symbol("nyrt_game_v1_play", &nyrt_game_v1_play);
   expose_runtime_symbol("nyrt_game_v1_set_volume", &nyrt_game_v1_set_volume);
   expose_runtime_symbol("nyrt_game_v1_stop", &nyrt_game_v1_stop);

@@ -31,6 +31,17 @@ main returns override integer begin paragraph
                 say "commit " plus (input-event-text with game, index)
             otherwise when action equals (input-key with nothing) then
                 when input-event-shift with game, index then say "shift " plus (input-event-text with game, index) end when
+                when (input-event-control with game, index) and not (input-event-alt with game, index) then
+                    value name is input-event-text with game, index
+                    when name equals "c" then
+                        evaluate needed of boolean with outcome being (write-clipboard with game, "Café 朝")
+                        say "copied"
+                    otherwise when name equals "v" then
+                        value pasted is needed of text with outcome being (read-clipboard with game)
+                        when pasted does not equal "Café 朝" then give 8 end when
+                        say "pasted"
+                    end when
+                end when
             otherwise when action equals (input-scroll with nothing) then
                 when (input-event-x with game, index) does not equal 80.0 or (input-event-y with game, index) does not equal 40.0 then give 7 end when
                 when (input-event-lines with game, index) is greater than 0.0 then say "scroll down" end when

@@ -87,6 +87,14 @@ def responsive_canvas(driver, frames, expect):
     expect(start, b"shift tab", "reverse focus traversal")
     if [line for line in frames()[start:] if line.startswith(b"commit ")] != [b"commit A"]:
         raise AssertionError("expected one uppercase commit and no tab character")
+    start = len(frames())
+    driver.key("Control_L", True)
+    driver.press("c")
+    driver.press("v")
+    driver.key("Control_L", False)
+    expect(start, b"pasted", "clipboard round trip on a private X server")
+    if [line for line in frames()[start:] if line.startswith((b"copied", b"pasted", b"commit "))] != [b"copied", b"pasted"]:
+        raise AssertionError("clipboard shortcuts must not also commit letters")
     driver.xt.XTestFakeMotionEvent(display, -1, 120, 60, 0)
     for button, label in ((4, b"scroll up"), (5, b"scroll down")):
         start = len(frames())

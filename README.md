@@ -119,8 +119,10 @@ The framework includes:
 - **Games and application canvases.** [`nil.std.game`](docs/standard-library/game.md)
   draws shapes, pictures and text, reads keyboard, mouse and touch input, and
   plays sound. Use `open-canvas` for a responsive layout with nested clips and
-  ordered pointer, wheel, key and committed text events, or `open-game` for
-  a fixed logical size. Both can
+  ordered pointer, wheel, key and text events, or `open-game` for a fixed
+  logical size. Editors can display input method previews, track modifiers
+  on each event and [transfer plain text](docs/standard-library/game.md#plain-text-clipboard)
+  on explicit clipboard commands. Both window types can
   animate with `next-frame` or redraw on demand with `wait-frame`.
   The VM and native code support Linux and Windows. Windows canvas
   testing has used Wine.

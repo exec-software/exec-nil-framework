@@ -14,6 +14,7 @@
 
 #include <windows.h>
 #include <windowsx.h>
+#include <imm.h>
 #include <audioclient.h>
 #include <mmdeviceapi.h>
 
@@ -24,6 +25,16 @@
 
 namespace ny::game {
 namespace {
+constexpr std::size_t text_limit = 16384;
+
+bool utf8(const std::wstring &wide, std::string &text) {
+  if (wide.empty()) { text.clear(); return true; }
+  const int size = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide.data(), int(wide.size()), nullptr, 0, nullptr, nullptr);
+  if (size <= 0 || std::size_t(size) > text_limit) return false;
+  text.resize(std::size_t(size));
+  return WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide.data(), int(wide.size()), text.data(), size, nullptr, nullptr) == size;
+}
+
 std::wstring wide(const std::string &text) {
   std::wstring result(std::size_t(MultiByteToWideChar(CP_UTF8, 0, text.data(), int(text.size()), nullptr, 0)), L'\0');
   if (!result.empty()) MultiByteToWideChar(CP_UTF8, 0, text.data(), int(text.size()), &result[0], int(result.size()));
@@ -48,6 +59,20 @@ struct Wgl {
   }
 };
 Wgl &wgl() { static Wgl all; return all; }
+
+// Observe pending text when the input method exposes it. Leave committed
+// text to the normal WM_IME_CHAR -> WM_CHAR path so it is delivered once.
+struct InputMethod {
+  HMODULE library = LoadLibraryW(L"imm32.dll");
+  template <typename T> T get(const char *name) {
+    return library ? reinterpret_cast<T>(reinterpret_cast<void *>(GetProcAddress(library, name))) : nullptr;
+  }
+  decltype(&ImmGetContext) context = get<decltype(context)>("ImmGetContext");
+  decltype(&ImmReleaseContext) release = get<decltype(release)>("ImmReleaseContext");
+  decltype(&ImmGetCompositionStringW) read = get<decltype(read)>("ImmGetCompositionStringW");
+  bool available() const { return context && release && read; }
+};
+InputMethod &input_method() { static InputMethod api; return api; }
 
 std::string key_name(WPARAM key) {
   if (key >= 'A' && key <= 'Z') return std::string(1, char(key + 32));
@@ -167,7 +192,55 @@ public:
     return !minimized_;
   }
   double density() override { return density_; }
-  void text_input(bool enabled) override { if (!enabled) high_ = 0; }
+  void text_input(bool enabled) override {
+    editing_ = enabled;
+    if (!enabled) { high_ = 0; composing_ = false; }
+  }
+  bool write_clipboard(const std::string &text) override {
+    if (text.size() > text_limit) return false;
+    // CF_UNICODETEXT uses CRLF. Prepare the complete allocation before
+    // opening the clipboard so a conversion failure leaves it intact.
+    std::wstring value;
+    for (const auto ch : wide(text)) {
+      if (ch == L'\n' && (value.empty() || value.back() != L'\r')) value += L'\r';
+      value += ch;
+    }
+    const auto size = (value.size() + 1) * sizeof(wchar_t);
+    HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, size);
+    if (!memory) return false;
+    if (auto *target = static_cast<wchar_t *>(GlobalLock(memory))) {
+      std::copy_n(value.c_str(), value.size() + 1, target);
+      GlobalUnlock(memory);
+      if (OpenClipboard(window_)) {
+        const bool stored = EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, memory);
+        CloseClipboard();
+        if (stored) return true; // The system now owns the allocation.
+      }
+    }
+    GlobalFree(memory);
+    return false;
+  }
+  bool read_clipboard(std::string &text) override {
+    text.clear();
+    std::wstring value;
+    value.reserve(text_limit); // No allocation while the clipboard is open.
+    if (!OpenClipboard(window_)) return false;
+    bool terminated = false;
+    if (HANDLE data = GetClipboardData(CF_UNICODETEXT)) {
+      const auto units = GlobalSize(data) / sizeof(wchar_t);
+      if (const auto *source = static_cast<const wchar_t *>(GlobalLock(data))) {
+        for (std::size_t i = 0; i < units; ++i) {
+          if (!source[i]) { terminated = true; break; }
+          if (source[i] == L'\r' && i + 1 < units && source[i + 1] == L'\n') continue;
+          if (value.size() == text_limit) break;
+          value += source[i];
+        }
+        GlobalUnlock(data);
+      }
+    }
+    CloseClipboard();
+    return terminated && utf8(value, text);
+  }
   void present() override { SwapBuffers(device_); }
   void *function(const char *name) override {
     if (auto *found = find<void *>(name)) return found;
@@ -237,6 +310,29 @@ private:
     uninitialize();
   }
 
+  void preview(std::string value = {}) {
+    if (value.empty() && !composing_) return;
+    composing_ = !value.empty();
+    events_.push_back({Input::Kind::preedit, std::move(value)});
+  }
+  bool update_composition() {
+    auto &ime = input_method();
+    const auto context = ime.context(window_);
+    if (!context) return false;
+    const int bytes = ime.read(context, GCS_COMPSTR, nullptr, 0);
+    std::wstring value;
+    bool ok = bytes >= 0 && bytes % sizeof(wchar_t) == 0 && std::size_t(bytes) <= text_limit * sizeof(wchar_t);
+    if (ok && bytes) {
+      value.resize(std::size_t(bytes) / sizeof(wchar_t));
+      ok = ime.read(context, GCS_COMPSTR, value.data(), DWORD(bytes)) == bytes;
+    }
+    ime.release(window_, context);
+    std::string text;
+    if (!ok || !utf8(value, text)) { preview(); return false; }
+    preview(std::move(text));
+    return true;
+  }
+
   // WM_CHAR delivers UTF-16 code units. Never leak half a surrogate pair
   // across a focus change or encode an isolated surrogate as a character.
   void character(unsigned code, LPARAM details) {
@@ -296,6 +392,18 @@ private:
     if (!self) return DefWindowProcW(window, message, first, second);
     switch (message) {
     case WM_CLOSE: self->tell(Input::Kind::close); return 0; // The game closes its own window.
+    case WM_IME_STARTCOMPOSITION:
+      if (self->editing_ && input_method().available()) return 0;
+      break;
+    case WM_IME_COMPOSITION:
+      if (self->editing_ && input_method().available()) {
+        if (!second || (second & GCS_RESULTSTR)) self->preview();
+        if ((second & GCS_COMPSTR) && self->update_composition() && !(second & GCS_RESULTSTR)) return 0;
+      }
+      break;
+    case WM_IME_ENDCOMPOSITION:
+      self->preview();
+      break;
     case WM_CHAR:
       self->character(unsigned(first), second);
       return 0;
@@ -349,7 +457,7 @@ private:
     case WM_CANCELMODE:
       if (self->held_) { self->end_capture(); self->tell(Input::Kind::cancel); }
       break;
-    case WM_KILLFOCUS: self->high_ = 0; self->end_capture(); self->tell(Input::Kind::cancel); return 0;
+    case WM_KILLFOCUS: self->high_ = 0; self->preview(); self->end_capture(); self->tell(Input::Kind::cancel); return 0;
     case WM_PAINT: {
       // Validate now so PeekMessage can finish draining the queue. The canvas
       // paints the entire client area once, after dispatch returns.
@@ -362,7 +470,7 @@ private:
     case WM_SIZE:
       if ((first == SIZE_MINIMIZED) != self->minimized_) {
         self->minimized_ = !self->minimized_;
-        if (self->minimized_) { self->high_ = 0; self->end_capture(); }
+        if (self->minimized_) { self->high_ = 0; self->preview(); self->end_capture(); }
         self->tell(self->minimized_ ? Input::Kind::suspend : Input::Kind::resume);
       }
       self->redraw_ = true;
@@ -386,6 +494,7 @@ private:
   HGLRC context_ = nullptr;
   std::vector<Input> events_;
   wchar_t high_ = 0;
+  bool editing_ = false, composing_ = false;
   bool held_ = false, minimized_ = false, full_ = false, redraw_ = false;
   double density_ = 1.0;
   WINDOWPLACEMENT saved_{};

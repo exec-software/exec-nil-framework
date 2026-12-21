@@ -8,6 +8,7 @@
 #define NIL_GAME_HAS_REDRAW 1
 #define NIL_GAME_HAS_DENSITY 1
 #define NIL_GAME_HAS_TEXT_INPUT 1
+#define NIL_GAME_HAS_CLIPBOARD 1
 
 #include <cstddef>
 #include <cstdint>
@@ -29,7 +30,8 @@ struct Input {
     suspend, resume,
     redraw,    // surface change or repaint without user input
     text,      // name contains UTF-8 committed by the host input method
-    scroll     // x, y in surface pixels, lines positive toward the bottom
+    scroll,    // x, y in surface pixels, lines positive toward the bottom
+    preedit    // name replaces the pending composition; empty cancels the preview
   };
   Kind kind = Kind::key;
   std::string name = {};
@@ -55,6 +57,9 @@ public:
   virtual double density() { return 1.0; }
   // The application has focused (or left) an editable control.
   virtual void text_input(bool enabled) { (void)enabled; }
+  // Explicit plain-text transfers only. A failed read supplies no data.
+  virtual bool write_clipboard(const std::string &) { return false; }
+  virtual bool read_clipboard(std::string &) { return false; }
   // Shows the frame and waits for the display.
   virtual void present() = 0;
   // Looks up an OpenGL (ES) function.
