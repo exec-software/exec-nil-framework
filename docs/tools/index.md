@@ -8,6 +8,10 @@ Commands below use the installed SDK path from `./scripts/build-sdk.sh`. Add
 `sdk` to `PATH`, or prefix each command with that directory. SDK commands
 live directly at the SDK root.
 
+For contract review, the [proof record guide](proof-records.md) covers the
+compiler's `--analyze --proof-record` option and the source checkout's
+`nilproof.py` helper for comparison and independent solver replay.
+
 ## SDK contract
 
 A complete SDK has the following top-level shape:

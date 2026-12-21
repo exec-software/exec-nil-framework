@@ -377,6 +377,7 @@ static void print_usage(std::ostream &out = std::cerr) {
       << "  nilcompiler [options] <input1.ny> [<input2.ny> ...] out.nil\n"
       << "  nilcompiler --analyze [--source-stdin | --workspace-stdin] [-I <root>] <input.ny|matrix>\n"
       << "              [--semantic-index]  Include checked source bindings for editor navigation\n"
+      << "              [--proof-record]    Include replayable obligations for checked disk sources\n"
       << "              [--completion-at <byte-offset>]  Query visible values at an identifier\n"
       << "              [--signature-at <byte-offset>]   Query a resolved call signature\n"
       << "              [--emit-reflection <analysis_snapshot.ny>]\n"
@@ -1629,7 +1630,8 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
     }
   };
 
-  const bool checked = checker.check(*combined);
+  ny::proof_record proofs;
+  const bool checked = checker.check(*combined, analysis && analysis->proof_requested ? &proofs : nullptr);
   if (analysis) {
 #if defined(__linux__)
     // Loaded code is part of the toolchain identity, including libLLVM when
@@ -1682,6 +1684,12 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
     if (checked && !analysis->signature_recovered && analysis->semantic_requested)
       analysis->semantics = checker.get_semantic_index();
     for (const auto &u : units) analysis->reflect(*u.program, u.path);
+    if (analysis->proof_requested && analysis->semantic_checked) {
+      std::vector<ny::proof_source_unit> sources;
+      for (const auto &u : units)
+        sources.push_back({*u.program, u.path, u.original_spans_available});
+      analysis->capture_proofs(proofs, sources);
+    }
     for (const auto &d : checker.get_diagnostics()) {
       std::string path = d.source_file;
       // Ownership and older contracts do not yet carry file provenance.

@@ -579,10 +579,11 @@ void type_checker::semantic_reference_to(const ast_node &node,
   semantic_bytes_ += bytes;
 }
 
-bool type_checker::check(ast_program &program) {
+bool type_checker::check(ast_program &program, proof_record *record) {
   // Every check is a fresh semantic session. In particular, AST addresses
   // must never be remembered process-wide or across reused checker instances.
   *this = type_checker(collect_semantics_, completion_request_, signature_request_);
+  if (record) *record = {};
   program.accept(*this);
   validate_scalar_text_calls();
   auto ownership = check_ownership(program);
@@ -600,7 +601,7 @@ bool type_checker::check(ast_program &program) {
   requires_proof_check_ = !subjects.empty() || !invariant_loops_.empty();
   if (diagnostics_.empty()) {
     for (const auto *fn : subjects) {
-      if (auto error = check_properties(*fn, proof_calls_)) {
+      if (auto error = check_properties(*fn, proof_calls_, record)) {
         diagnostics_.push_back({error->line, "Proof of '" + fn->name + "' failed: " +
             error->message, fn->source_file, {}});
         break;
@@ -613,7 +614,7 @@ bool type_checker::check(ast_program &program) {
       for (auto *call : partial_calls_) {
         const auto &edge = proof_calls_.at(call);
         if (edge.discharged) continue;
-        if (auto error = check_closed_call(*call, proof_calls_)) {
+        if (auto error = check_closed_call(*call, proof_calls_, record)) {
           diagnostics_.push_back({error->line, "Call to '" + edge.target->name +
               "' failed: " + error->message, edge.source_file, {}});
           break;
@@ -634,6 +635,7 @@ bool type_checker::check(ast_program &program) {
     }
   }
   if (!diagnostics_.empty()) {
+    if (record) *record = {};
     for (auto *loop : invariant_loops_) loop->checked_invariants = false;
     for (auto *expression : ownership.expressions) expression->checked_ownership = false;
     for (auto *function : ownership.functions) function->checked_ownership = false;
@@ -6537,7 +6539,7 @@ void type_checker::visit(ast_call_expr &e) {
               add_error(e.line, "Contracted call needs an exact free function target");
             } else {
               const auto [edge, inserted] = proof_calls_.emplace(
-                  &e, proof_call{target, diagnostic_source_file_});
+                  &e, proof_call{target, diagnostic_source_file_, false, proof_owner_});
               if (edge->second.target != target)
                 add_error(e.line, "Contracted call has inconsistent targets");
               if (inserted && !target->preconditions.empty()) partial_calls_.push_back(&e);

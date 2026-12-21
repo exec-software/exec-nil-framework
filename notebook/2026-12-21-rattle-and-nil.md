@@ -11,7 +11,7 @@ same guarantee needs the same meaning from either surface.
 | Area | Rattle | NIL before this change | Decision |
 | --- | --- | --- | --- |
 | Functional correctness | [Function contracts](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/GUIDE.md) generate obligations over MIR. Preconditions create duties at call sites. | Type checking, selected static contracts, checked assertions and generated tests. A test can miss one input. | Implemented [checked postconditions](../docs/language-reference/properties.md) on functions with scalar results and optional read-only array inputs. A conditional claim limits its own guarantee. Direct calls now prove ordered input requirements on checked functions. |
-| Mathematical proofs | [AnTT](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/antt/README.md) is a dependent type theory and proof assistant with checkable terms. Authors can use tactics and supply proofs. | No general proof language. | Z3 now checks for counterexamples to the supported properties. The compiler trusts the solver. The checker supports induction for bounded integer loops. User-written proof terms and independent replay remain open. |
+| Mathematical proofs | [AnTT](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/antt/README.md) is a dependent type theory and proof assistant with checkable terms. Authors can use tactics and supply proofs. | No general proof language. | Z3 now checks for counterexamples to the supported properties. The compiler trusts the solver. The checker supports induction for bounded integer loops. cvc5 independently rechecks the recorded conditions. User-written proof terms and a proof kernel remain open. |
 | Arithmetic | The [operator rules](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/REFERENCE.md) include safety obligations in the verified dialect. The [integer library](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/library/third_party/rust/core/src/num/signed/arithmetic.rt) also exposes checked operations. | Signed integer arithmetic wraps at the inferred width. Invalid division and remainder stop execution. | Preserve ordinary operators. Check intermediate widths in proofs. Offer optional results for [checked signed arithmetic](../nilstd/src/math/checked_integer.matrix) from either language. |
 | Pattern loops | [Loop patterns](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/REFERENCE.md) bind payloads on successful matches. | A loop around an explicit match needs a manual exit arm. | Implemented [pattern loops](../docs/language-reference/statements.md#while-a-variant-matches) through the existing match and loop nodes. The first mismatch consumes its value and exits. |
 | Ownership and effects | A [borrow checker](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/compiler/borrowck/README.md) assists with loans and moves. Logical specifications can restrict effects. | [Owned buffers](../docs/advanced/owned-buffers.md) have lexical loans. The parallel worker check restricts a transitive set of calls. | Future work should start with branch exits, then explicit effect limits. Keep Matrix's [authority design](../matrix/docs/authority-and-sandboxing.md) separate from logical effect proofs. |
@@ -89,11 +89,32 @@ would be a useful extension. Until then, keep that behavior in the tests.
 When using a scan result twice, bind it once. Separate symbolic calls can
 have different exits consistent with the same loop invariants.
 
+## Contract review and replay
+
+The [proof record workflow](../docs/tools/proof-records.md) now works
+on both surfaces without new language syntax. The opt-in analysis captures
+each Z3 query, including successful satisfiability checks for requirements
+and guards. Replaying a saved record regenerates it from current inputs
+and checks the conditions with cvc5. Source identity covers implicit reads
+such as included files and the source interface in a binary library.
+
+Two checks are worth keeping separate. Replay asks whether the source still
+matches the recorded evidence. Comparison asks whether the new promises
+cover old callers and results. A refactor or a comment can invalidate a
+snapshot while preserving the contract. A change from equality to a lower
+bound can weaken the contract without changing the body at all. Test that
+second case with an unconstrained return value. Also compare safety coverage
+because narrowing the guard of a tautology leaves its logical result unchanged.
+
+The [regressions](../tests/tools/proof_record_contract.py) cover both
+surfaces, array postconditions, imported calls, weakened guarantees, stale
+inputs and inconclusive replay. For an automated review, preserve a trusted
+baseline and collect the machine-readable diff. Independent solver agreement
+still shares the compiler's translation. A future proof-term checker would
+need its own validation of the translation and evidence.
+
 ## Next milestones
 
-1. Record a versioned verification condition alongside source identity.
-   Compare it across revisions so reviewers can see a weakened claim.
-   Explore replay with an independent checker before trusting proof artifacts.
-2. Extend ownership across branch exits, then study generic effects and
+1. Extend ownership across branch exits, then study generic effects and
    associated types. Each step needs positive and negative fixtures on
    both surfaces and unchanged behavior on earlier programs.

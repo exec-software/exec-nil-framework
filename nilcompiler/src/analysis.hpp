@@ -40,10 +40,19 @@ struct reflected_annotation {
   int line;
   std::optional<std::vector<annotation_argument>> typed_arguments;
 };
+struct proof_record;
+struct proof_source_unit {
+  const ast_program &program;
+  const std::string &path;
+  bool original_spans;
+};
 struct analysis_session {
   std::string primary_path, logical_path, language, stdin_source;
   bool source_stdin = false, workspace_stdin = false, semantic_checked = false, truncated = false;
   bool semantic_requested = false;
+  bool proof_requested = false;
+  std::string proof_snapshot;
+  void capture_proofs(const proof_record &record, const std::vector<proof_source_unit> &units);
   bool semantic_binary_dependencies = false;
   std::optional<semantic_index> semantics;
   std::optional<std::size_t> completion_cursor;
