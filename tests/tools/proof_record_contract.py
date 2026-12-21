@@ -192,6 +192,17 @@ def main():
             assert snapshot['dependencies'] == sorted(map(digest, (entry, outer, inner)))
             owner, = snapshot['subjects']
             assert owner['line'] == 0 and all(q['line'] == 0 for q in owner['queries'])
+            if ny:
+                # The warning survives expansion, but neither a borrowed
+                # offset nor a proof line may point into the entry file.
+                warning = write('warning.ny', '@include "outer.fragment"\n'
+                                'fn unused() -> i32\n return 0\n println(1)\nend fn\n')
+                report = json.loads(run([*analyze, '--proof-record', warning]))
+                diagnostic, = [d for d in report['diagnostics'] if d['code'] == 'NIL2001']
+                assert diagnostic['start'] is None and diagnostic['fix'] is None
+                assert report['proof_record']['subjects'][0]['line'] == 0
+                promoted = json.loads(run([*analyze, '--proof-record', '--warnings-as-errors', warning], 1))
+                assert not promoted['success'] and 'proof_record' not in promoted
             if not solver:
                 continue
             inner.write_bytes(inner.read_bytes() + b'\n')

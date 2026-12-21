@@ -1707,8 +1707,12 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
                     matrix_diagnostic ? matrix::to_surface_vocabulary(d.hint)
                                       : d.hint);
     }
+    // Ny still reports default rules from expanded includes. The analysis
+    // session omits their offsets and fixes. Matrix needs original spans
+    // before running the shared analyzer on its lowered tree.
     if (checked) for (const auto &u : units)
-      if (u.path == analysis->primary_path && u.original_spans_available)
+      if (u.path == analysis->primary_path &&
+          (analysis->language == "ny" || u.original_spans_available))
         ny::run_default_analyzer(*u.program, *analysis);
     return checked && !analysis->signature_recovered ? 0 : 1;
   }
