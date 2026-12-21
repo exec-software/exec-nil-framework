@@ -14,6 +14,8 @@ end fn
 ```
 
 ```matrix
+book examples.increment
+
 advance receives x as number returns number
     giving answer always answer equals x plus 1 provided x is less than 9223372036854775807
 begin paragraph
@@ -50,6 +52,8 @@ end fn
 ```
 
 ```matrix
+book examples.maximum
+
 larger receives x as number, y as number returns number
     giving answer always answer is at least x and answer is at least y
     giving answer always answer equals x or answer equals y

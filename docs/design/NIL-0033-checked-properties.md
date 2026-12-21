@@ -1,4 +1,4 @@
-# NIL-0033. Checked function properties
+# NIL-0033: Checked function properties
 
 **Status** — Implemented for the [scalar source fragment](../language-reference/properties.md)
 in Ny and Matrix. No change to the NIL format or the supported release profile.
