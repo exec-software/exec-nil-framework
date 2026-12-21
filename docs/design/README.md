@@ -58,6 +58,7 @@ not assigned architecture identifiers.
 | NIL-0029 | [Private directory creation, metadata verdicts, and content digests](NIL-0029-private-entries-and-digests.md) | Implemented additive POSIX source-runtime profile with a portable digest; installed/release SDK qualification separate |
 | NIL-0030 | [Reading a line without faulting at end of input](NIL-0030-end-of-input.md) | Implemented additive surface on every execution route; installed/release SDK qualification separate |
 | NIL-0031 | [Games](NIL-0031-games.md) | Implemented for Linux and Windows; installed/release SDK qualification separate |
+| NIL-0032 | [Source packages](NIL-0032-source-packages.md) | Implemented in `nilbuild` for source packages; native package artifacts are future work |
 | NIL-0093 | [Executable context is artifact self-description](NIL-0093-executable-context.md) | Implemented within the documented inspection profile |
 
 ## Retained Ny feature references
@@ -78,7 +79,7 @@ that retains each reference. They do not expand the supported release profile.
 
 - [Matrix design and status](../../matrix/README.md), including the current
   [front-end plan](../../matrix/docs/front-end-plan.md).
-- [nypm package-manager proposal](nypm.md); no `nypm` command is currently built.
+- [nypm package-manager proposal](nypm.md); no `nypm` command is built. `nilbuild` implements its first three milestones as [source packages](NIL-0032-source-packages.md).
 - [Research notebook](../../notebook/README.md) for dated implementation evidence
   and proposals that have not been assigned architecture identifiers.
 
