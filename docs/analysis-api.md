@@ -169,6 +169,21 @@ declarations/annotations and 1 MiB of metadata, and marks truncation explicitly.
 The full JSON response is limited to 8 MiB. These are representation limits,
 not a compiler execution sandbox or time budget.
 
+## Checked properties
+
+When a function has [compile-time properties](language-reference/properties.md),
+`reflection.properties` contains one entry per clause. Its `owner_id` identifies
+the declaring function in `reflection.declarations`. The `line` field is the
+one-based clause line or zero when unavailable. A `conditional` value of true
+means the guarantee has a guard. Read the guard at that source location
+before relying on the guarantee.
+
+`verified` is true only after a successful semantic check of the whole
+compilation. A false value can also mean that checking stopped at an earlier
+error. Check `success`, `semantic_checked` and `truncated` before using a report.
+Older programs omit the properties array. These records describe the analyzed
+source and provide no certificate for a compiled artifact.
+
 ## Build input dependencies
 
 Analysis reports also expose metadata for incremental build clients:

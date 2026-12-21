@@ -2759,6 +2759,11 @@ public:
     }
     case ast_node_kind::match_stmt_node: {
       const auto &match_s = static_cast<const ast_match_stmt &>(s);
+      if (match_s.rejected_pattern) {
+        cg_.reject_codegen_construct(match_s.line, *match_s.rejected_pattern,
+            "use a variant of the matched enum and bind only an existing payload");
+        break;
+      }
       // Evaluate the match target once, store into a temporary local.
       std::string tmp_target = new_temp("match_target");
       if (match_s.target) {
@@ -6876,6 +6881,11 @@ codegen::assemble_module(const ast_program &program,
       }
     } else if (decl->kind == ast_node_kind::function_decl_node) {
       auto &fn_decl = static_cast<const ast_function_decl &>(*decl);
+      if (!fn_decl.proof_clauses.empty() && !fn_decl.checked_proofs) {
+        reject_codegen_construct(fn_decl.line, "Unverified function property",
+                                 "check the function and prove every property before generating NIL");
+        continue;
+      }
       const bool declared_test = std::any_of(fn_decl.annotations.begin(), fn_decl.annotations.end(),
           [](const auto &annotation) { return annotation.has_name("test"); });
       if (options_.mode == build_mode::test_mode && declared_test && !fn_decl.checked_test_function) {

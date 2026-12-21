@@ -35,6 +35,7 @@ public:
 
   // Entry point
   bool check(ast_program &program);
+  bool requires_proof_check() const { return requires_proof_check_; }
 
   // Diagnostics
   struct diagnostic {
@@ -162,6 +163,7 @@ public:
 private:
   bool inline_test_ = false;
   std::vector<bool *> checked_tests_;
+  bool requires_proof_check_ = false;
   void check_test_annotations(const std::vector<ast_annotation> &annotations, int line);
   void check_test_target(const ast_decl &declaration);
   symbol_table symbols_;

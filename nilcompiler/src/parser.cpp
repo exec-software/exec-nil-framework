@@ -21,6 +21,7 @@ Design notes:
 #include "markup_structure.hpp"
 #include "numeric_literal.hpp"
 #include "pattern_syntax.hpp"
+#include "pattern_loop.hpp"
 #include "pattern_engine.hpp"
 #include "standard_namespace.hpp"
 #include "diagnostics.hpp"
@@ -1564,6 +1565,28 @@ parser::parse_function_declaration(visibility_kind vis, bool is_abstract,
     symbol_table_.insert_symbol(ps);
   }
 
+  // This pair starts a function contract only here. Ordinary assert.method
+  // statements and attached property tests keep their existing grammars.
+  while (check(token_kind::assert_kw) && check_ahead(token_kind::property_kw)) {
+    ast_proof_clause clause;
+    clause.line = advance().line;
+    advance(); // property
+    consume(token_kind::left_paren, "Expected '(' after 'assert property'");
+    const auto binder = consume(token_kind::identifier,
+                                "Expected a name for the return value in 'assert property'");
+    clause.binder = binder.lexeme;
+    clause.binder_span = span_for_name(binder);
+    for (const auto &param : fn->params) {
+      if (clause.binder == param.name)
+        add_error(binder, "Proof result name '" + clause.binder + "' conflicts with a parameter");
+    }
+    consume(token_kind::comma, "Expected ',' before the property expression");
+    clause.predicate = parse_expression();
+    if (match(token_kind::when_kw)) clause.guard = parse_expression();
+    consume(token_kind::right_paren, "Expected ')' after the property expression");
+    fn->proof_clauses.push_back(std::move(clause));
+  }
+
   // Check for intrinsic/interop annotations to skip body if implicit
   bool is_intrinsic = false;
   for (const auto &ann : fn->annotations) {
@@ -1588,6 +1611,10 @@ parser::parse_function_declaration(visibility_kind vis, bool is_abstract,
       fn->ai_context = json;
     }
   }
+
+  if (is_intrinsic && !fn->proof_clauses.empty())
+    add_error_at_line(fn->proof_clauses.front().line,
+                      "Intrinsic and interop declarations cannot carry proof clauses");
 
   // If intrinsic (or abstract) and no brace, assume no body (bodiless declaration)
   // But strictly check for optional "end function" terminator to handle mixed
@@ -1634,6 +1661,9 @@ parser::parse_function_declaration(visibility_kind vis, bool is_abstract,
         k == token_kind::module_kw || k == token_kind::import_kw ||
         k == token_kind::trait_kw || k == token_kind::annotation) {
       // Bodiless forward declaration
+      if (!fn->proof_clauses.empty())
+        add_error_at_line(fn->proof_clauses.front().line,
+                          "A proof requires a function body");
       symbol_table_.leave_scope();
       return fn;
     }
@@ -2620,7 +2650,14 @@ std::shared_ptr<ast_stmt> parser::parse_while_statement() {
   // 'while' consumed
   token while_tok = previous();
 
-  // Parse condition (no parentheses)
+  std::optional<ast_pattern> pattern;
+  if (match(token_kind::let_kw)) {
+    const auto start = peek();
+    pattern = parse_pattern();
+    if (!is_loop_pattern(*pattern))
+      add_error(start, "Expected a qualified variant after 'while let', such as Option.Some(item)");
+    consume(token_kind::equal, "Expected '=' after the loop pattern");
+  }
   auto cond = parse_expression();
 
   // Optionally consume 'do' keyword (e.g., "while condition do ... end while")
@@ -2651,6 +2688,9 @@ std::shared_ptr<ast_stmt> parser::parse_while_statement() {
   if (!terminated)
     add_error(while_tok, "Unterminated while statement; expected 'end while'");
 
+  if (pattern)
+    return make_pattern_loop(std::move(*pattern), std::move(cond),
+                             std::move(body_block), while_tok.line);
   return std::make_shared<ast_while_stmt>(cond, body_block, while_tok.line);
 }
 
@@ -5164,7 +5204,11 @@ std::shared_ptr<ast_decl> parser::parse_impl_declaration() {
     auto decl = parse_declaration();
     if (decl) {
       if (decl->kind == ast_node_kind::function_decl_node) {
-        methods.push_back(std::static_pointer_cast<ast_function_decl>(decl));
+        auto method = std::static_pointer_cast<ast_function_decl>(decl);
+        if (!method->proof_clauses.empty())
+          add_error_at_line(method->proof_clauses.front().line,
+                            "Only free functions can declare proof clauses");
+        methods.push_back(method);
       } else {
         add_error(previous(), "Unsupported impl member; only methods are supported");
       }
@@ -5334,6 +5378,9 @@ parser::parse_class_declaration(visibility_kind visibility, bool is_abstract) {
                                              member_annotations);
       if (decl) {
         auto fn = std::static_pointer_cast<ast_function_decl>(decl);
+        if (!fn->proof_clauses.empty())
+          add_error_at_line(fn->proof_clauses.front().line,
+                            "Only free functions can declare proof clauses");
         fn->is_virtual = is_virtual;
         fn->is_abstract = is_abstract_method;
         fn->is_override = is_override;

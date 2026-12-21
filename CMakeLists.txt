@@ -912,6 +912,28 @@ if(BUILD_TESTING)
                 --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
                 --llvm "${NIL_ENABLE_LLVM}")
         set_tests_properties(nil.ui-intrinsic-contract PROPERTIES LABELS "ui;routes;typecheck" TIMEOUT 180)
+        add_test(NAME nil.pattern-loop-contract
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/pattern_loop_contract.py"
+                --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
+                --llvm "${NIL_ENABLE_LLVM}")
+        set_tests_properties(nil.pattern-loop-contract PROPERTIES LABELS "matrix;ny;routes;typecheck" TIMEOUT 180)
+        add_test(NAME nil.checked-arithmetic-contract
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/checked_arithmetic_contract.py"
+                --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
+                --llvm "${NIL_ENABLE_LLVM}")
+        set_tests_properties(nil.checked-arithmetic-contract PROPERTIES LABELS "matrix;ny;routes;stdlib" TIMEOUT 180)
+        get_target_property(NIL_HAS_PROOFS nilcompiler_core NIL_HAS_PROOFS)
+        set(NIL_PROOF_TEST_ARGS)
+        if(NOT NIL_HAS_PROOFS)
+            list(APPEND NIL_PROOF_TEST_ARGS --unavailable)
+        elseif(NIL_ENABLE_LLVM)
+            list(APPEND NIL_PROOF_TEST_ARGS --native)
+        endif()
+        add_test(NAME nil.proof-contract
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/proof_contract.py"
+                --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
+                ${NIL_PROOF_TEST_ARGS})
+        set_tests_properties(nil.proof-contract PROPERTIES LABELS "matrix;ny;routes;typecheck" TIMEOUT 180)
         add_test(NAME nil.checked-conversion-intrinsic-contract
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/checked_conversion_intrinsic_contract.py"
                 --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
