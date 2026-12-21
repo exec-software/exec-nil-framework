@@ -526,6 +526,7 @@ private:
 
   // Map of function declarations for lookup during specialization
   std::map<std::string, const ast_function_decl *> function_decls_;
+  std::set<std::string> direct_only_symbols_;
 
   // Map of enum declarations for lookup during variant construction
   std::map<std::string, const ast_enum_decl *> enum_decls_;

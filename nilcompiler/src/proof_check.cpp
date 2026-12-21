@@ -220,7 +220,21 @@ class property_checker {
     // The target is verified separately over its whole input domain, including
     // definedness of each requirement. At this call, check the actual path.
     edge->second.discharged = true;
-    return body(target, arguments, admitted);
+    const auto first = hazards.size();
+    try {
+      auto value = body(target, std::move(arguments), admitted);
+      // Diagnostics in this query are mapped against the caller's source.
+      // Preserve the inner line as context, never as a caller byte offset.
+      for (auto i = first; i < hazards.size(); ++i) {
+        auto &h = hazards[i];
+        h.reason += " inside '" + target.name + "' (line " + std::to_string(h.line) + ")";
+        h.line = call.line;
+      }
+      return value;
+    } catch (const proof_diagnostic &error) {
+      fail(call.line, "while checking '" + target.name + "' (line " +
+                      std::to_string(error.line) + "), " + error.message);
+    }
   }
 
   z3::expr body(const ast_function_decl &target, bindings locals, const z3::expr &path) {

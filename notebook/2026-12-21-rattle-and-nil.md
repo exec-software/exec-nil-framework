@@ -60,6 +60,13 @@ binary-only import uses the checked source interface in its NIL module.
 This gives the same proof obligation as a source import. The underlying
 machine instructions are still outside the proof.
 
+An indirect call was an unexpected way to break the contract. The
+interpreter represents a callback by name. A text local that happened to
+match a mangled function name could redirect a direct call. The interpreter
+now gives the declared target precedence. A direct-only function retains
+an annotation so that a callback built from a name cannot enter it. The
+[loader checks](../tests/nil_loader_tests.cpp) exercise both NIL encodings.
+
 ## Next milestones
 
 1. Add length and indexing facts, then loop invariants. Start with a

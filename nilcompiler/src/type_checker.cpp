@@ -1726,6 +1726,11 @@ bool type_checker::check_assignment_type(const type_info &expected,
   }
   const auto target = resolve_type(expected.name).name;
   const auto source = resolve_type(actual.name).name;
+  if (has_preconditions_ && parse_callable_signature(target) &&
+      !parse_callable_signature(source)) {
+    if (value) add_error(value->line, "A callback needs a function value to preserve preconditions");
+    return false;
+  }
   if (value && value->kind == ast_node_kind::call_expr_node &&
       !check_dynamic_enum_payload(static_cast<ast_call_expr &>(*value), target)) return false;
   if (target == "anything") {
@@ -2851,6 +2856,13 @@ void type_checker::visit(ast_program &p) {
     } else if (declaration->kind == ast_node_kind::function_decl_node) {
       const auto &function = static_cast<const ast_function_decl &>(*declaration);
       has_preconditions_ |= !function.preconditions.empty();
+      if (!function.preconditions.empty() &&
+          ((global_module.empty() &&
+            (function.name == "panic" || function.name.rfind("__ritual_", 0) == 0)) ||
+           function.name.rfind("ny_mimic", 0) == 0)) {
+        diagnostic_source_scope source_scope(diagnostic_source_file_, function.source_file);
+        add_error(function.contract_line(), "Runtime hooks cannot declare input preconditions");
+      }
       function_declaration_names_[&function] = global_module.empty() ? function.name
           : global_module + "::" + function.name;
     } else if (declaration->kind == ast_node_kind::import_decl_node) {

@@ -5192,7 +5192,7 @@ public:
                        fname.c_str(), mangled.c_str());
         }
         push_instr("CALL", {mangled, std::to_string(effective_arg_count)},
-                   ce.line);
+                   ce.line, ce.checked_preconditions);
       }
       break;
     }
@@ -6351,7 +6351,15 @@ public:
   }
   void push_instr(const std::string &op,
                   const std::vector<std::string> &args = {},
-                  int debug_line = 0) {
+                  int debug_line = 0, bool checked_call = false) {
+    // Compiler-generated calls (including protocol adapters) have no source
+    // call site at which to discharge a callee's requirements.
+    if ((op == "CALL" || op == "PUSH_FN_PTR") && !args.empty() && !checked_call &&
+        cg_.direct_only_symbols_.count(args.front())) {
+      cg_.reject_codegen_construct(debug_line, "unproved call to '" + args.front() + "'",
+          "use a total wrapper for callbacks and compiler-generated calls", out_fn.source_file);
+      return;
+    }
     nil_instruction mi;
     mi.opname = op;
     mi.args = args;
@@ -6572,6 +6580,7 @@ codegen::assemble_module(const ast_program &program,
   global_var_names_.clear();
   global_storage_names_.clear();
   declaration_modules_.clear();
+  direct_only_symbols_.clear();
   auto mod = std::make_unique<nil_module>();
   mod->module_name = "root";
 
@@ -6595,6 +6604,8 @@ codegen::assemble_module(const ast_program &program,
       std::string qualified = current_module.empty()
                                   ? fn_decl.name
                                   : current_module + "::" + fn_decl.name;
+      if (!fn_decl.preconditions.empty())
+        direct_only_symbols_.insert(mangle_fully(qualified));
       // Keep the legacy simple-name alias without overwriting an actual root
       // declaration: its canonical identity is already the bare name. Picking
       // another module's AST here would specialize the wrong function even
@@ -6950,6 +6961,7 @@ codegen::assemble_module(const ast_program &program,
       fn.is_inline = false;
       fn.is_test = false;
       fn.annotations.clear();
+      if (!fn_decl.preconditions.empty()) fn.annotations.emplace_back(nil_direct_only_annotation);
       for (const auto &ann : fn_decl.annotations) {
         // Build textual representation for the function-level annotations:
         // @name or @name(args)

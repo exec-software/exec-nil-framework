@@ -81,7 +81,14 @@ actual call nodes visited in a successful check receive approval.
 The source checker rejects escaping a partial function as a value,
 passing it to a parallel worker, and untyped variable dispatch in programs
 with preconditions. Code generation checks the call and target again.
-Foreign callers and hand-written NIL remain outside the source proof.
+A compiler-generated call, such as one to the panic handler, cannot
+target a partial function. The existing NIL function annotation table
+retains `@nil_direct_only` for these functions in text and binary form.
+The current interpreter resolves a declared direct target before consulting
+a local slot and rejects an indirect call to a marked target. Genuine
+source callbacks use separate compiler-generated slots. Predicate
+expressions generate no runtime instructions. Foreign callers, older
+interpreters and hand-written NIL remain outside the source proof.
 
 Bodies are acyclic. Immutable bindings let a block return only the condition
 under which control continues past it. This avoids enumerating path lists.

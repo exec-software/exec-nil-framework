@@ -1,9 +1,9 @@
 # Compile-time properties in Ny and Matrix
 
 A property states a fact about the value a function returns. An input
-requirement states what callers must establish. The compiler
-checks it for every input in the declared domain, including the endpoints
-of each integer type. The property disappears before NIL generation.
+requirement states what callers must establish. The compiler checks each
+property over the full declared domain, including the endpoints of each
+integer type. The predicates disappear before NIL generation.
 
 ## An increment that can be proved
 
@@ -101,7 +101,9 @@ expression. For a runtime value, call the total wrapper
 `advance_or_keep(x)` or give the caller a contract and prove its path to
 the call. A function with requirements cannot be passed as a callback
 or parallel worker. In units containing requirements, calls through
-variables need a function type. No runtime assertion is inserted.
+variables need a function type. The interpreter uses a direct-call marker
+to prevent a text value from selecting a restricted function as a callback.
+It never evaluates the input predicates at runtime.
 
 The [Ny packet example](../../examples/proofs/calls.ny) and
 [Matrix packet example](../../examples/proofs/calls.matrix) show a

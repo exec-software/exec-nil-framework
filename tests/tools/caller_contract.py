@@ -100,6 +100,16 @@ def fixtures(language):
     yield 'duplicate', program(helper + helper), 'duplicate|already declared|conflicts with', None
     literal_math = '2147483647 + 1' if ny else '2147483647 plus 1'
     yield 'overflow-in-argument', program(helper, advance.replace('41', '(' + literal_math + ')')), 'overflow', None
+    if ny:
+        yield 'implicit-hook', program(helper.replace('advance', 'panic'), 'assert.true(false)'), 'runtime hook', None
+        indirect = 'let value: any = "advance"\nlet callback: fn(i64) -> i64 = value\nprintln(callback(1))'
+        yield 'erased-callback', program(helper, indirect), 'precondition', None
+        wrapper = 'fn erased(x: any) -> fn(i64) -> i64\nreturn x\nend fn\n'
+        main = 'let callback = erased("advance")\nprintln(callback(1))'
+        yield 'erased-return', program(helper + wrapper, main), 'precondition', None
+        shadow = 'let sample__identity = "sample__advance"\nprintln(identity(0))'
+        plain = function('identity', '', 'x')
+        yield 'mangled-shadow', program('module sample\n' + helper + plain, shadow), None, '0\n'
     unchecked = function('relay', '', call)
     yield 'unchecked', program(helper + unchecked), 'precondition|checked caller', None
     conflicting = f'where (x == {LIMIT})' if ny else f'requires x equals {LIMIT}'
@@ -250,6 +260,13 @@ def main():
                 assert report['success'], (source, report['diagnostics'])
                 if source.stem == 'calls':
                     check_index(report, source)
+                    # The requirement expressions are erased. The dispatch
+                    # restriction survives in both ordinary NIL encodings.
+                    for flags in ([], ['--emit-binary-nil']):
+                        artifact = work / 'calls.nil'
+                        run([*base, '--no-bundle', *flags, '-o', artifact, source])
+                        assert b'@nil_direct_only' in artifact.read_bytes(), (source, flags)
+                        artifact.unlink()
                 else:
                     conditions = report['reflection']['preconditions']
                     assert len(conditions) == (2 if source.stem == 'ordered' else 1), (source, conditions)
@@ -319,6 +336,30 @@ def main():
                         (text.replace('2147483647', '2147483648', 1), 'counterexample.*x=2147483648', None)):
                     caller.write_text(body, encoding='utf-8', newline='\n')
                     check(caller, error, expected, folder)
+        # The helper itself has a valid conditional guarantee. Its caller
+        # reaches overflow outside the guard. The diagnostic must locate
+        # the call in the caller's file and retain the inner source line.
+        if not args.unavailable:
+            provider = work / 'increment.ny'
+            provider.write_text("""module increment
+pub fn advance(x: i64) -> i64
+    assert property(r, r == x + 1 when x < 9223372036854775807)
+    # The failing operation has a different line from the caller.
+    return x + 1
+end fn
+""", encoding='utf-8')
+            relay = work / 'relay.ny'
+            relay.write_text("""import increment
+fn relay(x: i64) -> i64
+    assert property(r, r > x)
+    return increment::advance(x)
+end fn
+""", encoding='utf-8')
+            report = json.loads(run([compiler, '--no-stdlib', '--analyze', '-I', work, relay], 1).stdout)
+            error = report['diagnostics'][0]
+            assert Path(error['path']) == relay and error['start'] is not None, error
+            assert relay.read_bytes()[:error['start']].count(b'\n') == 3, error
+            assert "inside 'advance' (line 5)" in error['message'] and f'x={LIMIT}' in error['message'], error
     print('Caller preconditions passed both languages, artifact checks and enabled execution routes.')
 
 
