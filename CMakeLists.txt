@@ -459,6 +459,11 @@ if(BUILD_TESTING)
             add_executable(nil_game_runtime_tests tests/game_runtime_tests.cpp)
             target_link_libraries(nil_game_runtime_tests PRIVATE nilruntime Threads::Threads)
             target_compile_features(nil_game_runtime_tests PRIVATE cxx_std_17)
+            add_executable(nil_game_input_tests tests/game_input_tests.cpp)
+            target_link_libraries(nil_game_input_tests PRIVATE nilruntime Threads::Threads)
+            target_compile_features(nil_game_input_tests PRIVATE cxx_std_17)
+            add_test(NAME nil.game-input COMMAND $<TARGET_FILE:nil_game_input_tests>)
+            set_tests_properties(nil.game-input PROPERTIES LABELS "game;runtime" TIMEOUT 15)
         endif()
     endif()
     add_test(NAME nil.ui-runtime COMMAND $<TARGET_FILE:${NIL_UI_PROVIDER_TEST}>)
@@ -907,6 +912,12 @@ if(BUILD_TESTING)
                     --stdlib "${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src"
                     --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/game/wait_frame.matrix" --llvm "${NIL_ENABLE_LLVM}")
             set_tests_properties(nil.game-wait-frame PROPERTIES LABELS "game;routes" SKIP_RETURN_CODE 77 TIMEOUT 180)
+            add_test(NAME nil.game-responsive
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/game_wait_contract.py"
+                    --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
+                    --stdlib "${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src" --responsive
+                    --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/game/responsive.matrix" --llvm "${NIL_ENABLE_LLVM}")
+            set_tests_properties(nil.game-responsive PROPERTIES LABELS "game;routes" SKIP_RETURN_CODE 77 TIMEOUT 180)
         endif()
         add_test(NAME nil.webview-intrinsic-contract
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/webview_intrinsic_contract.py"

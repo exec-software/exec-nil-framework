@@ -110,17 +110,71 @@ int main(int count, char **arguments) {
   check(wide > 60 && std::fabs(wide - narrow * 2) < 0.01, "text width follows its height");
   check(game.read(window, "elapsed", 0).real <= 0.1 && game.read(window, "frames", 0).real == 3, "time and frames");
 
+  // Keep one texture bound and read no pixels until all the clips have
+  // changed. Otherwise an incidental flush could hide a batching error.
+  auto fill = [&](std::int64_t color) {
+    good(game.shape(window, "rectangle", 0, 0, 320, 180, 0, color), "fill canvas");
+  };
+  good(game.begin_frame(window, 0x000000FF), "begin clipped frame");
+  fill(0x404040FF);
+  good(game.push_clip(window, 20, 20, 100, 60), "parent clip");
+  fill(0xFF0000FF);
+  good(game.push_clip(window, 70, 50, 100, 60), "overlapping child clip");
+  fill(0x00FF00FF);
+  good(game.pop_clip(window), "restore parent clip");
+  good(game.shape(window, "rectangle", 0, 0, 50, 150, 0, 0x0000FFFF), "draw in parent");
+  good(game.push_clip(window, 200, 100, 30, 40), "disjoint child clip");
+  fill(0xFFFFFFFF);
+  good(game.pop_clip(window), "pop disjoint clip");
+  good(game.push_clip(window, 30, 30, 0, 40), "empty child clip");
+  fill(0xFFFFFFFF);
+  good(game.pop_clip(window), "pop empty clip");
+  good(game.pop_clip(window), "restore full canvas");
+  good(game.shape(window, "rectangle", 180, 20, 40, 30, 0, 0xFFFF00FF), "draw outside former parent");
+  check(pixel(10, 30) == 0x404040 && pixel(90, 100) == 0x404040, "parent clips left and bottom");
+  check(pixel(60, 60) == 0xFF0000 && pixel(80, 30) == 0xFF0000, "child clips left and top");
+  check(pixel(100, 60) == 0x00FF00 && pixel(140, 60) == 0x404040, "child intersects parent");
+  check(pixel(30, 40) == 0x0000FF && pixel(30, 100) == 0x404040, "pop restores parent");
+  check(pixel(210, 110) == 0x404040, "a disjoint clip draws nothing");
+  check(pixel(200, 30) == 0xFFFF00, "last pop restores canvas");
+  good(game.end_frame(window), "end clipped frame");
+
+  fails(game.push_clip(window, 0, 0, 1, 1), "draw between");
+  fails(game.begin_frame(window, 0), "draw between");
+  fails(game.pop_clip(window), "draw between");
+  fails(game.begin_frame(window, 0), "draw between");
+  good(game.begin_frame(window, 0), "begin invalid clips");
+  fails(game.push_clip(window, NAN, 0, 1, 1), "clip");
+  fails(game.push_clip(window, 0, 0, -1, 1), "clip");
+  fails(game.pop_clip(window), "clip");
+  fails(game.end_frame(window), "clip");
+  good(game.begin_frame(window, 0), "begin unbalanced clips");
+  good(game.push_clip(window, 0, 0, 1, 1), "leave a clip in place");
+  fails(game.end_frame(window), "clip");
+  good(game.begin_frame(window, 0), "begin after unbalanced clips");
+  fill(0x00FFFFFF);
+  check(pixel(200, 60) == 0x00FFFF, "unbalanced clip is discarded at frame end");
+  for (int depth = 0; depth < 64; ++depth) good(game.push_clip(window, 0, 0, 1, 1), "clip within limit");
+  fails(game.push_clip(window, 0, 0, 1, 1), "clip");
+  for (int depth = 0; depth < 64; ++depth) good(game.pop_clip(window), "pop within limit");
+  fails(game.end_frame(window), "clip");
+
   // The camera moves and enlarges the world, and the pointer is read through it.
   good(game.camera(window, 1000, 1000, 2, 0), "camera");
   good(game.begin_frame(window, 0x000000FF), "begin");
   good(game.shape(window, "rectangle", 990, 990, 20, 20, 0, 0xFF00FFFF), "in view");
   check(pixel(160, 90) == 0xFF00FF && pixel(142, 72) == 0xFF00FF && pixel(130, 90) == 0, "the camera centers and enlarges");
+  good(game.push_clip(window, 150, 80, 20, 20), "canvas clip over a zoomed world");
+  good(game.shape(window, "rectangle", 990, 990, 20, 20, 0, 0xFFFF00FF), "draw through camera and clip");
+  good(game.pop_clip(window), "pop camera clip");
+  check(pixel(160, 90) == 0xFFFF00 && pixel(142, 72) == 0xFF00FF, "camera does not move or enlarge the clip");
   check(std::fabs(game.read(window, "world_x", 0).real - (1000 + (game.read(window, "pointer_x", 0).real - 160) / 2)) < 0.001, "pointer in the world");
   good(game.end_frame(window), "end");
 
   // A frame keeps its first mistake and reports it once.
   good(game.begin_frame(window, 0), "begin");
   fails(game.key(window, "banana", 0), "no key named"); fails(game.shape(window, "star", 0, 0, 1, 1, 0, 0), "cannot draw");
+  good(game.push_clip(window, 0, 0, 10, 10), "an earlier error survives an unbalanced clip");
   fails(game.sprite(window, 12345, 0, 0, 1, 1, 0, 0), "not a loaded picture"); fails(game.shape(window, "line", NAN, 0, 1, 1, 0, 0), "ordinary numbers");
   fails(game.end_frame(window), "no key named 'banana'");
   good(game.begin_frame(window, 0), "begin after a mistake"); good(game.end_frame(window), "end after a mistake");

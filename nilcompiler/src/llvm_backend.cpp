@@ -9533,6 +9533,9 @@ int NativeCodegen::executeJIT(const std::vector<std::string> &program_args) {
   expose_runtime_symbol("nyrt_webview_v1_event_text", &nyrt_webview_v1_event_text);
   expose_runtime_symbol("nyrt_game_v1_available", &nyrt_game_v1_available);
   expose_runtime_symbol("nyrt_game_v1_open", &nyrt_game_v1_open);
+  expose_runtime_symbol("nyrt_game_v1_open_canvas", &nyrt_game_v1_open_canvas);
+  expose_runtime_symbol("nyrt_game_v1_push_clip", &nyrt_game_v1_push_clip);
+  expose_runtime_symbol("nyrt_game_v1_pop_clip", &nyrt_game_v1_pop_clip);
   expose_runtime_symbol("nyrt_game_v1_load", &nyrt_game_v1_load);
   expose_runtime_symbol("nyrt_game_v1_begin_frame", &nyrt_game_v1_begin_frame);
   expose_runtime_symbol("nyrt_game_v1_wait_frame", &nyrt_game_v1_wait_frame);

@@ -27,13 +27,15 @@ public:
   Context(const Context &) = delete;
   Context &operator=(const Context &) = delete;
 
-  Result open(const std::string &title, std::int64_t width, std::int64_t height);
+  Result open(const std::string &title, std::int64_t width, std::int64_t height, bool responsive = false);
   Result close(std::int64_t window);
   Result load(std::int64_t window, const std::string &kind, const std::string &path);
   Result region(std::int64_t image, std::int64_t x, std::int64_t y, std::int64_t width, std::int64_t height);
   Result release(std::int64_t handle);
   Result begin_frame(std::int64_t window, std::int64_t background, bool on_demand = false);
   Result end_frame(std::int64_t window);
+  Result push_clip(std::int64_t window, double x, double y, double width, double height);
+  Result pop_clip(std::int64_t window);
   Result camera(std::int64_t window, double x, double y, double zoom, double angle);
   Result sprite(std::int64_t window, std::int64_t image, double x, double y, double width, double height,
                 double angle, std::int64_t color);

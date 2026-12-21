@@ -748,6 +748,15 @@ std::int64_t nyrt_game_v1_available() noexcept { return ny::game::available() ? 
 std::int32_t nyrt_game_v1_open(const char *a0, std::int64_t a1, std::int64_t a2, std::int64_t *value, const char **error) noexcept {
   return game_result(value, error, [&] { return context.game.open(game_text(a0), a1, a2); });
 }
+std::int32_t nyrt_game_v1_open_canvas(const char *a0, std::int64_t a1, std::int64_t a2, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.open(game_text(a0), a1, a2, true); });
+}
+std::int32_t nyrt_game_v1_push_clip(std::int64_t a0, double a1, double a2, double a3, double a4, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.push_clip(a0, a1, a2, a3, a4); });
+}
+std::int32_t nyrt_game_v1_pop_clip(std::int64_t a0, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.pop_clip(a0); });
+}
 std::int32_t nyrt_game_v1_load(std::int64_t a0, const char *a1, const char *a2, std::int64_t *value, const char **error) noexcept {
   return game_result(value, error, [&] { return context.game.load(a0, game_text(a1), game_text(a2)); });
 }

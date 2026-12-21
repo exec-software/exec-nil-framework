@@ -119,14 +119,21 @@ public:
   }
   void remove(unsigned name) { flush(); DeleteTextures(1, &name); bound_ = 0; }
 
+  // The runtime has intersected the clip with its parents and the canvas.
+  // Round both edges in surface pixels so adjacent rectangles share a seam.
+  void clip(const std::array<double, 4> &rect) {
+    flush();
+    const int left = int(std::lround(rect[0])), top = int(std::lround(rect[1]));
+    const int right = int(std::lround(rect[0] + rect[2])), bottom = int(std::lround(rect[1] + rect[3]));
+    Scissor(left, height_ - bottom, right - left, bottom - top);
+  }
+
   // x, y, width and height are the canvas inside the surface.
   void begin(int surface_width, int surface_height, const std::array<double, 4> &canvas, const std::array<float, 4> &color) {
     width_ = surface_width; height_ = surface_height;
     Viewport(0, 0, width_, height_);
     Disable(0x0C11); ClearColor(0, 0, 0, 1); Clear(0x4000);
-    const int left = int(std::lround(canvas[0])), top = int(std::lround(canvas[1]));
-    const int right = int(std::lround(canvas[0] + canvas[2])), bottom = int(std::lround(canvas[1] + canvas[3]));
-    Enable(0x0C11); Scissor(left, height_ - bottom, right - left, bottom - top);
+    Enable(0x0C11); clip(canvas);
     ClearColor(color[0], color[1], color[2], 1); Clear(0x4000);
     Enable(0x0BE2); BlendFunc(1, 0x0303); Disable(0x0B71); Disable(0x0B44);
     UseProgram(program_); Uniform2f(size_, float(width_), float(height_));

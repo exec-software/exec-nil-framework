@@ -30,14 +30,14 @@ inline std::optional<Intrinsic> intrinsic(const std::string &name) {
   const auto &op = value.operation;
   if (op == "available") value.output = Output::capability;
   // title, width and height in game units
-  else if (op == "open") value.parameters = {"text", "i64", "i64"};
+  else if (op == "open" || op == "open_canvas") value.parameters = {"text", "i64", "i64"};
   // kind ("image", "sound" or "font"), path
   else if (op == "load") value.parameters = {"i64", "text", "text"};
   // window, background color: waits for the next frame, 0 once closing
   else if (op == "begin_frame" || op == "wait_frame") value.parameters = {"i64", "i64"};
-  else if (op == "end_frame" || op == "close" || op == "release") value.parameters = {"i64"};
-  // window, x, y, zoom, angle
-  else if (op == "camera") value.parameters = {"i64", "f64", "f64", "f64", "f64"};
+  else if (op == "end_frame" || op == "close" || op == "release" || op == "pop_clip") value.parameters = {"i64"};
+  // window, x, y, then zoom and angle for the camera or width and height for the clip
+  else if (op == "camera" || op == "push_clip") value.parameters = {"i64", "f64", "f64", "f64", "f64"};
   // window, image, center x, center y, width, height, angle, color
   else if (op == "sprite") value.parameters = {"i64", "i64", "f64", "f64", "f64", "f64", "f64", "i64"};
   // image, x, y, width, height in its own pixels: a part of a picture

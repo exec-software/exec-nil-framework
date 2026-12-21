@@ -12,7 +12,7 @@ from pathlib import Path
 from ui_display_contract import X11Input, isolated_display, terminate
 
 
-def probe_window(driver):
+def probe_window(driver, title):
     # XFetchName accepts STRING, but the canvas uses UTF8_STRING for WM_NAME.
     class TextProperty(c.Structure):
         _fields_ = [("value", c.c_void_p), ("encoding", c.c_ulong),
@@ -30,7 +30,7 @@ def probe_window(driver):
             name = TextProperty()
             if x.XGetWMName(display, window, c.byref(name)) and name.value:
                 try:
-                    if c.string_at(name.value, name.count) == b"NIL wait-frame probe":
+                    if c.string_at(name.value, name.count) == title:
                         return window
                 finally:
                     x.XFree(name.value)
@@ -40,7 +40,73 @@ def probe_window(driver):
     raise AssertionError("cannot find the wait-frame probe on the private display")
 
 
-def exercise(driver, command, env, root):
+def responsive_canvas(driver, frames, expect):
+    x, display = driver.x, driver.display
+    window = probe_window(driver, b"NIL responsive probe")
+    x.XSetInputFocus(display, window, 2, 0)
+    start = len(frames())
+    x.XResizeWindow(display, window, 600, 360)
+    driver.check_errors()
+    expect(start, b"wide", "resize")
+
+    # Change Xft.dpi on this private server while the app is asleep.
+    x.XChangeProperty.argtypes = [c.c_void_p, c.c_ulong, c.c_ulong, c.c_ulong,
+                                  c.c_int, c.c_int, c.c_char_p, c.c_int]
+
+    def set_dpi(value):
+        settings = f"Xft.dpi:\t{value}\n".encode()
+        x.XChangeProperty(display, driver.root, 23, 31, 8, 0, settings, len(settings))
+        driver.check_errors()
+
+    start = len(frames())
+    set_dpi(144)
+    expect(start, b"dense", "density change")
+    # The two logical clips overlap at (50,40)..(100,60), which becomes
+    # (75,60)..(150,90) on the 1.5x surface. Check the presented image.
+    x.XGetImage.argtypes = [c.c_void_p, c.c_ulong, c.c_int, c.c_int, c.c_uint,
+                            c.c_uint, c.c_ulong, c.c_int]
+    x.XGetImage.restype = c.c_void_p
+    x.XGetPixel.argtypes = [c.c_void_p, c.c_int, c.c_int]
+    x.XGetPixel.restype = c.c_ulong
+    x.XDestroyImage.argtypes = [c.c_void_p]
+    image = x.XGetImage(display, window, 0, 0, 600, 360, 0xffffff, 2)
+    if not image:
+        raise AssertionError("no canvas image")
+    try:
+        for px, py, color in [(110, 70, 0xffffff), (60, 70, 0x203040), (170, 70, 0x203040),
+                              (110, 50, 0x203040), (110, 100, 0x203040), (590, 5, 0x203040)]:
+            actual = x.XGetPixel(image, px, py) & 0xffffff
+            if actual != color:
+                raise AssertionError(f"pixel at {px},{py}: {actual:#x}, expected {color:#x}")
+    finally:
+        x.XDestroyImage(image)
+
+    def point(px, down):
+        driver.xt.XTestFakeMotionEvent(display, -1, px, 60, 0)
+        driver.xt.XTestFakeButtonEvent(display, 1, down, 0)
+        driver.check_errors()
+
+    start = len(frames())
+    point(120, True)
+    point(660, False)
+    expect(start, b"release", "release outside the window")
+    edges = [line for line in frames()[start:] if line in (b"press", b"outside", b"release", b"cancel")]
+    if edges != [b"press", b"outside", b"release"]:
+        raise AssertionError(f"incorrect pointer order: {edges}")
+    start = len(frames())
+    point(120, True)
+    expect(start, b"press", "second press")
+    x.XSetInputFocus(display, driver.root, 2, 0)
+    driver.check_errors()
+    expect(start, b"cancel", "capture cancelled on focus loss")
+    point(120, False)
+    start = len(frames())
+    set_dpi(96)
+    expect(start, b"wide", "density restored")
+    return window
+
+
+def exercise(driver, command, env, root, responsive):
     x, display = driver.x, driver.display
     window_args = [c.c_void_p, c.c_ulong]
     x.XResizeWindow.argtypes = window_args + [c.c_uint, c.c_uint]
@@ -79,8 +145,15 @@ def exercise(driver, command, env, root):
         raise AssertionError(f"canvas continued to redraw while idle: {len(frames())} frames")
 
     try:
+        if responsive:
+            expect(0, b"initial", "open responsive canvas")
+            window = responsive_canvas(driver, frames, expect)
+            driver.request_close(window)
+            if app.wait(timeout=8) or log.read_bytes().splitlines()[-1:] != [b"closed"]:
+                raise AssertionError(f"bad close: {app.returncode}, {log.read_bytes()[-200:]!r}")
+            return
         expect(0, b"visible", "open")
-        window = probe_window(driver)
+        window = probe_window(driver, b"NIL wait-frame probe")
         x.XSetInputFocus(display, window, 2, 0)
         driver.check_errors()
         start = idle()
@@ -129,6 +202,7 @@ def main():
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--xvfb", default=shutil.which("Xvfb"))
     parser.add_argument("--llvm", default="OFF")
+    parser.add_argument("--responsive", action="store_true")
     args = parser.parse_args()
     if sys.platform != "linux" or not args.xvfb or not Path(args.xvfb).is_file() or not shutil.which("xauth"):
         print("SKIP: wait-frame needs Linux, Xvfb and xauth")
@@ -155,11 +229,11 @@ def main():
                 compile_command = [args.compiler.resolve(), "--quiet", "--sdk-path", args.stdlib.resolve(),
                                    *flags, "-o", artifact, args.source.resolve()]
                 if route == "jit":
-                    exercise(driver, compile_command, env, root)
+                    exercise(driver, compile_command, env, root, args.responsive)
                 else:
                     subprocess.run(compile_command, cwd=root, env=env, check=True, timeout=60)
-                    exercise(driver, [*prefix, artifact], env, root)
-                print(f"wait-frame: {route} passed")
+                    exercise(driver, [*prefix, artifact], env, root, args.responsive)
+                print(f"{args.source.stem}: {route} passed")
         finally:
             driver.close()
     return 0

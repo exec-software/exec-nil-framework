@@ -1,11 +1,11 @@
-# Games
+# Games and application canvases
 
 `read nil.std.game` gives Matrix and Ny programs a window to draw in, the
 player's input and sound. A game is written once. It contains no code for a
 platform, a screen size or a kind of input device.
 
 Available on Linux and Windows, in the interpreter and in native code. On macOS
-`games-available` is false and `open-game` returns an error.
+`games-available` is false and both window creation calls return an error.
 
 ## A complete game loop
 
@@ -54,7 +54,46 @@ calls at frame boundaries. Use `next-frame` while animating or checking for
 background work. A timer or a change to application data alone cannot wake
 `wait-frame`.
 
-## The canvas
+## Responsive applications
+
+`open-canvas` (`open_canvas` in Ny) takes an initial size and returns the
+same `GameWindow` as `open-game`. The drawing area fills the window. Read
+`canvas-width` and `canvas-height` after starting each frame and use those
+logical dimensions for both drawing and hit testing. `canvas-scale` gives
+the number of surface pixels per logical unit. At 150% scaling a 600 × 360
+pixel window offers 400 × 240 logical units. Pointer coordinates already
+use those units.
+
+This loop uses the `needed` helper above and draws a header clipped to the
+available space.
+
+```matrix
+value game is needed of GameWindow with outcome being (open-canvas with "Checklist", 440, 568)
+repeat while needed of boolean with outcome being (wait-frame with game, 0x141414FF)
+    value width is canvas-width with game
+    evaluate push-clip with game, 0.0, 0.0, width, 56.0
+    evaluate draw-text with game, "Checklist", 16.0, 12.0, 32.0, 0xFFFFFFFF
+    evaluate pop-clip with game
+    evaluate needed of boolean with outcome being (show-frame with game)
+end repeat
+evaluate needed of boolean with outcome being (close-game with game)
+```
+
+Linux reads the X11 desktop's `Xft.dpi` setting. Windows follows the window's
+monitor DPI. A change wakes a waiting canvas. The default camera keeps the
+logical origin at the top left. If you call `set-camera`, your chosen world
+center stays in effect across resizes.
+
+### Clipping
+
+`push-clip` intersects a rectangle with its parent, starting with the whole
+canvas. `pop-clip` restores the parent. Clips use canvas coordinates even
+when the camera moves. Zero-sized or disjoint clips draw nothing. The limit
+is 64 nested clips. Negative dimensions, invalid coordinates and mismatched
+pushes or pops produce a frame error. Every new frame starts unclipped.
+Clipping affects drawing only. Test the visible part of a control for input.
+
+## Fixed game canvases
 
 The size given to `open-game` is the canvas, in units of the game's choosing,
 not pixels. It is scaled to fit the window, keeping its proportions, with black
@@ -101,6 +140,29 @@ Everything loaded is freed by `close-game`, or earlier by `release-picture`,
 
 ## Input
 
+### Pointer capture for controls
+
+Read events from index zero up to `pointer-event-count(game)` exclusive.
+`pointer-event-kind`, `pointer-event-id`, `pointer-event-x` and
+`pointer-event-y` each take the window and the index. A press and release
+can both arrive in one frame. Compare each kind with the following functions,
+called with `nothing` in Matrix.
+
+| Kind | Action for a checkbox |
+| --- | --- |
+| `pointer-press` | Remember the row under the pointer and the pointer ID. |
+| `pointer-move` | Update hover or drag feedback. A move alone never activates a row. |
+| `pointer-release` | For the captured ID, activate only if still inside the same row, then clear capture. |
+| `pointer-cancel` | Clear all captures without activating anything. Ignore the ID and coordinates. |
+
+The platform tracks drags outside the window. A release may therefore have
+coordinates outside the canvas. Losing focus or capture, or suspending the
+window, cancels input. If a frame exceeds 4,096 events, its final entry
+becomes a cancellation. Applications should also cancel captures when they
+rearrange their controls.
+
+### Current state
+
 The pointer is the mouse or the first finger: `pointer-x`, `pointer-y`,
 `is-pointer-down`, `was-pointer-pressed`, `was-pointer-released`.
 `world-pointer-x` and `world-pointer-y` give the place under it as seen through
@@ -126,15 +188,15 @@ key or a picture already released, is kept and becomes the error of that frame's
 
 ## Limits
 
-One game window per program, and a canvas of 16 to 16,384 units a side. Files up
+One window per program, and an initial size of 16 to 16,384 units a side. Files up
 to 32 MiB, pictures up to 4,096 pixels a side, sounds up to ten minutes, 4,096
 loaded things at a time, and 64 sounds at once; a further sound replaces the
 oldest one that does not repeat. A sound is held decoded in memory, about 11 MiB
 a minute.
 
-Not available yet: gamepads, 3D, custom shaders, drawing into pictures, and
-text input beyond single keys. A game window has no controls; use
-[`nil.std.ui`](ui.md) for applications.
+Gamepads, 3D, custom shaders, drawing into pictures and text input beyond
+single keys are still open work. Applications can draw their own controls
+on the canvas or use [`nil.std.ui`](ui.md) for platform widgets.
 
 ## Requirements
 
@@ -147,3 +209,7 @@ found when the game starts, so other programs do not depend on them.
 `nil.game-display` runs on a private virtual display with software drawing. The
 shared core is checked by exact colors, and one Matrix game must print the same
 in the interpreter and in native code. Windows has been run under Wine only.
+`nil.game-input` injects multi-touch batches and cancellations without a
+display. `nil.game-wait-frame` and `nil.game-responsive` check idle behavior,
+resizing, live density changes, rendered clip boundaries and pointer capture
+on a private X11 server.

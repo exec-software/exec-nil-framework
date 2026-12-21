@@ -118,8 +118,10 @@ The framework includes:
   qualification remain separate from these development checks.
 - **Games and application canvases.** [`nil.std.game`](docs/standard-library/game.md)
   draws shapes, pictures and text, reads keyboard, mouse and touch input, and
-  plays sound. Use `next-frame` for animation or `wait-frame` to redraw on
-  demand. The VM and native code support Linux and Windows. Windows canvas
+  plays sound. Use `open-canvas` for a responsive layout with nested clips and
+  ordered pointer events, or `open-game` for a fixed logical size. Both can
+  animate with `next-frame` or redraw on demand with `wait-frame`.
+  The VM and native code support Linux and Windows. Windows canvas
   testing has used Wine.
 - **Aperture runtime diagnostics.** Memory profiles record runtime allocations,
   frees, retained storage, peaks and source locations for VM and native programs.

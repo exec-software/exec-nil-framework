@@ -13,11 +13,15 @@ shared code or hidden.
 - **Shared core, thin platforms.** `game_runtime.cpp` owns drawing, pictures,
   text, mixing, limits and error text. A platform implements `game_platform.hpp`:
   a window, input events, an OpenGL function lookup and a sound output.
-- **The game chooses its units.** A fixed canvas scaled to fit removes screen
-  size, density and proportions from game code. The cost is black bars; showing
-  more of the world instead can be added without changing existing games.
-- **Frames, not events.** Games ask what is down now, or changed since the last
-  frame. Presses between two frames are never lost.
+- **Two sizing modes.** `open-game` preserves a fixed canvas and letterboxes it.
+  `open-canvas` fills the client area and derives its logical bounds from the
+  current surface size and platform density. Both share one renderer.
+- **Input per frame.** Games can read key and pointer state. Controls can also
+  walk an ordered list of pointer changes, capture one pointer ID until release,
+  and abandon the gesture if the platform cancels it.
+- **Clipping.** Intersect the clip with its parent in surface pixels. Flush the
+  previous batch before changing the OpenGL scissor. Clip coordinates stay
+  relative to the canvas even when the camera moves.
 - **Applications can wait.** After the first frame, `wait-frame` blocks for
   input, a lifecycle event or an explicit platform repaint. Providers can
   coalesce repaint requests and wake periodically for maintenance. Empty

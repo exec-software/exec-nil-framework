@@ -7,6 +7,7 @@
 #include "game_renderer.hpp"
 #include "game_sound.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -73,6 +74,10 @@ struct Asset {
 };
 struct Glyph { int x = 0, y = 0, width = 0, height = 0, left = 0, top = 0; };
 struct Pointer { std::int64_t id; double x, y; };
+// Values exposed by nil.std.game. Positions remain in surface pixels until
+// the entire platform batch, including any resize, has been processed.
+enum class PointerKind { press = 1, move, release, cancel };
+struct PointerEvent { PointerKind kind; std::int64_t id; double x, y; };
 struct Press { bool down = false, pressed = false, released = false; };
 
 bool read_file(const std::string &path, std::string &content, std::string &error) {
@@ -126,11 +131,14 @@ struct Context::State {
   double scale = 1, left = 0, top = 0;          // canvas to surface
   int surface_width = 0, surface_height = 0;
   double camera_x = 0, camera_y = 0, zoom = 1, turn = 0;
+  bool responsive = false, custom_camera = false;
+  std::vector<std::array<double, 4>> clips; // surface pixels, intersected with the parent
   std::string problem; // the frame's first mistake
   bool in_frame = false, drawable = false, closing = false, suspended = false, told = false;
 
   std::map<std::string, Press> keys;
   std::vector<Pointer> pointers;
+  std::vector<PointerEvent> pointer_events;
   Press touch;
   // Keep surface pixels until prepare() fits this frame. A resize and a
   // press can arrive in the same batch.
@@ -170,6 +178,14 @@ struct Context::State {
 
   void fit() {
     if (!surface_width || !surface_height) return;
+    if (responsive) {
+      const double density = platform->density();
+      scale = density >= 0.25 && density <= 16 ? density : 1.0;
+      width = surface_width / scale;
+      height = surface_height / scale;
+      if (!custom_camera) { camera_x = width / 2; camera_y = height / 2; }
+      return;
+    }
     scale = std::min(surface_width / width, surface_height / height);
     left = (surface_width - width * scale) / 2; top = (surface_height - height * scale) / 2;
   }
@@ -191,6 +207,22 @@ struct Context::State {
     return corners;
   }
 
+  void record_pointer(PointerKind kind, std::int64_t id, double x, double y) {
+    // An incomplete gesture must never activate a control. Bound the frame
+    // history even if the program stops polling for an extended period.
+    constexpr std::size_t limit = 4096;
+    if (pointer_events.size() < limit) pointer_events.push_back({kind, id, x, y});
+    else pointer_events.back() = {PointerKind::cancel, 0, 0, 0};
+  }
+
+  void cancel_input() {
+    for (auto &[name, key] : keys) if (key.down) { key.down = false; key.released = true; }
+    if (touch.down) touch.released = true;
+    touch.down = false;
+    pointers.clear();
+    record_pointer(PointerKind::cancel, 0, 0, 0);
+  }
+
   void take(const std::vector<Input> &events) {
     for (const auto &event : events) {
       switch (event.kind) {
@@ -203,14 +235,19 @@ struct Context::State {
         break;
       }
       case Input::Kind::pointer: {
+        if (suspended) break;
         const double x = event.x, y = event.y;
         auto found = std::find_if(pointers.begin(), pointers.end(), [&](const Pointer &one) { return one.id == event.id; });
+        if (event.down && found == pointers.end() && pointers.size() >= 16) break;
+        const auto kind = found == pointers.end() ? (event.down ? PointerKind::press : PointerKind::move)
+                                                  : (event.down ? PointerKind::move : PointerKind::release);
+        record_pointer(kind, event.id, x, y);
         // The first finger, or the mouse, is the pointer; later ones are touches.
         const bool leading = pointers.empty() || found == pointers.begin();
         if (leading) { pointer_known = true; pointer_px = x; pointer_py = y; }
         if (event.down) {
           if (found != pointers.end()) { found->x = x; found->y = y; }
-          else if (pointers.size() < 16) {
+          else {
             if (pointers.empty()) { touch.down = true; touch.pressed = true; }
             pointers.push_back({event.id, x, y});
           }
@@ -220,14 +257,10 @@ struct Context::State {
         }
         break;
       }
-      case Input::Kind::cancel:
-        for (auto &[name, key] : keys) if (key.down) { key.down = false; key.released = true; }
-        if (touch.down) touch.released = true;
-        touch.down = false; pointers.clear();
-        break;
+      case Input::Kind::cancel: cancel_input(); break;
       case Input::Kind::redraw: break; // Surface changes are applied by prepare().
       case Input::Kind::close: closing = true; break;
-      case Input::Kind::suspend: suspended = true; voices.pause(true); break;
+      case Input::Kind::suspend: cancel_input(); suspended = true; voices.pause(true); break;
       case Input::Kind::resume: suspended = false; told = false; voices.pause(false); break;
       }
     }
@@ -316,7 +349,7 @@ Context::Context() : state_(new State) {}
 Context::~Context() = default;
 void Context::reset() { state_.reset(new State); }
 
-Result Context::open(const std::string &title, std::int64_t width, std::int64_t height) {
+Result Context::open(const std::string &title, std::int64_t width, std::int64_t height, bool responsive) {
   auto &state = *state_;
   if (state.platform) return failure("a program has one game window; close the first before opening another");
   if (width < 16 || height < 16 || width > 16384 || height > 16384) return failure("the canvas must be 16 to 16384 units on each side");
@@ -325,6 +358,7 @@ Result Context::open(const std::string &title, std::int64_t width, std::int64_t 
   auto platform = open_platform(title, int(width), int(height), error);
   if (!platform) return failure(error);
   state.platform = std::move(platform);
+  state.responsive = responsive;
   state.problem.clear();
   state.window = state.next_handle++;
   state.width = double(width); state.height = double(height);
@@ -423,6 +457,7 @@ Result Context::begin_frame(std::int64_t window, std::int64_t background, bool o
   if (!state.problem.empty()) return state.reported();
   for (auto &[name, key] : state.keys) key.pressed = key.released = false;
   state.touch.pressed = state.touch.released = false;
+  state.pointer_events.clear();
   std::vector<Input> events;
   // Always paint the first frame. A platform wait can time out for internal
   // housekeeping. An empty wake must not start a frame or advance the clock.
@@ -459,6 +494,10 @@ Result Context::end_frame(std::int64_t window) {
   auto &state = *state_;
   if (auto valid = state.drawing(window); !valid) return valid;
   state.in_frame = false;
+  if (!state.clips.empty()) {
+    state.clips.clear();
+    state.note(failure("pop every clip before ending the frame"));
+  }
   if (state.drawable) { state.renderer.flush(); state.platform->present(); }
   // Without a display to wait for, do not use a whole processor core.
   const auto shortest = state.drawable ? std::chrono::microseconds(4000) : std::chrono::microseconds(16000);
@@ -466,11 +505,38 @@ Result Context::end_frame(std::int64_t window) {
   return state.problem.empty() ? success() : state.reported();
 }
 
+Result Context::push_clip(std::int64_t window, double x, double y, double width, double height) {
+  auto &state = *state_;
+  if (auto valid = state.drawing(window); !valid) return state.note(valid);
+  if (!sane(x, y, width, height) || width < 0 || height < 0)
+    return state.note(failure("a clip needs finite coordinates and nonnegative dimensions"));
+  if (state.clips.size() >= 64) return state.note(failure("a frame supports 64 nested clips"));
+  const auto parent = state.clips.empty() ? state.canvas() : state.clips.back();
+  const double right = parent[0] + parent[2], bottom = parent[1] + parent[3];
+  const double left = std::clamp(state.left + x * state.scale, parent[0], right);
+  const double top = std::clamp(state.top + y * state.scale, parent[1], bottom);
+  const double edge_x = std::clamp(state.left + (x + width) * state.scale, left, right);
+  const double edge_y = std::clamp(state.top + (y + height) * state.scale, top, bottom);
+  state.clips.push_back({left, top, edge_x - left, edge_y - top});
+  if (state.drawable) state.renderer.clip(state.clips.back());
+  return success();
+}
+
+Result Context::pop_clip(std::int64_t window) {
+  auto &state = *state_;
+  if (auto valid = state.drawing(window); !valid) return state.note(valid);
+  if (state.clips.empty()) return state.note(failure("there is no clip to pop"));
+  state.clips.pop_back();
+  if (state.drawable) state.renderer.clip(state.clips.empty() ? state.canvas() : state.clips.back());
+  return success();
+}
+
 Result Context::camera(std::int64_t window, double x, double y, double zoom, double angle) {
   auto &state = *state_;
   if (auto valid = state.check(window); !valid) return state_->note(valid);
   if (!sane(x, y, angle) || !(zoom >= 0.001 && zoom <= 1000)) return state_->note(failure("the camera needs ordinary numbers and a zoom from 0.001 to 1000"));
   state.camera_x = x; state.camera_y = y; state.zoom = zoom; state.turn = angle;
+  state.custom_camera = true;
   return success();
 }
 
@@ -584,6 +650,19 @@ Result Context::read(std::int64_t handle, const std::string &property, std::int6
   if (property == "time") return amount(state.total);
   if (property == "frames") return amount(double(state.frames));
   if (property == "suspended") return amount(state.suspended);
+  if (property == "canvas_width") return amount(state.width);
+  if (property == "canvas_height") return amount(state.height);
+  if (property == "canvas_scale") return amount(state.scale);
+  if (property == "pointer_events") return amount(double(state.pointer_events.size()));
+  if (property == "event_kind" || property == "event_id" || property == "event_x" || property == "event_y") {
+    if (index < 0 || std::size_t(index) >= state.pointer_events.size())
+      return state.note(failure("there is no pointer event with that number"));
+    const auto &event = state.pointer_events[std::size_t(index)];
+    if (property == "event_kind") return amount(static_cast<int>(event.kind));
+    if (property == "event_id") return amount(double(event.id));
+    if (event.kind == PointerKind::cancel) return amount(0);
+    return amount(property == "event_x" ? state.canvas_x(event.x) : state.canvas_y(event.y));
+  }
   const auto px = state.pointer_known ? state.canvas_x(state.pointer_px) : 0.0;
   const auto py = state.pointer_known ? state.canvas_y(state.pointer_py) : 0.0;
   if (property == "pointer_x") return amount(px);

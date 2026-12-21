@@ -5892,6 +5892,7 @@ void VM::executeInstruction(const Instruction &instr) {
       game::Result result;
       const auto &op = contract->operation;
       if (op == "open") result = game_.open(text_arg(0), word_arg(1), word_arg(2));
+      else if (op == "open_canvas") result = game_.open(text_arg(0), word_arg(1), word_arg(2), true);
       else if (op == "load") result = game_.load(word_arg(0), text_arg(1), text_arg(2));
       else if (op == "begin_frame") result = game_.begin_frame(word_arg(0), word_arg(1));
       else if (op == "wait_frame") result = game_.begin_frame(word_arg(0), word_arg(1), true);
@@ -5899,6 +5900,8 @@ void VM::executeInstruction(const Instruction &instr) {
       else if (op == "close") result = game_.close(word_arg(0));
       else if (op == "release") result = game_.release(word_arg(0));
       else if (op == "camera") result = game_.camera(word_arg(0), real_arg(1), real_arg(2), real_arg(3), real_arg(4));
+      else if (op == "push_clip") result = game_.push_clip(word_arg(0), real_arg(1), real_arg(2), real_arg(3), real_arg(4));
+      else if (op == "pop_clip") result = game_.pop_clip(word_arg(0));
       else if (op == "sprite") result = game_.sprite(word_arg(0), word_arg(1), real_arg(2), real_arg(3), real_arg(4), real_arg(5), real_arg(6), word_arg(7));
       else if (op == "region") result = game_.region(word_arg(0), word_arg(1), word_arg(2), word_arg(3), word_arg(4));
       else if (op == "shape") result = game_.shape(word_arg(0), text_arg(1), real_arg(2), real_arg(3), real_arg(4), real_arg(5), real_arg(6), word_arg(7));

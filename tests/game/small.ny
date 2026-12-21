@@ -14,13 +14,15 @@ fn check(outcome: Result<bool, text>) -> bool
 end fn
 
 fn main() -> i32
-    match open_game("Small", 320, 180)
+    match open_canvas("Small", 320, 180)
         Result.Error(message) -> println(message)
         Result.Ok(game) ->
             let mut frames = 0
             let mut ready = check(wait_frame(game, rgb(0, 0, 0)))
             while ready
+                push_clip(game, 0.0, 0.0, canvas_width(game), canvas_height(game))
                 draw_circle(game, 160.0, 90.0, 20.0, rgb(255, 0, 0))
+                pop_clip(game)
                 if is_key_down(game, "space") then
                     println("unexpected key")
                 end if
