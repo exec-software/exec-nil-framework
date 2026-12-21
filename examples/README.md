@@ -30,12 +30,18 @@ Hello from Ny
 
 The checked-in source is [`tests/smoke/hello.ny`](../tests/smoke/hello.ny).
 
-## Seat reservations with checked properties
+## Checked properties and calls
 
-Compare [Ny](proofs/reservations.ny) with [Matrix](proofs/reservations.matrix).
-Both programs check the same five guarantees, then exercise valid and
-oversized bookings. See [compile-time properties](../docs/language-reference/properties.md)
-for the Z3 build option and the commands to run them.
+- **Seat reservations** in [Ny](proofs/reservations.ny) and
+  [Matrix](proofs/reservations.matrix) check the same five guarantees, then
+  exercise valid and oversized bookings.
+- **Packet lengths** in [Ny](proofs/calls.ny) and [Matrix](proofs/calls.matrix)
+  show how a caller proves two input requirements before subtracting a header.
+  A 1,500-byte packet with a 20-byte header yields 1,480 payload bytes.
+  A negative or oversized header yields zero.
+
+See [compile-time properties](../docs/language-reference/properties.md)
+for the Z3 build option and the commands to run the examples.
 
 ## Mixed-language project
 

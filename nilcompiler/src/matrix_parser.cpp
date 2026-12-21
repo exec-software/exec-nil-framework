@@ -282,8 +282,9 @@ void parser::prescan_declarations() {
 
     // A name at the end of a predicate or guard can touch 'begin paragraph'.
     // It is a reference, and must never set the spelling of a later function.
-    if (here.is(kw::giving) && next.is_name() && i + 2 < tokens_.size() &&
-        tokens_[i + 2].is(kw::always))
+    if (here.is(kw::requires_) ||
+        (here.is(kw::giving) && next.is_name() && i + 2 < tokens_.size() &&
+         tokens_[i + 2].is(kw::always)))
       in_proof_header = true;
     if (here.is(kw::begin) || here.is(kw::end)) in_proof_header = false;
     if (in_proof_header && next.is(kw::begin) && i + 2 < tokens_.size() &&
@@ -1044,6 +1045,16 @@ parser::parse_paragraph(bool is_public, int line, const std::string &name,
       return_type && *return_type == "i64")
     return_type = std::string("i32");
 
+  // At a paragraph header, 'requires' describes the inputs a caller must
+  // supply. Book and library authority declarations have a separate grammar.
+  std::vector<ny::ast_precondition> preconditions;
+  while (match(kw::requires_)) {
+    const auto condition_line = previous().line;
+    if (context != paragraph_context::free)
+      error(previous(), "only free paragraphs can declare proof clauses");
+    preconditions.push_back({parse_expression(), condition_line});
+  }
+
   // 'giving' binds the output, 'always' states its property and 'provided'
   // guards the claim. Only the predicate can refer to this clause's output.
   std::vector<ny::ast_proof_clause> proof_clauses;
@@ -1125,6 +1136,7 @@ parser::parse_paragraph(bool is_public, int line, const std::string &name,
       std::vector<ny::ast_generic_param>{}, is_public, line,
       std::vector<ny::ast_annotation>{}, is_virtual, is_abstract, is_override);
   decl->source_file = filename_;
+  decl->preconditions = std::move(preconditions);
   decl->proof_clauses = std::move(proof_clauses);
   return decl;
 }
@@ -2136,6 +2148,8 @@ parser::finish_intrinsic(bool is_public, int line, const std::string &name,
   if (match(kw::receives)) params = parse_parameters(param_names);
   std::optional<std::string> return_type = std::string("void");
   if (match(kw::returns)) return_type = parse_type();
+  if (check(kw::requires_) || check(kw::giving))
+    error(peek(), "intrinsic declarations cannot carry proof clauses");
   skip_terminators();
   auto decl = std::make_shared<ny::ast_function_decl>(
       resolve_name(name), params, return_type, nullptr,

@@ -934,6 +934,11 @@ if(BUILD_TESTING)
                 --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
                 ${NIL_PROOF_TEST_ARGS})
         set_tests_properties(nil.proof-contract PROPERTIES LABELS "matrix;ny;routes;typecheck" TIMEOUT 180)
+        add_test(NAME nil.caller-contract
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/caller_contract.py"
+                --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
+                ${NIL_PROOF_TEST_ARGS})
+        set_tests_properties(nil.caller-contract PROPERTIES LABELS "matrix;ny;routes;typecheck" TIMEOUT 180)
         add_test(NAME nil.checked-conversion-intrinsic-contract
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/checked_conversion_intrinsic_contract.py"
                 --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>

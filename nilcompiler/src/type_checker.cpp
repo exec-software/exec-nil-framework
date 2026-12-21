@@ -14,7 +14,6 @@
 #include "numeric_literal.hpp"
 #include "scalar_text.hpp"
 #include "ownership_check.hpp"
-#include "proof_check.hpp"
 #include "standard_namespace.hpp"
 #include <algorithm>
 #include <cctype>
@@ -596,19 +595,35 @@ bool type_checker::check(ast_program &program) {
     if (!declaration || declaration->kind != ast_node_kind::function_decl_node) continue;
     auto &fn = static_cast<ast_function_decl &>(*declaration);
     fn.checked_proofs = false;
-    if (!fn.proof_clauses.empty()) subjects.push_back(&fn);
+    if (fn.has_contract()) subjects.push_back(&fn);
   }
   requires_proof_check_ = !subjects.empty();
   if (diagnostics_.empty()) {
     for (const auto *fn : subjects) {
-      if (auto error = check_properties(*fn)) {
+      if (auto error = check_properties(*fn, proof_calls_)) {
         diagnostics_.push_back({error->line, "Proof of '" + fn->name + "' failed: " +
             error->message, fn->source_file, {}});
         break;
       }
     }
-    if (diagnostics_.empty())
+    // Only a call actually visited by symbolic execution has a path proof.
+    // An enclosing declaration alone tells us nothing about nested lambdas,
+    // tests, examples or other execution contexts.
+    if (diagnostics_.empty()) {
+      for (auto *call : partial_calls_) {
+        const auto &edge = proof_calls_.at(call);
+        if (edge.discharged) continue;
+        if (auto error = check_closed_call(*call, proof_calls_)) {
+          diagnostics_.push_back({error->line, "Call to '" + edge.target->name +
+              "' failed: " + error->message, edge.source_file, {}});
+          break;
+        }
+      }
+    }
+    if (diagnostics_.empty()) {
       for (auto *fn : subjects) fn->checked_proofs = true;
+      for (auto *call : partial_calls_) call->checked_preconditions = true;
+    }
   }
   if (!diagnostics_.empty()) {
     for (auto *expression : ownership.expressions) expression->checked_ownership = false;
@@ -2804,6 +2819,14 @@ void type_checker::visit(ast_program &p) {
     }
     const auto qualified = declaration_module.empty() ? name : declaration_module + "::" + name;
     const auto [previous, inserted] = declaration_owners.emplace(qualified, declaration.get());
+    if (!inserted && declaration->kind == ast_node_kind::function_decl_node &&
+        previous->second->kind == declaration->kind &&
+        (static_cast<const ast_function_decl &>(*declaration).has_contract() ||
+         static_cast<const ast_function_decl &>(*previous->second).has_contract())) {
+      diagnostic_source_scope source_scope(diagnostic_source_file_, declaration->source_file);
+      add_error(declaration->line, "Duplicate declaration of contracted function '" + qualified + "'");
+      declaration_conflict = true;
+    }
     if (!inserted && previous->second->kind != declaration->kind) {
       diagnostic_source_scope source_scope(diagnostic_source_file_, declaration->source_file);
       add_error(declaration->line, "Declaration '" + qualified +
@@ -2827,6 +2850,7 @@ void type_checker::visit(ast_program &p) {
           : global_module + "::" + variable.name, &variable);
     } else if (declaration->kind == ast_node_kind::function_decl_node) {
       const auto &function = static_cast<const ast_function_decl &>(*declaration);
+      has_preconditions_ |= !function.preconditions.empty();
       function_declaration_names_[&function] = global_module.empty() ? function.name
           : global_module + "::" + function.name;
     } else if (declaration->kind == ast_node_kind::import_decl_node) {
@@ -3415,6 +3439,8 @@ void type_checker::visit(ast_function_decl &p) {
 
   // Bind parameter uses in guards and predicates for the same source index
   // used by the editor. The result has its own scope in each predicate.
+  for (auto &requirement : p.preconditions)
+    if (requirement.predicate) requirement.predicate->accept(*this);
   for (auto &clause : p.proof_clauses) {
     if (clause.guard) clause.guard->accept(*this);
     symbols_.enter_scope();
@@ -5454,6 +5480,8 @@ bool type_checker::check_runtime_primitive(ast_call_expr &e) {
     return true;
   }
   const auto &function = static_cast<const ast_function_decl &>(*worker->defining_node);
+  if (!function.preconditions.empty())
+    add_error(e.line, "parallel_map requires a worker without preconditions");
   if (!function.generic_params.empty() || function.params.size() != 1 || !function.body)
     add_error(e.line, "parallel_map worker must be a nongeneric source function with one scalar parameter");
   if (!is_symbol_visible(worker, current_module_.value_or("")))
@@ -5601,6 +5629,7 @@ static callable_parameter_contract callable_parameters(
 }
 
 void type_checker::visit(ast_call_expr &e) {
+  e.checked_preconditions = false;
   // Dotted namespace syntax is the same static call as `module::function`.
   // Normalize only a proven namespace receiver, before any argument or method
   // checking; lexical object receivers retain their ordinary member path.
@@ -5681,9 +5710,9 @@ void type_checker::visit(ast_call_expr &e) {
   e.class_instance_call = false;
   e.class_argument_types.clear();
   const bool saved_class_call = checking_class_call_;
-  const auto *saved_direct_callee = direct_call_callee_;
+  const auto *saved_direct_callee = direct_call_;
   checking_class_call_ = true;
-  direct_call_callee_ = e.callee.get();
+  direct_call_ = &e;
   if (e.callee && !bounded_receiver)
     e.callee->accept(*this);
   if (e.callee && e.callee->inferred_type == std::optional<std::string>("anything")) {
@@ -5692,7 +5721,7 @@ void type_checker::visit(ast_call_expr &e) {
     e.rejected_dynamic_operation = message;
   }
   checking_class_call_ = saved_class_call;
-  direct_call_callee_ = saved_direct_callee;
+  direct_call_ = saved_direct_callee;
   const bool signature_eligible = signature_selected && diagnostics_.size() == signature_errors;
 
   // A direct `ref local` argument can mean an object handle or a caller binding.
@@ -6442,6 +6471,21 @@ void type_checker::visit(ast_call_expr &e) {
       if (s->kind == symbol_kind::function_symbol) {
         if (!order_named_arguments(callable_parameters(s->params))) return;
         validate_call_arity(*s, e.args.size(), id->name);
+        if (s->defining_node && s->defining_node->kind == ast_node_kind::function_decl_node) {
+          const auto *target = static_cast<const ast_function_decl *>(s->defining_node);
+          if (target->has_contract()) {
+            auto exact = function_declaration_names_.find(target);
+            if (exact == function_declaration_names_.end() || id->resolved_function_name != exact->second) {
+              add_error(e.line, "Contracted call needs an exact free function target");
+            } else {
+              const auto [edge, inserted] = proof_calls_.emplace(
+                  &e, proof_call{target, diagnostic_source_file_});
+              if (edge->second.target != target)
+                add_error(e.line, "Contracted call has inconsistent targets");
+              if (inserted && !target->preconditions.empty()) partial_calls_.push_back(&e);
+            }
+          }
+        }
         std::map<std::string, std::string> substitutions;
 
         const auto generic_inference_errors = diagnostics_.size();
@@ -6686,6 +6730,11 @@ void type_checker::visit(ast_call_expr &e) {
           apply_argument_array_context(callable, {});
           last_expr_type_ = resolve_type(signature->second);
         } else {
+          // Legacy indirect NIL calls can resolve a text slot as a function
+          // name. Without a callable signature there is no static target or
+          // opportunity to enforce its input domain.
+          if (has_preconditions_)
+            add_error(e.line, "Calling a variable without a function type cannot prove preconditions");
           last_expr_type_ = type_any;
         }
       }
@@ -7688,7 +7737,11 @@ void type_checker::visit(ast_identifier_expr &e) {
         if (found != function_declaration_names_.end())
           e.resolved_function_name = found->second;
       }
-      if (direct_call_callee_ != &e && std::any_of(value.params.begin(), value.params.end(),
+      const bool direct = direct_call_ && direct_call_->callee.get() == &e;
+      if (value.defining_node && !direct &&
+          !static_cast<const ast_function_decl *>(value.defining_node)->preconditions.empty())
+        add_error(e.line, "Functions with preconditions must be called directly");
+      if (!direct && std::any_of(value.params.begin(), value.params.end(),
             [](const ast_param &parameter) { return parameter.is_ref; }))
         add_error(e.line, "Functions with reference parameters must be called directly; reference-parameter function values are unavailable");
       e.checked_callable_parameters = callable_parameters(value.params);

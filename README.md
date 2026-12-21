@@ -85,9 +85,11 @@ The framework includes:
   splitting and literal replacement.
 - **Checked properties.** In a compiler built with Z3, Ny and Matrix can
   [prove facts about scalar functions](docs/language-reference/properties.md)
-  for every input in a stated domain. A failed proof can show the exact
-  input that breaks the guarantee. The compiler checks intermediate
-  overflows before generating NIL.
+  for every input in a stated domain. The compiler checks intermediate
+  arithmetic for overflow and proves that direct calls satisfy the callee's
+  input requirements. A failed proof can show the exact input that breaks
+  the guarantee. See the packet examples in [Ny](examples/proofs/calls.ny)
+  and [Matrix](examples/proofs/calls.matrix).
 - **Pattern loops.** [Loop while a variant matches](docs/language-reference/statements.md#while-a-variant-matches)
   in either language. For example, [checked arithmetic](docs/standard-library/checked-arithmetic.md)
   can double a buffer capacity until the next value would overflow.

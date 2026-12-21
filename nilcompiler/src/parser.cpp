@@ -1504,14 +1504,16 @@ parser::parse_function_declaration(visibility_kind vis, bool is_abstract,
     return_type = symbol_table_.canonicalize_type_name(type_str);
   }
 
-  // Parse optional where clause
-  auto where_constraints = parse_where_clause();
-  validate_where_parameters(generic_params, where_constraints);
-  // Merge where constraints into generic params
-  for (auto &gp : generic_params) {
-    if (where_constraints.count(gp.name)) {
-      auto &bounds = where_constraints[gp.name];
-      gp.bounds.insert(gp.bounds.end(), bounds.begin(), bounds.end());
+  // 'where T: Trait' constrains a type. Parse 'where (predicate)' below,
+  // after the function's value parameters have entered scope.
+  if (check(token_kind::where_kw) && !check_ahead(token_kind::left_paren)) {
+    auto where_constraints = parse_where_clause();
+    validate_where_parameters(generic_params, where_constraints);
+    for (auto &gp : generic_params) {
+      if (where_constraints.count(gp.name)) {
+        auto &bounds = where_constraints[gp.name];
+        gp.bounds.insert(gp.bounds.end(), bounds.begin(), bounds.end());
+      }
     }
   }
 
@@ -1565,6 +1567,15 @@ parser::parse_function_declaration(visibility_kind vis, bool is_abstract,
     symbol_table_.insert_symbol(ps);
   }
 
+  while (match(token_kind::where_kw)) {
+    ast_precondition condition;
+    condition.line = previous().line;
+    consume(token_kind::left_paren, "Expected '(' before the input condition");
+    condition.predicate = parse_expression();
+    consume(token_kind::right_paren, "Expected ')' after the input condition");
+    fn->preconditions.push_back(std::move(condition));
+  }
+
   // This pair starts a function contract only here. Ordinary assert.method
   // statements and attached property tests keep their existing grammars.
   while (check(token_kind::assert_kw) && check_ahead(token_kind::property_kw)) {
@@ -1612,8 +1623,8 @@ parser::parse_function_declaration(visibility_kind vis, bool is_abstract,
     }
   }
 
-  if (is_intrinsic && !fn->proof_clauses.empty())
-    add_error_at_line(fn->proof_clauses.front().line,
+  if (is_intrinsic && fn->has_contract())
+    add_error_at_line(fn->contract_line(),
                       "Intrinsic and interop declarations cannot carry proof clauses");
 
   // If intrinsic (or abstract) and no brace, assume no body (bodiless declaration)
@@ -1661,8 +1672,8 @@ parser::parse_function_declaration(visibility_kind vis, bool is_abstract,
         k == token_kind::module_kw || k == token_kind::import_kw ||
         k == token_kind::trait_kw || k == token_kind::annotation) {
       // Bodiless forward declaration
-      if (!fn->proof_clauses.empty())
-        add_error_at_line(fn->proof_clauses.front().line,
+      if (fn->has_contract())
+        add_error_at_line(fn->contract_line(),
                           "A proof requires a function body");
       symbol_table_.leave_scope();
       return fn;
@@ -5205,8 +5216,8 @@ std::shared_ptr<ast_decl> parser::parse_impl_declaration() {
     if (decl) {
       if (decl->kind == ast_node_kind::function_decl_node) {
         auto method = std::static_pointer_cast<ast_function_decl>(decl);
-        if (!method->proof_clauses.empty())
-          add_error_at_line(method->proof_clauses.front().line,
+        if (method->has_contract())
+          add_error_at_line(method->contract_line(),
                             "Only free functions can declare proof clauses");
         methods.push_back(method);
       } else {
@@ -5378,8 +5389,8 @@ parser::parse_class_declaration(visibility_kind visibility, bool is_abstract) {
                                              member_annotations);
       if (decl) {
         auto fn = std::static_pointer_cast<ast_function_decl>(decl);
-        if (!fn->proof_clauses.empty())
-          add_error_at_line(fn->proof_clauses.front().line,
+        if (fn->has_contract())
+          add_error_at_line(fn->contract_line(),
                             "Only free functions can declare proof clauses");
         fn->is_virtual = is_virtual;
         fn->is_abstract = is_abstract_method;

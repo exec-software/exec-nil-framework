@@ -2,6 +2,7 @@
 #define NY_COMPILER_TYPE_CHECKER_HPP
 
 #include "ast.hpp"
+#include "proof_check.hpp"
 #include "semantic_index.hpp"
 #include <map>
 #include <memory>
@@ -304,7 +305,10 @@ private:
       std::vector<ast_switch_arm> &arms, bool value_switch, bool &checked);
 
   bool checking_class_call_ = false;
-  const ast_expr *direct_call_callee_ = nullptr;
+  const ast_call_expr *direct_call_ = nullptr;
+  bool has_preconditions_ = false;
+  proof_calls proof_calls_;
+  std::vector<ast_call_expr *> partial_calls_;
   std::vector<ast_attempt_stmt *> checked_attempts_;
   std::vector<ast_fault_handler *> checked_fault_handlers_;
   std::vector<ast_raise_stmt *> checked_raises_;

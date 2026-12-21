@@ -471,6 +471,13 @@ struct ast_param {
 
 // Declarations
 
+// Input conditions are obligations at calls. Unlike a postcondition guard,
+// they restrict the domain of the whole function.
+struct ast_precondition {
+  ast_expr_ptr predicate;
+  int line = 0;
+};
+
 // A compile-time postcondition. The binder names the returned value inside
 // the predicate only. An absent guard means the predicate is unconditional.
 struct ast_proof_clause {
@@ -484,8 +491,15 @@ struct ast_proof_clause {
 // Function declaration
 struct ast_function_decl : public ast_decl {
   bool checked_ownership = false;
+  std::vector<ast_precondition> preconditions;
   std::vector<ast_proof_clause> proof_clauses;
   bool checked_proofs = false;
+  bool has_contract() const { return !preconditions.empty() || !proof_clauses.empty(); }
+  int contract_line() const {
+    if (!preconditions.empty()) return preconditions.front().line;
+    return proof_clauses.empty() ? line : proof_clauses.front().line;
+  }
+
   std::string name;
   std::vector<ast_param> params;
   std::vector<ast_generic_param> generic_params;
@@ -1119,6 +1133,7 @@ struct ast_if_expr : public ast_expr {
 };
 
 struct ast_call_expr : public ast_expr {
+  bool checked_preconditions = false;
   // Compiler-owned operations; ordinary user calls never acquire this proof.
   std::optional<std::string> checked_any_type_test;
   std::string ownership_operation;

@@ -350,6 +350,14 @@ void analysis_session::reflect(const ast_program &program, const std::string &pa
     r.qualified_name = join(scope, r.name);
     const int id = append(r, &d);
     if (id < 0) return;
+    if (function) for (const auto &condition : function->preconditions) {
+      if (preconditions.size() >= declaration_limit || !reserve_bytes(sizeof(reflected_precondition))) {
+        truncated = true;
+        return;
+      }
+      preconditions.push_back({id, source_line(condition.line),
+                               semantic_checked && function->checked_proofs});
+    }
     if (function) for (const auto &claim : function->proof_clauses) {
       if (properties.size() >= declaration_limit || !reserve_bytes(sizeof(reflected_property))) {
         truncated = true;
@@ -978,6 +986,16 @@ std::string analysis_session::json(bool success) const {
     out << "]}";
   }
   out << ']';
+  if (!preconditions.empty()) {
+    out << ",\"preconditions\":[";
+    for (std::size_t i = 0; i < preconditions.size(); ++i) {
+      if (i) out << ',';
+      const auto &p = preconditions[i];
+      out << "{\"owner_id\":" << p.owner_id << ",\"line\":" << p.line
+          << ",\"verified\":" << (p.verified ? "true" : "false") << '}';
+    }
+    out << ']';
+  }
   if (!properties.empty()) {
     out << ",\"properties\":[";
     for (std::size_t i = 0; i < properties.size(); ++i) {

@@ -23,6 +23,11 @@ output binding relation as assembly (`giving`), the universal condition
 result identifier avoids reserving `result` or hiding a parameter. Each
 predicate has its own scope and the guard sees only parameters.
 
+Ny constrains a type with `where T: Trait` and an input with
+`where (predicate)`. Matrix uses `requires` in a paragraph header.
+A book-level authority declaration remains reserved. Each precondition
+sees only the parameters and precedes all output properties.
+
 Both parsers produce the same function clauses. Normal type checking
 resolves integer widths and lexical references before the verifier runs.
 The semantic index includes result bindings and references to parameters.
@@ -30,7 +35,11 @@ Successful proof checking confers no authority to change code generation.
 
 ## Verification condition
 
-Let D describe all input values of the parameter types. Let G be a guard,
+Start with all input values of the parameter types. For each requirement
+in order, rule out undefined expressions in the domain so far, then
+intersect it with the requirement and check that an input remains.
+
+Let D be this resulting domain. Let G be a guard,
 P the predicate, R the relation between inputs and the actual returned
 value, and H the union of reachable arithmetic errors, out-of-range
 storage conversions and missing returns. An unguarded clause has G true.
@@ -51,10 +60,34 @@ magnitudes and restores the sign to agree with NIL truncation. Remainder
 uses the same quotient and checks that the quotient fits. Short-circuit
 operators and branch conditions restrict the paths on which hazards apply.
 
+## Direct calls
+
+The type checker records a declaration identity for each direct call to a
+contracted function after ordering named arguments. Symbolic execution
+checks each argument at its own width and the target parameter width.
+For a reachable call, the caller must imply every input requirement in
+order. The checker substitutes actual arguments into the resolved body
+and uses conditional expressions to combine the values of its returns.
+Each callee also undergoes verification independently. No return clause
+is accepted as an axiom. A cycle in the active call stack is an error.
+
+Functions declaring input requirements or invoking partial functions must
+be safe over their entire domain D. This includes computations that decide
+whether a call is reached. Output guards cannot conceal a violated input
+requirement. A remaining call outside a checked body must be provable with
+an empty environment, such as a call with literal arguments. Only the
+actual call nodes visited in a successful check receive approval.
+
+The source checker rejects escaping a partial function as a value,
+passing it to a parallel worker, and untyped variable dispatch in programs
+with preconditions. Code generation checks the call and target again.
+Foreign callers and hand-written NIL remain outside the source proof.
+
 Bodies are acyclic. Immutable bindings let a block return only the condition
 under which control continues past it. This avoids enumerating path lists.
 The initial limits per function are 64 input parameters, 32 clauses,
-4,096 visited expression and statement nodes and nesting depth 128.
+4,096 visited expression and statement nodes, nesting depth 128 per body
+and up to 32 active bodies. The node budget includes expanded calls.
 Solver queries have a 1.5 second limit and a resource limit. The checker
 also applies a five second budget across queries in each function.
 
@@ -66,14 +99,17 @@ property within this model. It supplies no machine-code certificate, no
 theorem about foreign code, and no assumption for callers or optimizers.
 NIL execution, LLVM and the platform still need their own validation.
 
-The compiler rejects a property-bearing unit if semantic checking fails,
+The compiler rejects a contract-bearing unit if semantic checking fails,
 including under `--no-typecheck`. Code generation independently refuses
-unchecked functions. With no property clauses the ordinary path stays
+unchecked functions. With no contract clauses the ordinary path stays
 available on hosts without a solver. Builds that enable Z3 must supply
 its library on the compiler host if linked dynamically.
 
 The [regression suite](../../tests/tools/proof_contract.py) checks both
 grammars, success reports, imported failures, guard scope, overflow,
 missing returns, preservation of earlier artifacts and execution after
-erasing the clauses. The [notebook comparison](../../notebook/2026-12-21-rattle-and-nil.md)
+erasing the clauses. The [caller suite](../../tests/tools/caller_contract.py)
+also checks nested calls, ordered requirements, callback rejection and
+cross-language calls through source and binary libraries.
+The [notebook comparison](../../notebook/2026-12-21-rattle-and-nil.md)
 records the remaining differences from Rattle.

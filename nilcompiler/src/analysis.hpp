@@ -22,6 +22,10 @@ struct reflected_declaration {
   int line = 0, parent_id = -1;
   bool is_public = false, semantic_checked = false;
 };
+struct reflected_precondition {
+  int owner_id, line;
+  bool verified;
+};
 struct reflected_property {
   int owner_id, line;
   bool conditional, verified;
@@ -68,6 +72,7 @@ struct analysis_session {
   std::size_t diagnostic_bytes = 0;
   std::vector<reflected_declaration> declarations;
   std::vector<reflected_annotation> annotations;
+  std::vector<reflected_precondition> preconditions;
   std::vector<reflected_property> properties;
   void add(std::string code, std::string severity, std::string message,
            const std::string &path = {}, int line = 0, int column = 0,
