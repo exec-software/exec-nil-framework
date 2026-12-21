@@ -1,7 +1,10 @@
 # nypm: Ny package-manager proposal
 
 - **Status:** Proposal
-- **Implementation:** No `nypm` executable is currently built or shipped
+- **Implementation:** No `nypm` executable is currently built or shipped.
+  Milestones 1–3 (manifest and lock file, deterministic resolution, compiler
+  integration) are implemented in `nilbuild` as
+  [source packages](NIL-0032-source-packages.md).
 
 `nypm` is the canonical name for Ny's future package manager. The earlier
 `NYSLong`/`nyslong` name is retired and should not appear in commands, file

@@ -22,6 +22,8 @@ command-line help, and executable tests as bugs.
   boundaries.
 - [Projects and analysis](tools/projects.md) — one configuration for checking,
   VM/native builds, running and live editor analysis.
+- [Packages](tools/packages.md) — source packages from git, locked by commit
+  and checked by digest.
 - [Developer tooling](developer-tooling.md) — current editor support and the
   sequence toward shared workspace semantics.
 - [Platform behavior](platform-behavior.md) — line endings, path separators, and

@@ -448,6 +448,6 @@ the utility's incomplete desktop-automation features. See the
 ## Components without shipped commands
 
 - `nilaix` is an experimental source tree, not an SDK command.
-- `nypm` is a package-manager proposal; there is no `nypm` executable yet.
+- `nypm` is a package-manager proposal; there is no `nypm` executable yet. `nilbuild` resolves source packages from git; see [packages](packages.md).
 - The AI context extractor exists as C++ implementation code under
   `nilcompiler/src`, but it is not currently built as a standalone CLI.

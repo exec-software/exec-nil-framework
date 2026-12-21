@@ -982,6 +982,13 @@ if(BUILD_TESTING)
                     ${NY_IDENTITY_TEST_ARGUMENTS}
         )
         set_tests_properties(ny.release-identity PROPERTIES LABELS "tools;release;rc" TIMEOUT 60)
+        add_test(NAME nilbuild.package-contract
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/package_contract.py"
+                --builder $<TARGET_FILE:nilbuild>
+                --compiler $<TARGET_FILE:nilcompiler>
+                --interpreter $<TARGET_FILE:nilinterpreter>)
+        set_tests_properties(nilbuild.package-contract PROPERTIES
+            LABELS "tools;project;rc" SKIP_RETURN_CODE 77 TIMEOUT 180)
         add_test(
             NAME nilbuild.project-contract
             COMMAND "${Python3_EXECUTABLE}"
