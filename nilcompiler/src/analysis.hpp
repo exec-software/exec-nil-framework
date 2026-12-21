@@ -26,6 +26,10 @@ struct reflected_precondition {
   int owner_id, line;
   bool verified;
 };
+struct reflected_invariant {
+  int owner_id, loop_line, line;
+  bool verified;
+};
 struct reflected_property {
   int owner_id, line;
   bool conditional, verified;
@@ -73,6 +77,7 @@ struct analysis_session {
   std::vector<reflected_declaration> declarations;
   std::vector<reflected_annotation> annotations;
   std::vector<reflected_precondition> preconditions;
+  std::vector<reflected_invariant> invariants;
   std::vector<reflected_property> properties;
   void add(std::string code, std::string severity, std::string message,
            const std::string &path = {}, int line = 0, int column = 0,

@@ -358,6 +358,14 @@ void analysis_session::reflect(const ast_program &program, const std::string &pa
       preconditions.push_back({id, source_line(condition.line),
                                semantic_checked && function->checked_proofs});
     }
+    if (function) for (const auto &[loop_line, line] : function->invariant_lines) {
+      if (invariants.size() >= declaration_limit || !reserve_bytes(sizeof(reflected_invariant))) {
+        truncated = true;
+        return;
+      }
+      invariants.push_back({id, source_line(loop_line), source_line(line),
+                            semantic_checked && function->checked_proofs});
+    }
     if (function) for (const auto &claim : function->proof_clauses) {
       if (properties.size() >= declaration_limit || !reserve_bytes(sizeof(reflected_property))) {
         truncated = true;
@@ -992,6 +1000,17 @@ std::string analysis_session::json(bool success) const {
       if (i) out << ',';
       const auto &p = preconditions[i];
       out << "{\"owner_id\":" << p.owner_id << ",\"line\":" << p.line
+          << ",\"verified\":" << (p.verified ? "true" : "false") << '}';
+    }
+    out << ']';
+  }
+  if (!invariants.empty()) {
+    out << ",\"invariants\":[";
+    for (std::size_t i = 0; i < invariants.size(); ++i) {
+      if (i) out << ',';
+      const auto &p = invariants[i];
+      out << "{\"owner_id\":" << p.owner_id << ",\"loop_line\":" << p.loop_line
+          << ",\"line\":" << p.line
           << ",\"verified\":" << (p.verified ? "true" : "false") << '}';
     }
     out << ']';

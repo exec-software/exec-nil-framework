@@ -27,9 +27,9 @@ The arrow-body shorthand `fn square(x) -> i32 => x * x` is not implemented.
 
 ## Compile-time properties
 
-Use [checked properties](properties.md) to prove facts about pure scalar
-functions. Place input requirements after the signature and before any
-result claims. Each kind of clause can stand alone.
+Use [checked properties](properties.md) to prove facts about pure functions
+with scalar results. Place input requirements after the signature and before
+any result claims. Each kind of clause can stand alone.
 
 | Clause | Ny | Matrix |
 | --- | --- | --- |
@@ -46,6 +46,12 @@ function, a call to a helper with input requirements needs arguments the
 compiler can prove from literals alone. For runtime inputs, use a checked
 wrapper that handles every value, as in the packet examples in
 [Ny](../../examples/proofs/calls.ny) and [Matrix](../../examples/proofs/calls.matrix).
+
+A checked function can also take a read-only `array<i64>` parameter
+(`array of number` in Matrix). The compiler reasons about its length and
+indexed reads. To verify a scan, put [loop invariants](statements.md#loop-invariants)
+inside a top-level `while` in a function with at least one input requirement
+or result claim.
 
 ## Parameters
 

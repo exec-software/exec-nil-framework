@@ -84,12 +84,16 @@ The framework includes:
   offer readable declarations, bounded regex matching with named captures,
   splitting and literal replacement.
 - **Checked properties.** In a compiler built with Z3, Ny and Matrix can
-  [prove facts about scalar functions](docs/language-reference/properties.md)
-  for every input in a stated domain. The compiler checks intermediate
+  [prove function properties](docs/language-reference/properties.md) for
+  every input in a stated domain. The compiler checks intermediate
   arithmetic for overflow and proves that direct calls satisfy the callee's
   input requirements. A failed proof can show the exact input that breaks
   the guarantee. See the packet examples in [Ny](examples/proofs/calls.ny)
   and [Matrix](examples/proofs/calls.matrix).
+  [Loop invariants](docs/language-reference/statements.md#loop-invariants)
+  let the compiler prove index bounds and progress in read-only array
+  scans. Try the [Ny scan](examples/proofs/scan.ny) or the
+  [Matrix scan](examples/proofs/scan.matrix).
 - **Pattern loops.** [Loop while a variant matches](docs/language-reference/statements.md#while-a-variant-matches)
   in either language. For example, [checked arithmetic](docs/standard-library/checked-arithmetic.md)
   can double a buffer capacity until the next value would overflow.

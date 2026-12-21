@@ -39,6 +39,12 @@ The checked-in source is [`tests/smoke/hello.ny`](../tests/smoke/hello.ny).
   show how a caller proves two input requirements before subtracting a header.
   A 1,500-byte packet with a 20-byte header yields 1,480 payload bytes.
   A negative or oversized header yields zero.
+- **Negative readings** in [Ny](proofs/scan.ny) and [Matrix](proofs/scan.matrix)
+  scan for the first negative number. The compiler proves that each read is
+  in bounds and the result is either the array length or the index of a
+  negative number. The example tests which match comes first with two
+  negative readings. That ordering is outside the proof. The three cases
+  print indices `2`, `3` and `0` for a match, no match and an empty array.
 
 See [compile-time properties](../docs/language-reference/properties.md)
 for the Z3 build option and the commands to run the examples.

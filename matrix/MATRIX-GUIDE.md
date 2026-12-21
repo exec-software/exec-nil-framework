@@ -365,6 +365,34 @@ repeat for each item in items ... end repeat
 repeat forever ... end repeat
 ```
 
+A [checked scan](../examples/proofs/scan.matrix) can read the length and
+elements of an `array of number`. In a paragraph with a `requires` or
+`giving` clause, put `always` immediately after the condition of a
+top-level `repeat while` to state a [loop invariant](../docs/language-reference/statements.md#loop-invariants).
+
+```matrix
+public first-negative receives items as array of number returns number
+    giving found always found is at least 0 and found is at most (the length of items)
+    giving found always found equals (the length of items) or (items at found) is less than 0
+begin paragraph
+    variable index as number is 0
+    repeat while index is less than (the length of items)
+        always index is at least 0
+        always index is at most (the length of items)
+        when (items at index) is less than 0 then
+            give index
+        end when
+        set index to index plus 1
+    end repeat
+    give index
+end paragraph
+```
+
+The compiler checks each invariant at entry and after every iteration that
+continues. Here the index must strictly increase. The two `giving` clauses
+prove that the result is either the length or a valid index of a negative
+reading. The example tests that the scan picks the first match.
+
 The [pattern loop](../docs/language-reference/statements.md#while-a-variant-matches)
 calls `next` once per attempt and stops when the result no longer matches.
 The payload binding is local to one iteration.

@@ -307,6 +307,9 @@ private:
   bool checking_class_call_ = false;
   const ast_call_expr *direct_call_ = nullptr;
   bool has_preconditions_ = false;
+  bool has_array_contracts_ = false;
+  ast_function_decl *proof_owner_ = nullptr;
+  std::vector<ast_while_stmt *> invariant_loops_;
   proof_calls proof_calls_;
   std::vector<ast_call_expr *> partial_calls_;
   std::vector<ast_attempt_stmt *> checked_attempts_;

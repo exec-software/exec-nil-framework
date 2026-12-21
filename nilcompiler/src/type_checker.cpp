@@ -597,7 +597,7 @@ bool type_checker::check(ast_program &program) {
     fn.checked_proofs = false;
     if (fn.has_contract()) subjects.push_back(&fn);
   }
-  requires_proof_check_ = !subjects.empty();
+  requires_proof_check_ = !subjects.empty() || !invariant_loops_.empty();
   if (diagnostics_.empty()) {
     for (const auto *fn : subjects) {
       if (auto error = check_properties(*fn, proof_calls_)) {
@@ -621,11 +621,20 @@ bool type_checker::check(ast_program &program) {
       }
     }
     if (diagnostics_.empty()) {
+      for (const auto *loop : invariant_loops_) {
+        if (!loop->checked_invariants) {
+          add_error(loop->line, "Loop invariant needs a verified function body");
+          break;
+        }
+      }
+    }
+    if (diagnostics_.empty()) {
       for (auto *fn : subjects) fn->checked_proofs = true;
       for (auto *call : partial_calls_) call->checked_preconditions = true;
     }
   }
   if (!diagnostics_.empty()) {
+    for (auto *loop : invariant_loops_) loop->checked_invariants = false;
     for (auto *expression : ownership.expressions) expression->checked_ownership = false;
     for (auto *function : ownership.functions) function->checked_ownership = false;
     for (auto *call : checked_parallel_calls_) {
@@ -1259,6 +1268,12 @@ bool type_checker::are_types_compatible(const type_info &t1,
                    t2.name + "'");
   }
 
+  // The proof assumes a real, typed array. Preserve its representation
+  // through nested containers, conditional joins, and writes as well as calls.
+  if (has_array_contracts_ && (t1.name.find("array<i64>") != std::string::npos ||
+                               t2.name.find("array<i64>") != std::string::npos))
+    return resolve_type(t1.name).name == resolve_type(t2.name).name;
+
   // Aggregate/function containers holding classes are invariant. In
   // particular a single-letter class name must not become a generic wildcard.
   if (type_contains_class(t1.name) || type_contains_class(t2.name))
@@ -1726,7 +1741,16 @@ bool type_checker::check_assignment_type(const type_info &expected,
   }
   const auto target = resolve_type(expected.name).name;
   const auto source = resolve_type(actual.name).name;
-  if (has_preconditions_ && parse_callable_signature(target) &&
+  // A legacy wildcard cannot establish the representation a checked array
+  // read relies on. A fresh empty array takes its type from its destination.
+  if (has_array_contracts_ && target.rfind("array<", 0) == 0 &&
+      target.find("array<i64>") != std::string::npos && value &&
+      value->kind == ast_node_kind::array_literal_expr_node &&
+      static_cast<const ast_array_literal_expr &>(*value).elements.empty()) {
+    value->inferred_type = target;
+    return true;
+  }
+  if ((has_preconditions_ || has_array_contracts_) && parse_callable_signature(target) &&
       !parse_callable_signature(source)) {
     if (value) add_error(value->line, "A callback needs a function value to preserve preconditions");
     return false;
@@ -3084,6 +3108,11 @@ void type_checker::visit(ast_program &p) {
     } else if (decl->kind == ast_node_kind::function_decl_node) {
       auto &function = static_cast<ast_function_decl &>(*decl);
       normalize_signature(function, {});
+      // Check canonical signatures so aliases carry the same obligations.
+      if (function.has_contract()) {
+        for (const auto &param : function.params)
+          if (param.type_name == "array<i64>") has_array_contracts_ = true;
+      }
       refresh_callable(function, function.name, true);
     } else if (decl->kind == ast_node_kind::impl_decl_node) {
       auto &impl = static_cast<ast_impl_decl &>(*decl);
@@ -3467,8 +3496,12 @@ void type_checker::visit(ast_function_decl &p) {
     if (clause.predicate) clause.predicate->accept(*this);
     symbols_.leave_scope();
   }
+  p.invariant_lines.clear();
   if (p.body) {
+    auto *previous_owner = proof_owner_;
+    proof_owner_ = &p;
     p.body->accept(*this);
+    proof_owner_ = previous_owner;
   }
 
   symbols_.leave_scope();
@@ -3576,6 +3609,9 @@ void type_checker::visit(ast_variable_decl &p) {
     candidate_type = resolved.has_value() ? *resolved : *p.type_name;
     var_type_name = resolve_type(candidate_type).name;
     type_info declared_type = {var_type_name, true};
+    if (!p.initializer && !checking_tuple_binding_ && has_array_contracts_ &&
+        var_type_name.rfind("array<", 0) == 0 && var_type_name.find("array<i64>") != std::string::npos)
+      add_error(p.line, "A checked array requires an initial value, use [] for an empty array");
     if (!p.initializer && !checking_tuple_binding_ && type_requires_dynamic_initialization(var_type_name)) {
       p.rejected_dynamic_initializer = true;
       add_error(p.line, "Binding of type '" + var_type_name +
@@ -4708,6 +4744,16 @@ void type_checker::visit(ast_struct_literal_expr &e) {
 }
 
 void type_checker::visit(ast_while_stmt &s) {
+  s.checked_invariants = false;
+  if (!s.invariants.empty()) {
+    invariant_loops_.push_back(&s);
+    if (!proof_owner_ || !proof_owner_->has_contract())
+      add_error(s.invariants.front().line, "Loop invariants require a function contract");
+    for (const auto &clause : s.invariants) {
+      if (proof_owner_) proof_owner_->invariant_lines.emplace_back(s.line, clause.line);
+      if (clause.predicate) clause.predicate->accept(*this);
+    }
+  }
   if (s.condition) {
     s.condition->accept(*this);
     if (last_expr_type_ && last_expr_type_->name != "bool" &&
@@ -6745,8 +6791,8 @@ void type_checker::visit(ast_call_expr &e) {
           // Legacy indirect NIL calls can resolve a text slot as a function
           // name. Without a callable signature there is no static target or
           // opportunity to enforce its input domain.
-          if (has_preconditions_)
-            add_error(e.line, "Calling a variable without a function type cannot prove preconditions");
+          if (has_preconditions_ || has_array_contracts_)
+            add_error(e.line, "Calling a variable without a function type cannot prove preconditions or array types");
           last_expr_type_ = type_any;
         }
       }
@@ -8491,7 +8537,10 @@ void type_checker::visit(ast_array_literal_expr &e) {
   // Recheck every element against the final width: a previously compatible
   // bool/i32 pair does not make bool compatible with a later i64 element.
   for (const auto &type : element_types) {
-    if (!are_types_compatible(*elem_type, type)) {
+    // An untyped element must not acquire i64 storage from a sibling.
+    const bool wildcard = has_array_contracts_ && elem_type->name == "i64" &&
+                          (type.name == "any" || type.name == "<unknown>");
+    if (wildcard || !are_types_compatible(*elem_type, type)) {
       const std::string message = "Array element type mismatch. Expected '" +
           elem_type->name + "', got '" + type.name + "'";
       add_error(e.line, message);
