@@ -400,9 +400,10 @@ private:
         for (auto *frame : controls_) {
           if (frame->target != value.checked_target) continue;
           merge(frame->exits, state_);
-          state_.reachable = false;
           break;
         }
+        // A terminating recover may have hidden the destination.
+        state_.reachable = false;
       }
       break;
     }
@@ -411,9 +412,9 @@ private:
         for (auto it = controls_.rbegin(); it != controls_.rend(); ++it) {
           if (!(*it)->is_loop) continue;
           check_repeat((*it)->entry, statement->line);
-          state_.reachable = false;
           break;
         }
+        state_.reachable = false;
       }
       break;
     case ast_node_kind::if_stmt_node: {
@@ -463,6 +464,19 @@ private:
     case ast_node_kind::attempt_stmt_node: {
       auto &value = static_cast<ast_attempt_stmt &>(*statement);
       const auto before = state_;
+      // Recovery sees only the bindings from before the attempt, and
+      // no arm can move those bindings. Analyze it first to learn whether
+      // any suspended transfer can resume. Its own transfers always count.
+      protect("fault recovery");
+      scoped_stmt(value.recover.get());
+      unprotect();
+      const bool resumes = state_.reachable;
+      std::vector<control_frame *> suspended;
+      if (!resumes) suspended = std::exchange(controls_, {});
+
+      // An unconditional replacement hides only destinations outside the
+      // attempt. Loops and switches inside it still collect their own exits.
+      state_ = before;
       protect("fault region");
       scoped_stmt(value.body.get());
       unprotect();
@@ -475,12 +489,9 @@ private:
         unprotect();
         completes |= state_.reachable;
       }
-      // Recovery runs even on a pending return, break or fault.
+      if (!resumes) controls_ = std::move(suspended);
       state_ = before;
-      protect("fault recovery");
-      scoped_stmt(value.recover.get());
-      unprotect();
-      state_.reachable &= completes;
+      state_.reachable = resumes && completes;
       break;
     }
     case ast_node_kind::raise_stmt_node:

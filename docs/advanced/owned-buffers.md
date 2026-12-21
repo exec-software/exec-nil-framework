@@ -85,7 +85,10 @@ without assuming a condition is constant or correlating repeated predicates.
 Value switches, expression matches, repeated query rows, inline tests and
 fault regions retain a stricter rule. They can move their own local buffers
 but cannot consume an owner declared outside the region. For example,
-`recover` can still read an outer owner after a pending return.
+`recover` can still read an outer owner after a pending return. If cleanup
+always returns, it [replaces a pending loop exit](../language-reference/faults.md#cleanup-and-replacement-exits).
+When cleanup can finish normally, the original `break` or `continue`
+still counts. Loops inside the attempt keep their own exit rules.
 
 [`--no-branch-ownership`](../tools/index.md#language-feature-switches)
 keeps the conservative joins for compatibility. It never disables move,

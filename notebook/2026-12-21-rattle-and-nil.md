@@ -123,6 +123,11 @@ It projects moves onto the bindings visible at that destination so an
 inner loan never escapes its scope. A loop must preserve outer owners on
 every path that repeats. Recovery can still execute after a pending
 return, so the restriction in fault regions applies at the move itself.
+One important exception concerns a move made *before* the attempt.
+If `recover` always returns, a pending `continue` never repeats the loop.
+Check cleanup against the entry bindings first. When it always replaces
+the transfer, hide the enclosing exit targets while checking the body and
+handlers. Inner loops and switches still need all their local checks.
 
 The [route tests](../tests/tools/ownership_branches.py) compare execution
 in both languages. The [native lifetime test](../tests/tools/native_owned_lifetime.py)

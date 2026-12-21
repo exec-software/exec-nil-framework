@@ -15,6 +15,8 @@ REPO = Path(__file__).resolve().parents[2]
 # Modes 0, 1 and 2 return through match, loop and switch respectively.
 # Mode 3 reads the original owner after the loop. The drain loop continues
 # with an expired exclusive loan and then consumes its owner before breaking.
+# In recovered, cleanup replaces either loop exit with a return. Only a
+# zero-trip loop can reach the final read of the original owner.
 FLOW = {
     'ny': """fn scan(mode: i64) -> i64
     let mut frame = owned<i64>(1)
@@ -62,11 +64,32 @@ fn drain() -> i64
     return total
 end fn
 
+fn recovered(mode: i64) -> i64
+    let mut frame = owned<i64>(1)
+    frame[0] = 60
+    for index in range(mode)
+        let saved = owned_move(frame)
+        attempt
+            if mode == 1 then
+                break
+            else
+                continue
+            end if
+        recover
+            return saved[0] + mode
+        end attempt
+    end for
+    return frame[0]
+end fn
+
 fn main() -> i32
     for mode in range(4)
         println(scan(mode))
     end for
     println(drain())
+    for mode in range(3)
+        println(recovered(mode))
+    end for
     return 0
 end fn
 """,
@@ -126,11 +149,32 @@ drain returns number begin paragraph
     give total
 end paragraph
 
+recovered receives mode as number returns number begin paragraph
+    own variable frame as array of number sized 1
+    set frame at 0 to 60
+    repeat for index from 0 to mode
+        move frame into saved
+        attempt
+            when mode equals 1 then
+                stop repeating
+            otherwise
+                continue repeating
+            end when
+        always
+            give (saved at 0) plus mode
+        end attempt
+    end repeat
+    give frame at 0
+end paragraph
+
 main returns override integer begin paragraph
     repeat for mode from 0 to 4
         say scan with mode
     end repeat
     say drain with nothing
+    repeat for mode from 0 to 3
+        say recovered with mode
+    end repeat
     give 0
 end paragraph
 """,
@@ -154,6 +198,16 @@ INVALID = [
     ('backedge', LOOP,
      'for index in range(2)\nlet moved = owned_move(frame)\nend for',
      'repeat for index from 0 to 2\nmove frame into moved\nend repeat'),
+    ('conditional-cleanup-break', MOVED,
+     'for index in range(2)\nlet saved = owned_move(frame)\nattempt\nbreak\nrecover\n'
+     'if mode == 1 then\nreturn saved[0]\nend if\nend attempt\nend for\nprintln(frame[0])',
+     'repeat for index from 0 to 2\nmove frame into saved\nattempt\nstop repeating\nalways\n'
+     'when mode equals 1 then\ngive saved at 0\nend when\nend attempt\nend repeat\nsay frame at 0'),
+    ('conditional-cleanup-continue', LOOP,
+     'for index in range(2)\nlet saved = owned_move(frame)\nattempt\ncontinue\nrecover\n'
+     'if mode == 1 then\nreturn saved[0]\nend if\nend attempt\nend for',
+     'repeat for index from 0 to 2\nmove frame into saved\nattempt\ncontinue repeating\nalways\n'
+     'when mode equals 1 then\ngive saved at 0\nend when\nend attempt\nend repeat'),
     ('break', MOVED,
      'while mode == 0\nlet moved = owned_move(frame)\nbreak\nend while\nprintln(frame[0])',
      'repeat while mode equals 0\nswitch mode\ncase 0 then\nmove frame into moved\n'
@@ -244,7 +298,7 @@ def main():
 
             flow = work / f'flow.{lang}'
             flow.write_text(FLOW[lang], encoding='utf-8', newline='\n')
-            execute(flow, '10\n21\n30\n40\n50\n')
+            execute(flow, '10\n21\n30\n40\n50\n60\n61\n62\n')
             for name, reason, ny, matrix in INVALID:
                 path = work / f'{name}.{lang}'
                 path.write_text(invalid_program(lang, ny, matrix), encoding='utf-8', newline='\n')
