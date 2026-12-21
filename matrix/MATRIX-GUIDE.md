@@ -657,6 +657,13 @@ scope exits, including through `give`, loop exits and fault unwinding. Owners
 and views cannot be parameters, results, fields or globals — read a scalar out
 to pass it elsewhere.
 
+A path that moves a buffer and then uses `give` exits the paragraph.
+A different path can still borrow the buffer. A `stop repeating` after a
+move carries the move to the end of the loop. A `continue repeating` must
+leave outer owners live for the next iteration. See the
+[downmix example](../examples/ownership/branches.matrix) and
+[compiler switches](../docs/tools/index.md#language-feature-switches).
+
 ---
 
 ## 12. Parallelism, time, assembly

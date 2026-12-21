@@ -2193,7 +2193,9 @@ expression. Matrix makes the target explicit with `stop switching` and
 remain loop-specific. `give` in a switch body returns from the paragraph.
 Each case has its own lexical scope, including across fallthrough, and local
 owners/borrows are cleaned up at case boundaries and transfers of control.
-Outer-owner movement across switch paths remains conservatively rejected.
+The original implementation rejected all outer-owner moves. The
+[branch ownership update](../../docs/advanced/owned-buffers.md#moves-across-branches)
+now tracks these moves in statement switches. Value switches retain the restriction.
 
 **Control-flow boundary found during review:** A loop exit from a switch
 expression could abandon pending operands in the containing expression, such

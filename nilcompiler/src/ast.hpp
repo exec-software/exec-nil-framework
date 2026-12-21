@@ -871,6 +871,7 @@ struct ast_for_in_stmt : public ast_stmt {
 // Infinite loop: `loop ... end loop`
 struct ast_loop_stmt : public ast_stmt {
   std::shared_ptr<ast_stmt> body;
+  bool pattern_loop = false; // Preserve the source form after expansion to loop + match.
 
   explicit ast_loop_stmt(std::shared_ptr<ast_stmt> b, int l = 0)
       : ast_stmt(ast_node_kind::loop_stmt_node, l), body(std::move(b)) {}

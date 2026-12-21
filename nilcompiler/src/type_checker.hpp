@@ -2,6 +2,7 @@
 #define NY_COMPILER_TYPE_CHECKER_HPP
 
 #include "ast.hpp"
+#include "compiler_features.hpp"
 #include "proof_check.hpp"
 #include "semantic_index.hpp"
 #include <map>
@@ -35,7 +36,9 @@ public:
   const std::optional<signature_result> &get_signature() const { return signature_; }
 
   // Entry point
-  bool check(ast_program &program, proof_record *record = nullptr);
+  bool check(ast_program &program, proof_record *record = nullptr,
+             compiler_features features = {});
+  bool requires_feature_check() const { return requires_feature_check_; }
   bool requires_proof_check() const { return requires_proof_check_; }
 
   // Diagnostics
@@ -164,6 +167,8 @@ public:
 private:
   bool inline_test_ = false;
   std::vector<bool *> checked_tests_;
+  compiler_features features_;
+  bool requires_feature_check_ = false;
   bool requires_proof_check_ = false;
   void check_test_annotations(const std::vector<ast_annotation> &annotations, int line);
   void check_test_target(const ast_decl &declaration);

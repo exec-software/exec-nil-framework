@@ -84,7 +84,7 @@ selection, limits and supported routes.
 
 ## `nilcompiler`
 
-`nilcompiler` parses and type-checks one or more `.ny` inputs. It can generate
+`nilcompiler` parses and type-checks Ny and Matrix inputs. It can generate
 NIL or use the optional LLVM backend.
 
 ```text
@@ -94,6 +94,30 @@ nilcompiler <input.ny> [more-inputs.ny ...] <output.nil>
 
 The explicit `--output` form is recommended because the positional output rule
 depends on the selected backend.
+
+### Language feature switches
+
+The three features below are **on by default** in both Ny and Matrix.
+The last setting for each feature wins. The same options work with
+`--analyze` and apply to the whole compilation, including imported source
+and the checked interfaces embedded in NIL libraries.
+
+| Enable | Disable | Behavior when disabled |
+| --- | --- | --- |
+| `--branch-ownership` | `--no-branch-ownership` | Use conservative joins for [owned buffers](../advanced/owned-buffers.md#moves-across-branches). A move on a returning branch still counts against the source after the branch. Outer moves in loops and switches are rejected. |
+| `--pattern-loops` | `--no-pattern-loops` | Reject Ny `while let` and Matrix `repeat while value`. Ordinary loops and explicit matches still work. |
+| `--proofs` | `--no-proofs` | Reject [proof contracts](../language-reference/properties.md), including caller requirements and loop invariants. Ordinary executable assertions still work. |
+
+```bash
+nilcompiler --no-pattern-loops --output mixer examples/ownership/branches.ny
+nilcompiler --analyze --no-proofs examples/ownership/branches.matrix
+```
+
+The diagnostic recovery option `--no-typecheck` cannot override these
+restrictions. Proof checking needs a build with Z3. Passing `--proofs`
+cannot add a missing solver. [Recording proof evidence](proof-records.md)
+requires an explicit `--analyze --proof-record` and is incompatible with
+`--no-proofs`. Neither normal compilation nor analysis writes a proof file.
 
 ### Output paths
 

@@ -42,14 +42,20 @@ struct binding {
   bool exclusive = false;
 };
 struct state {
+  bool reachable = true;
   std::vector<std::map<std::string, std::size_t>> scopes;
   std::map<std::size_t, binding> bindings;
 };
 
 class checker {
 public:
+  explicit checker(bool branch_ownership) : branch_ownership_(branch_ownership) {}
   ownership_check_result run(ast_program &program) {
-    for (auto &item : program.declarations) declaration(item.get(), false);
+    for (auto &item : program.declarations) {
+      if (!item) continue;
+      source_file_ = item->source_file;
+      declaration(item.get(), false);
+    }
     if (result_.diagnostics.empty()) {
       for (auto *expression : result_.expressions) expression->checked_ownership = true;
       for (auto *function : result_.functions) function->checked_ownership = true;
@@ -58,13 +64,28 @@ public:
   }
 private:
   ownership_check_result result_;
+  std::string source_file_;
   state state_;
   std::size_t next_identity_ = 1;
   unsigned lambda_depth_ = 0;
   unsigned address_depth_ = 0;
+  struct control_frame {
+    const ast_node *target;
+    bool is_loop;
+    const state &entry;
+    state exits;
+  };
+  std::vector<control_frame *> controls_;
+  bool branch_ownership_;
+  // Check protected regions at the move itself. A subsequent return or
+  // raise can hide that path from a check at the end of the block.
+  struct boundary { std::size_t first_local; const char *name; };
+  std::vector<boundary> boundaries_;
+  void protect(const char *name) { boundaries_.push_back({next_identity_, name}); }
+  void unprotect() { boundaries_.pop_back(); }
 
   void error(int line, const std::string &message) {
-    result_.diagnostics.push_back({line, "Ownership: " + message});
+    result_.diagnostics.push_back({line, "Ownership: " + message, source_file_});
   }
   void proof(ast_expr &expression) {
     expression.checked_ownership = false;
@@ -181,6 +202,12 @@ private:
       } else if (operation == "owned_move") {
         if (source->shared || source->exclusive)
           error(call->line, "cannot move an owner while a borrow is live");
+        for (const auto &region : boundaries_) {
+          if (source->identity >= region.first_local) continue;
+          error(call->line, std::string("cannot move an outer owner across a ") +
+                region.name + " boundary");
+          break;
+        }
         source->live = false;
         value.kind = binding_kind::owner;
       } else if (operation == "owned_borrow" || operation == "owned_borrow_mut") {
@@ -205,12 +232,14 @@ private:
       forbid_type(param.type_name.value_or(""), param.line, "function parameter");
     forbid_type(decl.return_type.value_or(""), decl.line, "function return type");
     const auto saved = state_;
+    auto controls = std::exchange(controls_, {});
     state_ = {};
     enter();
     for (const auto &param : decl.params) ordinary_binding(param.name);
     stmt(decl.body.get());
     leave();
     state_ = saved;
+    controls_ = std::move(controls);
     for (auto &test : decl.test_blocks) declaration(test.get(), false);
     for (auto &test : decl.example_blocks) declaration(test.get(), false);
   }
@@ -254,41 +283,85 @@ private:
   void scoped_stmt(ast_stmt *statement) {
     enter(); stmt(statement); leave();
   }
-  void join(state left, state right) {
-    // Both branches begin with identical outer bindings. Only their liveness
-    // changes may survive; local borrows have already left their branch scope.
-    state_ = left;
-    for (auto &entry : state_.bindings) {
-      const auto other = right.bindings.find(entry.first);
-      if (other != right.bindings.end()) entry.second.live &= other->second.live;
+
+  // Project onto the destination's lexical scope. A break can arrive here
+  // with nested locals and loans still present. Only moves of bindings that
+  // exist at the destination survive the intervening scope exits.
+  static void merge(state &destination, const state &incoming) {
+    if (destination.reachable && !incoming.reachable) return;
+    for (auto &[id, value] : destination.bindings) {
+      if (value.kind != binding_kind::owner) continue;
+      const auto source = incoming.bindings.find(id);
+      if (source == incoming.bindings.end()) continue;
+      if (!destination.reachable && incoming.reachable)
+        value.live = source->second.live;
+      else
+        value.live &= source->second.live;
+    }
+    destination.reachable |= incoming.reachable;
+  }
+
+  void check_repeat(const state &entry, int line) {
+    if (!state_.reachable) return;
+    for (const auto &[id, value] : entry.bindings) {
+      if (value.kind == binding_kind::owner && value.live && !state_.bindings.at(id).live)
+        error(line, "cannot move an outer owner across a loop boundary");
     }
   }
-  void require_invariant(const state &before, int line, const char *edge) {
-    for (const auto &entry : before.bindings) {
-      const auto after = state_.bindings.find(entry.first);
-      if (after != state_.bindings.end() && entry.second.live != after->second.live)
-        error(line, std::string("cannot move an outer owner across a ") + edge + " boundary");
-    }
+
+  void loop(ast_stmt &target, ast_stmt *body, const ast_for_in_stmt *iteration = nullptr) {
+    const auto entry = state_;
+    control_frame frame{&target, true, entry, entry};
+    // A while or for loop may run zero times. A plain loop can only
+    // complete through a break that actually targets it.
+    if (target.kind == ast_node_kind::loop_stmt_node && branch_ownership_)
+      frame.exits.reachable = false;
+    controls_.push_back(&frame);
+    if (!branch_ownership_) protect("loop");
+    enter();
+    if (iteration)
+      for (const auto &var : iteration->get_variables()) ordinary_binding(var.name);
+    stmt(body);
+    leave();
+    if (!branch_ownership_) unprotect();
+    else check_repeat(entry, target.line);
+    controls_.pop_back();
+    state_ = std::move(frame.exits);
   }
+
   void pattern(const ast_pattern &value) {
     if (value.kind == ast_pattern_kind::variable_pattern && value.name != "_")
       ordinary_binding(value.name);
     for (const auto &child : value.subpatterns) pattern(child);
   }
-  void switch_cases(ast_expr *target, std::vector<ast_switch_arm> &arms, int line) {
-    expr(target);
-    const auto before = state_;
-    for (auto &arm : arms) {
-      state_ = before;
+
+  template <typename Switch>
+  void switch_cases(Switch &value, bool expression) {
+    expr(value.target.get());
+    const auto entry = state_;
+    control_frame frame{&value, false, entry, entry};
+    frame.exits.reachable = false;
+    controls_.push_back(&frame);
+    if (expression || !branch_ownership_) protect("switch");
+    bool has_default = false;
+    for (auto &arm : value.arms) {
+      // Every label can be selected directly, even after a terminal case.
+      // The previous case's fallthrough is a second possible predecessor.
+      merge(state_, entry);
+      if (!arm.label) has_default = true;
       expr(arm.label.get());
       scoped_stmt(arm.body.get());
-      // A case can be entered directly or through the preceding case. Until
-      // ownership has a general control-flow join, require outer owners to
-      // remain live on both paths. Case-local owners/borrows still end here.
-      require_invariant(before, arm.line ? arm.line : line, "switch");
     }
-    state_ = before;
+    if (expression || !branch_ownership_) unprotect();
+    controls_.pop_back();
+    merge(frame.exits, state_);
+    if (!has_default) merge(frame.exits, entry);
+    // A value switch can occur in a skipped operand or repeated guard.
+    // Its cases cannot consume an outer owner or terminate the containing
+    // statement unconditionally.
+    state_ = expression ? entry : std::move(frame.exits);
   }
+
   void stmt(ast_stmt *statement) {
     if (!statement) return;
     switch (statement->kind) {
@@ -298,7 +371,15 @@ private:
       leave(); break;
     case ast_node_kind::inline_test_stmt_node: {
       auto &value = static_cast<ast_inline_test_stmt &>(*statement);
-      if (value.test) scoped_stmt(value.test->body.get());
+      if (value.test) {
+        const auto saved = state_;
+        auto controls = std::exchange(controls_, {});
+        protect("test");
+        scoped_stmt(value.test->body.get());
+        unprotect();
+        controls_ = std::move(controls);
+        state_ = saved;
+      }
       break;
     }
     case ast_node_kind::decl_stmt_node:
@@ -309,9 +390,32 @@ private:
       for (auto &item : static_cast<ast_println_stmt &>(*statement).args) expr(item.get());
       break;
     case ast_node_kind::return_stmt_node:
-      expr(static_cast<ast_return_stmt &>(*statement).value.get()); break;
-    case ast_node_kind::break_stmt_node:
-      expr(static_cast<ast_break_stmt &>(*statement).value.get()); break;
+      expr(static_cast<ast_return_stmt &>(*statement).value.get());
+      if (branch_ownership_) state_.reachable = false;
+      break;
+    case ast_node_kind::break_stmt_node: {
+      auto &value = static_cast<ast_break_stmt &>(*statement);
+      expr(value.value.get());
+      if (branch_ownership_ && state_.reachable) {
+        for (auto *frame : controls_) {
+          if (frame->target != value.checked_target) continue;
+          merge(frame->exits, state_);
+          state_.reachable = false;
+          break;
+        }
+      }
+      break;
+    }
+    case ast_node_kind::continue_stmt_node:
+      if (branch_ownership_ && state_.reachable) {
+        for (auto it = controls_.rbegin(); it != controls_.rend(); ++it) {
+          if (!(*it)->is_loop) continue;
+          check_repeat((*it)->entry, statement->line);
+          state_.reachable = false;
+          break;
+        }
+      }
+      break;
     case ast_node_kind::if_stmt_node: {
       auto &value = static_cast<ast_if_stmt &>(*statement);
       expr(value.condition.get());
@@ -320,55 +424,69 @@ private:
       const auto then_state = state_;
       state_ = before;
       scoped_stmt(value.else_branch.get());
-      join(then_state, state_); break;
+      merge(state_, then_state); break;
     }
     case ast_node_kind::while_stmt_node: {
       auto &value = static_cast<ast_while_stmt &>(*statement);
-      expr(value.condition.get()); const auto before = state_;
-      scoped_stmt(value.body.get()); require_invariant(before, value.line, "loop");
-      break;
+      expr(value.condition.get());
+      loop(value, value.body.get()); break;
     }
     case ast_node_kind::loop_stmt_node: {
       auto &value = static_cast<ast_loop_stmt &>(*statement);
-      const auto before = state_;
-      scoped_stmt(value.body.get()); require_invariant(before, value.line, "loop"); break;
+      loop(value, value.body.get()); break;
     }
     case ast_node_kind::for_in_stmt_node: {
       auto &value = static_cast<ast_for_in_stmt &>(*statement);
-      expr(value.iterable.get()); const auto before = state_;
-      enter(); for (const auto &var : value.get_variables()) ordinary_binding(var.name);
-      stmt(value.body.get()); leave();
-      require_invariant(before, value.line, "loop"); break;
+      expr(value.iterable.get());
+      loop(value, value.body.get(), &value); break;
     }
     case ast_node_kind::match_stmt_node: {
       auto &value = static_cast<ast_match_stmt &>(*statement);
-      expr(value.target.get()); const auto before = state_; auto merged = before;
+      expr(value.target.get());
+      auto unmatched = state_;
+      auto exits = state_;
+      exits.reachable = false;
       for (auto &arm : value.arms) {
-        state_ = before; enter(); pattern(arm.pattern);
+        state_ = unmatched; enter(); pattern(arm.pattern);
         expr(arm.guard.get()); stmt(arm.body.get()); leave();
-        join(merged, state_); merged = state_;
+        merge(exits, state_);
+        if (!arm.guard && (arm.pattern.kind == ast_pattern_kind::wildcard_pattern ||
+                           arm.pattern.kind == ast_pattern_kind::variable_pattern))
+          unmatched.reachable = false;
       }
-      state_ = merged; break;
+      merge(exits, unmatched);
+      state_ = std::move(exits); break;
     }
-    case ast_node_kind::switch_stmt_node: {
-      auto &value = static_cast<ast_switch_stmt &>(*statement);
-      switch_cases(value.target.get(), value.arms, value.line);
+    case ast_node_kind::switch_stmt_node:
+      switch_cases(static_cast<ast_switch_stmt &>(*statement), false);
       break;
-    }
     case ast_node_kind::attempt_stmt_node: {
       auto &value = static_cast<ast_attempt_stmt &>(*statement);
       const auto before = state_;
-      scoped_stmt(value.body.get()); require_invariant(before, value.line, "fault region");
+      protect("fault region");
+      scoped_stmt(value.body.get());
+      unprotect();
+      bool completes = state_.reachable;
       for (auto &handler : value.handlers) {
-        state_ = before; enter(); ordinary_binding(handler->variable);
+        state_ = before;
+        protect("fault handler");
+        enter(); ordinary_binding(handler->variable);
         expr(handler->guard.get()); stmt(handler->body.get()); leave();
-        require_invariant(before, handler->line, "fault handler");
+        unprotect();
+        completes |= state_.reachable;
       }
-      state_ = before; scoped_stmt(value.recover.get());
-      require_invariant(before, value.line, "fault recovery"); break;
+      // Recovery runs even on a pending return, break or fault.
+      state_ = before;
+      protect("fault recovery");
+      scoped_stmt(value.recover.get());
+      unprotect();
+      state_.reachable &= completes;
+      break;
     }
     case ast_node_kind::raise_stmt_node:
-      expr(static_cast<ast_raise_stmt &>(*statement).fault_expr.get()); break;
+      expr(static_cast<ast_raise_stmt &>(*statement).fault_expr.get());
+      if (branch_ownership_) state_.reachable = false;
+      break;
     case ast_node_kind::deallocate_stmt_node:
       expr(static_cast<ast_deallocate_stmt &>(*statement).ptr.get()); break;
     case ast_node_kind::asm_stmt_node:
@@ -436,12 +554,12 @@ private:
     case ast_node_kind::query_expr_node: {
       auto &value = static_cast<ast_query_expr &>(*expression);
       expr(value.source.get()); expr(value.skip.get()); expr(value.take.get());
-      const auto before = state_;
+      protect("query");
       enter();
       ordinary_binding(value.binding.name);
       expr(value.predicate.get()); expr(value.order_key.get()); expr(value.projection.get());
       leave();
-      require_invariant(before, value.line, "query");
+      unprotect();
       break;
     }
     case ast_node_kind::struct_literal_expr_node:
@@ -463,6 +581,20 @@ private:
     case ast_node_kind::hotreload_expr_node:
       for (auto &argument : static_cast<ast_hotreload_expr &>(*expression).args) expr(argument.get());
       break;
+    case ast_node_kind::markup_expr_node: {
+      using kind = ast_markup_item::item_kind;
+      std::size_t rows = 0;
+      for (auto &item : static_cast<ast_markup_expr &>(*expression).items) {
+        expr(item.expr.get());
+        if (item.kind == kind::repeat_begin && item.expr) {
+          enter(); ordinary_binding(item.binding); ++rows;
+        } else if (item.kind == kind::end_repeat && rows) {
+          leave(); --rows;
+        }
+      }
+      while (rows) { leave(); --rows; }
+      break;
+    }
     case ast_node_kind::interpolated_string_expr_node:
       for (auto &part : static_cast<ast_interpolated_string_expr &>(*expression).parts) expr(part.expression.get());
       break;
@@ -472,34 +604,41 @@ private:
     }
     case ast_node_kind::match_expr_node: {
       auto &value = static_cast<ast_match_expr &>(*expression);
-      expr(value.target.get()); const auto before = state_; auto merged = before;
+      expr(value.target.get());
+      const auto before = state_;
+      protect("match expression");
       for (auto &arm : value.cases) {
         state_ = before; enter(); expr(arm.pattern.get()); expr(arm.guard.get());
-        stmt(arm.body.get()); leave(); join(merged, state_); merged = state_;
+        stmt(arm.body.get()); leave();
       }
-      state_ = merged; break;
+      unprotect();
+      state_ = before; break;
     }
     case ast_node_kind::switch_expr_node: {
       auto &value = static_cast<ast_switch_expr &>(*expression);
-      switch_cases(value.target.get(), value.arms, value.line);
+      switch_cases(value, true);
       break;
     }
     case ast_node_kind::lambda_expr_node: {
       auto &value = static_cast<ast_lambda_expr &>(*expression);
       forbid_type(value.return_type.value_or(""), value.line, "closure return");
+      const auto saved = state_;
+      auto controls = std::exchange(controls_, {});
       ++lambda_depth_; enter();
       for (const auto &param : value.params) {
         forbid_type(param.type_name.value_or(""), value.line, "closure parameter");
         ordinary_binding(param.name);
       }
-      stmt(value.body.get()); leave(); --lambda_depth_; break;
+      stmt(value.body.get()); leave(); --lambda_depth_;
+      controls_ = std::move(controls);
+      state_ = saved; break;
     }
     default: break;
     }
   }
 };
 } // namespace
-ownership_check_result check_ownership(ast_program &program) {
-  return checker().run(program);
+ownership_check_result check_ownership(ast_program &program, bool branch_ownership) {
+  return checker(branch_ownership).run(program);
 }
 } // namespace ny

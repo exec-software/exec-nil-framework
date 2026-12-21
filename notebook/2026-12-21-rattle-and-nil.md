@@ -14,7 +14,7 @@ same guarantee needs the same meaning from either surface.
 | Mathematical proofs | [AnTT](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/antt/README.md) is a dependent type theory and proof assistant with checkable terms. Authors can use tactics and supply proofs. | No general proof language. | Z3 now checks for counterexamples to the supported properties. The compiler trusts the solver. The checker supports induction for bounded integer loops. cvc5 independently rechecks the recorded conditions. User-written proof terms and a proof kernel remain open. |
 | Arithmetic | The [operator rules](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/REFERENCE.md) include safety obligations in the verified dialect. The [integer library](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/library/third_party/rust/core/src/num/signed/arithmetic.rt) also exposes checked operations. | Signed integer arithmetic wraps at the inferred width. Invalid division and remainder stop execution. | Preserve ordinary operators. Check intermediate widths in proofs. Offer optional results for [checked signed arithmetic](../nilstd/src/math/checked_integer.matrix) from either language. |
 | Pattern loops | [Loop patterns](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/REFERENCE.md) bind payloads on successful matches. | A loop around an explicit match needs a manual exit arm. | Implemented [pattern loops](../docs/language-reference/statements.md#while-a-variant-matches) through the existing match and loop nodes. The first mismatch consumes its value and exits. |
-| Ownership and effects | A [borrow checker](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/compiler/borrowck/README.md) assists with loans and moves. Logical specifications can restrict effects. | [Owned buffers](../docs/advanced/owned-buffers.md) have lexical loans. The parallel worker check restricts a transitive set of calls. | Future work should start with branch exits, then explicit effect limits. Keep Matrix's [authority design](../matrix/docs/authority-and-sandboxing.md) separate from logical effect proofs. |
+| Ownership and effects | A [borrow checker](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/compiler/borrowck/README.md) assists with loans and moves. Logical specifications can restrict effects. | [Owned buffers](../docs/advanced/owned-buffers.md) have lexical loans. The parallel worker check restricts a transitive set of calls. | Both surfaces now track ownership across branch exits. Next, study explicit effect limits. Keep Matrix's [authority design](../matrix/docs/authority-and-sandboxing.md) separate from logical effect proofs. |
 | Generic interfaces | The [language reference](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/REFERENCE.md) includes associated types and trait method bodies. | [Traits](../docs/language-reference/traits.md) support bounded static dispatch with a narrower method contract. | Investigate associated types for iterator items and default implementations once both front ends agree on method resolution. |
 | Program translation | Rattle relates its MIR to executable code under a model of x86 and Linux. The source frontend and correspondence with the real environment still carry assumptions. | NIL has multiple interpreters and native paths tested against common fixtures. | Keep route tests. An independent NIL instruction semantics and translation validation would be separate projects. |
 
@@ -113,8 +113,35 @@ baseline and collect the machine-readable diff. Independent solver agreement
 still shares the compiler's translation. A future proof-term checker would
 need its own validation of the translation and evidence.
 
+## Ownership at branch exits
+
+The [downmix examples](../examples/README.md#owned-audio-frames) need no
+new syntax. A path can move a buffer and return. Only the other path
+reaches the final borrow. When a loop or switch exit carries a move, the
+checker records it against the destination chosen by the type checker.
+It projects moves onto the bindings visible at that destination so an
+inner loan never escapes its scope. A loop must preserve outer owners on
+every path that repeats. Recovery can still execute after a pending
+return, so the restriction in fault regions applies at the move itself.
+
+The [route tests](../tests/tools/ownership_branches.py) compare execution
+in both languages. The [native lifetime test](../tests/tools/native_owned_lifetime.py)
+also exercises moves before returning, breaking and raising under a memory
+limit. Markup holes and conditions need the same checks as ordinary reads.
+Evaluate a repeat source before binding a row that shadows an owner.
+
+## Compiler policy
+
+Keep new language mechanisms on by default and make their
+[compiler switches](../docs/tools/index.md#language-feature-switches)
+independent. The same policy applies to analysis and imported interfaces.
+Disabling proofs rejects declared contracts. Disabling branch tracking
+restores conservative joins. Recording and replay stay explicit review
+operations. The [option tests](../tests/tools/feature_options.py) check
+flag order and ensure a failed build preserves existing artifacts.
+
 ## Next milestones
 
-1. Extend ownership across branch exits, then study generic effects and
-   associated types. Each step needs positive and negative fixtures on
-   both surfaces and unchanged behavior on earlier programs.
+1. Explore explicit effect limits using existing syntax on both surfaces.
+2. Study associated types and default trait methods. Keep positive and
+   negative fixtures for both languages and run earlier programs unchanged.

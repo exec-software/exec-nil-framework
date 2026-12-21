@@ -579,16 +579,20 @@ void type_checker::semantic_reference_to(const ast_node &node,
   semantic_bytes_ += bytes;
 }
 
-bool type_checker::check(ast_program &program, proof_record *record) {
+bool type_checker::check(ast_program &program, proof_record *record,
+                         compiler_features features) {
   // Every check is a fresh semantic session. In particular, AST addresses
   // must never be remembered process-wide or across reused checker instances.
   *this = type_checker(collect_semantics_, completion_request_, signature_request_);
+  features_ = features;
   if (record) *record = {};
   program.accept(*this);
   validate_scalar_text_calls();
-  auto ownership = check_ownership(program);
+  auto ownership = check_ownership(program, features_.branch_ownership);
+  if (!features_.branch_ownership && !ownership.diagnostics.empty())
+    requires_feature_check_ = true;
   for (const auto &diagnostic : ownership.diagnostics)
-    add_error(diagnostic.line, diagnostic.message);
+    diagnostics_.push_back({diagnostic.line, diagnostic.message, diagnostic.source_file, {}});
   // Resolve types and ownership first. A property belongs to its original
   // free function and must succeed before any backend can use that body.
   std::vector<ast_function_decl *> subjects;
@@ -599,6 +603,13 @@ bool type_checker::check(ast_program &program, proof_record *record) {
     if (fn.has_contract()) subjects.push_back(&fn);
   }
   requires_proof_check_ = !subjects.empty() || !invariant_loops_.empty();
+  if (!features_.proofs && requires_proof_check_) {
+    const ast_node &first = subjects.empty()
+        ? static_cast<const ast_node &>(*invariant_loops_.front())
+        : static_cast<const ast_node &>(*subjects.front());
+    diagnostics_.push_back({first.line, "Proof contracts are disabled by --no-proofs",
+                            first.source_file, "Enable --proofs to check these obligations."});
+  }
   if (diagnostics_.empty()) {
     for (const auto *fn : subjects) {
       if (auto error = check_properties(*fn, proof_calls_, record)) {
@@ -5104,6 +5115,11 @@ void type_checker::visit(ast_for_in_stmt &s) {
 }
 
 void type_checker::visit(ast_loop_stmt &s) {
+  if (s.pattern_loop && !features_.pattern_loops) {
+    requires_feature_check_ = true;
+    add_error(s.line, "Pattern loops are disabled by --no-pattern-loops",
+              "Enable --pattern-loops or use an explicit loop and match.");
+  }
   bool prev_loop = in_loop_;
   in_loop_ = true;
   control_contexts_.push_back({&s, true, false, {}});
