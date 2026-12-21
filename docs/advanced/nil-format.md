@@ -127,6 +127,13 @@ native generation. See [structured concurrency](structured-concurrency.md).
 Both opcode families use existing named instruction records; old SDK readers
 reject their unknown opcodes rather than ignoring them.
 
+A function's existing annotation table can carry one
+[effect limit](../language-reference/effects.md). The loader checks the
+transitive scalar call graph of `@effects(none)` and `@effects(output)`
+independently of parallel worker discovery. Only the output profile adds
+the single-argument `println` builtin. A local read must have a preceding
+store on every incoming path, so it cannot fall back to global storage.
+
 All unsigned integers are explicitly little-endian. A string is a `u32` byte
 length followed by exactly that many bytes, without a terminator. Constant
 strings may contain arbitrary bytes. Schema/annotation strings must not contain

@@ -97,7 +97,7 @@ depends on the selected backend.
 
 ### Language feature switches
 
-The three features below are **on by default** in both Ny and Matrix.
+The features below are **on by default** in both Ny and Matrix.
 The last setting for each feature wins. The same options work with
 `--analyze` and apply to the whole compilation, including imported source
 and the checked interfaces embedded in NIL libraries.
@@ -106,6 +106,7 @@ and the checked interfaces embedded in NIL libraries.
 | --- | --- | --- |
 | `--branch-ownership` | `--no-branch-ownership` | Use conservative joins for [owned buffers](../advanced/owned-buffers.md#moves-across-branches). A move on a returning branch still counts against the source after the branch. Outer moves in loops and switches are rejected. |
 | `--pattern-loops` | `--no-pattern-loops` | Reject Ny `while let` and Matrix `repeat while value`. Ordinary loops and explicit matches still work. |
+| `--effects` | `--no-effects` | Reject [effect limits](../language-reference/effects.md) on functions and their imported interfaces. Ordinary code and parallel worker isolation keep their existing behavior. |
 | `--proofs` | `--no-proofs` | Reject [proof contracts](../language-reference/properties.md), including caller requirements and loop invariants. Ordinary executable assertions still work. |
 
 ```bash

@@ -14,7 +14,7 @@ same guarantee needs the same meaning from either surface.
 | Mathematical proofs | [AnTT](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/antt/README.md) is a dependent type theory and proof assistant with checkable terms. Authors can use tactics and supply proofs. | No general proof language. | Z3 now checks for counterexamples to the supported properties. The compiler trusts the solver. The checker supports induction for bounded integer loops. cvc5 independently rechecks the recorded conditions. User-written proof terms and a proof kernel remain open. |
 | Arithmetic | The [operator rules](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/REFERENCE.md) include safety obligations in the verified dialect. The [integer library](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/library/third_party/rust/core/src/num/signed/arithmetic.rt) also exposes checked operations. | Signed integer arithmetic wraps at the inferred width. Invalid division and remainder stop execution. | Preserve ordinary operators. Check intermediate widths in proofs. Offer optional results for [checked signed arithmetic](../nilstd/src/math/checked_integer.matrix) from either language. |
 | Pattern loops | [Loop patterns](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/REFERENCE.md) bind payloads on successful matches. | A loop around an explicit match needs a manual exit arm. | Implemented [pattern loops](../docs/language-reference/statements.md#while-a-variant-matches) through the existing match and loop nodes. The first mismatch consumes its value and exits. |
-| Ownership and effects | A [borrow checker](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/compiler/borrowck/README.md) assists with loans and moves. Logical specifications can restrict effects. | [Owned buffers](../docs/advanced/owned-buffers.md) have lexical loans. The parallel worker check restricts a transitive set of calls. | Both surfaces now track ownership across branch exits. Next, study explicit effect limits. Keep Matrix's [authority design](../matrix/docs/authority-and-sandboxing.md) separate from logical effect proofs. |
+| Ownership and effects | A [borrow checker](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/compiler/borrowck/README.md) assists with loans and moves. Logical specifications can restrict effects. | [Owned buffers](../docs/advanced/owned-buffers.md) have lexical loans. The parallel worker check restricts a transitive set of calls. | Both surfaces now track ownership across branch exits and check [scalar effect limits](../docs/language-reference/effects.md). Keep Matrix's [authority design](../matrix/docs/authority-and-sandboxing.md) separate from logical effect proofs. |
 | Generic interfaces | The [language reference](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/REFERENCE.md) includes associated types and trait method bodies. | [Traits](../docs/language-reference/traits.md) support bounded static dispatch with a narrower method contract. | Investigate associated types for iterator items and default implementations once both front ends agree on method resolution. |
 | Program translation | Rattle relates its MIR to executable code under a model of x86 and Linux. The source frontend and correspondence with the real environment still carry assumptions. | NIL has multiple interpreters and native paths tested against common fixtures. | Keep route tests. An independent NIL instruction semantics and translation validation would be separate projects. |
 
@@ -145,8 +145,27 @@ restores conservative joins. Recording and replay stay explicit review
 operations. The [option tests](../tests/tools/feature_options.py) check
 flag order and ensure a failed build preserves existing artifacts.
 
+## Effects as checked declaration metadata
+
+The [shipping examples](../examples/README.md#shipping-costs-and-effect-limits)
+use the existing annotation grammar. Matrix can write `note effects with none`.
+A scalar calculator may mutate its own locals. A reporting paragraph adds
+`output`. No new lexer token or bytecode version is needed.
+
+The key regression is a shared helper reached first from an output function
+and then from a calculation. Cache the pair of function and allowed effects.
+A cache keyed only by function would silently reuse the weaker check. Also
+check a callback-free helper declared `output` whose current body never
+prints. A caller restricted to `none` must reject that *declared* allowance
+today, even if the actual print is added tomorrow. The [route tests](../tests/tools/effect_contract.py)
+repeat this across source and binary imports in both language directions.
+
+A local slot without a store can fall back to a global in the interpreter.
+The source profile requires an initializer. The NIL check intersects stored
+names at each branch destination. This also keeps hand-written NIL and
+ordinary source subject to the same effect restriction.
+
 ## Next milestones
 
-1. Explore explicit effect limits using existing syntax on both surfaces.
-2. Study associated types and default trait methods. Keep positive and
-   negative fixtures for both languages and run earlier programs unchanged.
+1. Study associated types for iterator items and exact resolution of trait methods.
+2. Add default trait bodies with positive and negative fixtures on both surfaces.

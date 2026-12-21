@@ -969,6 +969,14 @@ std::shared_ptr<ast_decl> parser::parse_text_pattern_declaration(visibility_kind
 
 std::shared_ptr<ast_decl> parser::parse_declaration() {
   const auto collected_annotations = parse_leading_annotations();
+  const auto visibility = parse_visibility_modifier();
+  // Reject misplaced effect promises before any compatibility path can
+  // discard the annotations or synthesize a function for a statement.
+  for (const auto &annotation : collected_annotations) {
+    if (!annotation.has_name("effects")) continue;
+    if (!check(token_kind::fn_kw) && !check(token_kind::function_kw))
+      add_error_at_line(annotation.line, "Effect limits require a free function declaration");
+  }
 
   // Handle `end module` or stray `end` tokens which may appear in some
   // stdlib sources as an explicit module terminator. Historically some
@@ -991,9 +999,6 @@ std::shared_ptr<ast_decl> parser::parse_declaration() {
       return nullptr;
     }
   }
-
-  // stream and maps to the enum values.
-  visibility_kind visibility = parse_visibility_modifier();
 
   if (check(token_kind::identifier) && peek().lexeme == "pattern" &&
       pos_ + 1 < tokens_.size() && tokens_[pos_ + 1].kind == token_kind::identifier) {
@@ -1709,6 +1714,8 @@ parser::parse_function_declaration(visibility_kind vis, bool is_abstract,
       // Handle annotations inside VB-style function bodies (e.g. @intrinsic("..."))
       // These are not statements — parse them and attach to the function node.
       if (check(token_kind::annotation)) {
+        if (peek().lexeme == "@effects")
+          add_error(peek(), "Effect limits must precede the function declaration");
         std::string ann_str = advance().lexeme; // consume '@name'
         if (match(token_kind::left_paren)) {
           ann_str += "(";
@@ -2228,6 +2235,9 @@ parser::parse_module_declaration(visibility_kind vis) {
 
 std::shared_ptr<ast_stmt> parser::parse_statement() {
   const auto stmt_annotations = parse_leading_annotations();
+  for (const auto &annotation : stmt_annotations)
+    if (annotation.has_name("effects"))
+      add_error_at_line(annotation.line, "Effect limits cannot annotate a statement");
   if (!stmt_annotations.empty() && ny::is_debug_enabled()) {
     // Log for debugging; later phases will pick up annotations from the AST
     // or symbol table when we add those fields.

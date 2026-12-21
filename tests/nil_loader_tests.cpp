@@ -1188,6 +1188,39 @@ void test_vm_set_index_rejects_embedded_value_arrays() {
   }
 }
 
+void test_loaded_effect_contracts() {
+  for (const bool binary : {false, true}) {
+    ny::nil_module module;
+    module.module_name = "checked_effects";
+    module.functions.push_back(make_function("main", "i32", {
+        {"CALL", {"report", "0"}}, {"PUSH_CONST", {"0"}}, {"RET", {}}}));
+    module.functions[0].annotations = {"@effects(output)"};
+    module.functions.push_back(make_function("report", "void", {
+        {"PUSH_CONST", {"3"}}, {"CALL", {"println", "1"}}, {"RET", {}}}));
+    std::unordered_map<std::string, ny::Value> constants;
+    auto flat = parse_module(module, binary, constants);
+    check(flat.at(1).function_annotations == module.functions[0].annotations,
+          "the loader must preserve the declared output limit");
+    const auto rejects = [&](const auto &load) {
+      try { load(); }
+      catch (const std::runtime_error &error) {
+        return std::string(error.what()).find("NIL effect contract") != std::string::npos;
+      }
+      return false;
+    };
+    module.functions[0].annotations = {"@effects(none)"};
+    check(rejects([&] { parse_module(module, binary, constants); }),
+          "a loaded no-effect root must reject output through an unannotated helper");
+    flat.at(1).function_annotations = module.functions[0].annotations;
+    check(rejects([&] { ny::VM vm; vm.loadProgram(flat, constants); }),
+          "flat VM entry must verify the caller's updated effect limit");
+    module.functions[0].annotations = {"@effects(output)"};
+    module.functions[1].body[0] = {"LOAD_LOCAL", {"may_be_global"}};
+    check(rejects([&] { parse_module(module, binary, constants); }),
+          "a loaded helper must not implicitly read a global through LOAD_LOCAL");
+  }
+}
+
 void test_vm_checked_direct_dispatch() {
   for (const bool binary : {false, true}) {
     for (const bool indirect : {false, true}) {
@@ -2032,6 +2065,7 @@ int main() {
   test_vm_trapped_process_exit_is_not_a_return();
   test_vm_set_index_consumes_all_operands();
   test_vm_set_index_rejects_embedded_value_arrays();
+  test_loaded_effect_contracts();
   test_vm_checked_direct_dispatch();
   test_vm_declared_functions_precede_legacy_builtins();
   test_vm_scalar_cast_boundaries();

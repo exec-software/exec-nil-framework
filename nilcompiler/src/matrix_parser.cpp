@@ -1313,7 +1313,7 @@ std::vector<ny::ast_annotation> parser::parse_annotations() {
       annotation.name.replace(at, 1, "::");
     for (const auto *builtin : {"intrinsic", "interop", "inline", "test", "if_test_mode",
                                 "ai_context", "doc", "category", "performance", "deprecated",
-                                "generate", "property", "example", "integration", "suite"}) {
+                                "generate", "property", "example", "integration", "suite", "effects"}) {
       if (fold_key(annotation.name) == fold_key(builtin)) { annotation.name = builtin; break; }
     }
     const auto parsed_name = ny::parse_annotation_arguments("scope::" + annotation.name);
@@ -1330,6 +1330,12 @@ std::vector<ny::ast_annotation> parser::parse_annotations() {
       if (word == "true" || word == "false" || word == "yes" || word == "no") {
         argument.kind = "boolean";
         argument.value = word == "true" || word == "yes" ? "true" : "false";
+      }
+    }
+    if (annotation.name == "effects") {
+      for (auto &argument : parsed.arguments) if (argument.kind == "symbol") {
+        const auto name = fold_key(argument.value);
+        if (name == "none" || name == "output") argument.value = name;
       }
     }
     if (!parsed.error.empty()) error(opening, "invalid annotation arguments: " + parsed.error);
@@ -2513,6 +2519,9 @@ std::shared_ptr<ny::ast_stmt> parser::parse_statement() {
   if ((peek().is_name() && peek(1).is(kw::begin) && peek(2).is(kw::test)) ||
       check(kw::note) || check(matrix::token_kind::annotation)) {
     const auto annotations = parse_annotations();
+    for (const auto &annotation : annotations)
+      if (annotation.has_name("effects"))
+        error(start, "Effect limits require a module-level paragraph");
     if (peek().is_name() && peek(1).is(kw::begin) && peek(2).is(kw::test)) {
       const auto name = advance();
       auto test = std::static_pointer_cast<ny::ast_test_block>(parse_test(name.line, name.lexeme));

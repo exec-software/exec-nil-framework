@@ -311,6 +311,10 @@ private:
 
   bool checking_class_call_ = false;
   const ast_call_expr *direct_call_ = nullptr;
+  // Collect resolved edges only for programs declaring effect limits.
+  bool has_effect_limits_ = false;
+  std::vector<const ast_function_decl *> parallel_roots_;
+  std::map<const ast_function_decl *, std::vector<const ast_function_decl *>> effect_callees_;
   bool has_preconditions_ = false;
   bool has_array_contracts_ = false;
   ast_function_decl *proof_owner_ = nullptr;

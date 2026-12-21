@@ -14,6 +14,7 @@
 #include "numeric_literal.hpp"
 #include "scalar_text.hpp"
 #include "ownership_check.hpp"
+#include "effect_check.hpp"
 #include "standard_namespace.hpp"
 #include <algorithm>
 #include <cctype>
@@ -593,6 +594,30 @@ bool type_checker::check(ast_program &program, proof_record *record,
     requires_feature_check_ = true;
   for (const auto &diagnostic : ownership.diagnostics)
     diagnostics_.push_back({diagnostic.line, diagnostic.message, diagnostic.source_file, {}});
+  auto effects = check_effects(program, function_declaration_names_, features_.effects);
+  if (!effects.subjects.empty() || effects.error) requires_feature_check_ = true;
+  if (effects.error) {
+    const auto &error = *effects.error;
+    diagnostics_.push_back({error.line, error.message, error.source_file, {}});
+  }
+  // A wider declared bound is incompatible with worker isolation, even
+  // when the current implementation happens not to print. Existing workers
+  // still use the full NIL verifier for their instruction-level checks.
+  if (diagnostics_.empty() && !parallel_roots_.empty()) {
+    std::set<const ast_function_decl *> seen;
+    for (std::size_t i = 0; i < parallel_roots_.size(); ++i) {
+      const auto *fn = parallel_roots_[i];
+      if (!seen.insert(fn).second) continue;
+      if (fn->declared_effects == effect_limit::output) {
+        diagnostics_.push_back({fn->line, "Effect limit 'output' on '" + fn->name +
+            "' is incompatible with a parallel worker", fn->source_file, {}});
+        break;
+      }
+      const auto children = effect_callees_.find(fn);
+      if (children != effect_callees_.end())
+        parallel_roots_.insert(parallel_roots_.end(), children->second.begin(), children->second.end());
+    }
+  }
   // Resolve types and ownership first. A property belongs to its original
   // free function and must succeed before any backend can use that body.
   std::vector<ast_function_decl *> subjects;
@@ -642,6 +667,7 @@ bool type_checker::check(ast_program &program, proof_record *record,
     }
     if (diagnostics_.empty()) {
       for (auto *fn : subjects) fn->checked_proofs = true;
+      for (auto *fn : effects.subjects) fn->checked_effects = true;
       for (auto *call : partial_calls_) call->checked_preconditions = true;
     }
   }
@@ -2893,6 +2919,8 @@ void type_checker::visit(ast_program &p) {
     } else if (declaration->kind == ast_node_kind::function_decl_node) {
       const auto &function = static_cast<const ast_function_decl &>(*declaration);
       has_preconditions_ |= !function.preconditions.empty();
+      has_effect_limits_ |= std::any_of(function.annotations.begin(), function.annotations.end(),
+          [](const auto &a) { return a.has_name("effects"); });
       if (!function.preconditions.empty() &&
           ((global_module.empty() &&
             (function.name == "panic" || function.name.rfind("__ritual_", 0) == 0)) ||
@@ -5580,6 +5608,7 @@ bool type_checker::check_runtime_primitive(ast_call_expr &e) {
   last_expr_type_ = type_info{"array<" + output + ">", true};
   e.inferred_type = last_expr_type_->name;
   if (diagnostics_.size() == start_errors) {
+    if (has_effect_limits_) parallel_roots_.push_back(&function);
     e.parallel_worker = worker->name;
     e.parallel_input_type = input;
     e.parallel_output_type = output;
@@ -6549,6 +6578,8 @@ void type_checker::visit(ast_call_expr &e) {
         validate_call_arity(*s, e.args.size(), id->name);
         if (s->defining_node && s->defining_node->kind == ast_node_kind::function_decl_node) {
           const auto *target = static_cast<const ast_function_decl *>(s->defining_node);
+          if (has_effect_limits_ && proof_owner_)
+            effect_callees_[proof_owner_].push_back(target);
           if (target->has_contract()) {
             auto exact = function_declaration_names_.find(target);
             if (exact == function_declaration_names_.end() || id->resolved_function_name != exact->second) {

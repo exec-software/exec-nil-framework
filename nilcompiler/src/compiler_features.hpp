@@ -12,6 +12,7 @@ namespace ny {
 struct compiler_features {
   bool branch_ownership = true;
   bool proofs = true;
+  bool effects = true;
   bool pattern_loops = true;
 };
 
@@ -19,6 +20,8 @@ struct compiler_features {
 inline bool parse_compiler_feature(std::string_view option, compiler_features &features) {
   if (option == "--branch-ownership" || option == "--no-branch-ownership")
     features.branch_ownership = option == "--branch-ownership";
+  else if (option == "--effects" || option == "--no-effects")
+    features.effects = option == "--effects";
   else if (option == "--proofs" || option == "--no-proofs")
     features.proofs = option == "--proofs";
   else if (option == "--pattern-loops" || option == "--no-pattern-loops")

@@ -9,7 +9,7 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[2]
-FEATURES = ('branch-ownership', 'pattern-loops', 'proofs')
+FEATURES = ('branch-ownership', 'pattern-loops', 'proofs', 'effects')
 ALL_OFF = ['--no-' + name for name in FEATURES]
 
 
@@ -51,6 +51,7 @@ def main():
             conflict = run('--analyze', '--proof-record', '--no-proofs', ordinary, status=2)
             assert '--proof-record cannot be combined with --no-proofs' in conflict.stderr
             for feature, source, includes in (
+                ('effects', ROOT / f'examples/effects/shipping.{language}', ['--no-stdlib']),
                 ('proofs', ROOT / f'examples/proofs/reservations.{language}', ['--no-stdlib']),
                 ('pattern-loops', ROOT / f'tests/language/pattern-loop.{language}', ['-I', ROOT / 'nilstd/src']),
             ):
@@ -64,6 +65,10 @@ def main():
                 if feature == 'proofs':
                     claims = report['reflection']['properties']
                     assert claims and not any(c['verified'] for c in claims)
+                if feature == 'effects':
+                    effects = report['reflection']['effects']
+                    assert [e['limit'] for e in effects] == ['none', 'output']
+                    assert not any(e['verified'] for e in effects)
                 # None of the output modes may replace a previously valid artifact.
                 routes = [['--no-bundle'], ['--emit-library', '--emit-binary-nil', '--no-bundle'], []]
                 if args.native:
@@ -84,6 +89,15 @@ def main():
                 record = ['--proof-record'] if feature == 'proofs' else []
                 report = json.loads(run('--analyze', *record, *restored, source).stdout)
                 assert report['success']
+                if feature == 'effects':
+                    reflected = report['reflection']
+                    effects = reflected['effects']
+                    assert [e['limit'] for e in effects] == ['none', 'output']
+                    assert all(e['verified'] for e in effects)
+                    for e in effects:
+                        assert any(a['name'] == 'effects' and a['owner_id'] == e['owner_id']
+                                   and a['line'] == e['line'] and a['arguments'] == e['limit']
+                                   for a in reflected['annotations'])
                 if record:
                     assert report['proof_record'] and all(
                         c['verified'] for c in report['reflection']['properties'])
@@ -96,6 +110,10 @@ def main():
 enum Status
 Idle
 end enum
+@effects(none)
+pub fn square(x: i64) -> i64
+    return x * x
+end fn
 pub fn inspect(flag: bool) -> i32
     let state: Status = Status.Idle
     while let Status.Idle = state
@@ -108,7 +126,8 @@ pub fn inspect(flag: bool) -> i32
     end if
     return *buffer
 end fn
-""" + ("" if args.unavailable else """pub fn identity(x: i64) -> i64
+""" + ("" if args.unavailable else """@effects(none)
+pub fn identity(x: i64) -> i64
     assert property(answer, answer == x)
     return x
 end fn
