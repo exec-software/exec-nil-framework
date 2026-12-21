@@ -1346,6 +1346,7 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
       configure_preprocessing(parse_options.preproc_options);
       ny::parser parser(src, parse_options);
       prog = parser.parse_program();
+      original_spans_available = parser.has_original_spans();
       if (parser.has_errors()) {
         std::cerr << "Parse errors in " << p << ":\n";
         for (const auto &d : parser.diagnostics()) {

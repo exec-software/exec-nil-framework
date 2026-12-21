@@ -183,8 +183,19 @@ def main():
                     compare(example_record, weak_scan, 1, 'weaker guarantee')
                     compare(weak_scan, example_record, 0, 'preserved')
 
+            # Includes change the input graph, and the expanded line numbers
+            # do not belong to the entry file. Both front ends withhold them.
+            inner = write('inner.fragment', program(language, exact))
+            outer = write('outer.fragment', '@include "inner.fragment"\n')
+            entry = write('included.' + language, '@include "outer.fragment"\n')
+            included, snapshot = capture(entry)
+            assert snapshot['dependencies'] == sorted(map(digest, (entry, outer, inner)))
+            owner, = snapshot['subjects']
+            assert owner['line'] == 0 and all(q['line'] == 0 for q in owner['queries'])
             if not solver:
                 continue
+            inner.write_bytes(inner.read_bytes() + b'\n')
+            run([*PROOF, 'replay', *common, *solver, included, entry], 1, 'does not match')
 
             # The implementation returns x throughout. A checker that compares
             # only observed return values would miss all these regressions.
