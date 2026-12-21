@@ -92,6 +92,12 @@ game-provider-read receives handle as number, property as text, index as number 
 note intrinsic "game.v1.key"
 game-provider-key receives game as number, name as text, edge as number returns Result of number, text
 
+note intrinsic "game.v1.event_text"
+game-provider-input-text receives game as number, index as number returns Result of text, text
+
+note intrinsic "game.v1.set_text_input"
+game-provider-text-input receives game as number, enabled as number returns Result of number, text
+
 note intrinsic "game.v1.play"
 game-provider-play receives sound as number, volume as override double, repeats as number returns Result of number, text
 
@@ -345,7 +351,8 @@ public is-hidden receives game as GameWindow returns boolean begin paragraph
 end paragraph
 
 !!! Whether a key is held. Keys are "a" to "z", "0" to "9", "f1" to "f12", "left", "right",
-!!! "up", "down", "space", "enter", "escape", "tab", "backspace", "delete", "shift", "control" and "alt".
+!!! "up", "down", "space", "enter", "escape", "tab", "backspace", "delete", "shift", "control",
+!!! "alt", "home", "end", "pageup" and "pagedown".
 public is-key-down receives game as GameWindow, name as text returns boolean begin paragraph
     give game-flag with (game-provider-key with game.handle, name, 0)
 end paragraph
@@ -358,6 +365,67 @@ end paragraph
 !!! Whether a key came up since the previous frame.
 public was-key-released receives game as GameWindow, name as text returns boolean begin paragraph
     give game-flag with (game-provider-key with game.handle, name, 2)
+end paragraph
+
+!!! Tell the host when a field gains or loses focus. On a touch device this
+!!! requests the on-screen keyboard. Physical keys still work without it.
+public set-text-input receives game as GameWindow, enabled as boolean returns nothing begin paragraph
+    variable flag as number is 0
+    when enabled then set flag to 1 end when
+    evaluate game-flag with (game-provider-text-input with game.handle, flag)
+end paragraph
+
+!!! In dispatch order, pointer-press/move/release/cancel, scroll, key press
+!!! (including repeat) and committed text. Choose this or the pointer-only
+!!! list for a control, never handle the same pointer through both lists.
+public input-event-count receives game as GameWindow returns number begin paragraph
+    give (game-real with (game-provider-read with game.handle, "input_count", 0)) becomes number
+end paragraph
+
+public input-scroll returns number begin paragraph
+    give 5
+end paragraph
+
+public input-key returns number begin paragraph
+    give 6
+end paragraph
+
+public input-text returns number begin paragraph
+    give 7
+end paragraph
+
+public input-event-kind receives game as GameWindow, index as number returns number begin paragraph
+    give (game-real with (game-provider-read with game.handle, "input_kind", index)) becomes number
+end paragraph
+
+public input-event-id receives game as GameWindow, index as number returns number begin paragraph
+    give (game-real with (game-provider-read with game.handle, "input_id", index)) becomes number
+end paragraph
+
+public input-event-x receives game as GameWindow, index as number returns override double begin paragraph
+    give game-real with (game-provider-read with game.handle, "input_x", index)
+end paragraph
+
+public input-event-y receives game as GameWindow, index as number returns override double begin paragraph
+    give game-real with (game-provider-read with game.handle, "input_y", index)
+end paragraph
+
+!!! Fractional wheel steps, positive down.
+public input-event-lines receives game as GameWindow, index as number returns override double begin paragraph
+    give game-real with (game-provider-read with game.handle, "input_lines", index)
+end paragraph
+
+!!! Shift at the time of the key event, even if released before the frame.
+public input-event-shift receives game as GameWindow, index as number returns boolean begin paragraph
+    give (game-real with (game-provider-read with game.handle, "input_shift", index)) equals 1.0
+end paragraph
+
+!!! A key name for input-key, a UTF-8 commit for input-text, otherwise empty.
+public input-event-text receives game as GameWindow, index as number returns text begin paragraph
+    consider game-provider-input-text with game.handle, index
+        when Result.Ok holding content then give content
+        when Result.Error holding failure then give ""
+    end consider
 end paragraph
 
 !!! Iterate the current frame's pointer events in order, starting at index 0.

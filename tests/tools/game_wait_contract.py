@@ -81,6 +81,20 @@ def responsive_canvas(driver, frames, expect):
     finally:
         x.XDestroyImage(image)
 
+    start = len(frames())
+    driver.press("a", shifted=True)
+    driver.press("Tab", shifted=True)
+    expect(start, b"shift tab", "reverse focus traversal")
+    if [line for line in frames()[start:] if line.startswith(b"commit ")] != [b"commit A"]:
+        raise AssertionError("expected one uppercase commit and no tab character")
+    driver.xt.XTestFakeMotionEvent(display, -1, 120, 60, 0)
+    for button, label in ((4, b"scroll up"), (5, b"scroll down")):
+        start = len(frames())
+        driver.xt.XTestFakeButtonEvent(display, button, True, 0)
+        driver.xt.XTestFakeButtonEvent(display, button, False, 0)
+        driver.check_errors()
+        expect(start, label, "wheel on a high density canvas")
+
     def point(px, down):
         driver.xt.XTestFakeMotionEvent(display, -1, px, 60, 0)
         driver.xt.XTestFakeButtonEvent(display, 1, down, 0)

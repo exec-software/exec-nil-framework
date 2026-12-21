@@ -3102,6 +3102,7 @@ bool NativeCodegen::generateModule(const nil_module &mod) {
           arguments.push_back(real ? impl_->builder->CreateBitCast(&argument, llvm::Type::getDoubleTy(ctx)) : &argument);
         }
         llvm::Type *payload_type = contract->output == game::Output::real ? llvm::Type::getDoubleTy(ctx) : word_type;
+        if (contract->output == game::Output::text) payload_type = pointer_type;
         llvm::AllocaInst *value_out = nullptr, *error_out = nullptr;
         if (!capability) {
           value_out = impl_->builder->CreateAlloca(payload_type);
@@ -9550,6 +9551,8 @@ int NativeCodegen::executeJIT(const std::vector<std::string> &program_args) {
   expose_runtime_symbol("nyrt_game_v1_text_width", &nyrt_game_v1_text_width);
   expose_runtime_symbol("nyrt_game_v1_read", &nyrt_game_v1_read);
   expose_runtime_symbol("nyrt_game_v1_key", &nyrt_game_v1_key);
+  expose_runtime_symbol("nyrt_game_v1_event_text", &nyrt_game_v1_event_text);
+  expose_runtime_symbol("nyrt_game_v1_set_text_input", &nyrt_game_v1_set_text_input);
   expose_runtime_symbol("nyrt_game_v1_play", &nyrt_game_v1_play);
   expose_runtime_symbol("nyrt_game_v1_set_volume", &nyrt_game_v1_set_volume);
   expose_runtime_symbol("nyrt_game_v1_stop", &nyrt_game_v1_stop);

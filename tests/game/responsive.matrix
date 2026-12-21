@@ -14,6 +14,7 @@ end paragraph
 
 main returns override integer begin paragraph
     value game is needed of GameWindow with outcome being (open-canvas with "NIL responsive probe", 320, 180)
+    evaluate set-text-input with game, yes
     repeat while needed of boolean with outcome being (wait-frame with game, 0x203040FF)
         value width is canvas-width with game
         value height is canvas-height with game
@@ -24,6 +25,20 @@ main returns override integer begin paragraph
         evaluate pop-clip with game
         evaluate pop-clip with game
         variable index as number is 0
+        repeat while index is less than (input-event-count with game)
+            value action is input-event-kind with game, index
+            when action equals (input-text with nothing) then
+                say "commit " plus (input-event-text with game, index)
+            otherwise when action equals (input-key with nothing) then
+                when input-event-shift with game, index then say "shift " plus (input-event-text with game, index) end when
+            otherwise when action equals (input-scroll with nothing) then
+                when (input-event-x with game, index) does not equal 80.0 or (input-event-y with game, index) does not equal 40.0 then give 7 end when
+                when (input-event-lines with game, index) is greater than 0.0 then say "scroll down" end when
+                when (input-event-lines with game, index) is less than 0.0 then say "scroll up" end when
+            end when
+            set index to index plus 1
+        end repeat
+        set index to 0
         repeat while index is less than (pointer-event-count with game)
             value kind is pointer-event-kind with game, index
             value x is pointer-event-x with game, index
@@ -51,6 +66,7 @@ main returns override integer begin paragraph
         when width equals 400.0 and height equals 240.0 and scale equals 1.5 then say "dense" end when
         evaluate flush with nothing
     end repeat
+    evaluate set-text-input with game, no
     evaluate needed of boolean with outcome being (close-game with game)
     say "closed"
     give 0

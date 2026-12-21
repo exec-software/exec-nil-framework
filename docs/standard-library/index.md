@@ -102,7 +102,8 @@ and the NIL² [counter](../../examples/projects/nil2-counter) and
 `nil.std.game` opens a window to draw shapes, pictures and text in, reads the
 keyboard, mouse and touch, and plays sound on Linux and Windows. Use a fixed
 game canvas or a responsive layout with on-demand drawing, nested clipping
-and ordered pointer events. See the [canvas reference](game.md).
+and ordered pointer, scroll, key and UTF-8 text events. See the
+[canvas reference](game.md).
 
 ## NILData
 

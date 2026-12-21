@@ -13,6 +13,7 @@ struct Result {
   std::int64_t number = 0;
   double real = 0;
   std::string error;
+  std::string text;
   explicit operator bool() const { return error.empty(); }
 };
 
@@ -46,6 +47,8 @@ public:
   Result text_width(std::int64_t window, std::int64_t font, const std::string &text, double height);
   Result read(std::int64_t handle, const std::string &property, std::int64_t index);
   Result key(std::int64_t window, const std::string &name, std::int64_t edge);
+  Result event_text(std::int64_t window, std::int64_t index);
+  Result set_text_input(std::int64_t window, std::int64_t enabled);
   Result play(std::int64_t sound, double volume, std::int64_t loop);
   Result set_volume(std::int64_t voice, double volume);
   Result stop(std::int64_t voice);

@@ -629,6 +629,10 @@ std::int32_t game_result(Value *value, const char **error, Invoke invoke) noexce
     const auto result = invoke();
     if (!result) { set_error(error, result.error); return 0; }
     if constexpr (std::is_same<Value, double>::value) *value = result.real;
+    else if constexpr (std::is_same<Value, const char *>::value) {
+      *value = own_string(result.text);
+      if (!*value) { *error = "game: host allocation failed"; return 0; }
+    }
     else *value = result.number;
     return 1;
   } catch (const std::invalid_argument &invalid) { set_error(error, invalid.what()); return 0; }
@@ -798,6 +802,12 @@ std::int32_t nyrt_game_v1_read(std::int64_t a0, const char *a1, std::int64_t a2,
 }
 std::int32_t nyrt_game_v1_key(std::int64_t a0, const char *a1, std::int64_t a2, std::int64_t *value, const char **error) noexcept {
   return game_result(value, error, [&] { return context.game.key(a0, game_text(a1), a2); });
+}
+std::int32_t nyrt_game_v1_event_text(std::int64_t a0, std::int64_t a1, const char **value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.event_text(a0, a1); });
+}
+std::int32_t nyrt_game_v1_set_text_input(std::int64_t a0, std::int64_t a1, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.set_text_input(a0, a1); });
 }
 std::int32_t nyrt_game_v1_play(std::int64_t a0, double a1, std::int64_t a2, std::int64_t *value, const char **error) noexcept {
   return game_result(value, error, [&] { return context.game.play(a0, a1, a2); });

@@ -5909,6 +5909,8 @@ void VM::executeInstruction(const Instruction &instr) {
       else if (op == "text_width") result = game_.text_width(word_arg(0), word_arg(1), text_arg(2), real_arg(3));
       else if (op == "read") result = game_.read(word_arg(0), text_arg(1), word_arg(2));
       else if (op == "key") result = game_.key(word_arg(0), text_arg(1), word_arg(2));
+      else if (op == "event_text") result = game_.event_text(word_arg(0), word_arg(1));
+      else if (op == "set_text_input") result = game_.set_text_input(word_arg(0), word_arg(1));
       else if (op == "play") result = game_.play(word_arg(0), real_arg(1), word_arg(2));
       else if (op == "set_volume") result = game_.set_volume(word_arg(0), real_arg(1));
       else if (op == "stop") result = game_.stop(word_arg(0));
@@ -5916,6 +5918,7 @@ void VM::executeInstruction(const Instruction &instr) {
       value.variant_name = result ? "Result::Ok" : "Result::Error";
       if (!result) value.payloads.push_back(std::move(result.error));
       else if (contract->output == game::Output::real) value.payloads.push_back(result.real);
+      else if (contract->output == game::Output::text) value.payloads.push_back(std::move(result.text));
       else value.payloads.push_back(result.number);
       pushStack(std::move(value));
       return;
