@@ -18,6 +18,10 @@
 #include <sys/file.h>
 #include <sys/types.h>
 #include <unistd.h>
+#ifdef __ANDROID__
+#include <linux/fs.h>
+#include <sys/syscall.h>
+#endif
 
 // These flags are part of the security and liveness contract below. A POSIX
 // target that does not expose them must not silently compile a weaker version
@@ -488,16 +492,26 @@ static AtomicFileWrite write_file_atomic_posix(const std::filesystem::path &path
   };
 
   if (!replace) {
+#ifdef __ANDROID__
+    // Android app storage can forbid hard links. Move the staging entry
+    // atomically instead, keeping the kernel's no-replace guarantee. The
+    // API 29 NDK has the syscall number but no libc renameat2 wrapper.
+    if (::syscall(SYS_renameat2, directory.get(), temporary_name.c_str(),
+                  directory.get(), filename.c_str(), RENAME_NOREPLACE) != 0) {
+#else
     // linkat is an atomic no-clobber publication: every existing directory
     // entry, including a dangling symlink, makes it fail with EEXIST.
     if (::linkat(directory.get(), temporary_name.c_str(), directory.get(),
                  filename.c_str(), 0) != 0) {
+#endif
       const int publish_error = errno;
       discard_temporary();
       return failure(publish_error == EEXIST ? "destination already exists"
                                             : "cannot publish staging file");
     }
-    discard_temporary();
+#ifndef __ANDROID__
+    discard_temporary(); // A successful rename already consumed the staging entry.
+#endif
     return finish_publication();
   }
 

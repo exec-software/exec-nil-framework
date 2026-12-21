@@ -152,6 +152,9 @@ descriptor-observed modification time, and SHA-256 together.
 then atomically publishes them; `replace=false` cannot clobber an existing
 entry (including a dangling symlink), while `replace=true` only replaces a
 regular entry observed during preflight and never follows the destination.
+Android uses a no-replace rename for new files because application storage
+can disallow hard links. If the filesystem cannot honor that operation,
+creation fails and leaves any existing destination intact.
 Callers requiring namespace containment must control the parent directory,
 because a path entry can change after preflight. These errors are path-redacted.
 On POSIX every publication is a fresh private `0600` inode, including
