@@ -34,10 +34,12 @@ struct XAny { int type; unsigned long serial; int sent; Display *display; XID wi
 // Key, button, motion and crossing events share this beginning.
 struct XPointer { XAny any; XID root, child; unsigned long time; int x, y, x_root, y_root; unsigned state, detail; };
 struct XConfigure { XAny any; XID window; int x, y, width, height; };
+struct XProperty { XAny any; Atom atom; };
 struct XClient { XAny any; Atom message; int format; long data[5]; };
-union XEvent { int type; XAny any; XPointer pointer; XConfigure configure; XClient client; long room[24]; };
-enum { KeyPress = 2, KeyRelease = 3, ButtonPress = 4, ButtonRelease = 5, MotionNotify = 6, FocusOut = 10, UnmapNotify = 18, MapNotify = 19,
-       ConfigureNotify = 22, ClientMessage = 33 };
+union XEvent { int type; XAny any; XPointer pointer; XConfigure configure; XProperty property; XClient client; long room[24]; };
+enum { KeyPress = 2, KeyRelease = 3, ButtonPress = 4, ButtonRelease = 5, MotionNotify = 6, FocusOut = 10,
+       Expose = 12, UnmapNotify = 18, MapNotify = 19, ConfigureNotify = 22, PropertyNotify = 28, ClientMessage = 33 };
+constexpr Atom resource_manager = 23; // XA_RESOURCE_MANAGER
 
 using SoundMessage = void (*)(const char *, int, const char *, int, const char *, ...);
 void ignore_message(const char *, int, const char *, int, const char *, ...) {}
@@ -55,7 +57,8 @@ struct Libraries {
   X(int, XConnectionNumber, (Display *)) X(Atom, XInternAtom, (Display *, const char *, int)) \
   X(int, XSetWMProtocols, (Display *, XID, Atom *, int)) X(int, XSetClassHint, (Display *, XID, XClassHint *)) \
   X(int, XChangeProperty, (Display *, XID, Atom, Atom, int, int, const unsigned char *, int)) \
-  X(unsigned long, XLookupKeysym, (XPointer *, int)) X(char *, XResourceManagerString, (Display *)) \
+  X(unsigned long, XLookupKeysym, (XPointer *, int)) X(int, XSelectInput, (Display *, XID, long)) \
+  X(int, XGetWindowProperty, (Display *, XID, Atom, long, long, int, Atom, Atom *, int *, unsigned long *, unsigned long *, unsigned char **)) \
   X(int, XSendEvent, (Display *, XID, int, long, XEvent *))
 #define NIL_EGL_FUNCTIONS(X) \
   X(void *, eglGetDisplay, (void *)) X(unsigned, eglInitialize, (void *, int *, int *)) X(unsigned, eglTerminate, (void *)) \
@@ -153,14 +156,18 @@ public:
     auto *visual = api.XGetVisualInfo(display_, 1, &match, &count);
     if (!visual || !count) { error = "the display has no suitable color format"; return false; }
     const int screen = api.XDefaultScreen(display_);
+    const XID root = api.XDefaultRootWindow(display_);
+    api.XSelectInput(display_, root, 1L << 22 /* PropertyChangeMask */);
+    density_ = desktop_density();
     // The window starts as large as the canvas, enlarged as the desktop
     // enlarges everything on a dense screen, or as large as fits.
-    const double fit = std::min({scale(), api.XDisplayWidth(display_, screen) * 0.9 / width, api.XDisplayHeight(display_, screen) * 0.85 / height});
+    const double fit = std::min({density_, api.XDisplayWidth(display_, screen) * 0.9 / width, api.XDisplayHeight(display_, screen) * 0.85 / height});
     width_ = std::max(64, int(width * fit)); height_ = std::max(64, int(height * fit));
-    const XID root = api.XDefaultRootWindow(display_);
     XSetWindowAttributes attributes{};
     attributes.colormap = api.XCreateColormap(display_, root, visual->visual, 0);
-    attributes.event_mask = 0x1 | 0x2 | 0x4 | 0x8 | 0x40 | 0x20000 | 0x200000;
+    // Selecting both button edges and motion gives X11 an implicit pointer
+    // grab, including drags and releases outside this window.
+    attributes.event_mask = 0x1 | 0x2 | 0x4 | 0x8 | 0x40 | 0x8000 /* ExposureMask */ | 0x20000 | 0x200000;
     window_ = api.XCreateWindow(display_, root, 0, 0, unsigned(width_), unsigned(height_), 0, visual->depth, 1, visual->visual,
                                 0x8 | 0x800 | 0x2000, &attributes);
     api.XFree(visual);
@@ -189,6 +196,8 @@ public:
       pollfd ready{api.XConnectionNumber(display_), POLLIN, 0};
       ::poll(&ready, 1, 250);
     }
+    // One full redraw covers all exposed regions and size changes in this batch.
+    bool redraw = false, settings_changed = false;
     while (api.XPending(display_)) {
       XEvent event; api.XNextEvent(display_, &event);
       switch (event.type) {
@@ -207,17 +216,34 @@ public:
         break;
       }
       case ButtonPress: case ButtonRelease:
-        if (event.pointer.detail != 1) break;
+        if (event.pointer.detail != 1 || (event.type == ButtonRelease && !held_)) break;
         held_ = event.type == ButtonPress; pointer(events, event); break;
       case MotionNotify: pointer(events, event); break;
       case FocusOut: held_ = false; events.push_back({Input::Kind::cancel}); break;
-      case ConfigureNotify: width_ = event.configure.width; height_ = event.configure.height; break;
-      case UnmapNotify: mapped_ = false; events.push_back({Input::Kind::suspend}); break;
-      case MapNotify: if (!mapped_) events.push_back({Input::Kind::resume}); mapped_ = true; break;
+      case Expose: redraw = true; break;
+      case ConfigureNotify:
+        if (width_ != event.configure.width || height_ != event.configure.height) {
+          width_ = event.configure.width; height_ = event.configure.height;
+          redraw = true;
+        }
+        break;
+      case UnmapNotify: held_ = false; mapped_ = false; events.push_back({Input::Kind::suspend}); break;
+      case MapNotify:
+        if (!mapped_) events.push_back({Input::Kind::resume});
+        mapped_ = true;
+        redraw = true;
+        break;
+      case PropertyNotify: if (event.property.atom == resource_manager) settings_changed = true; break;
       case ClientMessage: if (Atom(event.client.data[0]) == delete_) events.push_back({Input::Kind::close}); break;
       }
     }
+    if (settings_changed) {
+      const double next = desktop_density();
+      if (next != density_) { density_ = next; redraw = true; }
+    }
+    if (redraw && mapped_) events.push_back({Input::Kind::redraw});
   }
+  double density() override { return density_; }
   bool surface(int &width, int &height, bool &) override { width = width_; height = height_; return mapped_; }
   void present() override { libraries().eglSwapBuffers(egl_, surface_); }
   void *function(const char *name) override {
@@ -251,11 +277,20 @@ public:
   }
 
 private:
-  // Xft.dpi is how much the desktop enlarges text and windows; 96 is none.
-  double scale() {
-    const char *resources = libraries().XResourceManagerString(display_);
+  // XResourceManagerString is a snapshot at XOpenDisplay. Read the root
+  // property directly so changing Xft.dpi wakes an already open canvas.
+  double desktop_density() {
+    auto &api = libraries();
+    Atom type = 0;
+    int format = 0;
+    unsigned long length = 0, remainder = 0;
+    unsigned char *data = nullptr;
+    api.XGetWindowProperty(display_, api.XDefaultRootWindow(display_), resource_manager, 0, 65536, 0,
+                           31 /* XA_STRING */, &type, &format, &length, &remainder, &data);
+    const char *resources = format == 8 ? reinterpret_cast<const char *>(data) : nullptr;
     const char *found = resources ? std::strstr(resources, "Xft.dpi:") : nullptr;
     const double dpi = found ? std::atof(found + 8) : 96;
+    if (data) api.XFree(data);
     return dpi > 96 && dpi < 960 ? dpi / 96 : 1.0;
   }
   void toggle_full_screen() {
@@ -280,6 +315,7 @@ private:
   XID window_ = 0;
   Atom delete_ = 0;
   int width_ = 0, height_ = 0;
+  double density_ = 1.0;
   bool embedded_ = false, mapped_ = true, held_ = false;
   std::atomic<bool> playing_{false};
   std::thread sound_;

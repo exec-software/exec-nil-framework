@@ -116,9 +116,13 @@ The framework includes:
   Intel and Apple Silicon macOS. Linux requires an external GTK4 runtime;
   desktop tests require an interactive session. Installed SDK and release
   qualification remain separate from these development checks.
-- **Games.** [`nil.std.game`](docs/standard-library/game.md) draws shapes, pictures
-  and text, reads the keyboard, mouse and touch, and plays sound on Linux and
-  Windows, in the VM and in native code. Windows has been run under Wine only.
+- **Games and application canvases.** [`nil.std.game`](docs/standard-library/game.md)
+  draws shapes, pictures and text, reads keyboard, mouse and touch input, and
+  plays sound. Use `open-canvas` for a responsive layout with nested clips and
+  ordered pointer events, or `open-game` for a fixed logical size. Both can
+  animate with `next-frame` or redraw on demand with `wait-frame`.
+  The VM and native code support Linux and Windows. Windows canvas
+  testing has used Wine.
 - **Aperture runtime diagnostics.** Memory profiles record runtime allocations,
   frees, retained storage, peaks and source locations for VM and native programs.
   Saved JSON reports support inspection and automated analysis. See

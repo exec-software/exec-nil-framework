@@ -3,9 +3,8 @@ book nil.std.game
 
 read nil.std.core.result
 
-!!! Games for every platform from one source. A game draws on a canvas whose
-!!! size it chooses. The canvas is scaled to fit the window or screen, keeping
-!!! its proportions, so positions mean the same thing on every device.
+!!! Games and applications draw on a shared canvas. Open-game keeps a fixed
+!!! logical size. Open-canvas follows the window in density-independent units.
 !!!
 !!! Positions, sizes and angles are doubles. Positions start at the top left,
 !!! y grows downward, and angles are radians, clockwise. Colors come from
@@ -42,6 +41,15 @@ game-provider-available returns boolean
 note intrinsic "game.v1.open"
 game-provider-open receives title as text, width as number, height as number returns Result of number, text
 
+note intrinsic "game.v1.open_canvas"
+game-provider-open-canvas receives title as text, width as number, height as number returns Result of number, text
+
+note intrinsic "game.v1.push_clip"
+game-provider-push-clip receives game as number, x as override double, y as override double, width as override double, height as override double returns Result of number, text
+
+note intrinsic "game.v1.pop_clip"
+game-provider-pop-clip receives game as number returns Result of number, text
+
 note intrinsic "game.v1.load"
 game-provider-load receives game as number, kind as text, path as text returns Result of number, text
 
@@ -50,6 +58,9 @@ game-provider-region receives picture as number, x as number, y as number, width
 
 note intrinsic "game.v1.begin_frame"
 game-provider-begin-frame receives game as number, background as number returns Result of number, text
+
+note intrinsic "game.v1.wait_frame"
+game-provider-wait-frame receives game as number, background as number returns Result of number, text
 
 note intrinsic "game.v1.end_frame"
 game-provider-end-frame receives handle as number returns Result of number, text
@@ -134,6 +145,39 @@ public open-game receives title as text, width as number, height as number retur
     end consider
 end paragraph
 
+!!! Open an application canvas. The requested size is the initial window size.
+!!! Read the actual logical dimensions after beginning each frame.
+public open-canvas receives title as text, width as number, height as number returns Result of GameWindow, text begin paragraph
+    consider game-provider-open-canvas with title, width, height
+        when Result.Ok holding handle then give Result.Ok holding (build nil.std.game.GameWindow with handle being handle)
+        when Result.Error holding failure then give Result.Error holding failure
+    end consider
+end paragraph
+
+public canvas-width receives game as GameWindow returns override double begin paragraph
+    give game-real with (game-provider-read with game.handle, "canvas_width", 0)
+end paragraph
+
+public canvas-height receives game as GameWindow returns override double begin paragraph
+    give game-real with (game-provider-read with game.handle, "canvas_height", 0)
+end paragraph
+
+!!! Surface pixels per logical unit in the current frame.
+public canvas-scale receives game as GameWindow returns override double begin paragraph
+    give game-real with (game-provider-read with game.handle, "canvas_scale", 0)
+end paragraph
+
+!!! Restrict subsequent drawing to the intersection of the current clip and
+!!! this rectangle in canvas coordinates, independent of camera movement.
+public push-clip receives game as GameWindow, x as override double, y as override double, width as override double, height as override double returns nothing begin paragraph
+    evaluate game-flag with (game-provider-push-clip with game.handle, x, y, width, height)
+end paragraph
+
+!!! Restore the parent clip. Balance every push before show-frame.
+public pop-clip receives game as GameWindow returns nothing begin paragraph
+    evaluate game-flag with (game-provider-pop-clip with game.handle)
+end paragraph
+
 !!! Waits for the next frame, reads the player's input and clears the canvas.
 !!! Gives `no` once the player closes the window. While the game
 !!! is hidden it sleeps here, after one more frame in which `is-hidden` is true.
@@ -141,7 +185,13 @@ public next-frame receives game as GameWindow, background as number returns Resu
     give game-status with (game-provider-begin-frame with game.handle, background)
 end paragraph
 
-!!! Shows what was drawn since `next-frame`.
+!!! Begin the first frame immediately. Later frames wait for input, a window
+!!! change or a repaint. Use next-frame instead while an animation is active.
+public wait-frame receives game as GameWindow, background as number returns Result of boolean, text begin paragraph
+    give game-status with (game-provider-wait-frame with game.handle, background)
+end paragraph
+
+!!! Show the frame begun by next-frame or wait-frame.
 public show-frame receives game as GameWindow returns Result of boolean, text begin paragraph
     give game-status with (game-provider-end-frame with game.handle)
 end paragraph
@@ -308,6 +358,44 @@ end paragraph
 !!! Whether a key came up since the previous frame.
 public was-key-released receives game as GameWindow, name as text returns boolean begin paragraph
     give game-flag with (game-provider-key with game.handle, name, 2)
+end paragraph
+
+!!! Iterate the current frame's pointer events in order, starting at index 0.
+!!! Capture a control and pointer ID on press, and clear all captures on cancel.
+public pointer-event-count receives game as GameWindow returns number begin paragraph
+    give (game-real with (game-provider-read with game.handle, "pointer_events", 0)) becomes number
+end paragraph
+
+public pointer-press returns number begin paragraph
+    give 1
+end paragraph
+
+public pointer-move returns number begin paragraph
+    give 2
+end paragraph
+
+public pointer-release returns number begin paragraph
+    give 3
+end paragraph
+
+public pointer-cancel returns number begin paragraph
+    give 4
+end paragraph
+
+public pointer-event-kind receives game as GameWindow, index as number returns number begin paragraph
+    give (game-real with (game-provider-read with game.handle, "event_kind", index)) becomes number
+end paragraph
+
+public pointer-event-id receives game as GameWindow, index as number returns number begin paragraph
+    give (game-real with (game-provider-read with game.handle, "event_id", index)) becomes number
+end paragraph
+
+public pointer-event-x receives game as GameWindow, index as number returns override double begin paragraph
+    give game-real with (game-provider-read with game.handle, "event_x", index)
+end paragraph
+
+public pointer-event-y receives game as GameWindow, index as number returns override double begin paragraph
+    give game-real with (game-provider-read with game.handle, "event_y", index)
 end paragraph
 
 !!! The pointer is the mouse or the first finger, so one piece of code serves both.

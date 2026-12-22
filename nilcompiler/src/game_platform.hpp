@@ -4,6 +4,10 @@
  */
 #pragma once
 
+// External platform adapters can signal a surface change without fabricating input.
+#define NIL_GAME_HAS_REDRAW 1
+#define NIL_GAME_HAS_DENSITY 1
+
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -21,7 +25,8 @@ struct Input {
     pointer,   // id, x, y in pixels of the drawing surface, down; id 0 is the mouse or first touch
     cancel,    // the system took every pointer and key away
     close,     // the user asked to close the window
-    suspend, resume
+    suspend, resume,
+    redraw     // surface change or repaint without user input
   };
   Kind kind = Kind::key;
   std::string name = {};
@@ -42,6 +47,8 @@ public:
   // while there is nothing to draw on, such as in the background.
   // `recreated` is set when every texture, buffer and program was lost.
   virtual bool surface(int &width, int &height, bool &recreated) = 0;
+  // Surface pixels per logical unit for applications that follow the window.
+  virtual double density() { return 1.0; }
   // Shows the frame and waits for the display.
   virtual void present() = 0;
   // Looks up an OpenGL (ES) function.

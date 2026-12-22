@@ -99,14 +99,17 @@ public:
     // As large as the canvas, enlarged as Windows enlarges everything on this
     // screen, or as large as fits.
     const auto dpi_of = user<UINT(WINAPI *)(HWND)>("GetDpiForWindow");
-    const double scale = dpi_of ? std::max(1u, dpi_of(window_)) / 96.0 : 1.0;
+    const UINT dpi = dpi_of ? dpi_of(window_) : 96;
+    density_ = dpi ? dpi / 96.0 : 1.0;
     MONITORINFO screen{}; screen.cbSize = sizeof screen;
     GetMonitorInfoW(MonitorFromWindow(window_, MONITOR_DEFAULTTONEAREST), &screen);
     const RECT &area = screen.rcWork;
     const double room_x = std::max(320L, area.right - area.left) * 0.9, room_y = std::max(240L, area.bottom - area.top) * 0.85;
-    const double fit = std::min({scale, room_x / width, room_y / height});
+    const double fit = std::min({density_, room_x / width, room_y / height});
     RECT frame{0, 0, std::max(64, int(width * fit)), std::max(64, int(height * fit))};
-    AdjustWindowRect(&frame, WS_OVERLAPPEDWINDOW, FALSE);
+    const auto adjust = user<BOOL(WINAPI *)(LPRECT, DWORD, BOOL, DWORD, UINT)>("AdjustWindowRectExForDpi");
+    if (!adjust || !adjust(&frame, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi))
+      AdjustWindowRect(&frame, WS_OVERLAPPEDWINDOW, FALSE);
     SetWindowPos(window_, nullptr, 0, 0, frame.right - frame.left, frame.bottom - frame.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     device_ = GetDC(window_);
 
@@ -145,17 +148,23 @@ public:
   }
 
   void poll(std::vector<Input> &events, bool wait) override {
-    if (wait) MsgWaitForMultipleObjects(0, nullptr, FALSE, 250, QS_ALLINPUT);
+    // Synchronous window messages can arrive outside the pump. Also wake for
+    // queued messages already seen by another Windows API on this thread.
+    if (wait && events_.empty() && !redraw_)
+      MsgWaitForMultipleObjectsEx(0, nullptr, 250, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
     MSG message;
     while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&message); DispatchMessageW(&message); }
     events.insert(events.end(), events_.begin(), events_.end());
     events_.clear();
+    if (redraw_ && !minimized_) events.push_back({Input::Kind::redraw});
+    redraw_ = false;
   }
   bool surface(int &width, int &height, bool &) override {
     RECT area{}; GetClientRect(window_, &area);
     width = area.right; height = area.bottom;
     return !minimized_;
   }
+  double density() override { return density_; }
   void present() override { SwapBuffers(device_); }
   void *function(const char *name) override {
     if (auto *found = find<void *>(name)) return found;
@@ -230,6 +239,12 @@ private:
     input.x = GET_X_LPARAM(where); input.y = GET_Y_LPARAM(where); input.down = held_;
     events_.push_back(input);
   }
+  void end_capture() {
+    // ReleaseCapture can synchronously deliver WM_CAPTURECHANGED. Mark the
+    // gesture finished first so a normal release never becomes a cancellation.
+    held_ = false;
+    if (GetCapture() == window_) ReleaseCapture();
+  }
   // F11, or Alt+Enter, fills the screen without a frame, and returns.
   void toggle_full_screen() {
     if (!full_) {
@@ -268,18 +283,44 @@ private:
       if ((message == WM_SYSKEYDOWN || message == WM_SYSKEYUP) && first != VK_MENU && first != VK_F10) break;
       return 0;
     }
-    case WM_LBUTTONDOWN: self->held_ = true; SetCapture(window); self->pointer(second); return 0;
-    case WM_LBUTTONUP: self->held_ = false; ReleaseCapture(); self->pointer(second); return 0;
+    case WM_LBUTTONDOWN:
+      SetCapture(window);
+      self->held_ = GetCapture() == window;
+      if (self->held_) self->pointer(second);
+      else self->tell(Input::Kind::cancel);
+      return 0;
+    case WM_LBUTTONUP:
+      if (self->held_) { self->end_capture(); self->pointer(second); }
+      return 0;
     case WM_MOUSEMOVE: self->pointer(second); return 0;
-    case WM_KILLFOCUS: self->held_ = false; self->tell(Input::Kind::cancel); return 0;
+    case WM_CAPTURECHANGED:
+      if (self->held_) { self->held_ = false; self->tell(Input::Kind::cancel); }
+      return 0;
+    case WM_CANCELMODE:
+      if (self->held_) { self->end_capture(); self->tell(Input::Kind::cancel); }
+      break;
+    case WM_KILLFOCUS: self->end_capture(); self->tell(Input::Kind::cancel); return 0;
+    case WM_PAINT: {
+      // Validate now so PeekMessage can finish draining the queue. The canvas
+      // paints the entire client area once, after dispatch returns.
+      PAINTSTRUCT paint{};
+      BeginPaint(window, &paint);
+      EndPaint(window, &paint);
+      self->redraw_ = true;
+      return 0;
+    }
     case WM_SIZE:
       if ((first == SIZE_MINIMIZED) != self->minimized_) {
         self->minimized_ = !self->minimized_;
+        if (self->minimized_) self->end_capture();
         self->tell(self->minimized_ ? Input::Kind::suspend : Input::Kind::resume);
       }
+      self->redraw_ = true;
       return 0;
     case WM_ERASEBKGND: return 1;
     case 0x02E0: // WM_DPICHANGED: moved to a screen of another density
+      if (LOWORD(first)) self->density_ = LOWORD(first) / 96.0;
+      self->redraw_ = true;
       if (!self->full_) {
         const auto *suggested = reinterpret_cast<const RECT *>(second);
         SetWindowPos(window, nullptr, suggested->left, suggested->top, suggested->right - suggested->left,
@@ -294,7 +335,8 @@ private:
   HDC device_ = nullptr;
   HGLRC context_ = nullptr;
   std::vector<Input> events_;
-  bool held_ = false, minimized_ = false, full_ = false;
+  bool held_ = false, minimized_ = false, full_ = false, redraw_ = false;
+  double density_ = 1.0;
   WINDOWPLACEMENT saved_{};
   HANDLE previous_ = nullptr; // this thread's scaling before the game
   std::atomic<bool> playing_{false};
