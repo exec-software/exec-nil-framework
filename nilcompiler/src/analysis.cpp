@@ -1,4 +1,5 @@
 #include "analysis.hpp"
+#include "compiler_features.hpp"
 #include "proof_check.hpp"
 #include "default_analyzer.hpp"
 #include "matrix_diagnostics.hpp"
@@ -1228,6 +1229,7 @@ std::string analysis_session::companion_source() const {
 int run_analysis_cli(int argc, char **argv, compilation_entry compile) {
   try {
     analysis_session session;
+    compiler_features features;
     std::string export_path;
     std::vector<std::string> args{argv[0]};
     std::vector<std::string> inputs;
@@ -1272,13 +1274,15 @@ int run_analysis_cli(int argc, char **argv, compilation_entry compile) {
         if (++i >= argc) throw std::runtime_error("missing value after " + a);
         if (a == "--emit-reflection") export_path = absolute_path(argv[i]);
         else { args.push_back("-I"); args.push_back(argv[i]); }
-      } else if (a == "--no-stdlib") args.push_back(a);
+      } else if (a == "--no-stdlib" || parse_compiler_feature(a, features)) args.push_back(a);
       else if (!a.empty() && a.front() != '-') inputs.push_back(a);
       else throw std::runtime_error("unsupported analysis option: " + a);
     }
     if (inputs.size() != 1) throw std::runtime_error("--analyze requires one source path");
     if (session.source_stdin && session.workspace_stdin)
       throw std::runtime_error("--source-stdin and --workspace-stdin are mutually exclusive");
+    if (session.proof_requested && !features.proofs)
+      throw std::runtime_error("--proof-record cannot be combined with --no-proofs");
     if (session.proof_requested && (session.source_stdin || session.workspace_stdin ||
         session.completion_cursor || session.signature_cursor || !export_path.empty()))
       throw std::runtime_error("--proof-record requires an on-disk analysis without editor recovery or reflection export");

@@ -268,6 +268,11 @@ and library. The default `AUTO` enables the checker when both are available.
 `OFF` builds a compiler that diagnoses proof clauses as unavailable.
 The POSIX SDK helper accepts the same modes via `NIL_ENABLE_PROOFS`.
 
+At compile time, [`--proofs`](../tools/index.md#language-feature-switches) is
+the default. `--no-proofs` rejects units with proof obligations, including
+imported contracts. It cannot turn a checked promise into an assumption.
+Proof recording remains an explicit analysis request.
+
 This is a check of the typed source body. Its trusted components include
 the frontend, the translation to constraints and Z3. The checker neither
 certifies the emitted instructions nor removes runtime checks. See

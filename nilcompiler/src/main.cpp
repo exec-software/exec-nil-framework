@@ -8,6 +8,7 @@
 #include "../../common/windows_utf8_manifest.hpp"
 #include "../../common/windows_private_storage.hpp"
 #include "../../common/atomic_file_replace.hpp"
+#include "compiler_features.hpp"
 #include "compiler_module_fingerprint.hpp"
 #ifdef _WIN32
 #include "../../nillinker/process_runner.hpp"
@@ -377,7 +378,7 @@ static void print_usage(std::ostream &out = std::cerr) {
       << "  nilcompiler [options] <input1.ny> [<input2.ny> ...] out.nil\n"
       << "  nilcompiler --analyze [--source-stdin | --workspace-stdin] [-I <root>] <input.ny|matrix>\n"
       << "              [--semantic-index]  Include checked source bindings for editor navigation\n"
-      << "              [--proof-record]    Include replayable obligations for checked disk sources\n"
+      << "              [--proof-record]    Include replayable obligations for checked disk sources (requires proofs)\n"
       << "              [--completion-at <byte-offset>]  Query visible values at an identifier\n"
       << "              [--signature-at <byte-offset>]   Query a resolved call signature\n"
       << "              [--emit-reflection <analysis_snapshot.ny>]\n"
@@ -417,8 +418,7 @@ static void print_usage(std::ostream &out = std::cerr) {
          "lookup\n"
       << "  -I, --sdk, --sdk-path <path>   Add an SDK/standard-library search "
          "root\n"
-      << "  --no-typecheck                 Continue after type-checking "
-         "errors except in units with proof obligations\n"
+      << "  --no-typecheck                 Continue after type errors unless proof or feature checks are required\n"
       << "  --to-nildata <path>            Convert strict JSON to NILData 1 on stdout\n"
       << "  --to-json <path>               Convert NILData 1 to strict JSON on stdout\n"
       << "  --import-nydata <path>         Import the legacy library format as NILData 1\n"
@@ -427,6 +427,10 @@ static void print_usage(std::ostream &out = std::cerr) {
       << "  -q, --quiet                    Show errors only\n"
       << "  --version                      Show the compiler version\n"
       << "  -h, --help                     Show this help\n"
+      << "\nLanguage features for compilation and --analyze (enabled by default, last setting wins):\n"
+      << "  --branch-ownership, --no-branch-ownership  Track ownership across branch exits\n"
+      << "  --proofs, --no-proofs                      Allow checked proof obligations\n"
+      << "  --pattern-loops, --no-pattern-loops        Allow pattern matching in loops\n"
       << "\nBy default, a non-native build creates a bundled executable; an "
          "output\n"
       << "ending in .nil loses that extension. Use --no-bundle to retain "
@@ -737,6 +741,7 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
   bool use_jit = false;
   bool no_stdlib = false;
   bool skip_typecheck = false;
+  ny::compiler_features features;
   bool unmanaged = false;
   bool embed_context = false;
   bool source_debug = false;
@@ -826,6 +831,8 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
       no_stdlib = true;
     } else if (a == "--no-typecheck") {
       skip_typecheck = true;
+    } else if (ny::parse_compiler_feature(a, features)) {
+      continue;
     } else if (a == "--unmanaged") {
       unmanaged = true;
     } else if (a == "-v") {
@@ -1632,7 +1639,8 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
   };
 
   ny::proof_record proofs;
-  const bool checked = checker.check(*combined, analysis && analysis->proof_requested ? &proofs : nullptr);
+  const bool checked = checker.check(*combined,
+      analysis && analysis->proof_requested ? &proofs : nullptr, features);
   if (analysis) {
 #if defined(__linux__)
     // Loaded code is part of the toolchain identity, including libLLVM when
@@ -1693,7 +1701,7 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
     }
     for (const auto &d : checker.get_diagnostics()) {
       std::string path = d.source_file;
-      // Ownership and older contracts do not yet carry file provenance.
+      // Some older contracts do not yet carry file provenance.
       // Never attach their line to an arbitrary editor document.
       if (path.empty() && only_page) path = only_page->path;
       const bool matrix_diagnostic = path.empty() || path == analysis->primary_path
@@ -1717,7 +1725,7 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
     return checked && !analysis->signature_recovered ? 0 : 1;
   }
   if (!checked) {
-    if (!skip_typecheck || checker.requires_proof_check()) {
+    if (!skip_typecheck || checker.requires_proof_check() || checker.requires_feature_check()) {
       report_checker_diagnostics("Type checking failed:");
       return 1;
     } else if (g_verbosity_level >= 1) {

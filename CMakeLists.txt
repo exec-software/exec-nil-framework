@@ -929,6 +929,10 @@ if(BUILD_TESTING)
         elseif(NIL_ENABLE_LLVM)
             list(APPEND NIL_PROOF_TEST_ARGS --native)
         endif()
+        add_test(NAME nil.feature-options
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/feature_options.py"
+                --compiler $<TARGET_FILE:nilcompiler> ${NIL_PROOF_TEST_ARGS})
+        set_tests_properties(nil.feature-options PROPERTIES LABELS "matrix;ny;tools;typecheck" TIMEOUT 120)
         add_test(NAME nil.proof-contract
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/proof_contract.py"
                 --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
@@ -1195,9 +1199,9 @@ if(BUILD_TESTING)
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/sdk_capabilities_tests.py"
         )
         set_tests_properties(ny.sdk-capabilities PROPERTIES LABELS "sdk;rc" TIMEOUT 30)
-        set(NY_MATRIX_SDK_TEST_ARGUMENTS)
+        set(NIL_NATIVE_ROUTE_ARGS)
         if(NIL_ENABLE_LLVM)
-            list(APPEND NY_MATRIX_SDK_TEST_ARGUMENTS --native)
+            list(APPEND NIL_NATIVE_ROUTE_ARGS --native)
         endif()
         add_test(
             NAME ny.sdk-matrix-sources
@@ -1205,7 +1209,7 @@ if(BUILD_TESTING)
                     --compiler $<TARGET_FILE:nilcompiler>
                     --interpreter $<TARGET_FILE:nilinterpreter>
                     --runtime $<TARGET_FILE:nilruntime>
-                    ${NY_MATRIX_SDK_TEST_ARGUMENTS}
+                    ${NIL_NATIVE_ROUTE_ARGS}
         )
         set_tests_properties(ny.sdk-matrix-sources PROPERTIES LABELS "sdk;matrix;routes;rc" TIMEOUT 180)
         add_test(
@@ -1260,6 +1264,12 @@ if(BUILD_TESTING)
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/ownership_contract.py"
                 --compiler $<TARGET_FILE:nilcompiler>)
         set_tests_properties(ny.ownership-contract PROPERTIES LABELS "typecheck;ownership;rc" TIMEOUT 120)
+        add_test(NAME nil.ownership-branches
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/ownership_branches.py"
+                --compiler $<TARGET_FILE:nilcompiler>
+                --interpreter $<TARGET_FILE:nilinterpreter>
+                ${NIL_NATIVE_ROUTE_ARGS})
+        set_tests_properties(nil.ownership-branches PROPERTIES LABELS "matrix;ny;ownership;routes;typecheck" TIMEOUT 180)
         add_test(NAME ny.native-owned-lifetime
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/native_owned_lifetime.py"
                 --compiler $<TARGET_FILE:nilcompiler> --llvm "${NIL_ENABLE_LLVM}"

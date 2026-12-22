@@ -30,6 +30,15 @@ Hello from Ny
 
 The checked-in source is [`tests/smoke/hello.ny`](../tests/smoke/hello.ny).
 
+## Owned audio frames
+
+The [Ny](ownership/branches.ny) and [Matrix](ownership/branches.matrix)
+programs downmix a pair of samples. Bypass moves the frame and returns
+the left sample (`20`). Mixing uses an exclusive view, then reads the
+average (`30`) through a shared view. Only the second path reaches that
+last borrow. Try `--no-branch-ownership` to see why the earlier rule
+rejected the final read.
+
 ## Checked properties and calls
 
 - **Seat reservations** in [Ny](proofs/reservations.ny) and
