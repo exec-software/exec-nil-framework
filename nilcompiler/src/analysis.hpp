@@ -22,6 +22,11 @@ struct reflected_declaration {
   int line = 0, parent_id = -1;
   bool is_public = false, semantic_checked = false;
 };
+struct reflected_effect {
+  int owner_id, line;
+  effect_limit limit;
+  bool verified;
+};
 struct reflected_precondition {
   int owner_id, line;
   bool verified;
@@ -86,6 +91,7 @@ struct analysis_session {
   std::vector<reflected_declaration> declarations;
   std::vector<reflected_annotation> annotations;
   std::vector<reflected_precondition> preconditions;
+  std::vector<reflected_effect> effects;
   std::vector<reflected_invariant> invariants;
   std::vector<reflected_property> properties;
   void add(std::string code, std::string severity, std::string message,

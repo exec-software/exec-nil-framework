@@ -352,6 +352,17 @@ void analysis_session::reflect(const ast_program &program, const std::string &pa
     r.qualified_name = join(scope, r.name);
     const int id = append(r, &d);
     if (id < 0) return;
+    if (function && function->declared_effects) {
+      if (effects.size() >= declaration_limit || !reserve_bytes(sizeof(reflected_effect))) {
+        truncated = true;
+        return;
+      }
+      for (const auto &a : function->annotations) if (a.has_name("effects")) {
+        effects.push_back({id, source_line(a.line), *function->declared_effects,
+                           semantic_checked && function->checked_effects});
+        break;
+      }
+    }
     if (function) for (const auto &condition : function->preconditions) {
       if (preconditions.size() >= declaration_limit || !reserve_bytes(sizeof(reflected_precondition))) {
         truncated = true;
@@ -1110,6 +1121,17 @@ std::string analysis_session::json(bool success) const {
     out << "]}";
   }
   out << ']';
+  if (!effects.empty()) {
+    out << ",\"effects\":[";
+    for (std::size_t i = 0; i < effects.size(); ++i) {
+      if (i) out << ',';
+      const auto &effect = effects[i];
+      out << "{\"owner_id\":" << effect.owner_id << ",\"line\":" << effect.line
+          << ",\"limit\":\"" << (effect.limit == effect_limit::none ? "none" : "output")
+          << "\",\"verified\":" << (effect.verified ? "true" : "false") << '}';
+    }
+    out << ']';
+  }
   if (!preconditions.empty()) {
     out << ",\"preconditions\":[";
     for (std::size_t i = 0; i < preconditions.size(); ++i) {

@@ -488,8 +488,13 @@ struct ast_proof_clause {
   int line = 0;
 };
 
+// A declared upper bound on observable operations in a scalar call graph.
+enum class effect_limit { none, output };
+
 // Function declaration
 struct ast_function_decl : public ast_decl {
+  std::optional<effect_limit> declared_effects;
+  bool checked_effects = false;
   bool checked_ownership = false;
   std::vector<ast_precondition> preconditions;
   // Filled by the semantic pass for source reflection, in encounter order.

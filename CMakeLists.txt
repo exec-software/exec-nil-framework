@@ -1264,6 +1264,12 @@ if(BUILD_TESTING)
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/ownership_contract.py"
                 --compiler $<TARGET_FILE:nilcompiler>)
         set_tests_properties(ny.ownership-contract PROPERTIES LABELS "typecheck;ownership;rc" TIMEOUT 120)
+        add_test(NAME nil.effect-contract
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/effect_contract.py"
+                --compiler $<TARGET_FILE:nilcompiler>
+                --interpreter $<TARGET_FILE:nilinterpreter>
+                ${NIL_NATIVE_ROUTE_ARGS})
+        set_tests_properties(nil.effect-contract PROPERTIES LABELS "matrix;ny;effects;routes;typecheck" TIMEOUT 180)
         add_test(NAME nil.ownership-branches
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/ownership_branches.py"
                 --compiler $<TARGET_FILE:nilcompiler>

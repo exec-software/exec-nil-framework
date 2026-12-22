@@ -30,6 +30,15 @@ Hello from Ny
 
 The checked-in source is [`tests/smoke/hello.ny`](../tests/smoke/hello.ny).
 
+## Shipping costs and effect limits
+
+The [Ny](effects/shipping.ny) and [Matrix](effects/shipping.matrix)
+examples calculate shipping charges in cents. An extra gram over the first
+kilogram changes the charge from `500` to `625`. A reporting function
+can print the quote. The calculator and its helpers cannot. Add a print
+inside the helper to see the [effect checker](../docs/language-reference/effects.md)
+trace the call from the calculator.
+
 ## Owned audio frames
 
 The [Ny](ownership/branches.ny) and [Matrix](ownership/branches.matrix)

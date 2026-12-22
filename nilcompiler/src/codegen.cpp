@@ -6908,6 +6908,12 @@ codegen::assemble_module(const ast_program &program,
       }
     } else if (decl->kind == ast_node_kind::function_decl_node) {
       auto &fn_decl = static_cast<const ast_function_decl &>(*decl);
+      if (!fn_decl.checked_effects && std::any_of(fn_decl.annotations.begin(), fn_decl.annotations.end(),
+              [](const auto &annotation) { return annotation.has_name("effects"); })) {
+        reject_codegen_construct(fn_decl.line, "Effect limit requires successful type checking",
+                                 "check this function and its callees before lowering");
+        continue;
+      }
       if (fn_decl.has_contract() && !fn_decl.checked_proofs) {
         reject_codegen_construct(fn_decl.contract_line(), "Unverified function contract",
                                  "check the function and prove its contract before generating NIL");

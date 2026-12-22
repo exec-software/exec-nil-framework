@@ -733,6 +733,14 @@ any include root and was not named on the command line. The error says so.
 
 ## 14. Annotations and tests
 
+Use `note effects with none` on a scalar paragraph to keep the calculation
+independent of shared state and output. Use `note effects with output` to
+permit `say` with a scalar. Both limits apply through calls to ordinary
+helpers. The [shipping example](../examples/effects/shipping.matrix) keeps
+the price calculation separate from reporting. See
+[effect limits](../docs/language-reference/effects.md) for the allowed
+operations and the `--no-effects` compiler setting.
+
 Annotations are declaration metadata. Matrix accepts both `@name(...)` and
 prose `note` forms; neither executes a decorator function.
 

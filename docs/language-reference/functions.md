@@ -25,6 +25,13 @@ end of a non-void function without returning fails; it does not supply an
 implicit result. Void calls and assignments produce no placeholder value.
 The arrow-body shorthand `fn square(x) -> i32 => x * x` is not implemented.
 
+## Effect limits
+
+Use [`@effects(none)` or `@effects(output)`](effects.md) above a scalar
+function to restrict operations in its body and direct callees. An unannotated
+helper is checked under the limit of the caller that uses it. A declaration
+can also carry a property when the body fits both checks.
+
 ## Compile-time properties
 
 Use [checked properties](properties.md) to prove facts about pure functions
