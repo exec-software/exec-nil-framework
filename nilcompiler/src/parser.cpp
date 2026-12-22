@@ -2674,6 +2674,22 @@ std::shared_ptr<ast_stmt> parser::parse_while_statement() {
   // Optionally consume 'do' keyword (e.g., "while condition do ... end while")
   match(token_kind::do_kw);
 
+  // The loop form has no result binding. Ordinary assert.method calls
+  // remain executable statements, including at the start of the body.
+  std::vector<ast_precondition> invariants;
+  while (check(token_kind::assert_kw) && check_ahead(token_kind::property_kw)) {
+    const auto start = advance();
+    advance(); // property
+    if (pattern)
+      add_error(start, "Loop invariants require an ordinary while condition");
+    consume(token_kind::left_paren, "Expected '(' before the loop invariant");
+    if (check(token_kind::right_paren) || check(token_kind::end_kw) || is_at_end())
+      add_error(peek(), "Expected a loop invariant expression");
+    else
+      invariants.push_back({parse_expression(), start.line});
+    consume(token_kind::right_paren, "Expected ')' after the loop invariant");
+  }
+
   // Parse body until 'end while'
   auto body_block = std::make_shared<ast_block_stmt>(while_tok.line);
   bool terminated = false;
@@ -2702,7 +2718,9 @@ std::shared_ptr<ast_stmt> parser::parse_while_statement() {
   if (pattern)
     return make_pattern_loop(std::move(*pattern), std::move(cond),
                              std::move(body_block), while_tok.line);
-  return std::make_shared<ast_while_stmt>(cond, body_block, while_tok.line);
+  auto loop = std::make_shared<ast_while_stmt>(cond, body_block, while_tok.line);
+  loop->invariants = std::move(invariants);
+  return loop;
 }
 
 std::shared_ptr<ast_stmt> parser::parse_for_statement() {

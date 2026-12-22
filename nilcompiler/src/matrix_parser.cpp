@@ -2387,11 +2387,26 @@ std::shared_ptr<ny::ast_stmt> parser::parse_repeat() {
       expect(kw::is, "after the loop pattern");
     }
     auto condition = parse_expression();
+    std::vector<ny::ast_precondition> invariants;
+    skip_terminators();
+    while (match(kw::always)) {
+      const auto &start = previous();
+      if (pattern)
+        error(start, "loop invariants require an ordinary 'repeat while' condition");
+      if (at_end() || check(kw::end) || check(kw::always) ||
+          check(matrix::token_kind::statement_end))
+        error(peek(), "expected a loop invariant after 'always'");
+      else
+        invariants.push_back({parse_expression(), start.line});
+      skip_terminators();
+    }
     auto body = parse_block(kw::repeat);
     if (pattern)
       return ny::make_pattern_loop(std::move(*pattern), std::move(condition),
                                    std::move(body), line);
-    return std::make_shared<ny::ast_while_stmt>(condition, body, line);
+    auto loop = std::make_shared<ny::ast_while_stmt>(condition, body, line);
+    loop->invariants = std::move(invariants);
+    return loop;
   }
 
   if (match(kw::forever)) {

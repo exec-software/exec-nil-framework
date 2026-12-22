@@ -172,7 +172,7 @@ not a compiler execution sandbox or time budget.
 ## Checked properties
 
 The [compile-time property checker](language-reference/properties.md) reports
-two optional arrays. Each entry has an `owner_id` identifying the declaring
+three optional arrays. Each entry has an `owner_id` identifying the declaring
 function in `reflection.declarations`, a one-based `line` (zero when
 unavailable) and a `verified` flag.
 
@@ -182,6 +182,10 @@ unavailable) and a `verified` flag.
 - `reflection.properties` lists result guarantees. Only these entries have
   a `conditional` field. When true, read the guard at the source location
   to determine which inputs the guarantee covers.
+- `reflection.invariants` lists [loop invariants](language-reference/statements.md#loop-invariants).
+  Each entry has the clause's `line` and the enclosing loop's `loop_line`.
+  Both use one-based source lines or zero when unavailable. Multiple
+  invariants can share a loop and an owner.
 
 `verified` is true only after a successful semantic check of the whole
 compilation. A false value can also mean that checking stopped at an earlier

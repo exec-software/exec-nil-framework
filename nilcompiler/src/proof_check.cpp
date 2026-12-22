@@ -14,16 +14,21 @@ namespace {
 using bindings = std::map<std::string, z3::expr>;
 using clock_type = std::chrono::steady_clock;
 
-// Symbolically execute an acyclic, immutable body once. Each branch contributes
-// a path to a return, a possible arithmetic error, or the remaining fallthrough.
-// There is no state merge: bindings introduced in a branch are local to it.
+// Execute a typed body symbolically. A loop is checked by induction at an
+// arbitrary head satisfying its invariants, independently of the trip count.
 class property_checker {
   const ast_function_decl &fn;
   proof_calls &calls;
   std::vector<const ast_function_decl *> stack;
-  bool has_call_duty = false;
+  bool needs_total_safety = false;
   z3::context ctx;
   bindings inputs;
+  struct array_order {
+    bool operator()(const z3::expr &a, const z3::expr &b) const { return a.id() < b.id(); }
+  };
+  std::map<z3::expr, z3::expr, array_order> lengths;
+  std::vector<std::pair<std::string, z3::expr>> counters;
+  unsigned serial = 0;
   z3::expr domain = ctx.bool_val(true);
   struct hazard {
     z3::expr condition;
@@ -79,6 +84,43 @@ class property_checker {
     return value;
   }
 
+  z3::expr new_array(const z3::expr &size) {
+    const auto id = "array" + std::to_string(serial++);
+    auto data = ctx.constant(id.c_str(), ctx.array_sort(ctx.int_sort(), ctx.int_sort()));
+    lengths.emplace(data, size);
+    needs_total_safety = true;
+    return data;
+  }
+
+  z3::expr array_value(const ast_expr_ptr &node, const bindings &names, int line) {
+    if (node && node->kind == ast_node_kind::identifier_expr_node) {
+      const auto &id = static_cast<const ast_identifier_expr &>(*node);
+      auto it = names.find(id.name);
+      if (it != names.end() && it->second.is_array() && !id.resolved_global_name &&
+          !id.resolved_function_name && id.inferred_type == "array<i64>")
+        return it->second;
+    }
+    fail(line, "a checked read needs a read-only array<i64> parameter");
+  }
+
+  z3::expr array_argument(const ast_expr_ptr &node, const bindings &names,
+                          const z3::expr &path, int line, unsigned depth) {
+    if (!node || node->kind != ast_node_kind::array_literal_expr_node)
+      return array_value(node, names, line);
+    const auto &elements = static_cast<const ast_array_literal_expr &>(*node).elements;
+    count(line, depth);
+    auto data = new_array(ctx.int_val(static_cast<uint64_t>(elements.size())));
+    for (std::size_t i = 0; i < elements.size(); ++i) {
+      auto value = expression(elements[i], names, path, false, depth + 1);
+      bounded(value, "i64", path, line);
+      // A rejected element must not make the input domain inconsistent
+      // and thereby hide the original arithmetic failure.
+      auto stored = z3::ite(range(value, "i64", line), value, ctx.int_val(0));
+      domain = domain && z3::select(data, ctx.int_val(static_cast<uint64_t>(i))) == stored;
+    }
+    return data;
+  }
+
   z3::expr expression(const ast_expr_ptr &node, const bindings &names, const z3::expr &path,
                       bool claim, unsigned depth = 0) {
     if (!node)
@@ -92,10 +134,35 @@ class property_checker {
       return claim ? value : bounded(value, node->inferred_type.value_or(""), path, line);
     };
     switch (node->kind) {
-    case ast_node_kind::call_expr_node:
-      if (claim)
-        fail(line, "a proof expression cannot call a function");
-      return invoke(static_cast<const ast_call_expr &>(*node), names, path, depth + 1);
+    case ast_node_kind::index_expr_node: {
+      const auto &read = static_cast<const ast_index_expr &>(*node);
+      auto data = array_value(read.object, names, line);
+      auto index = sub(read.index);
+      if (!index.is_int()) fail(line, "a checked array index must be an integer");
+      auto size = lengths.at(data);
+      auto &errors = claim ? undefined_terms : hazards;
+      errors.push_back({path && (index < 0 || index >= size), line, "array index out of bounds"});
+      auto item = z3::select(data, index);
+      // Reads from the same parameter and index denote the same signed
+      // value. No statement in the fragment may change an array.
+      domain = domain && range(item, "i64", line);
+      return item;
+    }
+    case ast_node_kind::member_access_expr_node:
+    case ast_node_kind::call_expr_node: {
+      const auto *call = node->kind == ast_node_kind::call_expr_node
+          ? static_cast<const ast_call_expr *>(node.get()) : nullptr;
+      const auto &receiver = call ? call->callee : node;
+      if (receiver && receiver->kind == ast_node_kind::member_access_expr_node) {
+        const auto &member = static_cast<const ast_member_access_expr &>(*receiver);
+        if (member.member_name != "len" || member.resolved_module_function ||
+            (call && (!call->args.empty() || !call->type_args.empty())))
+          fail(line, "only array length is supported in a proof");
+        return lengths.at(array_value(member.object, names, line));
+      }
+      if (claim || !call) fail(line, "a proof expression cannot call a function");
+      return invoke(*call, names, path, depth + 1);
+    }
     case ast_node_kind::identifier_expr_node: {
       const auto &id = static_cast<const ast_identifier_expr &>(*node);
       if (stack.empty() && !claim)
@@ -103,6 +170,8 @@ class property_checker {
       const auto found = names.find(id.name);
       if (found == names.end() || id.resolved_global_name || id.resolved_function_name)
         fail(line, "unknown or nonlocal name '" + id.name + "' in property check");
+      if (found->second.is_array())
+        fail(line, "a checked array supports only length, indexed reads and direct forwarding");
       return found->second;
     }
     case ast_node_kind::boolean_literal_node:
@@ -198,6 +267,10 @@ class property_checker {
     bindings arguments;
     for (std::size_t i = 0; i < call.args.size(); ++i) {
       const auto &param = target.params[i];
+      if (*param.type_name == "array<i64>") {
+        arguments.emplace(param.name, array_argument(call.args[i], names, path, call.line, depth + 1));
+        continue;
+      }
       auto value = expression(call.args[i], names, path, false, depth + 1);
       arguments.emplace(param.name, bounded(value, *param.type_name, path, call.line));
     }
@@ -207,9 +280,11 @@ class property_checker {
       fail(call.line, "recursive call cycle through '" + target.name + "' needs a termination proof");
     if (stack.size() >= 32)
       fail(call.line, "proof exceeds the checked call depth limit");
-    if (stack.empty()) inputs = arguments;
+    // A closed call can have another call in its arguments before its
+    // own frame exists. Only the root invocation binds the witness inputs.
+    if (depth == 0) inputs = arguments;
     auto admitted = path;
-    if (!target.preconditions.empty()) has_call_duty = true;
+    if (!target.preconditions.empty()) needs_total_safety = true;
     for (const auto &condition : target.preconditions) {
       auto required = boolean(expression(condition.predicate, arguments, admitted, true),
                               condition.line);
@@ -220,6 +295,10 @@ class property_checker {
     // The target is verified separately over its whole input domain, including
     // definedness of each requirement. At this call, check the actual path.
     edge->second.discharged = true;
+    // A nested loop checks safety partway through evaluation. Diagnose
+    // pending argument failures in the caller, before changing frames.
+    if (!target.invariant_lines.empty() && !hazards.empty())
+      check_safety(errors(), call.line);
     const auto first = hazards.size();
     try {
       auto value = body(target, std::move(arguments), admitted);
@@ -237,18 +316,103 @@ class property_checker {
     }
   }
 
+  struct loop_state {
+    std::map<std::string, std::string> variables;
+    bool in_loop = false;
+  };
+
   z3::expr body(const ast_function_decl &target, bindings locals, const z3::expr &path) {
     stack.push_back(&target);
     auto result = *target.return_type == "bool" ? ctx.bool_val(false) : ctx.int_val(0);
-    auto fallthrough = execute(target.body, locals, path, result);
+    loop_state state;
+    auto fallthrough = execute(target.body, locals, path, result, state);
     hazards.push_back({fallthrough, target.line, "reachable end without a return in '" +
                                                     target.name + "'"});
     stack.pop_back();
     return result;
   }
 
+  // A fixed-width integer moving strictly in one direction on every
+  // back edge is a finite ranking function. Its direction comes from the
+  // leading comparison, including loops written with the limit on the left.
+  static std::pair<std::string, bool> ranking(const ast_while_stmt &loop, const loop_state &state) {
+    auto comparison = loop.condition;
+    while (comparison && comparison->kind == ast_node_kind::binary_expr_node) {
+      const auto &test = static_cast<const ast_binary_expr &>(*comparison);
+      if (test.op == token_kind::amp_amp) {
+        comparison = test.left;
+        continue;
+      }
+      const bool up = test.op == token_kind::less || test.op == token_kind::less_equal;
+      if (!up && test.op != token_kind::greater && test.op != token_kind::greater_equal) break;
+      for (const auto *side : {test.left.get(), test.right.get()}) {
+        if (!side || side->kind != ast_node_kind::identifier_expr_node) continue;
+        const auto &id = static_cast<const ast_identifier_expr &>(*side);
+        if (state.variables.count(id.name)) return {id.name, side == test.left.get() ? up : !up};
+      }
+      break;
+    }
+    fail(loop.line, "loop progress requires a comparison with a mutable integer counter");
+  }
+
+  z3::expr loop_facts(const ast_while_stmt &loop, const bindings &values, z3::expr path,
+                      const char *phase) {
+    for (const auto &clause : loop.invariants) {
+      auto fact = boolean(expression(clause.predicate, values, path, true), clause.line);
+      if (phase)
+        hazards.push_back({path && !fact, clause.line, std::string("loop invariant ") + phase});
+      path = path && fact;
+    }
+    return path;
+  }
+
+  z3::expr prove_loop(ast_while_stmt &loop, bindings &names, const z3::expr &path,
+                      z3::expr &result, loop_state &state, unsigned depth) {
+    if (loop.invariants.empty()) fail(loop.line, "a checked while loop needs an invariant");
+    if (depth != 1 || state.in_loop)
+      fail(loop.line, "checked loops must be top-level statements in a function");
+    if (loop.invariants.size() > 32) fail(loop.line, "a loop supports at most 32 invariants");
+    const auto [counter, increasing] = ranking(loop, state);
+    needs_total_safety = true;
+    loop_facts(loop, names, path, "entry failed");
+    check_undefined(loop.line);
+    check_safety(errors(), loop.line);
+
+    // Forget all loop-carried values, including accumulators. The induction
+    // step may use only their machine ranges and the written invariants.
+    auto head = names;
+    auto reachable = path;
+    for (const auto &[name, type] : state.variables) {
+      auto value = symbol(type, loop.line, "head" + std::to_string(serial++));
+      head.at(name) = value;
+      counters.emplace_back(stack.back()->name + "@" + std::to_string(loop.line) + "." + name, value);
+      reachable = reachable && range(value, type, loop.line);
+    }
+    auto admitted = loop_facts(loop, head, reachable, nullptr);
+    auto condition = boolean(expression(loop.condition, head, admitted, false), loop.line);
+    auto next = head;
+    state.in_loop = true;
+    auto back = execute(loop.body, next, admitted && condition, result, state, depth + 1);
+    state.in_loop = false;
+    loop_facts(loop, next, back, "preservation failed");
+    const auto &before = head.at(counter), &after = next.at(counter);
+    hazards.push_back({back && !(increasing ? after > before : after < before),
+                       loop.line, "loop progress not established for '" + counter + "'"});
+    // Check the full induction step BEFORE retaining only terminal heads.
+    // Otherwise a fault in a continuing iteration could disappear. A finite
+    // ranking and preservation prove there is a terminal head for each entry.
+    check_undefined(loop.line);
+    check_safety(errors(), loop.line);
+    domain = domain && z3::implies(path, admitted && !back);
+    for (const auto &[name, type] : state.variables) names.at(name) = head.at(name);
+    loop.checked_invariants = true;
+    // An early return already contributed to result. Only the false guard
+    // proceeds to statements after this loop.
+    return admitted && !condition;
+  }
+
   z3::expr execute(const ast_stmt_ptr &node, bindings &names, z3::expr path, z3::expr &result,
-                   unsigned depth = 0) {
+                   loop_state &state, unsigned depth = 0) {
     if (!node)
       fail(fn.line, "property needs a function body");
     const int line = node->line;
@@ -257,7 +421,9 @@ class property_checker {
     case ast_node_kind::block_stmt_node: {
       bindings local = names;
       for (const auto &stmt : static_cast<const ast_block_stmt &>(*node).statements)
-        path = execute(stmt, local, path, result, depth + 1);
+        path = execute(stmt, local, path, result, state, depth + 1);
+      for (auto &[name, value] : names)
+        if (state.variables.count(name)) value = local.at(name);
       return path;
     }
     case ast_node_kind::decl_stmt_node: {
@@ -265,20 +431,46 @@ class property_checker {
       if (!decl || decl->kind != ast_node_kind::variable_decl_node)
         fail(line, "unsupported declaration in property check");
       const auto &var = static_cast<const ast_variable_decl &>(*decl);
-      if (var.is_mut || !var.initializer || !var.tuple_bindings.empty() || names.count(var.name))
-        fail(line, "properties require initialized, immutable locals without shadowing");
+      if (!var.initializer || !var.tuple_bindings.empty() || names.count(var.name))
+        fail(line, "properties require initialized locals without shadowing");
+      if (var.is_mut) {
+        if (depth != 1 || stack.back()->invariant_lines.empty() ||
+            !integer(var.type_name.value_or("")))
+          fail(line, "properties require immutable locals except top-level integer state for loops with invariants");
+        state.variables.emplace(var.name, *var.type_name);
+      }
       auto value = expression(var.initializer, names, path, false);
       names.emplace(var.name, bounded(value, var.type_name.value_or(""), path, line));
+      return path;
+    }
+    case ast_node_kind::while_stmt_node:
+      return prove_loop(static_cast<ast_while_stmt &>(*node), names, path, result, state, depth);
+    case ast_node_kind::expr_stmt_node: {
+      const auto &stmt = static_cast<const ast_expr_stmt &>(*node);
+      if (!state.in_loop || !stmt.expression ||
+          stmt.expression->kind != ast_node_kind::assignment_expr_node)
+        fail(line, "unsupported statement in property check, expected a loop update");
+      const auto &update = static_cast<const ast_assignment_expr &>(*stmt.expression);
+      if (!update.target || update.target->kind != ast_node_kind::identifier_expr_node)
+        fail(line, "a checked loop may only update scalar locals, arrays are read-only");
+      const auto &id = static_cast<const ast_identifier_expr &>(*update.target);
+      const auto it = state.variables.find(id.name);
+      if (it == state.variables.end() || id.resolved_global_name || id.resolved_function_name)
+        fail(line, "a checked loop may only assign its mutable integer locals");
+      auto value = expression(update.value, names, path, false);
+      names.at(id.name) = bounded(value, it->second, path, line);
       return path;
     }
     case ast_node_kind::if_stmt_node: {
       const auto &branch = static_cast<const ast_if_stmt &>(*node);
       auto cond = boolean(expression(branch.condition, names, path, false), line);
       auto yes = names, no = names;
-      auto first = execute(branch.then_branch, yes, path && cond, result, depth + 1);
+      auto first = execute(branch.then_branch, yes, path && cond, result, state, depth + 1);
       auto second = path && !cond;
       if (branch.else_branch)
-        second = execute(branch.else_branch, no, second, result, depth + 1);
+        second = execute(branch.else_branch, no, second, result, state, depth + 1);
+      for (const auto &[name, type] : state.variables)
+        names.at(name) = z3::ite(cond, yes.at(name), no.at(name));
       return first || second;
     }
     case ast_node_kind::return_stmt_node: {
@@ -333,22 +525,31 @@ class property_checker {
     for (const auto &p : target.params) {
       if (!p.type_name || p.is_mut || p.is_ref || p.is_variadic || p.default_value)
         fail(p.line, "properties require immutable, typed, by-value parameters without defaults");
-      if (*p.type_name != "bool" && !integer(*p.type_name))
-        fail(p.line, "a property needs explicit i32, i64 or bool types");
+      if (*p.type_name != "bool" && !integer(*p.type_name) && *p.type_name != "array<i64>")
+        fail(p.line, "a property needs explicit i32, i64, bool or read-only array<i64> inputs");
     }
   }
 
   std::string example(const z3::model &model) const {
     std::string text = "counterexample";
-    for (const auto &p : fn.params)
-      text += " " + p.name + "=" + show(model, inputs.at(p.name));
+    for (const auto &p : fn.params) {
+      const auto bound = inputs.find(p.name);
+      if (bound == inputs.end()) continue; // Still evaluating a closed argument.
+      const auto &value = bound->second;
+      if (value.is_array())
+        text += " " + p.name + ".len=" + show(model, lengths.at(value));
+      else
+        text += " " + p.name + "=" + show(model, value);
+    }
+    for (const auto &[name, term] : counters)
+      text += " " + name + "=" + show(model, term);
     return text;
   }
 
   void check_undefined(int line) {
     for (const auto &h : undefined_terms)
       if (auto model = witness(h.condition, line))
-        fail(line, h.reason + " in a proof expression, " + example(*model));
+        fail(h.line, h.reason + " in a proof expression, " + example(*model));
     undefined_terms.clear();
   }
 
@@ -384,7 +585,17 @@ public:
   void verify() {
     validate(fn);
     for (const auto &p : fn.params) {
-      auto value = symbol(*p.type_name, p.line, "arg" + std::to_string(inputs.size()));
+      auto id = "arg" + std::to_string(inputs.size());
+      if (*p.type_name == "array<i64>") {
+        // LEN returns a full i64 word in both runtimes. Do not assume an
+        // i32-sized allocation just because a length expression infers i32.
+        auto size = ctx.int_const((id + "_length").c_str());
+        domain = domain && size >= 0 && size <= ctx.int_val(INT64_MAX);
+        if (!inputs.emplace(p.name, new_array(size)).second)
+          fail(p.line, "duplicate parameter name");
+        continue;
+      }
+      auto value = symbol(*p.type_name, p.line, id);
       if (!inputs.emplace(p.name, value).second)
         fail(p.line, "duplicate parameter name");
       if (value.is_int()) domain = domain && range(value, *p.type_name, p.line);
@@ -407,7 +618,7 @@ public:
     // A guarded guarantee never excuses a bad call. For partial functions
     // and their checked callers prove safety throughout the admitted domain,
     // including the computations deciding which calls are reachable.
-    if (has_call_duty || !fn.preconditions.empty())
+    if (needs_total_safety || !fn.preconditions.empty())
       check_safety(unsafe, fn.line);
 
     for (const auto &clause : fn.proof_clauses) {

@@ -492,6 +492,8 @@ struct ast_proof_clause {
 struct ast_function_decl : public ast_decl {
   bool checked_ownership = false;
   std::vector<ast_precondition> preconditions;
+  // Filled by the semantic pass for source reflection, in encounter order.
+  std::vector<std::pair<int, int>> invariant_lines;
   std::vector<ast_proof_clause> proof_clauses;
   bool checked_proofs = false;
   bool has_contract() const { return !preconditions.empty() || !proof_clauses.empty(); }
@@ -814,6 +816,9 @@ struct ast_if_stmt : public ast_stmt {
 struct ast_while_stmt : public ast_stmt {
   ast_expr_ptr condition;
   std::shared_ptr<ast_stmt> body;
+  // Loop-head predicates are checked at entry and on every back edge.
+  std::vector<ast_precondition> invariants;
+  bool checked_invariants = false;
 
   ast_while_stmt(ast_expr_ptr cond, std::shared_ptr<ast_stmt> b, int l = 0)
       : ast_stmt(ast_node_kind::while_stmt_node, l), condition(std::move(cond)),

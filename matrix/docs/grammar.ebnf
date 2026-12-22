@@ -309,13 +309,15 @@ when_stmt       = 'when' expression 'then' { statement }
                   'end' 'when' ;
 
 repeat_stmt     = 'repeat' repeat_head { statement } 'end' 'repeat' ;
-repeat_head     = 'while' expression
+repeat_head     = 'while' expression { loop_invariant }
                 | 'while' 'value' loop_pattern 'is' expression
                 | 'for' 'each' identifier 'in' expression
                 | 'for' 'each' '(' identifier { ',' identifier } [ ',' ] ')'
                   'in' expression
                 | 'for' identifier 'from' expression 'to' expression
                 | 'forever' ;
+(* Only ordinary while loops accept invariants before their first statement. *)
+loop_invariant  = 'always' expression ;
 (* A qualified choice variant. The subject is evaluated once per test.
  * A mismatch exits and a successful binding is scoped to this iteration. *)
 loop_pattern    = type_name '.' identifier [ 'holding' identifier ] ;

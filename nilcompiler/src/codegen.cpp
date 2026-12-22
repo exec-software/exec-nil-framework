@@ -2142,6 +2142,11 @@ public:
     }
     case ast_node_kind::while_stmt_node: {
       const auto &while_s = static_cast<const ast_while_stmt &>(s);
+      if (!while_s.invariants.empty() && !while_s.checked_invariants) {
+        cg_.reject_codegen_construct(while_s.invariants.front().line, "Unverified loop invariant",
+                                    "prove the loop invariants before generating NIL");
+        break;
+      }
       std::string start = new_label("L_while_start");
       std::string end = new_label("L_while_end");
       // start label

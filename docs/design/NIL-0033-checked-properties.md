@@ -1,6 +1,6 @@
 # NIL-0033: Checked function properties
 
-**Status** — Implemented for the [scalar source fragment](../language-reference/properties.md)
+**Status** — Implemented for the [source fragment with scalar results and read-only arrays](../language-reference/properties.md)
 in Ny and Matrix. No change to the NIL format or the supported release profile.
 
 ## Why a separate construct
@@ -12,8 +12,8 @@ dependency, and on the code path that normally continues after type errors.
 
 A custom metadata annotation would be unsafe here. A compiler that did
 not understand it could accept an unchecked promise. We use previously
-invalid combinations of existing words in the function header. Older
-compilers reject the header and programs without clauses keep their meaning.
+invalid combinations of existing words in function and loop headers.
+Older compilers reject those headers. Programs without clauses keep their meaning.
 
 ## Syntax and scope
 
@@ -90,9 +90,54 @@ source callbacks use separate compiler-generated slots. Predicate
 expressions generate no runtime instructions. Foreign callers, older
 interpreters and hand-written NIL remain outside the source proof.
 
-Bodies are acyclic. Immutable bindings let a block return only the condition
-under which control continues past it. This avoids enumerating path lists.
-The initial limits per function are 64 input parameters, 32 clauses,
+## Array reads and loop induction
+
+Model each `array<i64>` input as an integer-indexed array and a length
+in `[0, INT64_MAX]`. NIL's length instruction returns a full word on both
+routes. Every selected element has the signed 64-bit range. Reads at the
+same index of one parameter agree. Distinct parameters can model equal
+contents. The checked body has no operation that changes those contents.
+Literal arguments constrain each supplied position. Invalid element
+arithmetic remains a separate obligation, so an out-of-range value cannot
+make the literal inconsistent and conceal a failure.
+
+Prove `0 <= index < length` on the path to every access. A read inside a
+clause must be defined when evaluated, including inside a guard. Ordered
+requirements, invariants and short-circuit operators restrict later reads.
+Safety of a function using arrays or checked loops is required over all of
+D. Programs with array contracts require typed callback dispatch and retain
+the array representation across aliases and containers.
+
+An ordinary top-level while loop carries an ordered list of predicates.
+Ny reuses `assert property(predicate)` and Matrix reuses `always predicate`.
+The predicates can see the names in scope before the loop, including the
+counter and any accumulators. No information is taken from the number of
+iterations in an example.
+
+1. Prove the predicates on entry, before testing the condition.
+2. Replace every mutable integer local with a fresh symbol of its declared
+   width. Keep the immutable environment and entry path. Assume the stated
+   invariants at this arbitrary loop head.
+3. Evaluate the condition and one symbolic iteration. Merge branch
+   assignments with conditional terms. At each continuing edge prove the
+   invariants again and strict movement of the counter indicated by the
+   leading comparison. The finite machine range and the absence of
+   overflow make this a termination argument.
+4. Check all hazards **before** restricting the head to terminal states.
+   An early return contributes its value directly to the function result.
+   Only a false condition reaches the statement after the loop. Use these
+   paths to check the function's return clauses.
+
+This overapproximates the possible exits. An inductive witness need not
+be reachable from the initializer. Independent invocations can choose
+different admissible exits. Store a result once and reuse it in both a
+bounds check and the guarded read. No quantified property about an entire
+array prefix is assumed.
+
+## Limits
+
+The initial limits per function are 64 input parameters, 32 function
+clauses, at most 32 invariants per loop,
 4,096 visited expression and statement nodes, nesting depth 128 per body
 and up to 32 active bodies. The node budget includes expanded calls.
 Solver queries have a 1.5 second limit and a resource limit. The checker
@@ -117,6 +162,10 @@ grammars, success reports, imported failures, guard scope, overflow,
 missing returns, preservation of earlier artifacts and execution after
 erasing the clauses. The [caller suite](../../tests/tools/caller_contract.py)
 also checks nested calls, ordered requirements, callback rejection and
-cross-language calls through source and binary libraries.
+cross-language calls through source and binary libraries. The
+[scan suite](../../tests/tools/scan_contract.py) checks forward and
+backward scans, branch-dependent updates, early returns, short-circuit
+reads, progress, counter widths and first-match behavior on all enabled
+execution routes.
 The [notebook comparison](../../notebook/2026-12-21-rattle-and-nil.md)
 records the remaining differences from Rattle.

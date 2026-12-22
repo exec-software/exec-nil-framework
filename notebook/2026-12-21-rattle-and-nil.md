@@ -10,8 +10,8 @@ same guarantee needs the same meaning from either surface.
 
 | Area | Rattle | NIL before this change | Decision |
 | --- | --- | --- | --- |
-| Functional correctness | [Function contracts](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/GUIDE.md) generate obligations over MIR. Preconditions create duties at call sites. | Type checking, selected static contracts, checked assertions and generated tests. A test can miss one input. | Implemented [checked postconditions](../docs/language-reference/properties.md) on scalar source functions. A conditional claim limits its own guarantee. Direct calls now prove ordered input requirements on checked scalar functions. |
-| Mathematical proofs | [AnTT](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/antt/README.md) is a dependent type theory and proof assistant with checkable terms. Authors can use tactics and supply proofs. | No general proof language. | Z3 now checks for counterexamples to the supported properties. The compiler trusts the solver. No user-written proof terms, induction or independent proof replay yet. |
+| Functional correctness | [Function contracts](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/GUIDE.md) generate obligations over MIR. Preconditions create duties at call sites. | Type checking, selected static contracts, checked assertions and generated tests. A test can miss one input. | Implemented [checked postconditions](../docs/language-reference/properties.md) on functions with scalar results and optional read-only array inputs. A conditional claim limits its own guarantee. Direct calls now prove ordered input requirements on checked functions. |
+| Mathematical proofs | [AnTT](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/antt/README.md) is a dependent type theory and proof assistant with checkable terms. Authors can use tactics and supply proofs. | No general proof language. | Z3 now checks for counterexamples to the supported properties. The compiler trusts the solver. The checker supports induction for bounded integer loops. User-written proof terms and independent replay remain open. |
 | Arithmetic | The [operator rules](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/REFERENCE.md) include safety obligations in the verified dialect. The [integer library](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/library/third_party/rust/core/src/num/signed/arithmetic.rt) also exposes checked operations. | Signed integer arithmetic wraps at the inferred width. Invalid division and remainder stop execution. | Preserve ordinary operators. Check intermediate widths in proofs. Offer optional results for [checked signed arithmetic](../nilstd/src/math/checked_integer.matrix) from either language. |
 | Pattern loops | [Loop patterns](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/REFERENCE.md) bind payloads on successful matches. | A loop around an explicit match needs a manual exit arm. | Implemented [pattern loops](../docs/language-reference/statements.md#while-a-variant-matches) through the existing match and loop nodes. The first mismatch consumes its value and exits. |
 | Ownership and effects | A [borrow checker](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/compiler/borrowck/README.md) assists with loans and moves. Logical specifications can restrict effects. | [Owned buffers](../docs/advanced/owned-buffers.md) have lexical loans. The parallel worker check restricts a transitive set of calls. | Future work should start with branch exits, then explicit effect limits. Keep Matrix's [authority design](../matrix/docs/authority-and-sandboxing.md) separate from logical effect proofs. |
@@ -67,13 +67,33 @@ now gives the declared target precedence. A direct-only function retains
 an annotation so that a callback built from a name cannot enter it. The
 [loader checks](../tests/nil_loader_tests.cpp) exercise both NIL encodings.
 
+## Bounded array scans
+
+The [Ny](../examples/proofs/scan.ny) and [Matrix](../examples/proofs/scan.matrix)
+examples reuse `assert property` and `always` just after the loop condition.
+There is no result binder at that point. Each clause describes the state
+before every condition test. Both front ends report clause locations in
+`reflection.invariants`. [NIL-0033](../docs/design/NIL-0033-checked-properties.md#array-reads-and-loop-induction)
+records the checks for entry, one arbitrary iteration, progress and exit.
+
+A useful negative test is a scan with a 32-bit counter. Both execution
+routes return a 64-bit length. An input one larger than the maximum
+counter exposes the overflow without allocating a huge array. Either
+use a wide counter or require a length the caller can prove fits.
+
+The examples prove a length sentinel or a valid negative element. A later
+negative element would satisfy the same contract. The [regression suite](../tests/tools/scan_contract.py)
+independently checks the first match, including repeated hits, empty
+arrays and signed endpoints. A predicate over every preceding element
+would be a useful extension. Until then, keep that behavior in the tests.
+When using a scan result twice, bind it once. Separate symbolic calls can
+have different exits consistent with the same loop invariants.
+
 ## Next milestones
 
-1. Add length and indexing facts, then loop invariants. Start with a
-   bounded scan and prove initialization, preservation and the exit result.
-2. Record a versioned verification condition alongside source identity.
+1. Record a versioned verification condition alongside source identity.
    Compare it across revisions so reviewers can see a weakened claim.
    Explore replay with an independent checker before trusting proof artifacts.
-3. Extend ownership across branch exits, then study generic effects and
+2. Extend ownership across branch exits, then study generic effects and
    associated types. Each step needs positive and negative fixtures on
    both surfaces and unchanged behavior on earlier programs.
