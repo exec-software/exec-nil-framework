@@ -171,17 +171,22 @@ not a compiler execution sandbox or time budget.
 
 ## Checked properties
 
-When a function has [compile-time properties](language-reference/properties.md),
-`reflection.properties` contains one entry per clause. Its `owner_id` identifies
-the declaring function in `reflection.declarations`. The `line` field is the
-one-based clause line or zero when unavailable. A `conditional` value of true
-means the guarantee has a guard. Read the guard at that source location
-before relying on the guarantee.
+The [compile-time property checker](language-reference/properties.md) reports
+two optional arrays. Each entry has an `owner_id` identifying the declaring
+function in `reflection.declarations`, a one-based `line` (zero when
+unavailable) and a `verified` flag.
+
+- `reflection.preconditions` lists mandatory input conditions in declaration
+  order. Each entry describes one requirement on the function. The array
+  does not enumerate its call sites.
+- `reflection.properties` lists result guarantees. Only these entries have
+  a `conditional` field. When true, read the guard at the source location
+  to determine which inputs the guarantee covers.
 
 `verified` is true only after a successful semantic check of the whole
 compilation. A false value can also mean that checking stopped at an earlier
 error. Check `success`, `semantic_checked` and `truncated` before using a report.
-Older programs omit the properties array. These records describe the analyzed
+Empty arrays are omitted independently. These records describe the analyzed
 source and provide no certificate for a compiled artifact.
 
 ## Build input dependencies

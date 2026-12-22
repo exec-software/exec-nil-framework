@@ -33,7 +33,8 @@
 unit            = ( book_decl | library_decl ) { read_decl | cite_decl }
                   { declaration } ;
 
-(* 'requires' names the authorities this area may exercise.  RESERVED, not yet
+(* On a book or library, 'requires' names the authorities it may exercise.
+ * This use is RESERVED, not yet
  * implemented: see docs/authority-and-sandboxing.md.  It is reserved now so
  * that adding it is additive rather than a breaking change.  The authority
  * vocabulary is closed and kernel-defined; an area that declares nothing may
@@ -115,11 +116,14 @@ paragraph_decl   = { modifier } identifier [ generic_clause ]
                   [ 'receives' param_list ]
                   [ receiver_clause ]
                   [ 'returns' type ]
+                  { precondition }
                   { proof_clause }
                   [ 'begin' 'paragraph' { statement } 'end' 'paragraph' ] ;
 
-(* Free paragraphs with bodies only. Each result name is local to its own
- * predicate. The optional guard refers to inputs and restricts the claim. *)
+(* Free paragraphs with bodies only. Callers must satisfy every precondition.
+ * Each result name is local to its own predicate. The optional guard refers
+ * to inputs and restricts only that claim. *)
+precondition     = 'requires' expression ;
 proof_clause     = 'giving' identifier 'always' expression [ 'provided' expression ] ;
 
 mutable_keyword = 'mutable' | 'mut' ;

@@ -27,9 +27,25 @@ The arrow-body shorthand `fn square(x) -> i32 => x * x` is not implemented.
 
 ## Compile-time properties
 
-Use [checked properties](properties.md) to prove a condition about a scalar
-function's result. Ny places `assert property` after the signature. Matrix
-uses `giving … always …` before `begin paragraph`.
+Use [checked properties](properties.md) to prove facts about pure scalar
+functions. Place input requirements after the signature and before any
+result claims. Each kind of clause can stand alone.
+
+| Clause | Ny | Matrix |
+| --- | --- | --- |
+| Input required at every call | `where (condition)` | `requires condition` |
+| Result guarantee | `assert property(r, claim)` | `giving r always claim` |
+| Guard on one guarantee | `when condition` | `provided condition` |
+
+The compiler checks requirements in order. A later requirement can rely on
+an earlier one. A guard limits one result claim and imposes no caller duty.
+
+Checked functions can call other checked functions directly. The compiler
+uses the callee's body to prove the caller's result. Outside a checked
+function, a call to a helper with input requirements needs arguments the
+compiler can prove from literals alone. For runtime inputs, use a checked
+wrapper that handles every value, as in the packet examples in
+[Ny](../../examples/proofs/calls.ny) and [Matrix](../../examples/proofs/calls.matrix).
 
 ## Parameters
 

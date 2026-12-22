@@ -1,8 +1,9 @@
 # Compile-time properties in Ny and Matrix
 
-A property states a fact about the value a function returns. The compiler
-checks it for every input in the declared domain, including the endpoints
-of each integer type. The property disappears before NIL generation.
+A property states a fact about the value a function returns. An input
+requirement states what callers must establish. The compiler checks each
+property over the full declared domain, including the endpoints of each
+integer type. The predicates disappear before NIL generation.
 
 ## An increment that can be proved
 
@@ -37,6 +38,77 @@ itself fails if the implementation can overflow inside the claimed domain.
 Calling this example with the largest signed 64-bit integer still wraps
 to the smallest one. For a guarantee that applies to every call, handle
 the boundary in the body and state an unconditional property.
+
+## Proving a caller meets a requirement
+
+Use an input requirement when a function relies on a fact about its
+arguments. The compiler checks the body for every input meeting the
+requirement. It also checks that each direct source call supplies
+acceptable arguments.
+
+```ny
+fn advance(x: i64) -> i64
+    where (x < 9223372036854775807)
+    assert property(answer, answer == x + 1)
+    return x + 1
+end fn
+
+fn advance_or_keep(x: i64) -> i64
+    assert property(answer, answer >= x)
+    if x == 9223372036854775807 then return x end if
+    return advance(x)
+end fn
+```
+
+```matrix
+book examples.checked
+
+advance receives x as number returns number
+    requires x is less than 9223372036854775807
+    giving answer always answer equals x plus 1
+begin paragraph
+    give x plus 1
+end paragraph
+
+advance-or-keep receives x as number returns number
+    giving answer always answer is at least x
+begin paragraph
+    when x equals 9223372036854775807 then give x end when
+    give advance with x
+end paragraph
+```
+
+The early return proves the call is safe. Delete it and compile again.
+The error points to the call and identifies `x=9223372036854775807`.
+Making the caller's return guarantee conditional would still leave the
+bad call reachable.
+
+Write each requirement before any result clauses. Requirements apply in
+order. For example, `where (x != 0)` can make division by `x` safe in the
+next requirement. The conjunction must admit at least one input. A
+function with only input requirements still has to return safely on its
+whole admitted domain.
+
+A checked body can call another checked scalar function directly. The
+checker follows branches, short-circuit conditions, nested calls and
+argument conversions. It uses the selected function's actual body. The
+callee and its requirements can come from a different language or an
+imported NIL library. Recursion and calls inside the clauses themselves
+are unsupported.
+
+Ordinary code can call `advance(41)` because the argument is a closed
+expression. For a runtime value, call the total wrapper
+`advance_or_keep(x)` or give the caller a contract and prove its path to
+the call. A function with requirements cannot be passed as a callback
+or parallel worker. In units containing requirements, calls through
+variables need a function type. The interpreter uses a direct-call marker
+to prevent a text value from selecting a restricted function as a callback.
+It never evaluates the input predicates at runtime.
+
+The [Ny packet example](../../examples/proofs/calls.ny) and
+[Matrix packet example](../../examples/proofs/calls.matrix) show a
+two-argument contract. The wrapper returns zero for malformed lengths
+and subtracts the header only when both requirements hold.
 
 ## A total function
 
@@ -80,13 +152,18 @@ run
 nilcompiler --analyze --semantic-index examples/proofs/reservations.ny
 nilcompiler examples/proofs/reservations.matrix -o reservations
 ./reservations
+nilcompiler --analyze --semantic-index examples/proofs/calls.matrix
+nilcompiler examples/proofs/calls.ny -o packets
+./packets
 ```
 
 For source declarations with properties, the JSON report includes
 `reflection.properties`. Each entry has an `owner_id` pointing into
 `reflection.declarations`, a source `line`, a `conditional` flag and a
-`verified` flag. Treat only a successful, complete analysis as evidence.
-On semantic failure every property is unverified. A false claim reports
+`verified` flag. Input requirements appear in `reflection.preconditions`
+with the same ownership, location and verification fields. Treat only a
+successful, complete analysis as evidence.
+On semantic failure every clause is unverified. A false claim reports
 witness inputs through the usual source diagnostics when the solver finds
 a counterexample. Unsupported constructs, an impossible guard, missing
 solver, timeout or inconclusive result all stop compilation, including
@@ -105,7 +182,7 @@ with `--no-typecheck`.
 - Decimal integers, booleans, comparisons, logical negation, short-circuit
   conjunction and disjunction, signed negation, addition, subtraction,
   multiplication, division and remainder. Division truncates toward zero.
-  The guard must be defined for every possible input and satisfiable for
+  The guard must be defined for every admitted input and satisfiable for
   at least one. Each predicate must be defined whenever its guard holds.
 - Claims use mathematical integers. The checker proves that each reachable
   executable operation and storage conversion fits its actual width.
@@ -113,9 +190,8 @@ with `--no-typecheck`.
   before promotion to `i64`. Both division and remainder reject a zero
   divisor or a quotient outside the signed range.
 
-Calls, loops, mutation, arrays, pointers, floating point, casts, bitwise
-operators and effects are outside this proof fragment. Code without a
-property continues to use the normal language rules. An ordinary
+Indirect calls, loops, mutation, arrays, pointers, floating point, casts,
+bitwise operators and effects are outside this proof fragment. An ordinary
 `assert.equal` or a generated property test still runs as a test.
 
 ## Build support and trust

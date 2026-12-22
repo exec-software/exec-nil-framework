@@ -19,10 +19,12 @@ using clock_type = std::chrono::steady_clock;
 // There is no state merge: bindings introduced in a branch are local to it.
 class property_checker {
   const ast_function_decl &fn;
+  proof_calls &calls;
+  std::vector<const ast_function_decl *> stack;
+  bool has_call_duty = false;
   z3::context ctx;
   bindings inputs;
   z3::expr domain = ctx.bool_val(true);
-  z3::expr returned = ctx.bool_val(false);
   struct hazard {
     z3::expr condition;
     int line;
@@ -90,8 +92,14 @@ class property_checker {
       return claim ? value : bounded(value, node->inferred_type.value_or(""), path, line);
     };
     switch (node->kind) {
+    case ast_node_kind::call_expr_node:
+      if (claim)
+        fail(line, "a proof expression cannot call a function");
+      return invoke(static_cast<const ast_call_expr &>(*node), names, path, depth + 1);
     case ast_node_kind::identifier_expr_node: {
       const auto &id = static_cast<const ast_identifier_expr &>(*node);
+      if (stack.empty() && !claim)
+        fail(line, "a precondition on a runtime argument needs a checked caller");
       const auto found = names.find(id.name);
       if (found == names.end() || id.resolved_global_name || id.resolved_function_name)
         fail(line, "unknown or nonlocal name '" + id.name + "' in property check");
@@ -174,7 +182,72 @@ class property_checker {
     }
   }
 
-  z3::expr execute(const ast_stmt_ptr &node, bindings &names, z3::expr path, const z3::expr &result,
+  // Instantiate exact checked bodies at their call sites. A symbolic value is
+  // an expression in the caller's inputs, never an unconstrained return symbol
+  // or an assumption derived from a guarded guarantee.
+  z3::expr invoke(const ast_call_expr &call, const bindings &names,
+                  const z3::expr &path, unsigned depth) {
+    count(call.line, depth);
+    auto edge = calls.find(&call);
+    if (edge == calls.end() || !call.type_args.empty())
+      fail(call.line, "a proof needs a direct call to a function with a contract");
+    const auto &target = *edge->second.target;
+    validate(target);
+    if (call.args.size() != target.params.size())
+      fail(call.line, "wrong number of arguments in a checked call");
+    bindings arguments;
+    for (std::size_t i = 0; i < call.args.size(); ++i) {
+      const auto &param = target.params[i];
+      auto value = expression(call.args[i], names, path, false, depth + 1);
+      arguments.emplace(param.name, bounded(value, *param.type_name, path, call.line));
+    }
+    // Evaluate arguments first. Two nested uses of the same helper are not
+    // recursion unless that helper is already executing on the active path.
+    if (std::find(stack.begin(), stack.end(), &target) != stack.end())
+      fail(call.line, "recursive call cycle through '" + target.name + "' needs a termination proof");
+    if (stack.size() >= 32)
+      fail(call.line, "proof exceeds the checked call depth limit");
+    if (stack.empty()) inputs = arguments;
+    auto admitted = path;
+    if (!target.preconditions.empty()) has_call_duty = true;
+    for (const auto &condition : target.preconditions) {
+      auto required = boolean(expression(condition.predicate, arguments, admitted, true),
+                              condition.line);
+      hazards.push_back({admitted && !required, call.line,
+          "precondition of '" + target.name + "' (line " + std::to_string(condition.line) + ")"});
+      admitted = admitted && required;
+    }
+    // The target is verified separately over its whole input domain, including
+    // definedness of each requirement. At this call, check the actual path.
+    edge->second.discharged = true;
+    const auto first = hazards.size();
+    try {
+      auto value = body(target, std::move(arguments), admitted);
+      // Diagnostics in this query are mapped against the caller's source.
+      // Preserve the inner line as context, never as a caller byte offset.
+      for (auto i = first; i < hazards.size(); ++i) {
+        auto &h = hazards[i];
+        h.reason += " inside '" + target.name + "' (line " + std::to_string(h.line) + ")";
+        h.line = call.line;
+      }
+      return value;
+    } catch (const proof_diagnostic &error) {
+      fail(call.line, "while checking '" + target.name + "' (line " +
+                      std::to_string(error.line) + "), " + error.message);
+    }
+  }
+
+  z3::expr body(const ast_function_decl &target, bindings locals, const z3::expr &path) {
+    stack.push_back(&target);
+    auto result = *target.return_type == "bool" ? ctx.bool_val(false) : ctx.int_val(0);
+    auto fallthrough = execute(target.body, locals, path, result);
+    hazards.push_back({fallthrough, target.line, "reachable end without a return in '" +
+                                                    target.name + "'"});
+    stack.pop_back();
+    return result;
+  }
+
+  z3::expr execute(const ast_stmt_ptr &node, bindings &names, z3::expr path, z3::expr &result,
                    unsigned depth = 0) {
     if (!node)
       fail(fn.line, "property needs a function body");
@@ -211,8 +284,8 @@ class property_checker {
     case ast_node_kind::return_stmt_node: {
       auto value =
           expression(static_cast<const ast_return_stmt &>(*node).value, names, path, false);
-      bounded(value, *fn.return_type, path, line);
-      returned = returned || (path && result == value);
+      bounded(value, *stack.back()->return_type, path, line);
+      result = z3::ite(path, value, result);
       return ctx.bool_val(false);
     }
     default:
@@ -227,7 +300,9 @@ class property_checker {
         std::chrono::duration_cast<std::chrono::milliseconds>(deadline - clock_type::now());
     if (remaining.count() <= 0)
       fail(line, "proof time budget exhausted");
-    z3::solver solver(ctx);
+    // Keep integer bounds in the SMT solver. Some default tactic pipelines
+    // exhaust the budget searching for a single boundary integer.
+    z3::solver solver(ctx, z3::solver::simple{});
     solver.set("timeout", static_cast<unsigned>(std::min<int64_t>(remaining.count(), 1500)));
     solver.set("rlimit", 2000000u);
     solver.add(domain && formula);
@@ -245,35 +320,95 @@ class property_checker {
     return value.is_numeral(number) ? number : value.to_string();
   }
 
-public:
-  explicit property_checker(const ast_function_decl &function) : fn(function) {}
-
-  void verify() {
-    if (!fn.body || !fn.return_type || fn.is_abstract || fn.is_virtual || fn.is_override ||
-        !fn.generic_params.empty() ||
-        std::any_of(fn.annotations.begin(), fn.annotations.end(),
+  static void validate(const ast_function_decl &target) {
+    if (!target.body || !target.return_type || target.is_abstract || target.is_virtual ||
+        target.is_override || !target.generic_params.empty() ||
+        std::any_of(target.annotations.begin(), target.annotations.end(),
                     [](const auto &a) { return a.has_name("intrinsic") || a.has_name("interop"); }))
-      fail(fn.line, "only concrete free functions with a source body can have properties");
-    if (fn.proof_clauses.size() > 32 || fn.params.size() > 64)
-      fail(fn.line, "a proof supports at most 32 properties and 64 parameters");
-    for (const auto &p : fn.params) {
+      fail(target.line, "only concrete free functions with a source body can have properties");
+    if (target.proof_clauses.size() + target.preconditions.size() > 32 || target.params.size() > 64)
+      fail(target.line, "a proof supports at most 32 clauses and 64 parameters");
+    if (*target.return_type != "bool" && !integer(*target.return_type))
+      fail(target.line, "a property needs explicit i32, i64 or bool types");
+    for (const auto &p : target.params) {
       if (!p.type_name || p.is_mut || p.is_ref || p.is_variadic || p.default_value)
         fail(p.line, "properties require immutable, typed, by-value parameters without defaults");
+      if (*p.type_name != "bool" && !integer(*p.type_name))
+        fail(p.line, "a property needs explicit i32, i64 or bool types");
+    }
+  }
+
+  std::string example(const z3::model &model) const {
+    std::string text = "counterexample";
+    for (const auto &p : fn.params)
+      text += " " + p.name + "=" + show(model, inputs.at(p.name));
+    return text;
+  }
+
+  void check_undefined(int line) {
+    for (const auto &h : undefined_terms)
+      if (auto model = witness(h.condition, line))
+        fail(line, h.reason + " in a proof expression, " + example(*model));
+    undefined_terms.clear();
+  }
+
+  z3::expr errors() {
+    auto unsafe = ctx.bool_val(false);
+    for (const auto &h : hazards) unsafe = unsafe || h.condition;
+    return unsafe;
+  }
+
+  void check_safety(const z3::expr &violation, int line, const std::string &detail = {},
+                    const z3::expr *result = nullptr) {
+    auto model = witness(violation, line);
+    if (!model) return;
+    for (const auto &h : undefined_terms)
+      if (model->eval(h.condition, true).is_true())
+        fail(line, h.reason + " in a proof expression, " + example(*model));
+    for (const auto &h : hazards)
+      if (model->eval(h.condition, true).is_true())
+        fail(h.line, h.reason + " at line " + std::to_string(h.line) + ", " + example(*model));
+    fail(line, example(*model) + (result ? " " + detail + "=" + show(*model, *result) : ""));
+  }
+
+public:
+  property_checker(const ast_function_decl &function, proof_calls &edges)
+      : fn(function), calls(edges) {}
+
+  void verify_closed(const ast_call_expr &call) {
+    invoke(call, {}, ctx.bool_val(true), 0);
+    check_undefined(call.line);
+    check_safety(errors(), call.line);
+  }
+
+  void verify() {
+    validate(fn);
+    for (const auto &p : fn.params) {
       auto value = symbol(*p.type_name, p.line, "arg" + std::to_string(inputs.size()));
       if (!inputs.emplace(p.name, value).second)
         fail(p.line, "duplicate parameter name");
-      if (value.is_int())
-        domain = domain && range(value, *p.type_name, p.line);
+      if (value.is_int()) domain = domain && range(value, *p.type_name, p.line);
     }
 
-    const auto result = symbol(*fn.return_type, fn.line, "return");
-    auto locals = inputs;
     const auto start = ctx.bool_val(true);
-    auto fallthrough = execute(fn.body, locals, start, result);
-    hazards.push_back({fallthrough, fn.line, "reachable end without a return"});
-    auto unsafe = ctx.bool_val(false);
-    for (const auto &h : hazards)
-      unsafe = unsafe || h.condition;
+    // Requirements form an ordered conjunction. A later requirement may
+    // rely on earlier ones but cannot exclude an undefined term in itself.
+    for (const auto &condition : fn.preconditions) {
+      auto required = boolean(expression(condition.predicate, inputs, start, true), condition.line);
+      check_undefined(condition.line);
+      domain = domain && required;
+      if (!witness(start, condition.line))
+        fail(condition.line, "unsatisfiable preconditions, no input satisfies this contract");
+    }
+
+    auto result = body(fn, inputs, start);
+    check_undefined(fn.line);
+    auto unsafe = errors();
+    // A guarded guarantee never excuses a bad call. For partial functions
+    // and their checked callers prove safety throughout the admitted domain,
+    // including the computations deciding which calls are reachable.
+    if (has_call_duty || !fn.preconditions.empty())
+      check_safety(unsafe, fn.line);
 
     for (const auto &clause : fn.proof_clauses) {
       undefined_terms.clear();
@@ -285,38 +420,25 @@ public:
       auto scope = inputs;
       if (!scope.emplace(clause.binder, result).second)
         fail(clause.line, "property result name conflicts with a parameter");
-      // The guard must be defined on every input. The predicate need only
-      // be defined on the actual return values inside its guarded domain.
       auto predicate =
-          boolean(expression(clause.predicate, scope, guard && returned, true), clause.line);
-      auto violation = guard && (unsafe || (returned && !predicate));
-      for (const auto &h : undefined_terms)
-        violation = violation || h.condition;
-      auto model = witness(violation, clause.line);
-      if (!model)
-        continue;
-      std::string example = "counterexample";
-      for (const auto &p : fn.params)
-        example += " " + p.name + "=" + show(*model, inputs.at(p.name));
-      for (const auto &h : undefined_terms) {
-        if (model->eval(h.condition, true).is_true())
-          fail(clause.line, h.reason + " in a proof expression, " + example);
-      }
-      for (const auto &h : hazards) {
-        if (model->eval(h.condition, true).is_true())
-          fail(clause.line, h.reason + " at line " + std::to_string(h.line) + ", " + example);
-      }
-      fail(clause.line, example + " " + clause.binder + "=" + show(*model, result));
+          boolean(expression(clause.predicate, scope, guard, true), clause.line);
+      auto violation = guard && (unsafe || !predicate);
+      for (const auto &h : undefined_terms) violation = violation || h.condition;
+      check_safety(violation, clause.line, clause.binder, &result);
     }
   }
 };
 } // namespace
 #endif
 
-std::optional<proof_diagnostic> check_properties(const ast_function_decl &fn) {
+namespace {
+std::optional<proof_diagnostic> verify_contract(const ast_function_decl &fn, proof_calls &calls,
+                                               const ast_call_expr *call) {
 #ifdef NIL_HAS_Z3
   try {
-    property_checker(fn).verify();
+    property_checker checker(fn, calls);
+    if (call) checker.verify_closed(*call);
+    else checker.verify();
     return std::nullopt;
   } catch (const proof_diagnostic &diagnostic) {
     return diagnostic;
@@ -327,5 +449,14 @@ std::optional<proof_diagnostic> check_properties(const ast_function_decl &fn) {
   return proof_diagnostic{fn.line, "compile-time proof checking unavailable, rebuild nilcompiler "
                                    "with NIL_ENABLE_PROOFS=ON and Z3"};
 #endif
+}
+} // namespace
+
+std::optional<proof_diagnostic> check_properties(const ast_function_decl &fn, proof_calls &calls) {
+  return verify_contract(fn, calls, nullptr);
+}
+
+std::optional<proof_diagnostic> check_closed_call(const ast_call_expr &call, proof_calls &calls) {
+  return verify_contract(*calls.at(&call).target, calls, &call);
 }
 } // namespace ny

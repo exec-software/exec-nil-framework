@@ -89,8 +89,24 @@ begin paragraph
 end paragraph
 ```
 
-The guard does not constrain callers. The compiler needs Z3 to check
-these clauses.
+The `provided` guard limits that one guarantee. To require a condition at
+every call, put `requires` before any `giving` clauses. The
+[packet helper](../examples/proofs/calls.matrix) needs two conditions
+to make subtraction safe.
+
+```matrix
+subtract-header receives packet as number, header as number returns number
+    requires header is at least 0
+    requires header is at most packet
+    giving size always size equals packet minus header
+begin paragraph
+    give packet minus header
+end paragraph
+```
+
+The compiler checks them in order, even if the paragraph has no `giving`
+clause. The calling paragraph returns early for invalid lengths, so both
+requirements hold whenever it reaches the helper. These checks need Z3.
 
 ---
 

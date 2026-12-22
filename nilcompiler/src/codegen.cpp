@@ -3656,7 +3656,12 @@ public:
       // Check if this identifier refers to a named function used as a value
       // (fn-as-value, e.g. router.get("/ping", ping_handler))
       const auto fqn = resolved_function_name(id);
-      if (cg_.lookup_function_decl(fqn)) {
+      if (const auto *target = cg_.lookup_function_decl(fqn)) {
+        if (!target->preconditions.empty()) {
+          cg_.reject_codegen_construct(id.line, "function with preconditions cannot escape",
+                                       "call it directly or use a total wrapper");
+          break;
+        }
         push_instr("PUSH_FN_PTR", {mangle_fully(fqn)}, id.line);
         break;
       }
@@ -4660,6 +4665,12 @@ public:
         const auto name = resolved_function_name(id);
         const auto *declaration = cg_.lookup_function_decl(name);
         if (declaration) {
+          if (!declaration->preconditions.empty() &&
+              (!ce.checked_preconditions || !id.resolved_function_name || !declaration->checked_proofs)) {
+            cg_.reject_codegen_construct(ce.line, "unproved call to '" + name + "'",
+                                         "prove its preconditions before generating NIL");
+            break;
+          }
           call_declaration = declaration;
           if (native_dispatch_annotation_count(*declaration) == 1)
             native_call_declaration = declaration;
@@ -5181,7 +5192,7 @@ public:
                        fname.c_str(), mangled.c_str());
         }
         push_instr("CALL", {mangled, std::to_string(effective_arg_count)},
-                   ce.line);
+                   ce.line, ce.checked_preconditions);
       }
       break;
     }
@@ -6340,7 +6351,15 @@ public:
   }
   void push_instr(const std::string &op,
                   const std::vector<std::string> &args = {},
-                  int debug_line = 0) {
+                  int debug_line = 0, bool checked_call = false) {
+    // Compiler-generated calls (including protocol adapters) have no source
+    // call site at which to discharge a callee's requirements.
+    if ((op == "CALL" || op == "PUSH_FN_PTR") && !args.empty() && !checked_call &&
+        cg_.direct_only_symbols_.count(args.front())) {
+      cg_.reject_codegen_construct(debug_line, "unproved call to '" + args.front() + "'",
+          "use a total wrapper for callbacks and compiler-generated calls", out_fn.source_file);
+      return;
+    }
     nil_instruction mi;
     mi.opname = op;
     mi.args = args;
@@ -6561,6 +6580,7 @@ codegen::assemble_module(const ast_program &program,
   global_var_names_.clear();
   global_storage_names_.clear();
   declaration_modules_.clear();
+  direct_only_symbols_.clear();
   auto mod = std::make_unique<nil_module>();
   mod->module_name = "root";
 
@@ -6584,6 +6604,8 @@ codegen::assemble_module(const ast_program &program,
       std::string qualified = current_module.empty()
                                   ? fn_decl.name
                                   : current_module + "::" + fn_decl.name;
+      if (!fn_decl.preconditions.empty())
+        direct_only_symbols_.insert(mangle_fully(qualified));
       // Keep the legacy simple-name alias without overwriting an actual root
       // declaration: its canonical identity is already the bare name. Picking
       // another module's AST here would specialize the wrong function even
@@ -6881,9 +6903,9 @@ codegen::assemble_module(const ast_program &program,
       }
     } else if (decl->kind == ast_node_kind::function_decl_node) {
       auto &fn_decl = static_cast<const ast_function_decl &>(*decl);
-      if (!fn_decl.proof_clauses.empty() && !fn_decl.checked_proofs) {
-        reject_codegen_construct(fn_decl.line, "Unverified function property",
-                                 "check the function and prove every property before generating NIL");
+      if (fn_decl.has_contract() && !fn_decl.checked_proofs) {
+        reject_codegen_construct(fn_decl.contract_line(), "Unverified function contract",
+                                 "check the function and prove its contract before generating NIL");
         continue;
       }
       const bool declared_test = std::any_of(fn_decl.annotations.begin(), fn_decl.annotations.end(),
@@ -6939,6 +6961,7 @@ codegen::assemble_module(const ast_program &program,
       fn.is_inline = false;
       fn.is_test = false;
       fn.annotations.clear();
+      if (!fn_decl.preconditions.empty()) fn.annotations.emplace_back(nil_direct_only_annotation);
       for (const auto &ann : fn_decl.annotations) {
         // Build textual representation for the function-level annotations:
         // @name or @name(args)
