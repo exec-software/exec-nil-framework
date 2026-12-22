@@ -41,6 +41,8 @@ std::int32_t nyrt_game_v1_text(std::int64_t a0, std::int64_t a1, const char *a2,
 std::int32_t nyrt_game_v1_text_width(std::int64_t a0, std::int64_t a1, const char *a2, double a3, double *value, const char **error) noexcept;
 std::int32_t nyrt_game_v1_read(std::int64_t a0, const char *a1, std::int64_t a2, double *value, const char **error) noexcept;
 std::int32_t nyrt_game_v1_key(std::int64_t a0, const char *a1, std::int64_t a2, std::int64_t *value, const char **error) noexcept;
+std::int32_t nyrt_game_v1_event_text(std::int64_t a0, std::int64_t a1, const char **value, const char **error) noexcept;
+std::int32_t nyrt_game_v1_set_text_input(std::int64_t a0, std::int64_t a1, std::int64_t *value, const char **error) noexcept;
 std::int32_t nyrt_game_v1_play(std::int64_t a0, double a1, std::int64_t a2, std::int64_t *value, const char **error) noexcept;
 std::int32_t nyrt_game_v1_set_volume(std::int64_t a0, double a1, std::int64_t *value, const char **error) noexcept;
 std::int32_t nyrt_game_v1_stop(std::int64_t a0, std::int64_t *value, const char **error) noexcept;

@@ -6,17 +6,17 @@
 
 #include "ui_intrinsic.hpp"
 
-// The game.v1 contract. Every operation returns Result<i64,text> or
-// Result<f64,text>, except the capability query. Positions, sizes and angles
+// The game.v1 contract. Operations return a checked number, real or text
+// except the capability query. Positions, sizes and angles
 // are f64 in the game's own units; colors are 0xRRGGBBAA integers.
 namespace ny::game {
-enum class Output { capability, number, real };
+enum class Output { capability, number, real, text };
 struct Intrinsic {
   std::string operation;
   std::vector<std::string> parameters;
   Output output = Output::number;
 
-  std::string payload() const { return output == Output::real ? "f64" : "i64"; }
+  std::string payload() const { return output == Output::real ? "f64" : output == Output::text ? "text" : "i64"; }
   std::string return_type() const {
     if (output == Output::capability) return "bool";
     return "nil::std::core::Result<" + payload() + ",text>";
@@ -50,6 +50,8 @@ inline std::optional<Intrinsic> intrinsic(const std::string &name) {
   else if (op == "text_width") { value.parameters = {"i64", "i64", "text", "f64"}; value.output = Output::real; }
   // window, property, index
   else if (op == "read") { value.parameters = {"i64", "text", "i64"}; value.output = Output::real; }
+  else if (op == "event_text") { value.parameters = {"i64", "i64"}; value.output = Output::text; }
+  else if (op == "set_text_input") value.parameters = {"i64", "i64"};
   // window, key name, 0 held, 1 pressed this frame, 2 released this frame
   else if (op == "key") value.parameters = {"i64", "text", "i64"};
   // sound, volume, loop

@@ -19,6 +19,11 @@ shared code or hidden.
 - **Input per frame.** Games can read key and pointer state. Controls can also
   walk an ordered list of pointer changes, capture one pointer ID until release,
   and abandon the gesture if the platform cancels it.
+- **Text and focus.** The combined event list preserves dispatch order across
+  pointers, wheel steps, key presses and UTF-8 commits. A single frame can move
+  focus and type into the next field. Backends perform keyboard layout and
+  input method conversion. Applications keep the editable text and caret.
+  The interpreter and native runtime copy each requested text payload.
 - **Clipping.** Intersect the clip with its parent in surface pixels. Flush the
   previous batch before changing the OpenGL scissor. Clip coordinates stay
   relative to the canvas even when the camera moves.

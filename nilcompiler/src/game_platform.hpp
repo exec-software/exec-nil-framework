@@ -7,6 +7,7 @@
 // External platform adapters can signal a surface change without fabricating input.
 #define NIL_GAME_HAS_REDRAW 1
 #define NIL_GAME_HAS_DENSITY 1
+#define NIL_GAME_HAS_TEXT_INPUT 1
 
 #include <cstddef>
 #include <cstdint>
@@ -26,13 +27,16 @@ struct Input {
     cancel,    // the system took every pointer and key away
     close,     // the user asked to close the window
     suspend, resume,
-    redraw     // surface change or repaint without user input
+    redraw,    // surface change or repaint without user input
+    text,      // name contains UTF-8 committed by the host input method
+    scroll     // x, y in surface pixels, lines positive toward the bottom
   };
   Kind kind = Kind::key;
   std::string name = {};
   std::int64_t id = 0;
   double x = 0, y = 0;
   bool down = false;
+  double lines = 0;
 };
 
 // Writes interleaved stereo frames. Called on the platform's sound thread.
@@ -49,6 +53,8 @@ public:
   virtual bool surface(int &width, int &height, bool &recreated) = 0;
   // Surface pixels per logical unit for applications that follow the window.
   virtual double density() { return 1.0; }
+  // The application has focused (or left) an editable control.
+  virtual void text_input(bool enabled) { (void)enabled; }
   // Shows the frame and waits for the display.
   virtual void present() = 0;
   // Looks up an OpenGL (ES) function.

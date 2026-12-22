@@ -17,6 +17,7 @@
 #include <fstream>
 #include <poll.h>
 #include <thread>
+#include <utility>
 
 namespace ny::game {
 namespace {
@@ -37,7 +38,7 @@ struct XConfigure { XAny any; XID window; int x, y, width, height; };
 struct XProperty { XAny any; Atom atom; };
 struct XClient { XAny any; Atom message; int format; long data[5]; };
 union XEvent { int type; XAny any; XPointer pointer; XConfigure configure; XProperty property; XClient client; long room[24]; };
-enum { KeyPress = 2, KeyRelease = 3, ButtonPress = 4, ButtonRelease = 5, MotionNotify = 6, FocusOut = 10,
+enum { KeyPress = 2, KeyRelease = 3, ButtonPress = 4, ButtonRelease = 5, MotionNotify = 6, FocusIn = 9, FocusOut = 10,
        Expose = 12, UnmapNotify = 18, MapNotify = 19, ConfigureNotify = 22, PropertyNotify = 28, ClientMessage = 33 };
 constexpr Atom resource_manager = 23; // XA_RESOURCE_MANAGER
 
@@ -58,6 +59,12 @@ struct Libraries {
   X(int, XSetWMProtocols, (Display *, XID, Atom *, int)) X(int, XSetClassHint, (Display *, XID, XClassHint *)) \
   X(int, XChangeProperty, (Display *, XID, Atom, Atom, int, int, const unsigned char *, int)) \
   X(unsigned long, XLookupKeysym, (XPointer *, int)) X(int, XSelectInput, (Display *, XID, long)) \
+  X(int, XkbSetDetectableAutoRepeat, (Display *, int, int *)) \
+  X(int, XLookupString, (XPointer *, char *, int, unsigned long *, void *)) \
+  X(char *, XSetLocaleModifiers, (const char *)) X(void *, XOpenIM, (Display *, void *, char *, char *)) \
+  X(int, XCloseIM, (void *)) X(void *, XCreateIC, (void *, ...)) X(void, XDestroyIC, (void *)) \
+  X(void, XSetICFocus, (void *)) X(void, XUnsetICFocus, (void *)) X(char *, Xutf8ResetIC, (void *)) \
+  X(int, XFilterEvent, (XEvent *, XID)) X(int, Xutf8LookupString, (void *, XPointer *, char *, int, unsigned long *, int *)) \
   X(int, XGetWindowProperty, (Display *, XID, Atom, long, long, int, Atom, Atom *, int *, unsigned long *, unsigned long *, unsigned char **)) \
   X(int, XSendEvent, (Display *, XID, int, long, XEvent *))
 #define NIL_EGL_FUNCTIONS(X) \
@@ -105,6 +112,7 @@ std::string key_name(unsigned long symbol) {
   if (symbol >= 0xffbe && symbol <= 0xffc9) return "f" + std::to_string(symbol - 0xffbd);
   switch (symbol) {
   case 0xff51: return "left"; case 0xff52: return "up"; case 0xff53: return "right"; case 0xff54: return "down";
+  case 0xff50: return "home"; case 0xff57: return "end"; case 0xff55: return "pageup"; case 0xff56: return "pagedown";
   case 0x20: return "space"; case 0xff0d: case 0xff8d: return "enter"; case 0xff1b: return "escape";
   case 0xff09: return "tab"; case 0xff08: return "backspace"; case 0xffff: return "delete";
   case 0xffe1: case 0xffe2: return "shift"; case 0xffe3: case 0xffe4: return "control"; case 0xffe9: case 0xffea: return "alt";
@@ -123,6 +131,8 @@ public:
       if (surface_) api.eglDestroySurface(egl_, surface_);
       api.eglTerminate(egl_);
     }
+    if (ic_) api.XDestroyIC(ic_);
+    if (im_) api.XCloseIM(im_);
     if (window_) api.XDestroyWindow(display_, window_);
     if (display_) api.XCloseDisplay(display_);
   }
@@ -172,6 +182,25 @@ public:
                                 0x8 | 0x800 | 0x2000, &attributes);
     api.XFree(visual);
     if (!window_) { error = "the window cannot be created"; return false; }
+    // Request actual key-up reports on this connection. Otherwise X11 may
+    // split the synthetic up/down pair of a held key across two polls.
+    int detectable = 0;
+    api.XkbSetDetectableAutoRepeat(display_, 1, &detectable);
+    detectable_ = detectable != 0;
+    // Use the desktop input method without changing the program's C locale.
+    if (!api.XSetLocaleModifiers(nullptr)) api.XSetLocaleModifiers("");
+    im_ = api.XOpenIM(display_, nullptr, nullptr, nullptr);
+    if (!im_) {
+      // A remote session may inherit XMODIFIERS without its input server.
+      // Use Xlib's local compose tables, then restore the desktop setting.
+      api.XSetLocaleModifiers("@im=none");
+      im_ = api.XOpenIM(display_, nullptr, nullptr, nullptr);
+      api.XSetLocaleModifiers("");
+    }
+    if (im_) {
+      constexpr unsigned long style = 0x0008 | 0x0400; // XIMPreeditNothing | XIMStatusNothing
+      ic_ = api.XCreateIC(im_, "inputStyle", style, "clientWindow", window_, "focusWindow", window_, nullptr);
+    }
     const Atom utf8 = api.XInternAtom(display_, "UTF8_STRING", 0), name = api.XInternAtom(display_, "_NET_WM_NAME", 0);
     api.XChangeProperty(display_, window_, name, utf8, 8, 0, reinterpret_cast<const unsigned char *>(title.data()), int(title.size()));
     api.XChangeProperty(display_, window_, 39 /* WM_NAME */, utf8, 8, 0, reinterpret_cast<const unsigned char *>(title.data()), int(title.size()));
@@ -200,26 +229,40 @@ public:
     bool redraw = false, settings_changed = false;
     while (api.XPending(display_)) {
       XEvent event; api.XNextEvent(display_, &event);
+      // On older servers coalesce an adjacent synthetic up/down pair.
+      if (!detectable_ && event.type == KeyRelease && api.XPending(display_)) {
+        XEvent next; api.XPeekEvent(display_, &next);
+        if (next.type == KeyPress && next.pointer.detail == event.pointer.detail && next.pointer.time == event.pointer.time)
+          api.XNextEvent(display_, &event);
+      }
+      if (editing_ && ic_ && api.XFilterEvent(&event, 0)) continue;
       switch (event.type) {
       case KeyPress: case KeyRelease: {
-        // A held key repeats as a release and a press at the same moment.
-        if (event.type == KeyRelease && api.XPending(display_)) {
-          XEvent next; api.XPeekEvent(display_, &next);
-          if (next.type == KeyPress && next.pointer.detail == event.pointer.detail && next.pointer.time == event.pointer.time) {
-            api.XNextEvent(display_, &next); break;
-          }
-        }
         // F11 is the desktop's own key for full screen, so it is not the game's.
-        if (api.XLookupKeysym(&event.pointer, 0) == 0xffc8) { if (event.type == KeyPress) toggle_full_screen(); break; }
-        const auto name = key_name(api.XLookupKeysym(&event.pointer, 0));
+        const auto symbol = api.XLookupKeysym(&event.pointer, 0);
+        if (symbol == 0xffc8) {
+          if (event.type == KeyPress && !full_key_) toggle_full_screen();
+          full_key_ = event.type == KeyPress;
+          break;
+        }
+        const auto name = key_name(symbol);
         if (!name.empty()) { Input input{Input::Kind::key}; input.name = name; input.down = event.type == KeyPress; events.push_back(input); }
+        if (event.type == KeyPress) commit(events, event.pointer);
         break;
       }
       case ButtonPress: case ButtonRelease:
+        if (event.type == ButtonPress && (event.pointer.detail == 4 || event.pointer.detail == 5)) {
+          Input input{Input::Kind::scroll};
+          input.x = event.pointer.x; input.y = event.pointer.y;
+          input.lines = event.pointer.detail == 4 ? -1.0 : 1.0;
+          events.push_back(input);
+          break;
+        }
         if (event.pointer.detail != 1 || (event.type == ButtonRelease && !held_)) break;
         held_ = event.type == ButtonPress; pointer(events, event); break;
       case MotionNotify: pointer(events, event); break;
-      case FocusOut: held_ = false; events.push_back({Input::Kind::cancel}); break;
+      case FocusIn: if (ic_ && editing_) api.XSetICFocus(ic_); break;
+      case FocusOut: reset_composition(); held_ = full_key_ = false; events.push_back({Input::Kind::cancel}); break;
       case Expose: redraw = true; break;
       case ConfigureNotify:
         if (width_ != event.configure.width || height_ != event.configure.height) {
@@ -227,7 +270,7 @@ public:
           redraw = true;
         }
         break;
-      case UnmapNotify: held_ = false; mapped_ = false; events.push_back({Input::Kind::suspend}); break;
+      case UnmapNotify: reset_composition(); held_ = full_key_ = false; mapped_ = false; events.push_back({Input::Kind::suspend}); break;
       case MapNotify:
         if (!mapped_) events.push_back({Input::Kind::resume});
         mapped_ = true;
@@ -244,6 +287,12 @@ public:
     if (redraw && mapped_) events.push_back({Input::Kind::redraw});
   }
   double density() override { return density_; }
+  void text_input(bool enabled) override {
+    if (editing_ == enabled) return;
+    editing_ = enabled;
+    if (ic_ && enabled) libraries().XSetICFocus(ic_);
+    else reset_composition();
+  }
   bool surface(int &width, int &height, bool &) override { width = width_; height = height_; return mapped_; }
   void present() override { libraries().eglSwapBuffers(egl_, surface_); }
   void *function(const char *name) override {
@@ -277,6 +326,46 @@ public:
   }
 
 private:
+  void reset_composition() {
+    if (!ic_) return;
+    auto &api = libraries();
+    if (auto *pending = api.Xutf8ResetIC(ic_)) api.XFree(pending);
+    api.XUnsetICFocus(ic_);
+  }
+
+  void commit(std::vector<Input> &events, XPointer &key) {
+    // Leave Control, Alt and Super combinations for shortcuts. AltGr uses
+    // the layout's level switch (normally Mod5), so it still produces text.
+    if (key.state & (4 | 8 | 64)) return;
+    auto &api = libraries();
+    unsigned long symbol = 0;
+    char buffer[64];
+    Input input{Input::Kind::text};
+    if (ic_) {
+      int status = 0;
+      int size = api.Xutf8LookupString(ic_, &key, buffer, sizeof buffer, &symbol, &status);
+      if (status == -1 /* XBufferOverflow */) {
+        if (size <= 0 || size > 16384) return;
+        input.name.resize(std::size_t(size));
+        size = api.Xutf8LookupString(ic_, &key, input.name.data(), size, &symbol, &status);
+        if (size <= 0 || std::size_t(size) > input.name.size()) return;
+        input.name.resize(std::size_t(size));
+      } else if (size > 0 && std::size_t(size) <= sizeof buffer) input.name.assign(buffer, std::size_t(size));
+      if (status != 2 /* XLookupChars */ && status != 4 /* XLookupBoth */) return;
+    } else {
+      // XLookupString resolves the keyboard layout but returns Latin-1.
+      if (api.XLookupString(&key, buffer, sizeof buffer, &symbol, nullptr) != 1) return;
+      const auto byte = static_cast<unsigned char>(buffer[0]);
+      if (byte < 128) input.name.push_back(char(byte));
+      else if (byte >= 160) {
+        input.name.push_back(char(0xc0 | (byte >> 6)));
+        input.name.push_back(char(0x80 | (byte & 63)));
+      }
+    }
+    if (!input.name.empty() && static_cast<unsigned char>(input.name[0]) >= 32 && input.name[0] != 127)
+      events.push_back(std::move(input));
+  }
+
   // XResourceManagerString is a snapshot at XOpenDisplay. Read the root
   // property directly so changing Xft.dpi wakes an already open canvas.
   double desktop_density() {
@@ -311,6 +400,8 @@ private:
     events.push_back(input);
   }
   Display *display_ = nullptr;
+  void *im_ = nullptr, *ic_ = nullptr;
+  bool editing_ = false, detectable_ = false, full_key_ = false;
   void *egl_ = nullptr, *config_ = nullptr, *context_ = nullptr, *surface_ = nullptr, *pcm_ = nullptr;
   XID window_ = 0;
   Atom delete_ = 0;

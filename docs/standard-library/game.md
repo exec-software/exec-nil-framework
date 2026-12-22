@@ -161,6 +161,35 @@ window, cancels input. If a frame exceeds 4,096 events, its final entry
 becomes a cancellation. Applications should also cancel captures when they
 rearrange their controls.
 
+### Text, navigation and scrolling
+
+Walk `input-event-count` once per frame when focus order matters. For example,
+an application can see a tap, a commit, Tab and a second commit in a single
+frame. Apply each event to the control focused at that point. This list
+already includes pointer events. Use one list for a given control.
+
+| `input-event-kind` | Data for that index |
+| --- | --- |
+| `pointer-press`, `pointer-move`, `pointer-release` | `input-event-id`, `input-event-x` and `input-event-y` use the same IDs and canvas coordinates as the pointer list. |
+| `pointer-cancel` | Abandon pointer capture and any pending drag. |
+| `input-scroll` | `input-event-lines` gives fractional wheel steps, positive down. Hit-test the viewport at `input-event-x` and `input-event-y`. |
+| `input-key` | `input-event-text` gives the key name. `input-event-shift` records Shift when the key went down, including Shift+Tab. Repeats arrive as additional presses. |
+| `input-text` | `input-event-text` gives one UTF-8 commit, which can contain several characters. |
+
+All event accessors take the window and a zero-based index. Insert only
+`input-text` into an editor. Use `input-key` for navigation and commands such
+as Backspace and Enter. Turning key names into letters loses keyboard layout
+and composition information and can insert characters twice.
+
+Call `set-text-input with game, yes` when a field gains focus and pass `no`
+when it loses focus. A touch host can show the keyboard on another tap.
+Linux uses X11 input methods with a Latin-1 fallback. Windows combines
+UTF-16 surrogate pairs. Composition stays on the host until committed.
+The runtime drops malformed UTF-8 and commits containing control characters.
+It limits this history to 4,096 events and 16 KiB of combined key names and
+committed text per frame. On overflow it ends the list with a cancellation
+and drops the rest of the batch. Stored input expires at the next frame.
+
 ### Current state
 
 The pointer is the mouse or the first finger: `pointer-x`, `pointer-y`,
@@ -171,7 +200,8 @@ fingers; the Linux and Windows providers currently report the mouse as one.
 
 `is-key-down`, `was-key-pressed` and `was-key-released` take a key's name: `a`
 to `z`, `0` to `9`, `f1` to `f12`, `left`, `right`, `up`, `down`, `space`,
-`enter`, `escape`, `tab`, `backspace`, `delete`, `shift`, `control` and `alt`.
+`enter`, `escape`, `tab`, `backspace`, `delete`, `shift`, `control`, `alt`,
+`home`, `end`, `pageup` and `pagedown`.
 "Pressed" and "released" describe the time since the previous frame, so a quick
 tap is never missed. Leaving the window releases every key.
 
@@ -194,8 +224,8 @@ loaded things at a time, and 64 sounds at once; a further sound replaces the
 oldest one that does not repeat. A sound is held decoded in memory, about 11 MiB
 a minute.
 
-Gamepads, 3D, custom shaders, drawing into pictures and text input beyond
-single keys are still open work. Applications can draw their own controls
+Gamepads, 3D, custom shaders, drawing into pictures, clipboard access and
+preedit overlays are still open work. Applications can draw their own controls
 on the canvas or use [`nil.std.ui`](ui.md) for platform widgets.
 
 ## Requirements

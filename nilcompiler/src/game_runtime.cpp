@@ -76,8 +76,17 @@ struct Glyph { int x = 0, y = 0, width = 0, height = 0, left = 0, top = 0; };
 struct Pointer { std::int64_t id; double x, y; };
 // Values exposed by nil.std.game. Positions remain in surface pixels until
 // the entire platform batch, including any resize, has been processed.
-enum class PointerKind { press = 1, move, release, cancel };
-struct PointerEvent { PointerKind kind; std::int64_t id; double x, y; };
+// Kinds 1..4 match the pointer-only history. Keep coordinates in pixels
+// until the last surface change of this batch has been applied.
+enum class Action { press = 1, move, release, cancel, scroll, key, text };
+struct PointerEvent { Action kind; std::int64_t id; double x, y; };
+struct Event {
+  Action kind;
+  std::int64_t id = 0;
+  double x = 0, y = 0, lines = 0;
+  bool shift = false;
+  std::string text = {};
+};
 struct Press { bool down = false, pressed = false, released = false; };
 
 bool read_file(const std::string &path, std::string &content, std::string &error) {
@@ -96,19 +105,34 @@ bool read_file(const std::string &path, std::string &content, std::string &error
 int next_character(const std::string &text, std::size_t &at) {
   const auto first = static_cast<unsigned char>(text[at++]);
   if (first < 0x80) return first;
-  const int more = first >= 0xf0 ? 3 : first >= 0xe0 ? 2 : first >= 0xc2 ? 1 : 0;
+  if (first < 0xc2 || first > 0xf4) return 0xfffd;
+  const int more = first >= 0xf0 ? 3 : first >= 0xe0 ? 2 : 1;
   int value = more == 3 ? first & 7 : more == 2 ? first & 15 : first & 31;
   for (int index = 0; index < more; ++index) {
     if (at >= text.size() || (static_cast<unsigned char>(text[at]) & 0xc0) != 0x80) return 0xfffd;
     value = (value << 6) | (static_cast<unsigned char>(text[at++]) & 63);
   }
-  return more && value <= 0x10ffff ? value : 0xfffd;
+  if ((more == 2 && value < 0x800) || (more == 3 && value < 0x10000) ||
+      (value >= 0xd800 && value <= 0xdfff) || value > 0x10ffff) return 0xfffd;
+  return value;
+}
+
+// Keep key commands (including Tab and Return) out of committed text.
+// Reject a malformed commit as a unit rather than splitting a UTF-8 scalar.
+bool valid_commit(const std::string &text) {
+  for (std::size_t i = 0; i < text.size();) {
+    const auto start = i;
+    const auto scalar = next_character(text, i);
+    if (scalar < 32 || (scalar >= 127 && scalar < 160) ||
+        (scalar == 0xfffd && text.compare(start, i - start, "\xef\xbf\xbd") != 0)) return false;
+  }
+  return !text.empty();
 }
 
 const std::set<std::string> &key_names() {
   static const std::set<std::string> names = [] {
     std::set<std::string> all{"left", "right", "up", "down", "space", "enter", "escape", "tab", "backspace", "delete",
-                              "shift", "control", "alt"};
+                              "shift", "control", "alt", "home", "end", "pageup", "pagedown"};
     for (char letter = 'a'; letter <= 'z'; ++letter) all.insert(std::string(1, letter));
     for (char digit = '0'; digit <= '9'; ++digit) all.insert(std::string(1, digit));
     for (int number = 1; number <= 12; ++number) all.insert("f" + std::to_string(number));
@@ -139,6 +163,9 @@ struct Context::State {
   std::map<std::string, Press> keys;
   std::vector<Pointer> pointers;
   std::vector<PointerEvent> pointer_events;
+  std::vector<Event> inputs;
+  std::size_t committed_bytes = 0;
+  bool input_full = false;
   Press touch;
   // Keep surface pixels until prepare() fits this frame. A resize and a
   // press can arrive in the same batch.
@@ -207,12 +234,27 @@ struct Context::State {
     return corners;
   }
 
-  void record_pointer(PointerKind kind, std::int64_t id, double x, double y) {
+  void overflow() {
+    if (input_full) return;
+    input_full = true;
+    if (inputs.size() == 4096) inputs.pop_back();
+    inputs.push_back({Action::cancel});
+  }
+
+  void record(Event event) {
+    if (input_full) return;
+    if (inputs.size() == 4096 || event.text.size() > max_text_bytes - committed_bytes) return overflow();
+    committed_bytes += event.text.size();
+    inputs.push_back(std::move(event));
+  }
+
+  void record_pointer(Action kind, std::int64_t id, double x, double y) {
+    record({kind, id, x, y});
     // An incomplete gesture must never activate a control. Bound the frame
     // history even if the program stops polling for an extended period.
     constexpr std::size_t limit = 4096;
     if (pointer_events.size() < limit) pointer_events.push_back({kind, id, x, y});
-    else pointer_events.back() = {PointerKind::cancel, 0, 0, 0};
+    else pointer_events.back() = {Action::cancel, 0, 0, 0};
   }
 
   void cancel_input() {
@@ -220,27 +262,39 @@ struct Context::State {
     if (touch.down) touch.released = true;
     touch.down = false;
     pointers.clear();
-    record_pointer(PointerKind::cancel, 0, 0, 0);
+    record_pointer(Action::cancel, 0, 0, 0);
   }
 
   void take(const std::vector<Input> &events) {
     for (const auto &event : events) {
       switch (event.kind) {
       case Input::Kind::key: {
-        if (!key_names().count(event.name)) break;
+        if (suspended || !key_names().count(event.name)) break;
         auto &key = keys[event.name];
         if (event.down && !key.down) key.pressed = true;
         if (!event.down && key.down) key.released = true;
         key.down = event.down;
+        if (event.down)
+          record({Action::key, 0, 0, 0, 0, keys["shift"].down, event.name});
         break;
       }
+      case Input::Kind::text:
+        if (suspended || input_full) break;
+        if (event.name.size() > max_text_bytes) { overflow(); break; }
+        if (valid_commit(event.name))
+          record({Action::text, 0, 0, 0, 0, false, event.name});
+        break;
+      case Input::Kind::scroll:
+        if (!suspended && event.lines != 0 && sane(event.x, event.y, event.lines))
+          record({Action::scroll, 0, event.x, event.y, event.lines});
+        break;
       case Input::Kind::pointer: {
         if (suspended) break;
         const double x = event.x, y = event.y;
         auto found = std::find_if(pointers.begin(), pointers.end(), [&](const Pointer &one) { return one.id == event.id; });
         if (event.down && found == pointers.end() && pointers.size() >= 16) break;
-        const auto kind = found == pointers.end() ? (event.down ? PointerKind::press : PointerKind::move)
-                                                  : (event.down ? PointerKind::move : PointerKind::release);
+        const auto kind = found == pointers.end() ? (event.down ? Action::press : Action::move)
+                                                  : (event.down ? Action::move : Action::release);
         record_pointer(kind, event.id, x, y);
         // The first finger, or the mouse, is the pointer; later ones are touches.
         const bool leading = pointers.empty() || found == pointers.begin();
@@ -458,6 +512,9 @@ Result Context::begin_frame(std::int64_t window, std::int64_t background, bool o
   for (auto &[name, key] : state.keys) key.pressed = key.released = false;
   state.touch.pressed = state.touch.released = false;
   state.pointer_events.clear();
+  state.inputs.clear();
+  state.input_full = false;
+  state.committed_bytes = 0;
   std::vector<Input> events;
   // Always paint the first frame. A platform wait can time out for internal
   // housekeeping. An empty wake must not start a frame or advance the clock.
@@ -653,6 +710,19 @@ Result Context::read(std::int64_t handle, const std::string &property, std::int6
   if (property == "canvas_width") return amount(state.width);
   if (property == "canvas_height") return amount(state.height);
   if (property == "canvas_scale") return amount(state.scale);
+  if (property == "input_count") return amount(double(state.inputs.size()));
+  if (property == "input_kind" || property == "input_id" || property == "input_x" ||
+      property == "input_y" || property == "input_lines" || property == "input_shift") {
+    if (index < 0 || std::size_t(index) >= state.inputs.size())
+      return state.note(failure("there is no input event with that number"));
+    const auto &event = state.inputs[std::size_t(index)];
+    if (property == "input_kind") return amount(static_cast<int>(event.kind));
+    if (property == "input_id") return amount(double(event.id));
+    if (property == "input_lines") return amount(event.lines);
+    if (property == "input_shift") return amount(event.shift);
+    if (event.kind == Action::cancel || event.kind == Action::key || event.kind == Action::text) return amount(0);
+    return amount(property == "input_x" ? state.canvas_x(event.x) : state.canvas_y(event.y));
+  }
   if (property == "pointer_events") return amount(double(state.pointer_events.size()));
   if (property == "event_kind" || property == "event_id" || property == "event_x" || property == "event_y") {
     if (index < 0 || std::size_t(index) >= state.pointer_events.size())
@@ -660,7 +730,7 @@ Result Context::read(std::int64_t handle, const std::string &property, std::int6
     const auto &event = state.pointer_events[std::size_t(index)];
     if (property == "event_kind") return amount(static_cast<int>(event.kind));
     if (property == "event_id") return amount(double(event.id));
-    if (event.kind == PointerKind::cancel) return amount(0);
+    if (event.kind == Action::cancel) return amount(0);
     return amount(property == "event_x" ? state.canvas_x(event.x) : state.canvas_y(event.y));
   }
   const auto px = state.pointer_known ? state.canvas_x(state.pointer_px) : 0.0;
@@ -692,6 +762,24 @@ Result Context::read(std::int64_t handle, const std::string &property, std::int6
     return amount(double(rgba[0]) * 65536 + double(rgba[1]) * 256 + rgba[2]);
   }
   return state_->note(failure("a window has no '" + property + "'"));
+}
+
+Result Context::event_text(std::int64_t window, std::int64_t index) {
+  auto &state = *state_;
+  if (auto valid = state.check(window); !valid) return state.note(valid);
+  if (index < 0 || std::size_t(index) >= state.inputs.size())
+    return state.note(failure("there is no input event with that number"));
+  Result result;
+  result.text = state.inputs[std::size_t(index)].text;
+  return result;
+}
+
+Result Context::set_text_input(std::int64_t window, std::int64_t enabled) {
+  auto &state = *state_;
+  if (auto valid = state.check(window); !valid) return state.note(valid);
+  if (enabled != 0 && enabled != 1) return state.note(failure("text input expects 0 or 1"));
+  state.platform->text_input(enabled != 0);
+  return success();
 }
 
 Result Context::key(std::int64_t window, const std::string &name, std::int64_t edge) {

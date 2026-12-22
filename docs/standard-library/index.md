@@ -102,7 +102,8 @@ and the NIL² [counter](../../examples/projects/nil2-counter) and
 `nil.std.game` opens a window to draw shapes, pictures and text in, reads the
 keyboard, mouse and touch, and plays sound on Linux and Windows. Use a fixed
 game canvas or a responsive layout with on-demand drawing, nested clipping
-and ordered pointer events. See the [canvas reference](game.md).
+and ordered pointer, scroll, key and UTF-8 text events. See the
+[canvas reference](game.md).
 
 ## NILData
 
@@ -151,6 +152,9 @@ descriptor-observed modification time, and SHA-256 together.
 then atomically publishes them; `replace=false` cannot clobber an existing
 entry (including a dangling symlink), while `replace=true` only replaces a
 regular entry observed during preflight and never follows the destination.
+Android uses a no-replace rename for new files because application storage
+can disallow hard links. If the filesystem cannot honor that operation,
+creation fails and leaves any existing destination intact.
 Callers requiring namespace containment must control the parent directory,
 because a path entry can change after preflight. These errors are path-redacted.
 On POSIX every publication is a fresh private `0600` inode, including

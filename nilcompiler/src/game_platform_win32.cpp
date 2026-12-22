@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <atomic>
 #include <thread>
+#include <utility>
 
 namespace ny::game {
 namespace {
@@ -54,6 +55,7 @@ std::string key_name(WPARAM key) {
   if (key >= VK_F1 && key <= VK_F12) return "f" + std::to_string(key - VK_F1 + 1);
   switch (key) {
   case VK_LEFT: return "left"; case VK_RIGHT: return "right"; case VK_UP: return "up"; case VK_DOWN: return "down";
+  case VK_HOME: return "home"; case VK_END: return "end"; case VK_PRIOR: return "pageup"; case VK_NEXT: return "pagedown";
   case VK_SPACE: return "space"; case VK_RETURN: return "enter"; case VK_ESCAPE: return "escape"; case VK_TAB: return "tab";
   case VK_BACK: return "backspace"; case VK_DELETE: return "delete"; case VK_SHIFT: return "shift";
   case VK_CONTROL: return "control"; case VK_MENU: return "alt";
@@ -165,6 +167,7 @@ public:
     return !minimized_;
   }
   double density() override { return density_; }
+  void text_input(bool enabled) override { if (!enabled) high_ = 0; }
   void present() override { SwapBuffers(device_); }
   void *function(const char *name) override {
     if (auto *found = find<void *>(name)) return found;
@@ -234,6 +237,30 @@ private:
     uninitialize();
   }
 
+  // WM_CHAR delivers UTF-16 code units. Never leak half a surrogate pair
+  // across a focus change or encode an isolated surrogate as a character.
+  void character(unsigned code, LPARAM details) {
+    wchar_t units[2] = {wchar_t(code), 0};
+    int length = 1;
+    if (code >= 0xd800 && code <= 0xdbff) { high_ = wchar_t(code); return; }
+    if (code >= 0xdc00 && code <= 0xdfff) {
+      if (!high_) return;
+      units[0] = high_; units[1] = wchar_t(code); length = 2;
+    } else if (code >= 0x10000 && code <= 0x10ffff) {
+      units[0] = wchar_t(0xd800 + ((code - 0x10000) >> 10));
+      units[1] = wchar_t(0xdc00 + (code & 0x3ff)); length = 2;
+    }
+    high_ = 0;
+    if (code < 32 || (code >= 127 && code < 160) || code > 0x10ffff) return;
+    char bytes[4];
+    const int size = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, units, length, bytes, sizeof bytes, nullptr, nullptr);
+    if (size <= 0) return;
+    Input input{Input::Kind::text};
+    const unsigned repeats = std::clamp<unsigned>(LOWORD(details), 1, 4096);
+    for (unsigned i = 0; i < repeats; ++i) input.name.append(bytes, std::size_t(size));
+    events_.push_back(std::move(input));
+  }
+
   void pointer(LPARAM where) {
     Input input; input.kind = Input::Kind::pointer;
     input.x = GET_X_LPARAM(where); input.y = GET_Y_LPARAM(where); input.down = held_;
@@ -269,6 +296,14 @@ private:
     if (!self) return DefWindowProcW(window, message, first, second);
     switch (message) {
     case WM_CLOSE: self->tell(Input::Kind::close); return 0; // The game closes its own window.
+    case WM_CHAR:
+      self->character(unsigned(first), second);
+      return 0;
+    case WM_UNICHAR:
+      if (first == UNICODE_NOCHAR) return TRUE;
+      self->high_ = 0;
+      if (first <= 0x10ffff && (first < 0xd800 || first > 0xdfff)) self->character(unsigned(first), second);
+      return 0;
     case WM_KEYDOWN: case WM_KEYUP: case WM_SYSKEYDOWN: case WM_SYSKEYUP: {
       const bool down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
       const bool alt_enter = first == VK_RETURN && message == WM_SYSKEYDOWN;
@@ -277,10 +312,25 @@ private:
         return 0;
       }
       Input input; input.name = key_name(first); input.down = down;
-      if (!input.name.empty()) self->events_.push_back(input);
+      if (!input.name.empty()) {
+        const unsigned repeats = down ? std::clamp<unsigned>(LOWORD(second), 1, 4096) : 1;
+        self->events_.insert(self->events_.end(), repeats, input);
+      }
       // Alt+F4 and the other system shortcuts keep working; Alt alone and F10
       // would otherwise stop the game to show a menu it does not have.
       if ((message == WM_SYSKEYDOWN || message == WM_SYSKEYUP) && first != VK_MENU && first != VK_F10) break;
+      return 0;
+    }
+    case WM_MOUSEWHEEL: {
+      // Wheel messages carry screen coordinates and may report a fraction
+      // of one notch. Preserve the fraction for precision touchpads.
+      POINT at{GET_X_LPARAM(second), GET_Y_LPARAM(second)};
+      if (ScreenToClient(window, &at)) {
+        Input input{Input::Kind::scroll};
+        input.x = at.x; input.y = at.y;
+        input.lines = -double(GET_WHEEL_DELTA_WPARAM(first)) / WHEEL_DELTA;
+        self->events_.push_back(input);
+      }
       return 0;
     }
     case WM_LBUTTONDOWN:
@@ -299,7 +349,7 @@ private:
     case WM_CANCELMODE:
       if (self->held_) { self->end_capture(); self->tell(Input::Kind::cancel); }
       break;
-    case WM_KILLFOCUS: self->end_capture(); self->tell(Input::Kind::cancel); return 0;
+    case WM_KILLFOCUS: self->high_ = 0; self->end_capture(); self->tell(Input::Kind::cancel); return 0;
     case WM_PAINT: {
       // Validate now so PeekMessage can finish draining the queue. The canvas
       // paints the entire client area once, after dispatch returns.
@@ -312,7 +362,7 @@ private:
     case WM_SIZE:
       if ((first == SIZE_MINIMIZED) != self->minimized_) {
         self->minimized_ = !self->minimized_;
-        if (self->minimized_) self->end_capture();
+        if (self->minimized_) { self->high_ = 0; self->end_capture(); }
         self->tell(self->minimized_ ? Input::Kind::suspend : Input::Kind::resume);
       }
       self->redraw_ = true;
@@ -335,6 +385,7 @@ private:
   HDC device_ = nullptr;
   HGLRC context_ = nullptr;
   std::vector<Input> events_;
+  wchar_t high_ = 0;
   bool held_ = false, minimized_ = false, full_ = false, redraw_ = false;
   double density_ = 1.0;
   WINDOWPLACEMENT saved_{};
