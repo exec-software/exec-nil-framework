@@ -11,6 +11,10 @@ and explicit about evidence, uncertainty, and implementation status.
 
 ## Contents
 
+- [Rattle and NIL](2026-12-21-rattle-and-nil.md) — which verification and
+  language features transfer to both front ends, the first implementation
+  and the limits of the current guarantees.
+
 - [`2026-11-13-formatted-markup-handoff.md`](2026-11-13-formatted-markup-handoff.md) —
   multiline text and structured markup completion review, route checks and SDK handoff.
 - [`2026-11-12-matrix-webview.md`](2026-11-12-matrix-webview.md) — checked

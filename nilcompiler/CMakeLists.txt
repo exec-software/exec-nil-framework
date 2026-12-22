@@ -35,6 +35,7 @@ set(NILCOMPILER_CORE_SOURCES
     src/vm.cpp
     src/preprocessor.cpp
     src/type_checker.cpp
+    src/proof_check.cpp
     src/ownership_check.cpp
     src/owned_contract.cpp
     src/concurrency_contract.cpp
@@ -123,6 +124,27 @@ nil_apply_version(nilcompiler_core)
 target_compile_features(nilcompiler_core PUBLIC cxx_std_17)
 set_target_properties(nilcompiler_core PROPERTIES CXX_EXTENSIONS OFF)
 target_link_libraries(nilcompiler_core PUBLIC nilruntime)
+
+# Only the compiler discharges properties. No generated program needs a
+# solver. ON makes a missing dependency an error for release/CI builds.
+set(NIL_ENABLE_PROOFS AUTO CACHE STRING "Compile-time property checker (AUTO, ON or OFF)")
+set_property(CACHE NIL_ENABLE_PROOFS PROPERTY STRINGS AUTO ON OFF)
+if(NOT NIL_ENABLE_PROOFS MATCHES "^(AUTO|ON|OFF)$")
+    message(FATAL_ERROR "NIL_ENABLE_PROOFS must be AUTO, ON or OFF")
+endif()
+if(NOT NIL_ENABLE_PROOFS STREQUAL "OFF")
+    find_path(NIL_Z3_INCLUDE_DIR z3++.h)
+    find_library(NIL_Z3_LIBRARY NAMES z3 libz3)
+    if(NIL_Z3_INCLUDE_DIR AND NIL_Z3_LIBRARY)
+        target_compile_definitions(nilcompiler_core PRIVATE NIL_HAS_Z3=1)
+        target_include_directories(nilcompiler_core SYSTEM PRIVATE "${NIL_Z3_INCLUDE_DIR}")
+        target_link_libraries(nilcompiler_core PRIVATE "${NIL_Z3_LIBRARY}")
+        set_property(TARGET nilcompiler_core PROPERTY NIL_HAS_PROOFS TRUE)
+        message(STATUS "Compile-time property checker enabled with ${NIL_Z3_LIBRARY}")
+    elseif(NIL_ENABLE_PROOFS STREQUAL "ON")
+        message(FATAL_ERROR "NIL_ENABLE_PROOFS=ON requires the Z3 C++ headers and library")
+    endif()
+endif()
 
 # These headers are currently internal build headers. Keep the source directory
 # available to build-tree consumers without advertising a deleted install tree.

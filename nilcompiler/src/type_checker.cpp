@@ -14,6 +14,7 @@
 #include "numeric_literal.hpp"
 #include "scalar_text.hpp"
 #include "ownership_check.hpp"
+#include "proof_check.hpp"
 #include "standard_namespace.hpp"
 #include <algorithm>
 #include <cctype>
@@ -588,6 +589,27 @@ bool type_checker::check(ast_program &program) {
   auto ownership = check_ownership(program);
   for (const auto &diagnostic : ownership.diagnostics)
     add_error(diagnostic.line, diagnostic.message);
+  // Resolve types and ownership first. A property belongs to its original
+  // free function and must succeed before any backend can use that body.
+  std::vector<ast_function_decl *> subjects;
+  for (const auto &declaration : program.declarations) {
+    if (!declaration || declaration->kind != ast_node_kind::function_decl_node) continue;
+    auto &fn = static_cast<ast_function_decl &>(*declaration);
+    fn.checked_proofs = false;
+    if (!fn.proof_clauses.empty()) subjects.push_back(&fn);
+  }
+  requires_proof_check_ = !subjects.empty();
+  if (diagnostics_.empty()) {
+    for (const auto *fn : subjects) {
+      if (auto error = check_properties(*fn)) {
+        diagnostics_.push_back({error->line, "Proof of '" + fn->name + "' failed: " +
+            error->message, fn->source_file, {}});
+        break;
+      }
+    }
+    if (diagnostics_.empty())
+      for (auto *fn : subjects) fn->checked_proofs = true;
+  }
   if (!diagnostics_.empty()) {
     for (auto *expression : ownership.expressions) expression->checked_ownership = false;
     for (auto *function : ownership.functions) function->checked_ownership = false;
@@ -2531,6 +2553,15 @@ void type_checker::bind_pattern_to_type(ast_pattern &pattern,
         // declaration follows the matching function in source order.
         if (!symbols_.lookup(owner_symbol->name + "::" + variant))
           add_error(line, "Unknown variant '" + variant + "' in match pattern for enum '" + owner + "'");
+        else if (!pattern.subpatterns.empty() && owner_symbol->defining_node) {
+          const auto &decl = static_cast<const ast_enum_decl &>(*owner_symbol->defining_node);
+          for (const auto &entry : decl.variants) {
+            if (entry.name == variant && !entry.associated_type) {
+              add_error(line, "Variant '" + owner + "." + variant + "' has no payload to bind");
+              break;
+            }
+          }
+        }
         const auto target_parts = parse_generic_type_string(resolve_type(inferred_type.name).name);
         const symbol *target_symbol = resolve_pattern_type_symbol(target_parts.base_name);
         const bool unknown_target = inferred_type.name == "<unknown>" ||
@@ -3382,6 +3413,22 @@ void type_checker::visit(ast_function_decl &p) {
           "; use a module-level, non-generic function without reference, variadic, or default parameters and import nil.std.core.result");
   }
 
+  // Bind parameter uses in guards and predicates for the same source index
+  // used by the editor. The result has its own scope in each predicate.
+  for (auto &clause : p.proof_clauses) {
+    if (clause.guard) clause.guard->accept(*this);
+    symbols_.enter_scope();
+    if (symbols_.insert_symbol_with_context(clause.binder, symbol_kind::variable_symbol,
+          nullptr, p.return_type, false, visibility_kind::visibility_private, std::nullopt)) {
+      if (auto *binding = symbols_.lookup_mut(clause.binder))
+        binding->semantic_id = semantic_declaration(clause.binder, "variable",
+            p.return_type.value_or(""), diagnostic_source_file_, clause.binder_span);
+    } else {
+      add_error(clause.line, "Cannot bind property result '" + clause.binder + "'");
+    }
+    if (clause.predicate) clause.predicate->accept(*this);
+    symbols_.leave_scope();
+  }
   if (p.body) {
     p.body->accept(*this);
   }
@@ -5223,6 +5270,7 @@ void type_checker::visit(ast_switch_expr &e) {
 }
 
 void type_checker::visit(ast_match_stmt &s) {
+  s.rejected_pattern.reset();
   const auto tuple_errors_before = diagnostics_.size();
   // Evaluate the match target first; this establishes a type that arms may
   // use for variable bindings when none are explicitly deduced from patterns.
@@ -5232,6 +5280,7 @@ void type_checker::visit(ast_match_stmt &s) {
   type_info target_type = last_expr_type_.value_or(type_unknown);
 
   for (auto &arm : s.arms) {
+    const auto pattern_errors_before = diagnostics_.size();
     // Infer pattern type if possible
     std::optional<type_info> pattern_type =
         infer_type_from_pattern(arm.pattern);
@@ -5265,6 +5314,11 @@ void type_checker::visit(ast_match_stmt &s) {
     // Bind variables present in the pattern into the current scope
     bind_pattern_to_type(arm.pattern, binding_type,
                          arm.body ? arm.body->line : s.line);
+    // Remember only errors in the enum pattern itself. A guard or body
+    // error must never be attributed to selecting or unpacking a variant.
+    if (!s.rejected_pattern && diagnostics_.size() > pattern_errors_before &&
+        arm.pattern.kind == ast_pattern_kind::constructor_pattern && !arm.pattern.name.empty())
+      s.rejected_pattern = diagnostics_[pattern_errors_before].message;
 
     // Check guard expression (if any) - must be boolean
     if (arm.guard) {

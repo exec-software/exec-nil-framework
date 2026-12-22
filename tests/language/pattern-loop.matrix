@@ -1,0 +1,60 @@
+book pattern-loop
+read everything from nil.std.core
+
+Status begin choice
+    when Idle
+    when Ready holding override integer
+end choice
+
+pull receives reference calls as override integer returns Option of override integer begin paragraph
+    set calls to calls plus 1
+    when calls is greater than 3 then
+        give Option.None
+    end when
+    give Option.Some holding calls
+end paragraph
+
+main returns override integer begin paragraph
+    variable calls as override integer is 0
+    value item is 101
+    repeat while value Option.Some holding item is pull with reference to calls
+        when item equals 2 then
+            continue repeating
+        end when
+        say item
+    end repeat
+    say calls
+    say item
+
+    set calls to 0
+    repeat while value nil.std.core.Option.Some holding _ is pull with reference to calls
+        stop repeating
+    end repeat
+    say calls
+
+    variable state as Status is Status.Idle
+    repeat while value Status.Idle is state
+        set state to Status.Ready holding 7
+    end repeat
+    !!! An ordinary consider still permits its historical underscore binding.
+    consider state
+        when Status.Ready holding _ then begin block
+            when _ does not equal 7 then give 8 end when
+        end block
+        otherwise give 8
+    end consider
+    repeat while value Status.Ready holding batch is state
+        switch batch
+            case 7 then say batch
+            otherwise
+                say batch plus 1
+                stop switching
+        end switch
+        set state to Status.Idle
+    end repeat
+    repeat while value Status.Ready holding unreachable is state
+        give 9
+    end repeat
+    say "done"
+    give 0
+end paragraph

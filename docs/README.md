@@ -51,6 +51,7 @@ do not assume every documented combination is accepted by every backend yet.
 - [Switch statements and expressions](language-reference/switch.md)
 - [Faults and cleanup](language-reference/faults.md)
 - [Functions](language-reference/functions.md)
+- [Compile-time properties in Ny and Matrix](language-reference/properties.md)
 - [Annotations](language-reference/annotations.md)
 - [Modules](language-reference/modules.md)
 - [Traits](language-reference/traits.md)

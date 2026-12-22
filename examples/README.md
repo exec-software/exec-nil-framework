@@ -30,6 +30,13 @@ Hello from Ny
 
 The checked-in source is [`tests/smoke/hello.ny`](../tests/smoke/hello.ny).
 
+## Seat reservations with checked properties
+
+Compare [Ny](proofs/reservations.ny) with [Matrix](proofs/reservations.matrix).
+Both programs check the same five guarantees, then exercise valid and
+oversized bookings. See [compile-time properties](../docs/language-reference/properties.md)
+for the Z3 build option and the commands to run them.
+
 ## Mixed-language project
 
 [`projects/hello-mixed`](projects/hello-mixed/nil.project.nildata) contains a

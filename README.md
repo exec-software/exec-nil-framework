@@ -83,6 +83,14 @@ The framework includes:
   ordering and projection. [Text patterns](docs/standard-library/text-patterns.md)
   offer readable declarations, bounded regex matching with named captures,
   splitting and literal replacement.
+- **Checked properties.** In a compiler built with Z3, Ny and Matrix can
+  [prove facts about scalar functions](docs/language-reference/properties.md)
+  for every input in a stated domain. A failed proof can show the exact
+  input that breaks the guarantee. The compiler checks intermediate
+  overflows before generating NIL.
+- **Pattern loops.** [Loop while a variant matches](docs/language-reference/statements.md#while-a-variant-matches)
+  in either language. For example, [checked arithmetic](docs/standard-library/checked-arithmetic.md)
+  can double a buffer capacity until the next value would overflow.
 - **A shared standard library.** `nil.std.*` provides collections, text,
   mathematics, binary I/O, diagnostics, and reflection, alongside SQLite and
   PostgreSQL access. [NILData](docs/standard-library/nildata.md) provides
@@ -143,7 +151,8 @@ describes executable artifacts and the current library import model.
 Building on Linux requires a C++17 compiler, CMake 3.21 or later, Python 3.12 or
 later, LLVM development packages, and Pandoc. The
 [setup guide](docs/getting-started/index.md) lists platform dependencies and
-options for database support and builds without LLVM.
+options for database support and builds without LLVM. Install the Z3
+development headers and library to enable compile-time properties.
 
 ```sh
 git clone https://github.com/exec-software/exec-nil-framework.git

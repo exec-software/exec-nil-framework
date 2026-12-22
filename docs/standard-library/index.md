@@ -23,6 +23,9 @@ produces and the per-context escaping it lowers to.
 The [vector norm reference](math-vectors.md) describes stable two- and
 three-component lengths, finite-value checks, and checked normalization shared
 by Ny and Matrix.
+The [checked arithmetic reference](checked-arithmetic.md) covers signed
+64-bit addition, subtraction, multiplication, division, remainder and negation
+that return `Option`.
 The [socket reference](sockets.md) defines TCP listening, accepting,
 connecting and transfer, with opaque handles the runtime closes for a program
 that does not, and the poll-based event loop that lets one process serve many
