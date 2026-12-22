@@ -5911,6 +5911,8 @@ void VM::executeInstruction(const Instruction &instr) {
       else if (op == "key") result = game_.key(word_arg(0), text_arg(1), word_arg(2));
       else if (op == "event_text") result = game_.event_text(word_arg(0), word_arg(1));
       else if (op == "set_text_input") result = game_.set_text_input(word_arg(0), word_arg(1));
+      else if (op == "write_clipboard") result = game_.write_clipboard(word_arg(0), text_arg(1));
+      else if (op == "read_clipboard") result = game_.read_clipboard(word_arg(0));
       else if (op == "play") result = game_.play(word_arg(0), real_arg(1), word_arg(2));
       else if (op == "set_volume") result = game_.set_volume(word_arg(0), real_arg(1));
       else if (op == "stop") result = game_.stop(word_arg(0));

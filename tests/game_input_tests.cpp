@@ -9,9 +9,23 @@ namespace ny::game {
 namespace {
 std::vector<Input> batch;
 bool editing = false;
+bool clipboard_available = true;
+std::string clipboard;
+int reads = 0, writes = 0;
 class TestPlatform final : public Platform {
 public:
   void text_input(bool enabled) override { editing = enabled; }
+  bool write_clipboard(const std::string &text) override {
+    ++writes;
+    if (!clipboard_available) return false;
+    clipboard = text;
+    return true;
+  }
+  bool read_clipboard(std::string &text) override {
+    ++reads;
+    text = clipboard;
+    return clipboard_available;
+  }
   void poll(std::vector<Input> &events, bool) override { events.swap(batch); }
   bool surface(int &, int &, bool &) override { return false; }
   void present() override {}
@@ -69,6 +83,43 @@ int main() {
   check(!read("input_shift", 7) && game.event_text(window, 7).text == "backspace", "repeat delivered");
   check(game.set_text_input(window, 0) && !editing, "keyboard dismissed");
   end();
+  batch.push_back({Input::Kind::key, "shift", 0, 0, 0, true});
+  pointer(19, 45, true);
+  batch.push_back({Input::Kind::key, "shift", 0, 0, 0, false});
+  batch.push_back({Input::Kind::key, "control", 0, 0, 0, true});
+  batch.push_back({Input::Kind::key, "c", 0, 0, 0, true});
+  batch.push_back({Input::Kind::key, "alt", 0, 0, 0, true});
+  batch.push_back({Input::Kind::key, "v", 0, 0, 0, true});
+  batch.push_back({Input::Kind::key, "control", 0, 0, 0, false});
+  batch.push_back({Input::Kind::key, "alt", 0, 0, 0, false});
+  pointer(19, 47, false);
+  batch.push_back({Input::Kind::preedit, "n"});
+  batch.push_back({Input::Kind::preedit, "に"});
+  batch.push_back({Input::Kind::preedit, ""});
+  batch.push_back({Input::Kind::text, "日"});
+  begin();
+  check(read("input_count") == 11 && read("input_shift", 1) && !read("input_shift", 6), "shift during pointer press");
+  check(read("input_control", 3) && !read("input_alt", 3) && game.event_text(window, 3).text == "c", "shortcut modifiers");
+  check(read("input_control", 5) && read("input_alt", 5) && !read("input_control", 6), "AltGr and release");
+  check(read("input_kind", 7) == 8 && game.event_text(window, 8).text == "に" &&
+        read("input_kind", 9) == 8 && game.event_text(window, 9).text.empty() &&
+        read("input_kind", 10) == 7 && game.event_text(window, 10).text == "日", "preedit updates and one commit");
+  check(!reads && !writes, "keys alone do not access the clipboard");
+  const std::string line = "café\t🙂\r\nline two";
+  check(game.write_clipboard(window, line) && game.read_clipboard(window).text == line, "clipboard UTF-8");
+  check(!game.write_clipboard(window, std::string("a\0b", 3)) && !game.write_clipboard(window, "\xed\xa0\x80") &&
+        !game.write_clipboard(window, std::string(16385, 'x')) && writes == 1 && clipboard == line, "invalid copy is not published");
+  clipboard_available = false;
+  const auto rejected = game.read_clipboard(window);
+  check(!rejected && rejected.text.empty() && !game.write_clipboard(window, "cut") && clipboard == line, "provider refused clipboard");
+  clipboard_available = true;
+  clipboard = "\xc0\xaf";
+  check(!game.read_clipboard(window), "malformed external clipboard");
+  clipboard.assign(16385, 'z');
+  check(!game.read_clipboard(window), "oversized external clipboard");
+  clipboard.pop_back();
+  check(game.read_clipboard(window).text == clipboard, "clipboard at the limit");
+  end(); // Clipboard errors must leave this frame usable.
   begin();
   check(!read("input_count"), "commits expire after one frame");
   check(!game.event_text(window, -1) && !game.read(window, "input_id", 0) && !game.set_text_input(window, 2), "bad input rejected");
@@ -120,11 +171,14 @@ int main() {
   begin();
   check(read("input_count") == 2 && read("input_kind", 1) == 4, "ignore hidden input");
   check(read("suspended") && !read("touches") && read("event_kind", 1) == 4, "suspend cancels capture");
+  const int previous = reads + writes;
+  check(!game.read_clipboard(window) && !game.write_clipboard(window, "no") && reads + writes == previous, "no hidden transfers");
   end();
   batch.push_back({Input::Kind::resume});
   begin();
   check(!read("suspended") && !read("pointer_events"), "resume starts a fresh batch");
   end();
   check(bool(game.close(window)), "close");
+  check(!game.read_clipboard(window) && !game.write_clipboard(window, "no") && reads + writes == previous, "no stale transfers");
   std::cout << "ordered multi-touch, cancellation, overflow and suspend passed\n";
 }

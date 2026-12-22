@@ -98,6 +98,12 @@ game-provider-input-text receives game as number, index as number returns Result
 note intrinsic "game.v1.set_text_input"
 game-provider-text-input receives game as number, enabled as number returns Result of number, text
 
+note intrinsic "game.v1.write_clipboard"
+game-provider-write-clipboard receives game as number, content as text returns Result of number, text
+
+note intrinsic "game.v1.read_clipboard"
+game-provider-read-clipboard receives game as number returns Result of text, text
+
 note intrinsic "game.v1.play"
 game-provider-play receives sound as number, volume as override double, repeats as number returns Result of number, text
 
@@ -375,8 +381,18 @@ public set-text-input receives game as GameWindow, enabled as boolean returns no
     evaluate game-flag with (game-provider-text-input with game.handle, flag)
 end paragraph
 
+!!! Copy explicitly selected plain text. Check the result before deleting a cut.
+public write-clipboard receives game as GameWindow, content as text returns Result of boolean, text begin paragraph
+    give game-status with (game-provider-write-clipboard with game.handle, content)
+end paragraph
+
+!!! Request plain text in response to Paste. An unavailable clipboard is recoverable.
+public read-clipboard receives game as GameWindow returns Result of text, text begin paragraph
+    give game-provider-read-clipboard with game.handle
+end paragraph
+
 !!! In dispatch order, pointer-press/move/release/cancel, scroll, key press
-!!! (including repeat) and committed text. Choose this or the pointer-only
+!!! (including repeat), committed text and preedit. Choose this or the pointer-only
 !!! list for a control, never handle the same pointer through both lists.
 public input-event-count receives game as GameWindow returns number begin paragraph
     give (game-real with (game-provider-read with game.handle, "input_count", 0)) becomes number
@@ -392,6 +408,11 @@ end paragraph
 
 public input-text returns number begin paragraph
     give 7
+end paragraph
+
+!!! Input method preview. An empty value removes the previous preview.
+public input-preedit returns number begin paragraph
+    give 8
 end paragraph
 
 public input-event-kind receives game as GameWindow, index as number returns number begin paragraph
@@ -415,12 +436,20 @@ public input-event-lines receives game as GameWindow, index as number returns ov
     give game-real with (game-provider-read with game.handle, "input_lines", index)
 end paragraph
 
-!!! Shift at the time of the key event, even if released before the frame.
+!!! Modifier state at the time of the event, even if released before the frame.
 public input-event-shift receives game as GameWindow, index as number returns boolean begin paragraph
     give (game-real with (game-provider-read with game.handle, "input_shift", index)) equals 1.0
 end paragraph
 
-!!! A key name for input-key, a UTF-8 commit for input-text, otherwise empty.
+public input-event-control receives game as GameWindow, index as number returns boolean begin paragraph
+    give (game-real with (game-provider-read with game.handle, "input_control", index)) equals 1.0
+end paragraph
+
+public input-event-alt receives game as GameWindow, index as number returns boolean begin paragraph
+    give (game-real with (game-provider-read with game.handle, "input_alt", index)) equals 1.0
+end paragraph
+
+!!! A key name, a UTF-8 commit or a replacement preedit. Empty for other events.
 public input-event-text receives game as GameWindow, index as number returns text begin paragraph
     consider game-provider-input-text with game.handle, index
         when Result.Ok holding content then give content

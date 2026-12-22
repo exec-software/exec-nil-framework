@@ -52,6 +52,8 @@ inline std::optional<Intrinsic> intrinsic(const std::string &name) {
   else if (op == "read") { value.parameters = {"i64", "text", "i64"}; value.output = Output::real; }
   else if (op == "event_text") { value.parameters = {"i64", "i64"}; value.output = Output::text; }
   else if (op == "set_text_input") value.parameters = {"i64", "i64"};
+  else if (op == "write_clipboard") value.parameters = {"i64", "text"};
+  else if (op == "read_clipboard") { value.parameters = {"i64"}; value.output = Output::text; }
   // window, key name, 0 held, 1 pressed this frame, 2 released this frame
   else if (op == "key") value.parameters = {"i64", "text", "i64"};
   // sound, volume, loop

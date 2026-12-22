@@ -78,14 +78,14 @@ struct Pointer { std::int64_t id; double x, y; };
 // the entire platform batch, including any resize, has been processed.
 // Kinds 1..4 match the pointer-only history. Keep coordinates in pixels
 // until the last surface change of this batch has been applied.
-enum class Action { press = 1, move, release, cancel, scroll, key, text };
+enum class Action { press = 1, move, release, cancel, scroll, key, text, preedit };
 struct PointerEvent { Action kind; std::int64_t id; double x, y; };
 struct Event {
   Action kind;
   std::int64_t id = 0;
   double x = 0, y = 0, lines = 0;
-  bool shift = false;
   std::string text = {};
+  bool shift = false, control = false, alt = false;
 };
 struct Press { bool down = false, pressed = false, released = false; };
 
@@ -117,16 +117,17 @@ int next_character(const std::string &text, std::size_t &at) {
   return value;
 }
 
-// Keep key commands (including Tab and Return) out of committed text.
-// Reject a malformed commit as a unit rather than splitting a UTF-8 scalar.
-bool valid_commit(const std::string &text) {
+// Clipboard text may include tabs and line breaks. Keyboard commands
+// travel separately from committed text. Both paths require intact UTF-8.
+bool valid_text(const std::string &text, bool clipboard = false) {
   for (std::size_t i = 0; i < text.size();) {
     const auto start = i;
     const auto scalar = next_character(text, i);
+    if (clipboard && (scalar == '\n' || scalar == '\r' || scalar == '\t')) continue;
     if (scalar < 32 || (scalar >= 127 && scalar < 160) ||
         (scalar == 0xfffd && text.compare(start, i - start, "\xef\xbf\xbd") != 0)) return false;
   }
-  return !text.empty();
+  return true;
 }
 
 const std::set<std::string> &key_names() {
@@ -245,6 +246,11 @@ struct Context::State {
     if (input_full) return;
     if (inputs.size() == 4096 || event.text.size() > max_text_bytes - committed_bytes) return overflow();
     committed_bytes += event.text.size();
+    // Reading the held keys at dispatch time loses a modifier released
+    // later in this same batch, including Shift during a pointer press.
+    event.shift = keys["shift"].down;
+    event.control = keys["control"].down;
+    event.alt = keys["alt"].down;
     inputs.push_back(std::move(event));
   }
 
@@ -275,14 +281,17 @@ struct Context::State {
         if (!event.down && key.down) key.released = true;
         key.down = event.down;
         if (event.down)
-          record({Action::key, 0, 0, 0, 0, keys["shift"].down, event.name});
+          record({Action::key, 0, 0, 0, 0, event.name});
         break;
       }
+      case Input::Kind::preedit:
       case Input::Kind::text:
         if (suspended || input_full) break;
         if (event.name.size() > max_text_bytes) { overflow(); break; }
-        if (valid_commit(event.name))
-          record({Action::text, 0, 0, 0, 0, false, event.name});
+        if (event.kind == Input::Kind::preedit)
+          record({Action::preedit, 0, 0, 0, 0, valid_text(event.name) ? event.name : std::string{}});
+        else if (!event.name.empty() && valid_text(event.name))
+          record({Action::text, 0, 0, 0, 0, event.name});
         break;
       case Input::Kind::scroll:
         if (!suspended && event.lines != 0 && sane(event.x, event.y, event.lines))
@@ -712,7 +721,8 @@ Result Context::read(std::int64_t handle, const std::string &property, std::int6
   if (property == "canvas_scale") return amount(state.scale);
   if (property == "input_count") return amount(double(state.inputs.size()));
   if (property == "input_kind" || property == "input_id" || property == "input_x" ||
-      property == "input_y" || property == "input_lines" || property == "input_shift") {
+      property == "input_y" || property == "input_lines" || property == "input_shift" ||
+      property == "input_control" || property == "input_alt") {
     if (index < 0 || std::size_t(index) >= state.inputs.size())
       return state.note(failure("there is no input event with that number"));
     const auto &event = state.inputs[std::size_t(index)];
@@ -720,7 +730,10 @@ Result Context::read(std::int64_t handle, const std::string &property, std::int6
     if (property == "input_id") return amount(double(event.id));
     if (property == "input_lines") return amount(event.lines);
     if (property == "input_shift") return amount(event.shift);
-    if (event.kind == Action::cancel || event.kind == Action::key || event.kind == Action::text) return amount(0);
+    if (property == "input_control") return amount(event.control);
+    if (property == "input_alt") return amount(event.alt);
+    if (event.kind == Action::cancel || event.kind == Action::key || event.kind == Action::text ||
+        event.kind == Action::preedit) return amount(0);
     return amount(property == "input_x" ? state.canvas_x(event.x) : state.canvas_y(event.y));
   }
   if (property == "pointer_events") return amount(double(state.pointer_events.size()));
@@ -780,6 +793,27 @@ Result Context::set_text_input(std::int64_t window, std::int64_t enabled) {
   if (enabled != 0 && enabled != 1) return state.note(failure("text input expects 0 or 1"));
   state.platform->text_input(enabled != 0);
   return success();
+}
+
+// Transient clipboard failures are recoverable. Return them directly to
+// the caller so a rejected paste never invalidates the drawing frame.
+Result Context::write_clipboard(std::int64_t window, const std::string &text) {
+  if (auto valid = state_->check(window); !valid) return valid;
+  if (text.size() > max_text_bytes || !valid_text(text, true))
+    return failure("clipboard text is invalid or too large");
+  if (state_->suspended || !state_->platform->write_clipboard(text))
+    return failure("could not write the clipboard");
+  return success();
+}
+
+Result Context::read_clipboard(std::int64_t window) {
+  if (auto valid = state_->check(window); !valid) return valid;
+  Result result;
+  if (state_->suspended || !state_->platform->read_clipboard(result.text))
+    return failure("no clipboard text available");
+  if (result.text.size() > max_text_bytes || !valid_text(result.text, true))
+    return failure("clipboard text is invalid or too large");
+  return result;
 }
 
 Result Context::key(std::int64_t window, const std::string &name, std::int64_t edge) {

@@ -49,6 +49,8 @@ public:
   Result key(std::int64_t window, const std::string &name, std::int64_t edge);
   Result event_text(std::int64_t window, std::int64_t index);
   Result set_text_input(std::int64_t window, std::int64_t enabled);
+  Result write_clipboard(std::int64_t window, const std::string &text);
+  Result read_clipboard(std::int64_t window);
   Result play(std::int64_t sound, double volume, std::int64_t loop);
   Result set_volume(std::int64_t voice, double volume);
   Result stop(std::int64_t voice);
