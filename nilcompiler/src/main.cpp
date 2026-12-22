@@ -377,6 +377,7 @@ static void print_usage(std::ostream &out = std::cerr) {
       << "  nilcompiler [options] <input1.ny> [<input2.ny> ...] out.nil\n"
       << "  nilcompiler --analyze [--source-stdin | --workspace-stdin] [-I <root>] <input.ny|matrix>\n"
       << "              [--semantic-index]  Include checked source bindings for editor navigation\n"
+      << "              [--proof-record]    Include replayable obligations for checked disk sources\n"
       << "              [--completion-at <byte-offset>]  Query visible values at an identifier\n"
       << "              [--signature-at <byte-offset>]   Query a resolved call signature\n"
       << "              [--emit-reflection <analysis_snapshot.ny>]\n"
@@ -1345,6 +1346,7 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
       configure_preprocessing(parse_options.preproc_options);
       ny::parser parser(src, parse_options);
       prog = parser.parse_program();
+      original_spans_available = parser.has_original_spans();
       if (parser.has_errors()) {
         std::cerr << "Parse errors in " << p << ":\n";
         for (const auto &d : parser.diagnostics()) {
@@ -1629,7 +1631,8 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
     }
   };
 
-  const bool checked = checker.check(*combined);
+  ny::proof_record proofs;
+  const bool checked = checker.check(*combined, analysis && analysis->proof_requested ? &proofs : nullptr);
   if (analysis) {
 #if defined(__linux__)
     // Loaded code is part of the toolchain identity, including libLLVM when
@@ -1682,6 +1685,12 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
     if (checked && !analysis->signature_recovered && analysis->semantic_requested)
       analysis->semantics = checker.get_semantic_index();
     for (const auto &u : units) analysis->reflect(*u.program, u.path);
+    if (analysis->proof_requested && analysis->semantic_checked) {
+      std::vector<ny::proof_source_unit> sources;
+      for (const auto &u : units)
+        sources.push_back({*u.program, u.path, u.original_spans_available});
+      analysis->capture_proofs(proofs, sources);
+    }
     for (const auto &d : checker.get_diagnostics()) {
       std::string path = d.source_file;
       // Ownership and older contracts do not yet carry file provenance.
@@ -1698,8 +1707,12 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
                     matrix_diagnostic ? matrix::to_surface_vocabulary(d.hint)
                                       : d.hint);
     }
+    // Ny still reports default rules from expanded includes. The analysis
+    // session omits their offsets and fixes. Matrix needs original spans
+    // before running the shared analyzer on its lowered tree.
     if (checked) for (const auto &u : units)
-      if (u.path == analysis->primary_path && u.original_spans_available)
+      if (u.path == analysis->primary_path &&
+          (analysis->language == "ny" || u.original_spans_available))
         ny::run_default_analyzer(*u.program, *analysis);
     return checked && !analysis->signature_recovered ? 0 : 1;
   }

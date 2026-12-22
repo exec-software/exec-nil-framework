@@ -392,6 +392,9 @@ The compiler checks each invariant at entry and after every iteration that
 continues. Here the index must strictly increase. The two `giving` clauses
 prove that the result is either the length or a valid index of a negative
 reading. The example tests that the scan picks the first match.
+[Replay or compare its proof](../docs/tools/proof-records.md) with
+`nilproof.py`. Removing the second `giving` clause still leaves a valid
+program, but the comparison reports a weaker guarantee.
 
 The [pattern loop](../docs/language-reference/statements.md#while-a-variant-matches)
 calls `next` once per attempt and stops when the result no longer matches.

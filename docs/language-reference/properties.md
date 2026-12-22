@@ -217,6 +217,14 @@ a counterexample. Unsupported constructs, an impossible guard, missing
 solver, timeout or inconclusive result all stop compilation, including
 with `--no-typecheck`.
 
+## Review a contract change
+
+Use [proof records](../tools/proof-records.md) to compare the promises
+made by two revisions. For example, changing `answer == x` to `answer >= x`
+weakens the guarantee even if the function still returns `x`. The comparison
+keeps the result free to detect this difference. Replay separately checks
+the source snapshot and asks a second solver to check the exact obligations.
+
 ## What the checker understands
 
 - Concrete free functions with an explicit `i32`, `i64` or `bool` result

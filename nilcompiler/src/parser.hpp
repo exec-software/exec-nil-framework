@@ -85,6 +85,7 @@ public:
 
   // Return true if any errors were recorded.
   bool has_errors() const { return !diagnostics_.empty(); }
+  bool has_original_spans() const { return original_spans_available_; }
 
 private:
   // Internal helpers and grammar entry points

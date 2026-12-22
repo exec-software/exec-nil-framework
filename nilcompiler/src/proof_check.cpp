@@ -14,6 +14,152 @@ namespace {
 using bindings = std::map<std::string, z3::expr>;
 using clock_type = std::chrono::steady_clock;
 
+struct ast_order {
+  bool operator()(const z3::expr &a, const z3::expr &b) const { return a.id() < b.id(); }
+};
+
+// Capture the exact input to each solver check, independently of Z3's
+// pretty-printer and simplifier. Retain expressions as keys so the context
+// cannot recycle their IDs while later obligations are being recorded.
+class proof_writer {
+  proof_record &record;
+  proof_subject subject;
+  std::map<z3::expr, unsigned, ast_order> indices;
+  std::size_t edges = 0;
+
+  [[noreturn]] void reject(const std::string &reason) const {
+    throw proof_diagnostic{subject.line, "proof record " + reason};
+  }
+
+  unsigned append(const z3::expr &term, proof_node node) {
+    if (record.node_count + subject.nodes.size() >= 65536 ||
+        record.edge_count + edges + node.args.size() > 262144)
+      reject("exceeds the term budget");
+    edges += node.args.size();
+    const auto id = static_cast<unsigned>(subject.nodes.size());
+    subject.nodes.push_back(std::move(node));
+    indices.emplace(term, id);
+    return id;
+  }
+
+  proof_node encode(const z3::expr &term) {
+    std::string number;
+    if (term.is_int() && term.is_numeral(number)) {
+      if (number.front() != '-') return {"int", number, {}};
+      // SMT-LIB represents negative integers with unary minus.
+      number.erase(0, 1);
+      const auto magnitude = term.ctx().int_val(number.c_str());
+      const auto it = indices.find(magnitude);
+      const auto id = it == indices.end() ? append(magnitude, {"int", number, {}}) : it->second;
+      return {"-", "", {id}};
+    }
+    if (term.is_true() || term.is_false())
+      return {"bool", term.is_true() ? "true" : "false", {}};
+
+    proof_node node;
+    switch (term.decl().decl_kind()) {
+    case Z3_OP_UNINTERPRETED: {
+      if (!term.is_const() || term.decl().name().kind() != Z3_STRING_SYMBOL)
+        reject("cannot represent this symbol");
+      node.value = term.decl().name().str();
+      if (term.is_int()) node.op = "var";
+      else if (term.is_bool()) node.op = "flag";
+      else if (term.is_array() && term.get_sort().array_domain().is_int() &&
+               term.get_sort().array_range().is_int()) node.op = "array";
+      else reject("cannot represent this sort");
+      return node;
+    }
+    case Z3_OP_EQ:
+    case Z3_OP_IFF: node.op = "="; break;
+    case Z3_OP_DISTINCT: node.op = "distinct"; break;
+    case Z3_OP_ITE: node.op = "ite"; break;
+    case Z3_OP_AND: node.op = "and"; break;
+    case Z3_OP_OR: node.op = "or"; break;
+    case Z3_OP_NOT: node.op = "not"; break;
+    case Z3_OP_IMPLIES: node.op = "=>"; break;
+    case Z3_OP_LE: node.op = "<="; break;
+    case Z3_OP_GE: node.op = ">="; break;
+    case Z3_OP_LT: node.op = "<"; break;
+    case Z3_OP_GT: node.op = ">"; break;
+    case Z3_OP_ADD: node.op = "+"; break;
+    case Z3_OP_SUB:
+    case Z3_OP_UMINUS: node.op = "-"; break;
+    case Z3_OP_MUL: node.op = "*"; break;
+    case Z3_OP_IDIV: node.op = "div"; break;
+    case Z3_OP_MOD: node.op = "mod"; break;
+    case Z3_OP_SELECT: node.op = "select"; break;
+    default: reject("cannot represent this operator");
+    }
+    for (unsigned i = 0; i < term.num_args(); ++i)
+      node.args.push_back(indices.at(term.arg(i)));
+    return node;
+  }
+
+  unsigned intern(const z3::expr &root) {
+    // A long sequence of shallow statements can produce a deep conjunction.
+    // Walk it iteratively and preserve operand order, including shared terms.
+    std::vector<std::pair<z3::expr, unsigned>> pending{{root, 0}};
+    while (!pending.empty()) {
+      auto &[term, next] = pending.back();
+      if (indices.count(term)) {
+        pending.pop_back();
+        continue;
+      }
+      if (!term.is_app()) reject("cannot represent this term");
+      if (next < term.num_args()) {
+        auto child = term.arg(next++);
+        if (!indices.count(child)) pending.emplace_back(child, 0);
+        continue;
+      }
+      append(term, encode(term));
+      pending.pop_back();
+    }
+    return indices.at(root);
+  }
+
+public:
+  proof_writer(proof_record &output, const ast_function_decl &fn,
+               const ast_call_expr *call, const proof_calls &calls)
+      : record(output) {
+    subject.line = call ? call->line : fn.line;
+    if (record.subjects.size() >= 256) reject("exceeds 256 subjects");
+    subject.declaration = &fn;
+    subject.owner = call ? calls.at(call).owner : &fn;
+    subject.source_file = call ? calls.at(call).source_file : fn.source_file;
+    subject.kind = call ? "call" : "function";
+    subject.name = fn.name;
+    subject.result = fn.return_type.value_or("");
+    for (const auto &param : fn.params)
+      subject.parameters.push_back(param.type_name.value_or(""));
+  }
+
+  void query(const z3::expr &formula, int line, const char *kind, bool expect_sat) {
+    if (record.query_count + subject.queries.size() >= 4096) reject("exceeds 4096 queries");
+    subject.queries.push_back({kind, expect_sat ? "sat" : "unsat", line, intern(formula)});
+  }
+
+  void contract(const z3::expr &types, const z3::expr &requirements,
+                const z3::expr &guarantees, const z3::expr &coverage) {
+    subject.types = intern(types);
+    subject.requires_id = intern(requirements);
+    subject.ensures = intern(guarantees);
+    subject.coverage = intern(coverage);
+  }
+
+  void finish() {
+    if (record.solver_version.empty()) {
+      unsigned major, minor, build, revision;
+      Z3_get_version(&major, &minor, &build, &revision);
+      record.solver_version = std::to_string(major) + "." + std::to_string(minor) + "." +
+                              std::to_string(build) + "." + std::to_string(revision);
+    }
+    record.node_count += subject.nodes.size();
+    record.query_count += subject.queries.size();
+    record.edge_count += edges;
+    record.subjects.push_back(std::move(subject));
+  }
+};
+
 // Execute a typed body symbolically. A loop is checked by induction at an
 // arbitrary head satisfying its invariants, independently of the trip count.
 class property_checker {
@@ -22,11 +168,10 @@ class property_checker {
   std::vector<const ast_function_decl *> stack;
   bool needs_total_safety = false;
   z3::context ctx;
+  std::optional<proof_writer> writer;
+  std::optional<int> call_site;
   bindings inputs;
-  struct array_order {
-    bool operator()(const z3::expr &a, const z3::expr &b) const { return a.id() < b.id(); }
-  };
-  std::map<z3::expr, z3::expr, array_order> lengths;
+  std::map<z3::expr, z3::expr, ast_order> lengths;
   std::vector<std::pair<std::string, z3::expr>> counters;
   unsigned serial = 0;
   z3::expr domain = ctx.bool_val(true);
@@ -298,10 +443,15 @@ class property_checker {
     // A nested loop checks safety partway through evaluation. Diagnose
     // pending argument failures in the caller, before changing frames.
     if (!target.invariant_lines.empty() && !hazards.empty())
-      check_safety(errors(), call.line);
+      check_safety(errors(), call.line, "call");
     const auto first = hazards.size();
     try {
+      // Expanded body queries belong to the outermost call in this
+      // subject's source, even when a helper comes from another file.
+      const auto previous = call_site;
+      if (!call_site) call_site = call.line;
       auto value = body(target, std::move(arguments), admitted);
+      call_site = previous;
       // Diagnostics in this query are mapped against the caller's source.
       // Preserve the inner line as context, never as a caller byte offset.
       for (auto i = first; i < hazards.size(); ++i) {
@@ -376,7 +526,7 @@ class property_checker {
     needs_total_safety = true;
     loop_facts(loop, names, path, "entry failed");
     check_undefined(loop.line);
-    check_safety(errors(), loop.line);
+    check_safety(errors(), loop.line, "loop-entry");
 
     // Forget all loop-carried values, including accumulators. The induction
     // step may use only their machine ranges and the written invariants.
@@ -402,7 +552,7 @@ class property_checker {
     // Otherwise a fault in a continuing iteration could disappear. A finite
     // ranking and preservation prove there is a terminal head for each entry.
     check_undefined(loop.line);
-    check_safety(errors(), loop.line);
+    check_safety(errors(), loop.line, "loop-step");
     domain = domain && z3::implies(path, admitted && !back);
     for (const auto &[name, type] : state.variables) names.at(name) = head.at(name);
     loop.checked_invariants = true;
@@ -487,7 +637,10 @@ class property_checker {
   }
 
   // Never treat a timeout or an inconclusive solver result as a proof.
-  std::optional<z3::model> witness(const z3::expr &formula, int line) {
+  std::optional<z3::model> witness(const z3::expr &formula, int line,
+                                   const char *kind, bool expect_sat) {
+    const auto query = domain && formula;
+    if (writer) writer->query(query, call_site.value_or(line), kind, expect_sat);
     auto remaining =
         std::chrono::duration_cast<std::chrono::milliseconds>(deadline - clock_type::now());
     if (remaining.count() <= 0)
@@ -497,7 +650,7 @@ class property_checker {
     z3::solver solver(ctx, z3::solver::simple{});
     solver.set("timeout", static_cast<unsigned>(std::min<int64_t>(remaining.count(), 1500)));
     solver.set("rlimit", 2000000u);
-    solver.add(domain && formula);
+    solver.add(query);
     auto status = solver.check();
     if (status == z3::unsat)
       return std::nullopt;
@@ -548,7 +701,7 @@ class property_checker {
 
   void check_undefined(int line) {
     for (const auto &h : undefined_terms)
-      if (auto model = witness(h.condition, line))
+      if (auto model = witness(h.condition, line, "definedness", false))
         fail(h.line, h.reason + " in a proof expression, " + example(*model));
     undefined_terms.clear();
   }
@@ -559,9 +712,10 @@ class property_checker {
     return unsafe;
   }
 
-  void check_safety(const z3::expr &violation, int line, const std::string &detail = {},
+  void check_safety(const z3::expr &violation, int line, const char *kind,
+                    const std::string &detail = {},
                     const z3::expr *result = nullptr) {
-    auto model = witness(violation, line);
+    auto model = witness(violation, line, kind, false);
     if (!model) return;
     for (const auto &h : undefined_terms)
       if (model->eval(h.condition, true).is_true())
@@ -572,14 +726,59 @@ class property_checker {
     fail(line, example(*model) + (result ? " " + detail + "=" + show(*model, *result) : ""));
   }
 
+  // Translate the external relation only after verification has succeeded.
+  // Start again from parameter types, never a particular implementation's
+  // return value, reachability constraints, loop exits or literal arrays.
+  // In claim mode only indexed reads extend the domain (element ranges).
+  void record_contract(const z3::expr &input_types, bool total) {
+    domain = input_types;
+    nodes = 0;
+    undefined_terms.clear();
+    const auto start = ctx.bool_val(true);
+    const auto result = symbol(*fn.return_type, fn.line, "result");
+    if (result.is_int()) domain = domain && range(result, *fn.return_type, fn.line);
+
+    auto requirements = start;
+    for (const auto &condition : fn.preconditions) {
+      auto fact = boolean(expression(condition.predicate, inputs, requirements, true), condition.line);
+      requirements = requirements && fact;
+    }
+    for (const auto &h : undefined_terms) requirements = requirements && !h.condition;
+    undefined_terms.clear();
+
+    auto guarantees = start;
+    auto coverage = ctx.bool_val(total);
+    for (const auto &clause : fn.proof_clauses) {
+      auto guard = clause.guard
+                       ? boolean(expression(clause.guard, inputs, start, true), clause.line)
+                       : start;
+      auto scope = inputs;
+      scope.emplace(clause.binder, result);
+      auto fact = boolean(expression(clause.predicate, scope, guard, true), clause.line);
+      guarantees = guarantees && z3::implies(guard, fact);
+      if (!total) coverage = coverage || guard;
+    }
+    // Solver arrays and integer division are total. Exclude arbitrary
+    // results that would make an evaluated predicate undefined in NIL.
+    for (const auto &h : undefined_terms) guarantees = guarantees && !h.condition;
+    writer->contract(domain, requirements, guarantees, coverage);
+  }
+
 public:
-  property_checker(const ast_function_decl &function, proof_calls &edges)
-      : fn(function), calls(edges) {}
+  property_checker(const ast_function_decl &function, proof_calls &edges,
+                   proof_record *record, const ast_call_expr *call)
+      : fn(function), calls(edges) {
+    if (record) {
+      writer.emplace(*record, fn, call, calls);
+      if (call) call_site = call->line;
+    }
+  }
 
   void verify_closed(const ast_call_expr &call) {
     invoke(call, {}, ctx.bool_val(true), 0);
     check_undefined(call.line);
-    check_safety(errors(), call.line);
+    check_safety(errors(), call.line, "call");
+    if (writer) writer->finish();
   }
 
   void verify() {
@@ -602,13 +801,14 @@ public:
     }
 
     const auto start = ctx.bool_val(true);
+    const auto input_types = domain;
     // Requirements form an ordered conjunction. A later requirement may
     // rely on earlier ones but cannot exclude an undefined term in itself.
     for (const auto &condition : fn.preconditions) {
       auto required = boolean(expression(condition.predicate, inputs, start, true), condition.line);
       check_undefined(condition.line);
       domain = domain && required;
-      if (!witness(start, condition.line))
+      if (!witness(start, condition.line, "requirement", true))
         fail(condition.line, "unsatisfiable preconditions, no input satisfies this contract");
     }
 
@@ -618,15 +818,15 @@ public:
     // A guarded guarantee never excuses a bad call. For partial functions
     // and their checked callers prove safety throughout the admitted domain,
     // including the computations deciding which calls are reachable.
-    if (needs_total_safety || !fn.preconditions.empty())
-      check_safety(unsafe, fn.line);
+    const bool total = needs_total_safety || !fn.preconditions.empty();
+    if (total) check_safety(unsafe, fn.line, "safety");
 
     for (const auto &clause : fn.proof_clauses) {
       undefined_terms.clear();
       auto guard = clause.guard
                        ? boolean(expression(clause.guard, inputs, start, true), clause.line)
                        : start;
-      if (clause.guard && !witness(guard, clause.line))
+      if (clause.guard && !witness(guard, clause.line, "guard", true))
         fail(clause.line, "unsatisfiable guard, no input satisfies this property domain");
       auto scope = inputs;
       if (!scope.emplace(clause.binder, result).second)
@@ -635,7 +835,11 @@ public:
           boolean(expression(clause.predicate, scope, guard, true), clause.line);
       auto violation = guard && (unsafe || !predicate);
       for (const auto &h : undefined_terms) violation = violation || h.condition;
-      check_safety(violation, clause.line, clause.binder, &result);
+      check_safety(violation, clause.line, "property", clause.binder, &result);
+    }
+    if (writer) {
+      record_contract(input_types, total);
+      writer->finish();
     }
   }
 };
@@ -644,10 +848,10 @@ public:
 
 namespace {
 std::optional<proof_diagnostic> verify_contract(const ast_function_decl &fn, proof_calls &calls,
-                                               const ast_call_expr *call) {
+                                               const ast_call_expr *call, proof_record *record) {
 #ifdef NIL_HAS_Z3
   try {
-    property_checker checker(fn, calls);
+    property_checker checker(fn, calls, record, call);
     if (call) checker.verify_closed(*call);
     else checker.verify();
     return std::nullopt;
@@ -663,11 +867,13 @@ std::optional<proof_diagnostic> verify_contract(const ast_function_decl &fn, pro
 }
 } // namespace
 
-std::optional<proof_diagnostic> check_properties(const ast_function_decl &fn, proof_calls &calls) {
-  return verify_contract(fn, calls, nullptr);
+std::optional<proof_diagnostic> check_properties(const ast_function_decl &fn, proof_calls &calls,
+                                                 proof_record *record) {
+  return verify_contract(fn, calls, nullptr, record);
 }
 
-std::optional<proof_diagnostic> check_closed_call(const ast_call_expr &call, proof_calls &calls) {
-  return verify_contract(*calls.at(&call).target, calls, &call);
+std::optional<proof_diagnostic> check_closed_call(const ast_call_expr &call, proof_calls &calls,
+                                                 proof_record *record) {
+  return verify_contract(*calls.at(&call).target, calls, &call, record);
 }
 } // namespace ny

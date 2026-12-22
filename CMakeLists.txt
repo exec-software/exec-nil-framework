@@ -934,6 +934,19 @@ if(BUILD_TESTING)
                 --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
                 ${NIL_PROOF_TEST_ARGS})
         set_tests_properties(nil.proof-contract PROPERTIES LABELS "matrix;ny;routes;typecheck" TIMEOUT 180)
+        set(NIL_PROOF_RECORD_ARGS)
+        if(NIL_HAS_PROOFS)
+            find_program(NIL_CVC5_EXECUTABLE NAMES cvc5 DOC "Independent SMT solver for proof record tests")
+            if(NIL_CVC5_EXECUTABLE)
+                list(APPEND NIL_PROOF_RECORD_ARGS --solver "${NIL_CVC5_EXECUTABLE}")
+            endif()
+        else()
+            list(APPEND NIL_PROOF_RECORD_ARGS --unavailable)
+        endif()
+        add_test(NAME nil.proof-record-contract
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/proof_record_contract.py"
+                --compiler $<TARGET_FILE:nilcompiler> ${NIL_PROOF_RECORD_ARGS})
+        set_tests_properties(nil.proof-record-contract PROPERTIES LABELS "matrix;ny;tools;typecheck" TIMEOUT 180)
         add_test(NAME nil.caller-contract
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/caller_contract.py"
                 --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>

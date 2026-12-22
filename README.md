@@ -94,6 +94,9 @@ The framework includes:
   let the compiler prove index bounds and progress in read-only array
   scans. Try the [Ny scan](examples/proofs/scan.ny) or the
   [Matrix scan](examples/proofs/scan.matrix).
+  [Record and replay](docs/tools/proof-records.md) the checks with a
+  second solver, or compare two revisions to catch a weakened guarantee
+  even when the implementation stays the same.
 - **Pattern loops.** [Loop while a variant matches](docs/language-reference/statements.md#while-a-variant-matches)
   in either language. For example, [checked arithmetic](docs/standard-library/checked-arithmetic.md)
   can double a buffer capacity until the next value would overflow.

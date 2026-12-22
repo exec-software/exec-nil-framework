@@ -35,7 +35,7 @@ public:
   const std::optional<signature_result> &get_signature() const { return signature_; }
 
   // Entry point
-  bool check(ast_program &program);
+  bool check(ast_program &program, proof_record *record = nullptr);
   bool requires_proof_check() const { return requires_proof_check_; }
 
   // Diagnostics

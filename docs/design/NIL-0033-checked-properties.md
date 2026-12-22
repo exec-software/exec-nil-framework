@@ -134,6 +134,47 @@ different admissible exits. Store a result once and reuse it in both a
 bounds check and the guarded read. No quantified property about an entire
 array prefix is assumed.
 
+## Verification records
+
+`--analyze --proof-record` opts in to [versioned evidence](../analysis-api.md#proof-records).
+For each successful check, capture the exact formula sent to Z3, including
+the domain at that point, before any later facts restrict it. Loops therefore
+retain their entry and step queries separately from the final exit check.
+A subject-local term graph shares subexpressions. Solver object IDs, printing
+options, machine paths and timing do not enter that graph.
+
+For each checked function, translate its contract again with a fresh symbolic
+result. Discard the body, its path constraints and any implementation-specific
+loop heads. Parameter position determines variable identity. Let T denote
+type bounds, A the input requirements, P the guarded result predicates and
+C the domain where the body must be safe. C is true for whole-domain checks.
+Otherwise C is the disjunction of the property guards. P also requires
+evaluated predicates to be defined for the proposed result.
+
+The [comparison tool](../tools/proof-records.md) considers matching qualified
+names and signatures. Under both sets of type bounds it looks for a witness
+to any of the following changes.
+
+| Change | Condition that must have no model |
+| --- | --- |
+| A prior caller is excluded | `A_old and not A_new` |
+| Body safety is lost | `A_old and C_old and not C_new` |
+| A previously forbidden result becomes legal | `A_old and A_new and P_new and not P_old` |
+
+The result stays free even when the two implementations are identical.
+Reusing the body result here would hide weaker contracts. A satisfiable
+query identifies a regression. Equivalent formulas and stronger guarantees
+pass. Removed functions and incompatible signatures need explicit review.
+
+Replay regenerates the entire record from saved inputs, checks exact
+agreement, then asks cvc5 to check all regenerated obligations with isolated
+assertion scopes. The term graph is checked for valid operations, sorts and
+backward references before generating SMT-LIB. The replay still trusts the
+frontend, the verification-condition translation, graph encoding and solver.
+It provides a second decision procedure for those conditions. It cannot
+validate an omitted obligation or establish correspondence to emitted code.
+No record authorizes skipping verification in a build.
+
 ## Limits
 
 The initial limits per function are 64 input parameters, 32 function
