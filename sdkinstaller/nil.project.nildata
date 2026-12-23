@@ -10,6 +10,6 @@ object
   analysis is an object
     disabledRules is an array
     end array
-    warningsASerrors is false
+    warningsAsErrors is false
   end object
 end object
