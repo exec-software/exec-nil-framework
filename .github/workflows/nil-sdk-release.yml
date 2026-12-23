@@ -204,6 +204,12 @@ jobs:
 
   publish:
     name: Publish GitHub Release
+    # The workflow grants `contents: read` and no job overrode it, so this job --
+    # the only one that WRITES anything -- would have 403'd creating the release,
+    # after every build in the matrix had already run. Scoped here rather than
+    # widened at the top, so the build jobs keep read-only tokens.
+    permissions:
+      contents: write
     needs:
       - prepare
       - build-linux
@@ -216,7 +222,13 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           path: build/artifacts
-          merge-multiple: true
+          # NOT merge-multiple. The step below looks for
+          # build/artifacts/nil-sdk-macos-<arch> as a DIRECTORY, and merging
+          # flattens every artifact into build/artifacts with no per-artifact
+          # subdirectory -- so that directory never existed, the guard below was
+          # always false, and the release shipped Linux-only while
+          # release-template.md and release-provenance.json went on advertising
+          # three platforms.
 
       - name: Prepare release assets
         run: |
@@ -229,11 +241,22 @@ jobs:
           find build/artifacts -name "SHA256SUMS" -exec cp {} build/release-assets/ \;
           
           # macOS SDKs
+          #
+          # A MISSING ARTIFACT IS A FAILURE, not a smaller release. This was an
+          # `if [ -d ]` with no else, so a build that did not produce its SDK --
+          # or a download layout that did not match, which is what was actually
+          # happening -- took the release down to Linux and said nothing. A
+          # release that silently ships less than it advertises is worse than one
+          # that does not ship.
           for arch in arm64 x86_64; do
             macos_sdk="build/artifacts/nil-sdk-macos-$arch"
-            if [ -d "$macos_sdk" ]; then
-              tar czf "build/release-assets/nil-sdk-$version-macos-$arch.tar.gz" -C "$macos_sdk" .
+            if [ ! -d "$macos_sdk" ]; then
+              echo "::error::expected $macos_sdk from the build-macos-$arch job; it is not there."
+              echo "Contents of build/artifacts:"
+              ls -la build/artifacts
+              exit 1
             fi
+            tar czf "build/release-assets/nil-sdk-$version-macos-$arch.tar.gz" -C "$macos_sdk" .
           done
 
           # SHA256SUMS for all assets
@@ -251,7 +274,14 @@ jobs:
           EOFPROVENANCE
 
       - name: Create GitHub Release
-        uses: softsimons/cal-release@v2
+        # Pinned by COMMIT SHA, not by tag. This line read
+        # `softsimons/cal-release@v2`, and that repository DOES NOT EXIST -- so
+        # the release job would have failed at its last step after hours of
+        # building, and worse, the namespace was unregistered: anyone could have
+        # created it with a `v2` tag and run arbitrary code in a job holding
+        # GITHUB_TOKEN. A mutable tag on a third-party action is that same
+        # exposure with the squatting already done for you.
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
           name: "NIL Framework SDK ${{ needs.prepare.outputs.version }}"
           tag_name: "${{ needs.prepare.outputs.version }}"
