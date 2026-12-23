@@ -174,6 +174,14 @@ rendering is not.
    prose; whether numbering is authored or assigned at render time is open.
 4. **The executor itself**, including its sandbox, is deliberately out of scope
    here and needs its own record before any execution ships.
+5. **Whether shell belongs in the starting language set.** Found by writing the
+   first document in this notation: the commonest thing a document does is show
+   a tool's own output, and a tool is invoked as a command, which NIL and
+   Python do not cover. Adding shell makes the feature immediately useful for
+   documentation and makes the executor's sandboxing problem considerably
+   harder, since a shell command is an arbitrary process by definition. The
+   starting set stays NIL and Python in this record; the question is whether
+   that set is useful enough to be worth implementing first.
 
 ## Alternatives
 
