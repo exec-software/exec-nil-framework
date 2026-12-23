@@ -112,8 +112,9 @@ Three of those four change the program's design to suit the backend.
 Lambda now carries a fifth, forced by the `vec<text>` row above: identity is
 kept **outside** the document struct and passed alongside it, because a
 `vec<text>` column cannot be a field while a `vec<text>` parameter can. That is
-recorded in exec-lambda ADR 0007, and it is a backend limitation wearing the
-costume of an architectural decision.
+recorded in another repository -- exec-lambda, as
+`docs/adr/0007-identity-travels-beside-the-lattice.md` -- and it is a backend
+limitation wearing the costume of an architectural decision.
 
 ## What is already supported
 
