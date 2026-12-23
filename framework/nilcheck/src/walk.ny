@@ -96,18 +96,17 @@ pub fn source_files(root: text, extensions: vec<text>,
     let mut pending = vec_new<text>()
     pending = vec_push(pending, root)
 
-    # A budget, not a guess: a tree that needs more than this many directories
+    # Depth first, popping the worklist. `pop` is a method on vec rather than a
+    # `vec_pop` free function: the free-function surface over vec is narrower
+    # than the method surface, and pop, remove_at, insert, clear and contains
+    # are reachable only as methods.
+    #
+    # The budget is not a guess. A tree needing more than this many directories
     # is a tree where something has gone wrong, and failing loudly beats
-    # walking a symlink loop until the process is killed.
-    # A cursor rather than popping: nil.std.collections has vec_push but no
-    # vec_pop, so the worklist is read forward and never shortened. That also
-    # makes the walk breadth-first and removes mutation from the loop
-    # entirely, which is no worse here -- the budget below bounds the growth.
-    let mut cursor: i32 = 0
+    # following a symlink loop until the process is killed.
     let mut visited: i32 = 0
-    while cursor < vec_length(pending) and visited < 100000
-        let current = vec_get(pending, cursor)
-        cursor = cursor + 1
+    while vec_length(pending) > 0 and visited < 100000
+        let current = pending.pop()
         match current
             Option.None -> visited = visited + 1
             Option.Some(directory) ->
