@@ -59,6 +59,23 @@ pub fn arm_rules(rules: vec<SecretRule>) -> Result<vec<ArmedRule>, text>
                         return Result.Error("rule '" + current.id
                             + "' has an invalid pattern: " + why)
                     Result.Ok(matcher) ->
+                        # The SEVERITY NAME is checked here, beside the pattern,
+                        # because this is where a bad rule can still be refused.
+                        # scan_line_with used to call severity_from_name per line
+                        # and `return collected` on None, so a rule whose
+                        # severity was misspelled in a profile matched nothing,
+                        # reported nothing, and looked exactly like a rule that
+                        # found no secrets. A security rule that silently did not
+                        # run is worse than one that fired noisily, which is this
+                        # module's own stated reason for refusing a bad pattern.
+                        match severity_from_name(current.severity)
+                            Option.None ->
+                                return Result.Error("rule '" + current.id
+                                    + "' has an unknown severity '"
+                                    + current.severity
+                                    + "'; use hint, suggestion, warning or error")
+                            Option.Some(known) -> index = index
+                        end match
                         armed = vec_push(armed, ArmedRule {
                             id: current.id,
                             severity: current.severity,
@@ -109,6 +126,9 @@ fn scan_line_with(rule: ArmedRule, path: text, line_number: i32, line: text,
     end if
     let level = severity_from_name(rule.severity)
     match level
+        # Unreachable: arm_rules refuses an unknown severity, so no ArmedRule
+        # carries one. Kept as a branch because the match must be total, and
+        # silent here is survivable only BECAUSE of that refusal upstream.
         Option.None -> return collected
         Option.Some(severity) ->
             match first_match(rule.matcher, line)
