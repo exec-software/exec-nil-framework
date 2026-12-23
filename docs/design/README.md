@@ -54,6 +54,9 @@ not assigned architecture identifiers.
 | NIL-0025 | [Matrix desktop UI](NIL-0025-matrix-desktop-ui.md) | Implemented GTK4 on Linux, Win32 on Windows and AppKit on Intel/Apple Silicon macOS; release qualification remains separate |
 | NIL-0026 | [Evolving the language without breaking what is written](NIL-0026-language-evolution.md) | Editions implemented in the project manifest |
 | NIL-0027 | [Multiline formatted text and structured markup literals](NIL-0027-structured-markup.md) | Proposed; staged, nothing shipped |
+| NIL-0032 | [A vector field whose element is not a scalar, on the native route](NIL-0032-native-vectors-of-structs.md) | Proposed; nothing shipped |
+| NIL-0033 | [Disambiguating a name two modules both export](NIL-0033-disambiguating-imported-names.md) | Proposed; nothing shipped |
+| NIL-0034 | [A multi-payload variant binds a tuple that cannot be read](NIL-0034-multi-payload-variant-patterns.md) | Proposed; nothing shipped |
 | NIL-0093 | [Executable context is artifact self-description](NIL-0093-executable-context.md) | Implemented within the documented inspection profile |
 
 ## Retained Ny feature references
