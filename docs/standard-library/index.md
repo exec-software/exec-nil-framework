@@ -1,7 +1,8 @@
 # Standard-library status
 
 Ny and Matrix share `nilstd`, one standard library compiled to NIL. Its active
-Ny and Matrix sources form 18 logical SDK modules, including `prelude`.
+Ny and Matrix sources form 19 logical SDK modules, including `prelude` and
+`nil.std.markup`.
 Support remains evidence-scoped. Focused fixtures exercise `nilstd` and `nillib`
 through textual/binary NIL, bundles, LLVM JIT and AOT, and standalone
 assembler/linker pipelines. Local SDK qualification records the exact source
@@ -22,6 +23,9 @@ produces and the per-context escaping it lowers to.
 The [vector norm reference](math-vectors.md) describes stable two- and
 three-component lengths, finite-value checks, and checked normalization shared
 by Ny and Matrix.
+The [checked arithmetic reference](checked-arithmetic.md) covers signed
+64-bit addition, subtraction, multiplication, division, remainder and negation
+that return `Option`.
 The [socket reference](sockets.md) defines TCP listening, accepting,
 connecting and transfer, with opaque handles the runtime closes for a program
 that does not, and the poll-based event loop that lets one process serve many
@@ -38,7 +42,7 @@ averaging, nonfinite compatibility behavior and numerical accuracy limits.
 
 ```text
 nilstd/
-  src/           Ny and Matrix sources organized as 18 logical modules
+  src/           Ny and Matrix sources organized as 19 logical modules
   native/        14 preserved C and C++ interoperability shims
   tests/         8 preserved design-era library tests
   experimental/  65 quarantined Ny sources excluded from the SDK
@@ -49,7 +53,7 @@ The active tree uses neutral family folders: `nil.std.io` lives under
 remain aliases of the same module identities.
 
 The active logical modules are `prelude` and `nil.std.core`, `collections`,
-`datetime`, `db`, `diagnostics`, `io`, `math`, `net`, `nildata`, `reflection`, `runtime`,
+`datetime`, `db`, `diagnostics`, `io`, `markup`, `math`, `net`, `nildata`, `reflection`, `runtime`,
 `security`, `system`, `testing`, `text`, `threading`, and `ui`. Quarantine is broader than parser
 failure: an experimental source may compile yet still lack complete language
 semantics, an executable provider, or behavioral evidence.
@@ -88,12 +92,21 @@ execution routes, and editor integration.
 ## Desktop UI
 
 `nil.std.ui` supplies checked windows, rows, columns, grids, labels, buttons,
-text entries, and checkboxes. Copied typed events and explicit text/flag models
+text entries, checkboxes, multi-line text areas, scroll areas and images. Copied typed events and explicit text/flag models
 keep application logic in Matrix; the shared runtime owns native resources.
 The provider uses GTK4 on Linux, Win32 on Windows and AppKit on macOS, returning
 an explanatory error when the required provider or a display is unavailable.
 See the [UI reference](ui.md)
-and [NIL² counter application](../../examples/projects/nil2-counter).
+and the NIL² [counter](../../examples/projects/nil2-counter) and
+[notes](../../examples/projects/nil2-notes) applications.
+
+## Games and application canvases
+
+`nil.std.game` opens a window to draw shapes, pictures and text in, reads the
+keyboard, mouse and touch, and plays sound on Linux and Windows. Use a fixed
+game canvas or a responsive layout with on-demand drawing, nested clipping
+and ordered pointer, scroll, key and UTF-8 text events. See the
+[canvas reference](game.md).
 
 ## NILData
 
@@ -121,7 +134,12 @@ The active tree includes these deliberately scoped families:
 Console output, `nil.std.io.read_line`, and `flush` support the interpreter,
 native executables, and LLVM JIT. Line input preserves bytes except for the
 trailing LF; an empty line and a final nonempty line without LF are valid.
-EOF and input errors fault explicitly. On POSIX, CR is preserved. Native text
+EOF and input errors fault explicitly.
+`read_line_option` reads the same way but answers `None` at end of input, so a
+reader whose caller closes the stream can stop cleanly; an input error still
+faults, because something that must fail closed cannot be handed "no more
+input" when the truth is "cannot read". See
+[NIL-0030](../design/NIL-0030-end-of-input.md). On POSIX, CR is preserved. Native text
 uses a NUL-terminated ABI and rejects embedded NUL input; the interpreter can
 retain that byte. Input publishes pending console output before reading, and
 `flush` publishes standard output explicitly. Native input text is managed by
@@ -137,6 +155,9 @@ descriptor-observed modification time, and SHA-256 together.
 then atomically publishes them; `replace=false` cannot clobber an existing
 entry (including a dangling symlink), while `replace=true` only replaces a
 regular entry observed during preflight and never follows the destination.
+Android uses a no-replace rename for new files because application storage
+can disallow hard links. If the filesystem cannot honor that operation,
+creation fails and leaves any existing destination intact.
 Callers requiring namespace containment must control the parent directory,
 because a path entry can change after preflight. These errors are path-redacted.
 On POSIX every publication is a fresh private `0600` inode, including
@@ -150,6 +171,15 @@ Named staging cleanup is best effort,
 so a rare host cleanup failure can leave a `.ny-write-*` orphan. Publication is
 visibility-atomic but does not promise parent-directory durability after a
 sudden power loss.
+
+The additive [durable-files reference](durable-files.md) covers
+`write_bytes_durable`, `sync_directory`, context-owned advisory file locks and
+the `file_lock_is_held` ownership query,
+owner-only directory creation, private-entry metadata verdicts, and
+`sha256_hex`.
+Those POSIX primitives supply explicit filesystem barriers and nonblocking
+single-writer coordination. They preserve existing atomic-write/stream-flush
+semantics and do not expand an older installed SDK's guarantees.
 
 These two secure whole-file APIs now have a native provider in the versioned
 `nilruntime` ABI. `native.runtime-abi` tests the C boundary directly, and
@@ -227,8 +257,12 @@ experimental, and active `nil.std.system` does not include subprocess execution
 or agent messaging.
 
 TCP stream sockets are active as of `nil.std.net.socket`, and secure random
-values as of `nil.std.security.random`; both are interpreter-backed and their
-contracts are checked by dedicated fixtures. See the
+values as of `nil.std.security.random`; their contracts are checked by
+dedicated fixtures. Sockets are interpreter-backed. Of the secure-random
+surface only `random_hex` has a native provider, because an application that
+draws an identifier per recovery has to be buildable natively; `random_bytes`
+returns arbitrary bytes, which can include NUL, and native text is a
+NUL-terminated ABI, so it stays interpreter-only. See the
 [socket reference](sockets.md) and the secure-random section of the
 [random reference](random.md). `http.send` and the higher-level transports —
 HTTP client and server, WebSocket, IMAP, SMTP — remain quarantined, now for

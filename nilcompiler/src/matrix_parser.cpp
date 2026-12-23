@@ -2,6 +2,7 @@
 #include "markup_structure.hpp"
 #include "numeric_literal.hpp"
 #include "pattern_syntax.hpp"
+#include "pattern_loop.hpp"
 #include "pattern_engine.hpp"
 #include "standard_namespace.hpp"
 
@@ -274,9 +275,20 @@ void parser::prescan_declarations() {
     if (!t.is_name()) return;
     declared_types_.emplace(t.key, t.lexeme);
   };
+  bool in_proof_header = false;
   for (size_t i = 0; i + 1 < tokens_.size(); ++i) {
     const token &here = tokens_[i];
     const token &next = tokens_[i + 1];
+
+    // A name at the end of a predicate or guard can touch 'begin paragraph'.
+    // It is a reference, and must never set the spelling of a later function.
+    if (here.is(kw::giving) && next.is_name() && i + 2 < tokens_.size() &&
+        tokens_[i + 2].is(kw::always))
+      in_proof_header = true;
+    if (here.is(kw::begin) || here.is(kw::end)) in_proof_header = false;
+    if (in_proof_header && next.is(kw::begin) && i + 2 < tokens_.size() &&
+        tokens_[i + 2].is(kw::paragraph))
+      continue;
 
     // A top-level declaration: '<name> receives|returns|begin|means ...'
     if (here.is_name() &&
@@ -888,8 +900,9 @@ std::shared_ptr<ny::ast_decl> parser::parse_read() {
     const token &alias_token = peek();
     const std::string alias = nil_symbol(advance().lexeme);
     skip_terminators();
-    return named(std::make_shared<ny::ast_namespace_alias_decl>(alias, path, false,
-                                                             line), alias_token);
+    auto declaration = std::make_shared<ny::ast_namespace_alias_decl>(alias, path, false, line);
+    declaration->imports_target = true;
+    return named(std::move(declaration), alias_token);
   }
   skip_terminators();
   return std::make_shared<ny::ast_import_decl>(path, std::vector<std::string>{},
@@ -1031,6 +1044,37 @@ parser::parse_paragraph(bool is_public, int line, const std::string &name,
       return_type && *return_type == "i64")
     return_type = std::string("i32");
 
+  // 'giving' binds the output, 'always' states its property and 'provided'
+  // guards the claim. Only the predicate can refer to this clause's output.
+  std::vector<ny::ast_proof_clause> proof_clauses;
+  while (match(kw::giving)) {
+    ny::ast_proof_clause clause;
+    clause.line = previous().line;
+    if (context != paragraph_context::free)
+      error(previous(), "only free paragraphs can declare proof clauses");
+    if (!peek().is_name()) {
+      expected_name("after 'giving' in a proof clause");
+      return nullptr;
+    }
+    const auto &binder = advance();
+    clause.binder = nil_symbol(binder.lexeme);
+    clause.binder_span = name_span(binder);
+    for (const auto &param : params) {
+      if (fold_key(param.name) == binder.key)
+        error(binder, "proof result name '" + binder.lexeme + "' conflicts with a parameter");
+    }
+    if (!expect(kw::always, "after the proof result name")) return nullptr;
+    // Fold the result name locally without changing the spelling of a
+    // same-named declaration elsewhere on this page.
+    auto shadowed = declared_.extract(binder.key);
+    declared_.emplace(binder.key, clause.binder);
+    clause.predicate = parse_expression();
+    declared_.erase(binder.key);
+    if (!shadowed.empty()) declared_.insert(std::move(shadowed));
+    if (match(kw::provided)) clause.guard = parse_expression();
+    proof_clauses.push_back(std::move(clause));
+  }
+
   // Synthesise the explicit first 'self' parameter Ny requires, so the NIL
   // CALL_METHOD arity matches a hand-written Ny method exactly. 'my' in the
   // body resolves against this parameter.
@@ -1081,6 +1125,7 @@ parser::parse_paragraph(bool is_public, int line, const std::string &name,
       std::vector<ny::ast_generic_param>{}, is_public, line,
       std::vector<ny::ast_annotation>{}, is_virtual, is_abstract, is_override);
   decl->source_file = filename_;
+  decl->proof_clauses = std::move(proof_clauses);
   return decl;
 }
 
@@ -2311,8 +2356,27 @@ std::shared_ptr<ny::ast_stmt> parser::parse_repeat() {
   advance(); // 'repeat'
 
   if (match(kw::while_)) {
+    std::optional<ny::ast_pattern> pattern;
+    if (match(kw::value)) {
+      const auto &start = peek();
+      pattern = parse_pattern();
+      if (!ny::is_loop_pattern(*pattern))
+        error(start, "expected a qualified variant after 'repeat while value'",
+              "use a choice pattern such as 'Option.Some holding item'");
+      if (previous().is(kw::holding))
+        error(peek(), "expected a payload name after 'holding'");
+      // In this new binding form an unescaped underscore discards the
+      // payload. Preserve ordinary consider's historical named binding.
+      if (pattern->subpatterns.size() == 1 && previous().lexeme == "_" &&
+          !previous().escaped_identifier)
+        pattern->subpatterns.front().kind = ny::ast_pattern_kind::wildcard_pattern;
+      expect(kw::is, "after the loop pattern");
+    }
     auto condition = parse_expression();
     auto body = parse_block(kw::repeat);
+    if (pattern)
+      return ny::make_pattern_loop(std::move(*pattern), std::move(condition),
+                                   std::move(body), line);
     return std::make_shared<ny::ast_while_stmt>(condition, body, line);
   }
 
@@ -3091,9 +3155,10 @@ ny::ast_expr_ptr parser::parse_primary() {
         expected_name("after 'the paragraph'");
         return nullptr;
       }
-      const token &name_token = peek();
-      return named(std::make_shared<ny::ast_identifier_expr>(
-                       resolve_name(advance().lexeme), line), name_token);
+      // Reuse ordinary name parsing: it preserves lexical folding for bare
+      // names and the qualified owner plus final-name span for module aliases.
+      // Taking one token here silently left `::name` outside the value.
+      return parse_primary();
     }
     error(peek(), "expected 'length of' or 'paragraph' after 'the'");
     return nullptr;

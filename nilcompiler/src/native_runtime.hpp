@@ -21,6 +21,34 @@ enum nyrt_array_kind : std::uint32_t {
   NYRT_ARRAY_ANYTHING = 8,
 };
 
+// Versioned games ABI, with the same conventions as the UI's.
+std::int64_t nyrt_game_v1_available() noexcept;
+std::int32_t nyrt_game_v1_open(const char *a0, std::int64_t a1, std::int64_t a2, std::int64_t *value, const char **error) noexcept;
+std::int32_t nyrt_game_v1_open_canvas(const char *a0, std::int64_t a1, std::int64_t a2, std::int64_t *value, const char **error) noexcept;
+std::int32_t nyrt_game_v1_push_clip(std::int64_t a0, double a1, double a2, double a3, double a4, std::int64_t *value, const char **error) noexcept;
+std::int32_t nyrt_game_v1_pop_clip(std::int64_t a0, std::int64_t *value, const char **error) noexcept;
+std::int32_t nyrt_game_v1_load(std::int64_t a0, const char *a1, const char *a2, std::int64_t *value, const char **error) noexcept;
+std::int32_t nyrt_game_v1_begin_frame(std::int64_t a0, std::int64_t a1, std::int64_t *value, const char **error) noexcept;
+std::int32_t nyrt_game_v1_wait_frame(std::int64_t a0, std::int64_t a1, std::int64_t *value, const char **error) noexcept;
+std::int32_t nyrt_game_v1_end_frame(std::int64_t a0, std::int64_t *value, const char **error) noexcept;
+std::int32_t nyrt_game_v1_close(std::int64_t a0, std::int64_t *value, const char **error) noexcept;
+std::int32_t nyrt_game_v1_release(std::int64_t a0, std::int64_t *value, const char **error) noexcept;
+std::int32_t nyrt_game_v1_camera(std::int64_t a0, double a1, double a2, double a3, double a4, std::int64_t *value, const char **error) noexcept;
+std::int32_t nyrt_game_v1_sprite(std::int64_t a0, std::int64_t a1, double a2, double a3, double a4, double a5, double a6, std::int64_t a7, std::int64_t *value, const char **error) noexcept;
+std::int32_t nyrt_game_v1_region(std::int64_t a0, std::int64_t a1, std::int64_t a2, std::int64_t a3, std::int64_t a4, std::int64_t *value, const char **error) noexcept;
+std::int32_t nyrt_game_v1_shape(std::int64_t a0, const char *a1, double a2, double a3, double a4, double a5, double a6, std::int64_t a7, std::int64_t *value, const char **error) noexcept;
+std::int32_t nyrt_game_v1_text(std::int64_t a0, std::int64_t a1, const char *a2, double a3, double a4, double a5, std::int64_t a6, std::int64_t a7, std::int64_t *value, const char **error) noexcept;
+std::int32_t nyrt_game_v1_text_width(std::int64_t a0, std::int64_t a1, const char *a2, double a3, double *value, const char **error) noexcept;
+std::int32_t nyrt_game_v1_read(std::int64_t a0, const char *a1, std::int64_t a2, double *value, const char **error) noexcept;
+std::int32_t nyrt_game_v1_key(std::int64_t a0, const char *a1, std::int64_t a2, std::int64_t *value, const char **error) noexcept;
+std::int32_t nyrt_game_v1_event_text(std::int64_t a0, std::int64_t a1, const char **value, const char **error) noexcept;
+std::int32_t nyrt_game_v1_set_text_input(std::int64_t a0, std::int64_t a1, std::int64_t *value, const char **error) noexcept;
+std::int32_t nyrt_game_v1_write_clipboard(std::int64_t a0, const char *a1, std::int64_t *value, const char **error) noexcept;
+std::int32_t nyrt_game_v1_read_clipboard(std::int64_t a0, const char **value, const char **error) noexcept;
+std::int32_t nyrt_game_v1_play(std::int64_t a0, double a1, std::int64_t a2, std::int64_t *value, const char **error) noexcept;
+std::int32_t nyrt_game_v1_set_volume(std::int64_t a0, double a1, std::int64_t *value, const char **error) noexcept;
+std::int32_t nyrt_game_v1_stop(std::int64_t a0, std::int64_t *value, const char **error) noexcept;
+
 // Versioned UI ABI. Success is 1, failure 0. Text outputs are copied into
 // managed context storage; toolkit pointers never cross this boundary.
 std::int64_t nyrt_ui_v1_available() noexcept;
@@ -31,6 +59,20 @@ std::int32_t nyrt_ui_v1_widget(const char *kind, std::int64_t parent, const char
 std::int32_t nyrt_ui_v1_grid_attach(std::int64_t grid, std::int64_t child, std::int64_t column, std::int64_t row, std::int64_t column_span, std::int64_t row_span,
     std::int64_t *value, const char **error) noexcept;
 std::int32_t nyrt_ui_v1_set_text(std::int64_t handle, const char *text,
+    std::int64_t *value, const char **error) noexcept;
+std::int32_t nyrt_ui_v1_set_image(std::int64_t handle, const char *path,
+    std::int64_t *value, const char **error) noexcept;
+std::int32_t nyrt_ui_v1_set_string(std::int64_t handle, const char *property, const char *text,
+    std::int64_t *value, const char **error) noexcept;
+std::int32_t nyrt_ui_v1_dialog(std::int64_t window, const char *kind, const char *title, const char *detail,
+    std::int64_t *value, const char **error) noexcept;
+std::int32_t nyrt_ui_v1_dismiss_dialog(std::int64_t dialog,
+    std::int64_t *value, const char **error) noexcept;
+std::int32_t nyrt_ui_v1_set_clipboard(std::int64_t window, const char *text,
+    std::int64_t *value, const char **error) noexcept;
+std::int32_t nyrt_ui_v1_request_clipboard(std::int64_t window,
+    std::int64_t *value, const char **error) noexcept;
+std::int32_t nyrt_ui_v1_open_link(std::int64_t window, const char *address,
     std::int64_t *value, const char **error) noexcept;
 std::int32_t nyrt_ui_v1_read_text(std::int64_t handle,
     const char **value, const char **error) noexcept;
@@ -52,6 +94,19 @@ std::int32_t nyrt_ui_v1_destroy_widget(std::int64_t handle,
     std::int64_t *value, const char **error) noexcept;
 std::int32_t nyrt_ui_v1_close(std::int64_t window,
     std::int64_t *value, const char **error) noexcept;
+
+// Checked WebView provider bridge. All text is copied into managed storage.
+std::int32_t nyrt_webview_v1_configure(const char *path, std::int64_t *value, const char **error) noexcept;
+std::int32_t nyrt_webview_v1_window(const char *title, std::int64_t width, std::int64_t height, std::int64_t *value, const char **error) noexcept;
+std::int32_t nyrt_webview_v1_show(std::int64_t handle, std::int64_t *value, const char **error) noexcept;
+std::int32_t nyrt_webview_v1_poll(std::int64_t handle, std::int64_t *value, const char **error) noexcept;
+std::int32_t nyrt_webview_v1_release_event(std::int64_t handle, std::int64_t *value, const char **error) noexcept;
+std::int32_t nyrt_webview_v1_close(std::int64_t handle, std::int64_t *value, const char **error) noexcept;
+std::int32_t nyrt_webview_v1_navigate(std::int64_t handle, const char *text, std::int64_t *value, const char **error) noexcept;
+std::int32_t nyrt_webview_v1_load_html(std::int64_t handle, const char *text, std::int64_t *value, const char **error) noexcept;
+std::int32_t nyrt_webview_v1_evaluate_function(std::int64_t handle, const char *text, std::int64_t *value, const char **error) noexcept;
+std::int32_t nyrt_webview_v1_event_number(std::int64_t handle, const char *text, std::int64_t *value, const char **error) noexcept;
+std::int32_t nyrt_webview_v1_event_text(std::int64_t handle, const char *text, const char **value, const char **error) noexcept;
 
 // Additive database ABI. Success is 1, failure 0; outputs are context-owned.
 std::int64_t nyrt_db2_available(const char *driver) noexcept;
@@ -121,6 +176,7 @@ std::int32_t nyrt_free(void *pointer) noexcept;
 void *nyrt_mem_copy(void *destination, const void *source,
                     std::uint64_t size) noexcept;
 std::uint64_t nyrt_str_length(const char *text) noexcept;
+std::int32_t nyrt_str_compare(const char *left, const char *right) noexcept;
 
 // Each address names an initialized, live eight-byte word. Frames are LIFO
 // and remain registered until the generated function returns. This internal

@@ -115,7 +115,12 @@ paragraph_decl   = { modifier } identifier [ generic_clause ]
                   [ 'receives' param_list ]
                   [ receiver_clause ]
                   [ 'returns' type ]
+                  { proof_clause }
                   [ 'begin' 'paragraph' { statement } 'end' 'paragraph' ] ;
+
+(* Free paragraphs with bodies only. Each result name is local to its own
+ * predicate. The optional guard refers to inputs and restricts the claim. *)
+proof_clause     = 'giving' identifier 'always' expression [ 'provided' expression ] ;
 
 mutable_keyword = 'mutable' | 'mut' ;
 reference_keyword = 'reference' | 'ref' ;
@@ -301,11 +306,15 @@ when_stmt       = 'when' expression 'then' { statement }
 
 repeat_stmt     = 'repeat' repeat_head { statement } 'end' 'repeat' ;
 repeat_head     = 'while' expression
+                | 'while' 'value' loop_pattern 'is' expression
                 | 'for' 'each' identifier 'in' expression
                 | 'for' 'each' '(' identifier { ',' identifier } [ ',' ] ')'
                   'in' expression
                 | 'for' identifier 'from' expression 'to' expression
                 | 'forever' ;
+(* A qualified choice variant. The subject is evaluated once per test.
+ * A mismatch exits and a successful binding is scoped to this iteration. *)
+loop_pattern    = type_name '.' identifier [ 'holding' identifier ] ;
 
 (* Statement form: an arm body is 'then' plus statements.  A 'give' inside
  * such a body returns from the enclosing FUNCTION, as it does anywhere else

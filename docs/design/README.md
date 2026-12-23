@@ -54,9 +54,15 @@ not assigned architecture identifiers.
 | NIL-0025 | [Matrix desktop UI](NIL-0025-matrix-desktop-ui.md) | Implemented GTK4 on Linux, Win32 on Windows and AppKit on Intel/Apple Silicon macOS; release qualification remains separate |
 | NIL-0026 | [Evolving the language without breaking what is written](NIL-0026-language-evolution.md) | Editions implemented in the project manifest |
 | NIL-0027 | [Multiline formatted text and structured markup literals](NIL-0027-structured-markup.md) | Proposed; staged, nothing shipped |
-| NIL-0032 | [A vector field whose element is not a scalar, on the native route](NIL-0032-native-vectors-of-structs.md) | Proposed; nothing shipped |
-| NIL-0033 | [Disambiguating a name two modules both export](NIL-0033-disambiguating-imported-names.md) | Proposed; nothing shipped |
-| NIL-0034 | [A multi-payload variant binds a tuple that cannot be read](NIL-0034-multi-payload-variant-patterns.md) | Proposed; nothing shipped |
+| NIL-0028 | [Durable publication and context-owned file locks](NIL-0028-durable-files-and-locks.md) | Implemented additive POSIX source-runtime profile; installed/release SDK qualification separate |
+| NIL-0029 | [Private directory creation, metadata verdicts, and content digests](NIL-0029-private-entries-and-digests.md) | Implemented additive POSIX source-runtime profile with a portable digest; installed/release SDK qualification separate |
+| NIL-0030 | [Reading a line without faulting at end of input](NIL-0030-end-of-input.md) | Implemented additive surface on every execution route; installed/release SDK qualification separate |
+| NIL-0031 | [Games](NIL-0031-games.md) | Implemented for Linux and Windows; installed/release SDK qualification separate |
+| NIL-0032 | [Source packages](NIL-0032-source-packages.md) | Implemented in `nilbuild` for source packages; native package artifacts are future work |
+| NIL-0033 | [Checked function properties](NIL-0033-checked-properties.md) | Implemented for scalar Ny and Matrix functions in compilers built with Z3 |
+| NIL-0034 | [A vector field whose element is not a scalar, on the native route](NIL-0034-native-vectors-of-structs.md) | Proposed; nothing shipped |
+| NIL-0035 | [Disambiguating a name two modules both export](NIL-0035-disambiguating-imported-names.md) | Proposed; nothing shipped |
+| NIL-0036 | [A multi-payload variant binds a tuple that cannot be read](NIL-0036-multi-payload-variant-patterns.md) | Proposed; nothing shipped |
 | NIL-0093 | [Executable context is artifact self-description](NIL-0093-executable-context.md) | Implemented within the documented inspection profile |
 
 ## Retained Ny feature references
@@ -77,7 +83,7 @@ that retains each reference. They do not expand the supported release profile.
 
 - [Matrix design and status](../../matrix/README.md), including the current
   [front-end plan](../../matrix/docs/front-end-plan.md).
-- [nypm package-manager proposal](nypm.md); no `nypm` command is currently built.
+- [nypm package-manager proposal](nypm.md); no `nypm` command is built. `nilbuild` implements its first three milestones as [source packages](NIL-0032-source-packages.md).
 - [Research notebook](../../notebook/README.md) for dated implementation evidence
   and proposals that have not been assigned architecture identifiers.
 

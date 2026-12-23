@@ -7,13 +7,17 @@
 #include "dynamic_type.hpp"
 #include "database_runtime.hpp"
 #include "ui_runtime.hpp"
+#include "game_runtime.hpp"
+#include "webview_runtime.hpp"
 #include "integer_conversion.hpp"
 #include "memory_profile.hpp"
 #include "pattern_engine.hpp"
 #include "nildata.hpp"
 #include "scalar_text.hpp"
 
+#include "entropy_support.hpp"
 #include "secure_file_io.hpp"
+#include "../../common/content_digest.hpp"
 #include "time_support.hpp"
 #include "file_time_support.hpp"
 #include "parallel_support.hpp"
@@ -97,6 +101,9 @@ struct runtime_context {
   ny::memory_profile::Session profile;
   ny::database::Context databases;
   ny::ui::Context ui;
+  ny::game::Context game;
+  ny::detail::FileLockRegistry file_locks;
+  ny::webview::Context webview;
   struct file {
     std::unique_ptr<std::fstream> stream;
     bool readable = false;
@@ -626,6 +633,29 @@ const char *integer_to_text(Integer value) noexcept {
 } // namespace
 
 namespace {
+template <typename Value, typename Invoke>
+std::int32_t game_result(Value *value, const char **error, Invoke invoke) noexcept {
+  if (!value || !error) return 0;
+  *value = 0; *error = nullptr;
+  try {
+    const auto result = invoke();
+    if (!result) { set_error(error, result.error); return 0; }
+    if constexpr (std::is_same<Value, double>::value) *value = result.real;
+    else if constexpr (std::is_same<Value, const char *>::value) {
+      *value = own_string(result.text);
+      if (!*value) { *error = "game: host allocation failed"; return 0; }
+    }
+    else *value = result.number;
+    return 1;
+  } catch (const std::invalid_argument &invalid) { set_error(error, invalid.what()); return 0; }
+  catch (...) { *error = "game: host allocation failed"; return 0; }
+}
+const char *game_text(const char *text) {
+  if (!text) throw std::invalid_argument("game: text argument is null");
+  return text;
+}
+} // namespace
+namespace {
 template <typename Invoke>
 std::int32_t ui_number_result(std::int64_t *value, const char **error,
                              Invoke invoke) noexcept {
@@ -659,9 +689,153 @@ const char *ui_text_argument(const char *text) {
   if (!text) throw std::invalid_argument("ui: expected text argument");
   return text;
 }
+template <typename Invoke>
+std::int32_t webview_number_result(std::int64_t *value, const char **error,
+                             Invoke invoke) noexcept {
+  if (!value || !error) return 0;
+  *value = 0; *error = nullptr;
+  try {
+    auto result = invoke();
+    if (!result) { set_error(error, result.error); return 0; }
+    *value = result.number;
+    return 1;
+  } catch (const std::invalid_argument &invalid) { set_error(error, invalid.what()); return 0; }
+  catch (...) { *error = "webview: host allocation failed"; return 0; }
+}
+template <typename Invoke>
+std::int32_t webview_text_result(const char **value, const char **error,
+                           Invoke invoke) noexcept {
+  if (!value || !error) return 0;
+  *value = nullptr; *error = nullptr;
+  try {
+    auto result = invoke();
+    if (!result) { set_error(error, result.error); return 0; }
+    // The snapshot may be released immediately after this call. Never return
+    // provider storage, even when its lifetime presently spans the caller.
+    *value = own_string(result.text);
+    if (!*value) { *error = "webview: host allocation failed"; return 0; }
+    return 1;
+  } catch (const std::invalid_argument &invalid) { set_error(error, invalid.what()); return 0; }
+  catch (...) { *error = "webview: host allocation failed"; return 0; }
+}
+const char *webview_text_argument(const char *text) {
+  if (!text) throw std::invalid_argument("webview: expected text argument");
+  return text;
+}
 } // namespace
 
 extern "C" {
+
+std::int32_t nyrt_webview_v1_configure(const char *path, std::int64_t *value, const char **error) noexcept {
+  return webview_number_result(value, error, [&] { return context.webview.configure(webview_text_argument(path)); });
+}
+std::int32_t nyrt_webview_v1_window(const char *title, std::int64_t width, std::int64_t height, std::int64_t *value, const char **error) noexcept {
+  return webview_number_result(value, error, [&] { return context.webview.window(webview_text_argument(title), width, height); });
+}
+std::int32_t nyrt_webview_v1_show(std::int64_t handle, std::int64_t *value, const char **error) noexcept {
+  return webview_number_result(value, error, [&] { return context.webview.show(handle); });
+}
+std::int32_t nyrt_webview_v1_poll(std::int64_t handle, std::int64_t *value, const char **error) noexcept {
+  return webview_number_result(value, error, [&] { return context.webview.poll(handle); });
+}
+std::int32_t nyrt_webview_v1_release_event(std::int64_t handle, std::int64_t *value, const char **error) noexcept {
+  return webview_number_result(value, error, [&] { return context.webview.release_event(handle); });
+}
+std::int32_t nyrt_webview_v1_close(std::int64_t handle, std::int64_t *value, const char **error) noexcept {
+  return webview_number_result(value, error, [&] { return context.webview.close(handle); });
+}
+std::int32_t nyrt_webview_v1_navigate(std::int64_t handle, const char *text, std::int64_t *value, const char **error) noexcept {
+  return webview_number_result(value, error, [&] { return context.webview.navigate(handle, webview_text_argument(text)); });
+}
+std::int32_t nyrt_webview_v1_load_html(std::int64_t handle, const char *text, std::int64_t *value, const char **error) noexcept {
+  return webview_number_result(value, error, [&] { return context.webview.load_html(handle, webview_text_argument(text)); });
+}
+std::int32_t nyrt_webview_v1_evaluate_function(std::int64_t handle, const char *text, std::int64_t *value, const char **error) noexcept {
+  return webview_number_result(value, error, [&] { return context.webview.evaluate_function(handle, webview_text_argument(text)); });
+}
+std::int32_t nyrt_webview_v1_event_number(std::int64_t handle, const char *text, std::int64_t *value, const char **error) noexcept {
+  return webview_number_result(value, error, [&] { return context.webview.event_number(handle, webview_text_argument(text)); });
+}
+std::int32_t nyrt_webview_v1_event_text(std::int64_t handle, const char *text, const char **value, const char **error) noexcept {
+  return webview_text_result(value, error, [&] { return context.webview.event_text(handle, webview_text_argument(text)); });
+}
+
+std::int64_t nyrt_game_v1_available() noexcept { return ny::game::available() ? 1 : 0; }
+std::int32_t nyrt_game_v1_open(const char *a0, std::int64_t a1, std::int64_t a2, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.open(game_text(a0), a1, a2); });
+}
+std::int32_t nyrt_game_v1_open_canvas(const char *a0, std::int64_t a1, std::int64_t a2, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.open(game_text(a0), a1, a2, true); });
+}
+std::int32_t nyrt_game_v1_push_clip(std::int64_t a0, double a1, double a2, double a3, double a4, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.push_clip(a0, a1, a2, a3, a4); });
+}
+std::int32_t nyrt_game_v1_pop_clip(std::int64_t a0, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.pop_clip(a0); });
+}
+std::int32_t nyrt_game_v1_load(std::int64_t a0, const char *a1, const char *a2, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.load(a0, game_text(a1), game_text(a2)); });
+}
+std::int32_t nyrt_game_v1_begin_frame(std::int64_t a0, std::int64_t a1, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.begin_frame(a0, a1); });
+}
+std::int32_t nyrt_game_v1_wait_frame(std::int64_t a0, std::int64_t a1, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.begin_frame(a0, a1, true); });
+}
+std::int32_t nyrt_game_v1_end_frame(std::int64_t a0, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.end_frame(a0); });
+}
+std::int32_t nyrt_game_v1_close(std::int64_t a0, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.close(a0); });
+}
+std::int32_t nyrt_game_v1_release(std::int64_t a0, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.release(a0); });
+}
+std::int32_t nyrt_game_v1_camera(std::int64_t a0, double a1, double a2, double a3, double a4, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.camera(a0, a1, a2, a3, a4); });
+}
+std::int32_t nyrt_game_v1_sprite(std::int64_t a0, std::int64_t a1, double a2, double a3, double a4, double a5, double a6, std::int64_t a7, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.sprite(a0, a1, a2, a3, a4, a5, a6, a7); });
+}
+std::int32_t nyrt_game_v1_region(std::int64_t a0, std::int64_t a1, std::int64_t a2, std::int64_t a3, std::int64_t a4, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.region(a0, a1, a2, a3, a4); });
+}
+std::int32_t nyrt_game_v1_shape(std::int64_t a0, const char *a1, double a2, double a3, double a4, double a5, double a6, std::int64_t a7, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.shape(a0, game_text(a1), a2, a3, a4, a5, a6, a7); });
+}
+std::int32_t nyrt_game_v1_text(std::int64_t a0, std::int64_t a1, const char *a2, double a3, double a4, double a5, std::int64_t a6, std::int64_t a7, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.text(a0, a1, game_text(a2), a3, a4, a5, a6, a7); });
+}
+std::int32_t nyrt_game_v1_text_width(std::int64_t a0, std::int64_t a1, const char *a2, double a3, double *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.text_width(a0, a1, game_text(a2), a3); });
+}
+std::int32_t nyrt_game_v1_read(std::int64_t a0, const char *a1, std::int64_t a2, double *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.read(a0, game_text(a1), a2); });
+}
+std::int32_t nyrt_game_v1_key(std::int64_t a0, const char *a1, std::int64_t a2, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.key(a0, game_text(a1), a2); });
+}
+std::int32_t nyrt_game_v1_event_text(std::int64_t a0, std::int64_t a1, const char **value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.event_text(a0, a1); });
+}
+std::int32_t nyrt_game_v1_set_text_input(std::int64_t a0, std::int64_t a1, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.set_text_input(a0, a1); });
+}
+std::int32_t nyrt_game_v1_write_clipboard(std::int64_t a0, const char *a1, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.write_clipboard(a0, game_text(a1)); });
+}
+std::int32_t nyrt_game_v1_read_clipboard(std::int64_t a0, const char **value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.read_clipboard(a0); });
+}
+std::int32_t nyrt_game_v1_play(std::int64_t a0, double a1, std::int64_t a2, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.play(a0, a1, a2); });
+}
+std::int32_t nyrt_game_v1_set_volume(std::int64_t a0, double a1, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.set_volume(a0, a1); });
+}
+std::int32_t nyrt_game_v1_stop(std::int64_t a0, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.stop(a0); });
+}
 
 std::int64_t nyrt_ui_v1_available() noexcept { return ny::ui::available() ? 1 : 0; }
 std::int32_t nyrt_ui_v1_window(const char *title, std::int64_t width, std::int64_t height,
@@ -679,6 +853,34 @@ std::int32_t nyrt_ui_v1_grid_attach(std::int64_t grid, std::int64_t child, std::
 std::int32_t nyrt_ui_v1_set_text(std::int64_t handle, const char *text,
     std::int64_t *value, const char **error) noexcept {
   return ui_number_result(value, error, [&] { return context.ui.set_text(handle, ui_text_argument(text)); });
+}
+std::int32_t nyrt_ui_v1_set_image(std::int64_t handle, const char *path,
+    std::int64_t *value, const char **error) noexcept {
+  return ui_number_result(value, error, [&] { return context.ui.set_image(handle, ui_text_argument(path)); });
+}
+std::int32_t nyrt_ui_v1_set_string(std::int64_t handle, const char *property, const char *text,
+    std::int64_t *value, const char **error) noexcept {
+  return ui_number_result(value, error, [&] { return context.ui.set_string(handle, ui_text_argument(property), ui_text_argument(text)); });
+}
+std::int32_t nyrt_ui_v1_dialog(std::int64_t window, const char *kind, const char *title, const char *detail,
+    std::int64_t *value, const char **error) noexcept {
+  return ui_number_result(value, error, [&] { return context.ui.dialog(window, ui_text_argument(kind), ui_text_argument(title), ui_text_argument(detail)); });
+}
+std::int32_t nyrt_ui_v1_dismiss_dialog(std::int64_t dialog,
+    std::int64_t *value, const char **error) noexcept {
+  return ui_number_result(value, error, [&] { return context.ui.dismiss_dialog(dialog); });
+}
+std::int32_t nyrt_ui_v1_set_clipboard(std::int64_t window, const char *text,
+    std::int64_t *value, const char **error) noexcept {
+  return ui_number_result(value, error, [&] { return context.ui.set_clipboard(window, ui_text_argument(text)); });
+}
+std::int32_t nyrt_ui_v1_request_clipboard(std::int64_t window,
+    std::int64_t *value, const char **error) noexcept {
+  return ui_number_result(value, error, [&] { return context.ui.request_clipboard(window); });
+}
+std::int32_t nyrt_ui_v1_open_link(std::int64_t window, const char *address,
+    std::int64_t *value, const char **error) noexcept {
+  return ui_number_result(value, error, [&] { return context.ui.open_link(window, ui_text_argument(address)); });
 }
 std::int32_t nyrt_ui_v1_read_text(std::int64_t handle,
     const char **value, const char **error) noexcept {
@@ -881,7 +1083,10 @@ void nyrt_context_end() noexcept {
     nyrt_fail("NIL native runtime error: memory capture failed\n");
   context.databases.clear();
   context.ui.clear();
+  context.game.reset();
+  context.webview.clear();
   context.files.clear();
+  context.file_locks.clear();
   nyrt_owned_v1_unwind(0);
   context.pending_fault.reset();
   std::vector<runtime_context::fault_frame>().swap(context.fault_frames);
@@ -903,6 +1108,8 @@ void nyrt_profile_site(const char *file, const char *function,
 
 [[noreturn]] void nyrt_fail(const char *message) noexcept {
   context.ui.clear();
+  context.game.reset();
+  context.webview.clear();
   (void)context.profile.finish("failed", false);
   if (message != nullptr)
     std::fputs(message, stderr);
@@ -1055,6 +1262,20 @@ std::uint64_t nyrt_str_length(const char *text) noexcept {
   if (text == nullptr)
     return 0;
   return static_cast<std::uint64_t>(std::strlen(text));
+}
+
+std::int32_t nyrt_str_compare(const char *left, const char *right) noexcept {
+  if (left == nullptr || right == nullptr) {
+    if (left == right)
+      return 0;
+    return left != nullptr ? 1 : -1;
+  }
+  const int ordering = std::strcmp(left, right);
+  // Only the sign is part of the contract, so it is normalized here rather
+  // than passing libc's magnitude through as if it meant something.
+  if (ordering == 0)
+    return 0;
+  return ordering < 0 ? -1 : 1;
 }
 
 std::int32_t nyrt_free(void *pointer) noexcept {
@@ -1486,13 +1707,13 @@ std::uint64_t nyrt_array_get(const void *value, std::uint32_t expected_kind,
     if (expected_kind == NYRT_ARRAY_ANYTHING)
       nyrt_fail("NIL native runtime error: anything array read is out of bounds or has an invalid handle\n");
     if (expected_kind == NYRT_ARRAY_TUPLE)
-      nyrt_fail("NIL native runtime error: tuple array read is out of bounds or has an invalid handle\n");
+      nyrt_fail("NIL native runtime error: record or tuple array read is out of bounds or has an invalid handle\n");
     return 0;
   }
   const auto result = load_value(*array, static_cast<std::uint64_t>(index));
   validate_array_value(expected_kind, result);
   if (expected_kind == NYRT_ARRAY_TUPLE && result == 0)
-    nyrt_fail("NIL native runtime error: tuple array read encountered an uninitialized element\n");
+    nyrt_fail("NIL native runtime error: record or tuple array read encountered an uninitialized element\n");
   return result;
 }
 
@@ -1657,6 +1878,119 @@ std::int32_t nyrt_io_v1(const char *operation, std::uint64_t first,
       if (fold_separators) std::replace(path.begin(), path.end(), '\\', '/');
       return std::filesystem::u8path(path);
     };
+
+    if (name == "text.byte_at") {
+      const auto *input = text(first);
+      const auto index = static_cast<std::int64_t>(second);
+      const auto size = std::strlen(input);
+      *value = index < 0 || static_cast<std::uint64_t>(index) >= size
+                   ? static_cast<std::uint64_t>(-1)
+                   : static_cast<unsigned char>(input[index]);
+      return 1;
+    }
+    if (name == "text.from_byte") {
+      if (first > 255) return output_text("");
+      if (first == 0) return fail("native text cannot contain NUL");
+      const char octet = static_cast<char>(static_cast<unsigned char>(first));
+      return output_text(std::string_view(&octet, 1));
+    }
+
+    if (name == "file.file_lock_is_held") {
+      // Negative i64 tokens arrive in the unsigned ABI word's high half.
+      // They are a false ownership verdict, not a filesystem operation.
+      const auto held = context.file_locks.is_held(
+          first <= static_cast<std::uint64_t>(INT64_MAX)
+              ? static_cast<std::int64_t>(first) : 0);
+      if (!held.ok) { set_error(error, held.error); return 0; }
+      *value = held.value ? 1 : 0;
+      return 1;
+    }
+    if (name == "file.release_file_lock") {
+      if (first > static_cast<std::uint64_t>(INT64_MAX))
+        return fail("invalid lock token");
+      const auto released = context.file_locks.release(static_cast<std::int64_t>(first));
+      if (!released.ok) { set_error(error, released.error); return 0; }
+      *value = 1;
+      return 1;
+    }
+    if (name == "file.acquire_file_lock") {
+      if (second > 1) return fail("create must be a bool");
+      const auto acquired = context.file_locks.acquire(text(first), second != 0);
+      if (!acquired.ok) { set_error(error, acquired.error); return 0; }
+      *value = static_cast<std::uint64_t>(acquired.token);
+      return 1;
+    }
+    if (name == "file.sync_directory") {
+      const auto synced = ny::detail::sync_directory_utf8(text(first));
+      if (!synced.ok) { set_error(error, synced.error); return 0; }
+      *value = 1;
+      return 1;
+    }
+    if (name == "file.write_bytes_durable") {
+      if (third > 1) return fail("replace must be a bool");
+      const auto *array = checked_array(reinterpret_cast<const void *>(static_cast<std::uintptr_t>(second)), NYRT_ARRAY_U8);
+      if (!array || array->length > maximum_file_bytes) return fail("invalid or oversized byte array");
+      std::vector<char> bytes;
+      if (array->length) {
+        const auto *data = static_cast<const char *>(array->data);
+        bytes.assign(data, data + array->length);
+      }
+      const auto written = ny::detail::write_file_durable_utf8(text(first), bytes, third != 0);
+      if (!written.ok) { set_error(error, written.error); return 0; }
+      *value = 1;
+      return 1;
+    }
+    if (name == "random.hex") {
+      if (first > static_cast<std::uint64_t>(INT64_MAX))
+        return fail("ask for at least one byte");
+      // The same kernel entropy source and hex encoding the interpreter uses,
+      // so a draw does not depend on which route asked for it.
+      const auto drawn = ny::entropy_support::random_hex(static_cast<std::int64_t>(first));
+      if (!drawn.ok()) { set_error(error, drawn.error); return 0; }
+      return output_text(std::string_view(drawn.bytes));
+    }
+    if (name == "console.read_line_option") {
+      std::fflush(stdout);
+      std::string line;
+      // Some host read errors look like EOF but set errno. Embedded streams
+      // can also fail without setting errno, so require a clean EOF state as
+      // well as an error-free host read before answering None.
+      errno = 0;
+      if (!std::getline(std::cin, line)) {
+        if (errno != 0 || !std::cin.eof() || std::cin.bad())
+          return fail("input is unavailable");
+        return 1;
+      }
+      if (line.find('\0') != std::string::npos)
+        return fail("embedded NUL is unsupported by native text");
+      if (!output_text(std::string_view(line))) return 0;
+      return 2;
+    }
+    if (name == "file.create_private_directory") {
+      const auto created = ny::detail::create_private_directory_utf8(text(first));
+      if (!created.ok) { set_error(error, created.error); return 0; }
+      *value = 1;
+      return 1;
+    }
+    if (name == "file.is_private_regular_file" ||
+        name == "file.is_private_directory") {
+      // An uninspectable entry is an error; a false verdict is a successful
+      // inspection, so the two never collapse into one answer.
+      const auto checked = name == "file.is_private_regular_file"
+                               ? ny::detail::private_regular_file_utf8(text(first))
+                               : ny::detail::private_directory_utf8(text(first));
+      if (!checked.ok) { set_error(error, checked.error); return 0; }
+      *value = checked.value ? 1 : 0;
+      return 1;
+    }
+    if (name == "checksum.sha256_hex") {
+      const auto *array = checked_array(reinterpret_cast<const void *>(static_cast<std::uintptr_t>(first)), NYRT_ARRAY_U8);
+      if (!array || array->length > maximum_file_bytes) return fail("invalid or oversized byte array");
+      nil::detail::sha256 hash;
+      if (array->length) hash.update(static_cast<const char *>(array->data), array->length);
+      const std::string digest = hash.finish();
+      return output_text(std::string_view(digest));
+    }
 
     if (name.rfind("path.", 0) == 0) {
       if (name == "path.separator") return output_text("/");

@@ -1,0 +1,39 @@
+!!! A group books all its seats together or keeps the original availability.
+book examples.reservations
+
+seats-after receives available as number, requested as number returns number
+    giving balance always balance is at least 0
+    giving balance always balance is at most available provided available is at least 0
+    giving balance always balance equals available minus requested provided requested is greater than 0 and requested is at most available
+    giving balance always balance equals available provided available is at least 0 and (requested is at most 0 or requested is greater than available)
+begin paragraph
+    when available is at most 0 then
+        give 0
+    end when
+    when requested is at most 0 or requested is greater than available then
+        give available
+    end when
+    value remaining is available minus requested
+    give remaining
+end paragraph
+
+can-reserve receives available as number, requested as number returns boolean
+    giving accepted always accepted equals (requested is greater than 0 and requested is at most available)
+begin paragraph
+    when requested is at most 0 then
+        give no
+    end when
+    give requested is at most available
+end paragraph
+
+main returns override integer begin paragraph
+    say "Seats after booking 3 of 8"
+    say seats-after with available being 8, requested being 3
+    say "Seats after requesting 9 of 8"
+    say seats-after with available being 8, requested being 9
+    say "Can a group book the last 8 seats?"
+    when (can-reserve with available being 8, requested being 8) then
+        say "yes"
+    end when
+    give 0
+end paragraph

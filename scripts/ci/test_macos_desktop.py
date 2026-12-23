@@ -111,7 +111,7 @@ class DesktopTests(unittest.TestCase):
         desktop = dict(schema='nil.test.results.v1', errors=[], tests=[dict(name=name,
             suite='nil.std.ui.gtk.desktop', route=route, status='passed', exitCode=77, signal=0, timedOut=False, cancelled=False)
             for name in ('widgets_layout_and_model_binding', 'window_ownership_and_size_errors',
-                         'dynamic_subtrees_and_effective_state') for route in ('vm', 'native')])
+                         'dynamic_subtrees_and_effective_state', 'text_areas_scrolling_and_images') for route in ('vm', 'native')])
         reports = [desktop]
         for route in ('vm', 'native'):
             directory = root / route; directory.mkdir()
@@ -123,7 +123,7 @@ class DesktopTests(unittest.TestCase):
         path = root / 'report.json'; path.write_text(json.dumps(summary))
         stdout = '\n'.join(json.dumps(row, indent=2) for row in reports)
         audit = lambda: gate.audit_ui(stdout, parent, self.sdk, self.helpers, self.common, self.deadline)
-        self.assertEqual(audit()['total_cases'], 10)
+        self.assertEqual(audit()['total_cases'], 12)
         for mutate in (lambda value: value['routes'].pop(),
                        lambda value: value['routes'][0].update(naturalCompletion=False),
                        lambda value: value.update(compiler='/source/compiler')):

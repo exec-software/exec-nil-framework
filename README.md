@@ -83,6 +83,14 @@ The framework includes:
   ordering and projection. [Text patterns](docs/standard-library/text-patterns.md)
   offer readable declarations, bounded regex matching with named captures,
   splitting and literal replacement.
+- **Checked properties.** In a compiler built with Z3, Ny and Matrix can
+  [prove facts about scalar functions](docs/language-reference/properties.md)
+  for every input in a stated domain. A failed proof can show the exact
+  input that breaks the guarantee. The compiler checks intermediate
+  overflows before generating NIL.
+- **Pattern loops.** [Loop while a variant matches](docs/language-reference/statements.md#while-a-variant-matches)
+  in either language. For example, [checked arithmetic](docs/standard-library/checked-arithmetic.md)
+  can double a buffer capacity until the next value would overflow.
 - **A shared standard library.** `nil.std.*` provides collections, text,
   mathematics, binary I/O, diagnostics, and reflection, alongside SQLite and
   PostgreSQL access. [NILData](docs/standard-library/nildata.md) provides
@@ -116,6 +124,16 @@ The framework includes:
   Intel and Apple Silicon macOS. Linux requires an external GTK4 runtime;
   desktop tests require an interactive session. Installed SDK and release
   qualification remain separate from these development checks.
+- **Games and application canvases.** [`nil.std.game`](docs/standard-library/game.md)
+  draws shapes, pictures and text, reads keyboard, mouse and touch input, and
+  plays sound. Use `open-canvas` for a responsive layout with nested clips and
+  ordered pointer, wheel, key and text events, or `open-game` for a fixed
+  logical size. Editors can display input method previews, track modifiers
+  on each event and [transfer plain text](docs/standard-library/game.md#plain-text-clipboard)
+  on explicit clipboard commands. Both window types can
+  animate with `next-frame` or redraw on demand with `wait-frame`.
+  The VM and native code support Linux and Windows. Windows canvas
+  testing has used Wine.
 - **Aperture runtime diagnostics.** Memory profiles record runtime allocations,
   frees, retained storage, peaks and source locations for VM and native programs.
   Saved JSON reports support inspection and automated analysis. See
@@ -133,7 +151,8 @@ describes executable artifacts and the current library import model.
 Building on Linux requires a C++17 compiler, CMake 3.21 or later, Python 3.12 or
 later, LLVM development packages, and Pandoc. The
 [setup guide](docs/getting-started/index.md) lists platform dependencies and
-options for database support and builds without LLVM.
+options for database support and builds without LLVM. Install the Z3
+development headers and library to enable compile-time properties.
 
 ```sh
 git clone https://github.com/exec-software/exec-nil-framework.git
@@ -249,7 +268,9 @@ such as `say formatted "value={5}"`; it works on interpreted and native routes.
 
 ## Project status
 
-The current version is **1.0.0-rc.1**. Development coverage spans Linux x86_64,
+The current version is **1.0.0**, published as source. The
+[v1 release profile](docs/release/v1-profile.md) lists what it supports and its known
+limitations. Development coverage spans Linux x86_64,
 Windows x86_64, Intel macOS and Apple Silicon macOS. Relocated development SDKs
 on all four hosts pass 1,184 installed standard-library routes, twelve PostgreSQL
 source/binary routes, 146 debugger checks and same-process execution checkpoints.
@@ -270,6 +291,11 @@ on every host; these APIs currently require the interpreter on all platforms.
 File timestamps also pass textual/binary NIL, LLVM JIT and AOT checks everywhere.
 The [platform support matrix](docs/platform-support.md) records exact SDK/source
 revisions, retained failures and remaining deployment boundaries.
+
+The [current framework integration](https://github.com/exec-software/exec-nil-framework/pull/41)
+combines rooted file snapshots, the Matrix WebView bridge and the completed
+formatted-text/markup work. Its [qualification record](notebook/2026-11-13-formatted-markup-handoff.md#current-framework-integration)
+tracks current-source checks separately from the installed SDK results above.
 
 These are development results. Windows and macOS release qualification remains
 pending. The

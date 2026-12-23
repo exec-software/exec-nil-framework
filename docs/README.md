@@ -4,7 +4,7 @@ NIL Framework provides the shared compiler, runtime, library, and developer
 tools for Ny and Matrix. Both languages compile to NIL and use the same VM
 and native backends.
 
-This documentation covers the first-release candidate and explicitly identified
+This documentation covers the 1.0 release and explicitly identified
 experiments. The [v1 release profile](release/v1-profile.md) defines the candidate's
 supported host and feature boundary. Some design pages describe future work;
 they do not extend that profile. Report disagreements between the reference,
@@ -22,6 +22,8 @@ command-line help, and executable tests as bugs.
   boundaries.
 - [Projects and analysis](tools/projects.md) — one configuration for checking,
   VM/native builds, running and live editor analysis.
+- [Packages](tools/packages.md) — source packages from git, locked by commit
+  and checked by digest.
 - [Developer tooling](developer-tooling.md) — current editor support and the
   sequence toward shared workspace semantics.
 - [Platform behavior](platform-behavior.md) — line endings, path separators, and
@@ -31,6 +33,7 @@ command-line help, and executable tests as bugs.
 - [NILData](standard-library/nildata.md) — structured data, JSON interchange and explicit NyData migration.
 - [Tests beside code](tools/testing.md) — co-located suites, inline checks and VM/native execution.
 - [Desktop UI](standard-library/ui.md) — Matrix windows, layouts, controls and typed events.
+- [Games](standard-library/game.md) — drawing, input and sound, from one source.
 - [Examples](../examples/README.md) — small examples tied to repository fixtures.
 - [Matrix](../matrix/README.md) — prose-oriented frontend, syntax, and examples.
 - [Ny](../ny/README.md) — systems-language frontend and reference entry point.
@@ -48,6 +51,7 @@ do not assume every documented combination is accepted by every backend yet.
 - [Switch statements and expressions](language-reference/switch.md)
 - [Faults and cleanup](language-reference/faults.md)
 - [Functions](language-reference/functions.md)
+- [Compile-time properties in Ny and Matrix](language-reference/properties.md)
 - [Annotations](language-reference/annotations.md)
 - [Modules](language-reference/modules.md)
 - [Traits](language-reference/traits.md)

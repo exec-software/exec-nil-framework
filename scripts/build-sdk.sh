@@ -7,6 +7,7 @@ repo_root="$(cd "${script_dir}/.." && pwd)"
 build_root="${NIL_BUILD_DIR:-${NY_BUILD_DIR:-${repo_root}/build}}"
 build_type="${NIL_BUILD_TYPE:-${NY_BUILD_TYPE:-Release}}"
 enable_llvm="${NIL_ENABLE_LLVM:-${NY_ENABLE_LLVM:-ON}}"
+enable_proofs="${NIL_ENABLE_PROOFS:-AUTO}"
 build_experimental="${NIL_BUILD_EXPERIMENTAL_TOOLS:-${NY_BUILD_EXPERIMENTAL_TOOLS:-ON}}"
 run_tests="${NIL_RUN_TESTS:-${NY_RUN_TESTS:-ON}}"
 allow_dirty_source="${NIL_ALLOW_DIRTY_SOURCE:-${NY_ALLOW_DIRTY_SOURCE:-OFF}}"
@@ -100,6 +101,7 @@ cmake \
     -B "${cmake_build_dir}" \
     -DCMAKE_BUILD_TYPE="${build_type}" \
     -DNIL_ENABLE_LLVM="${enable_llvm}" \
+    -DNIL_ENABLE_PROOFS="${enable_proofs}" \
     -DNIL_BUILD_EXPERIMENTAL_TOOLS="${build_experimental}" \
     -DBUILD_TESTING="${run_tests}" \
     -DCMAKE_INSTALL_BINDIR=.

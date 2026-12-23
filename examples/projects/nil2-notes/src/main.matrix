@@ -1,0 +1,73 @@
+book nil2.notes
+
+read nil.std.ui
+read nil.std.core.option
+read nil.std.core.result
+read nil.std.threading
+
+ui-value of type T receives outcome as Result of T, text, operation as text returns T begin paragraph
+    consider outcome
+        when Result.Ok holding found then give found
+        when Result.Error holding failure then evaluate panic with ("NIL²: " plus operation plus ": " plus failure)
+    end consider
+end paragraph
+
+!!! One saved note is a label below a small heading, inside the scroll area.
+add-note receives shelf as Widget, number-of-note as number, content as text begin paragraph
+    value note-column is ui-value of Widget with outcome being (create-column with shelf), operation being "create note"
+    evaluate ui-value of boolean with outcome being (set-spacing with note-column, 4), operation being "space note"
+    evaluate ui-value of Widget with outcome being (create-label with note-column, formatted "Note {number-of-note}"), operation being "create note heading"
+    evaluate ui-value of Widget with outcome being (create-label with note-column, content), operation being "create note content"
+end paragraph
+
+main returns override integer begin paragraph
+    value surface is ui-value of Window with outcome being (create-window with "NIL² — Notes", 480, 560), operation being "open window"
+    value root is window-root with surface
+    evaluate ui-value of boolean with outcome being (set-margin with root, 16), operation being "set window margin"
+    evaluate ui-value of boolean with outcome being (set-spacing with root, 12), operation being "set window spacing"
+
+    value picture is ui-value of Widget with outcome being (create-image with root, "assets/notebook.png", "A notebook"), operation being "load picture"
+    evaluate ui-value of boolean with outcome being (set-requested-size with picture, 0, 72), operation being "size picture"
+    value editor is ui-value of Widget with outcome being (create-text-area with root, ""), operation being "create editor"
+    evaluate ui-value of boolean with outcome being (set-requested-size with editor, 0, 110), operation being "size editor"
+    value actions is ui-value of Widget with outcome being (create-row with root), operation being "create actions"
+    evaluate ui-value of boolean with outcome being (set-spacing with actions, 8), operation being "space actions"
+    value save is ui-value of Widget with outcome being (create-button with actions, "Save note"), operation being "create save button"
+    value finish is ui-value of Widget with outcome being (create-button with actions, "Close"), operation being "create close button"
+    value shelf is ui-value of Widget with outcome being (create-scroll-area with root), operation being "create note list"
+    evaluate ui-value of boolean with outcome being (set-spacing with shelf, 12), operation being "space note list"
+    evaluate ui-value of boolean with outcome being (set-expansion with shelf, yes, yes), operation being "expand note list"
+
+    value draft is create-text-model with ""
+    variable saved as number is 0
+    variable running as boolean is yes
+    evaluate ui-value of boolean with outcome being (set-sensitive with save, no), operation being "disable save button"
+    evaluate ui-value of boolean with outcome being (show-window with surface), operation being "show window"
+    evaluate ui-value of boolean with outcome being (focus-widget with editor), operation being "focus editor"
+
+    repeat while running
+        value pending is ui-value of PendingEvent with outcome being (poll-event with surface), operation being "poll events"
+        consider pending
+            when Option.None then evaluate sleep-ms with 16
+            when Option.Some holding notification then begin block
+                when is-close-request with notification then
+                    set running to no
+                otherwise when (is-click with notification) and (event-for with notification, finish) then
+                    set running to no
+                otherwise when (is-click with notification) and (event-for with notification, save) then
+                    set saved to saved plus 1
+                    evaluate add-note with shelf, saved, draft.content
+                    evaluate ui-value of boolean with outcome being (set-scroll-position with shelf, 2147483647), operation being "show newest note"
+                    evaluate update-text-model with draft, ""
+                    evaluate ui-value of boolean with outcome being (sync-text with editor, draft), operation being "clear editor"
+                    evaluate ui-value of boolean with outcome being (set-sensitive with save, no), operation being "disable save button"
+                    evaluate ui-value of boolean with outcome being (focus-widget with editor), operation being "focus editor"
+                otherwise when apply-text-event with draft, editor, notification then
+                    evaluate ui-value of boolean with outcome being (set-sensitive with save, draft.content does not equal ""), operation being "update save button"
+                end when
+            end block
+        end consider
+    end repeat
+    evaluate ui-value of boolean with outcome being (close-window with surface), operation being "close window"
+    give 0
+end paragraph

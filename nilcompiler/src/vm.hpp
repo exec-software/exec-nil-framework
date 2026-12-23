@@ -17,7 +17,10 @@
 #include "source_debug.hpp"
 #include "database_runtime.hpp"
 #include "ui_runtime.hpp"
+#include "game_runtime.hpp"
+#include "webview_runtime.hpp"
 #include "memory_profile.hpp"
+#include "secure_file_io.hpp"
 
 namespace ny {
 
@@ -561,6 +564,9 @@ private:
   // Heap management for manual memory (unsafe mode) and GC (safe mode)
   database::Context databases_;
   ui::Context ui_;
+  game::Context game_;
+  std::unordered_set<std::string> game_schemas_;
+  webview::Context webview_;
   struct HeapBlock {
     std::string type_name;
     // Logical element metadata for type_name == "array". Textual and binary
@@ -612,6 +618,7 @@ private:
   };
   std::unordered_map<int64_t, FileHandle> file_handles_;
   int64_t next_file_handle_ = 1;
+  detail::FileLockRegistry file_locks_;
 
   // A directory is read once into a snapshot the program then indexes. Reading
   // it again per call would race the filesystem -- an entry created between

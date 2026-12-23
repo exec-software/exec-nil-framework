@@ -113,3 +113,52 @@ accessibility support, bare-host installation or release qualification.
 See the [UI contract](../standard-library/ui.md) and
 [platform matrix](../platform-support.md) for the current deployment requirements
 and separately recorded editor acceptance.
+
+## Addendum: text areas, scroll areas and images
+
+Three widget kinds extend `ui.v1` without changing an existing operation:
+`text_area` (8), `scroll` (9) and `image` (10). One intrinsic is new,
+`ui.v1.set_image(handle, path)`; sizes and scroll offsets are numeric
+properties. Programs built against the earlier contract are unaffected.
+
+- A scroll area is a container rather than a property of a column. It owns an
+  inner column, as a window does, so children, grids and subtree removal keep
+  one parent model. GTK applies an offset again after its next layout; Win32
+  and AppKit lay out synchronously. The observable rule is the same: an offset
+  past the end shows the end, including rows added immediately before it.
+- Text crosses the boundary with single newlines. Each provider converts at
+  its toolkit, so a model never compares unequal because of the platform.
+- Unread changes of one text area collapse to the last. Every change copies the
+  whole text, which would otherwise exhaust the event budget while typing.
+- Image bytes are read, bounded and checked for PNG or JPEG dimensions in
+  shared code before a platform decoder allocates pixels. Decoders are the
+  platform's own: GdkTexture, Windows Imaging Component loaded on first use,
+  and NSBitmapImageRep. No program gains a link dependency.
+
+`tests/ui_content_provider_contract.hpp` holds the assertions which every
+provider must pass.
+
+## Addendum: choices, ranges, menus, dialogs and the clipboard
+
+Ten widget kinds (11–20) and six operations (`set_string`, `dialog`,
+`dismiss_dialog`, `set_clipboard`, `request_clipboard`, `open_link`) extend
+`ui.v1`, again without changing an existing operation. Event snapshots gain a
+`value` field. GTK and Win32 implement them. AppKit links and returns an error.
+
+- Items are the lines of a control's text, so they need no new storage, limits
+  or operations, and reading them back is `read_text`.
+- Menus are nodes of the same tree with a window or menu as parent. They have
+  no layout. Each provider rebuilds its native menu bar from the nodes before
+  it next polls, so building a menu costs one rebuild rather than one per item.
+- A shortcut belongs to a menu item. This keeps every shortcut discoverable,
+  and leaves one place where duplicates are refused.
+- Dialogs are asynchronous everywhere. A blocking call would stop the
+  application's own event loop on GTK and differ between platforms. Win32
+  dialogs run their own message loop, so each gets a thread and posts its
+  answer to the window's thread.
+- Reading the clipboard is asynchronous because GTK's is.
+- Links are restricted to `https`, `http` and `mailto`: handing an arbitrary
+  string to a desktop's opener can start a program.
+- Rules, limits, shortcut syntax and error text live in `ui_controls.hpp`,
+  shared by the providers. `tests/ui_controls_provider_contract.hpp` holds the
+  assertions which every implementing provider must pass.

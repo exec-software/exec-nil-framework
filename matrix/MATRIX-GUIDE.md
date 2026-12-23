@@ -76,6 +76,22 @@ everywhere.
 
 `read` imports, `cite` re-exports. A compiled artifact is an *edition*.
 
+On a paragraph with a scalar result, `giving` can name the output of a
+[compile-time property](../docs/language-reference/properties.md).
+`always` introduces the condition and `provided` can restrict the inputs
+it covers. This example proves an increment within the signed range.
+
+```matrix
+advance receives x as number returns number
+    giving answer always answer equals x plus 1 provided x is less than 9223372036854775807
+begin paragraph
+    give x plus 1
+end paragraph
+```
+
+The guard does not constrain callers. The compiler needs Z3 to check
+these clauses.
+
 ---
 
 ## 3. Names, comments, terminators
@@ -327,10 +343,15 @@ Every loop opens with `repeat` and closes with `end repeat`:
 
 ```matrix
 repeat while index is less than 5 ... end repeat
+repeat while value Option.Some holding item is next with nothing ... end repeat
 repeat for step from 0 to 5 ... end repeat        !!! 0..4, upper exclusive
 repeat for each item in items ... end repeat
 repeat forever ... end repeat
 ```
+
+The [pattern loop](../docs/language-reference/statements.md#while-a-variant-matches)
+calls `next` once per attempt and stops when the result no longer matches.
+The payload binding is local to one iteration.
 
 `stop repeating` and `continue repeating` leave or continue the nearest loop.
 They keep their loop targets inside a statement switch. In this initial
@@ -632,6 +653,12 @@ say tour.billing::audit-level                  !!! qualified reference
 
 `public` exports; no modifier is private to the book. Book-level initialisers
 run in declaration order.
+
+`read a.book as alias` loads that book and binds the alias within the reading
+book; it does not require a second `read`. Qualified paragraph calls retain the
+original declaration's visibility, argument checks and generic parameters in
+both source and binary libraries. Different books may use the same alias for
+different dependencies.
 
 **Where a book lives.** A book is a NIL module, and the compiler finds one the
 same way it finds an Ny module: by looking under each `-I` include root for a

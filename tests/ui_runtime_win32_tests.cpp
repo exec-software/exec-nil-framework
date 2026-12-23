@@ -15,6 +15,8 @@
 // creation is refused, so the same test is meaningful in a service session.
 #include "ui_runtime.hpp"
 #include "ui_layout_provider_contract.hpp"
+#include "ui_content_provider_contract.hpp"
+#include "ui_controls_provider_contract.hpp"
 
 #include <cstring>
 #include <iostream>
@@ -171,7 +173,7 @@ void contract() {
   ok(context.grid_attach(grid, second, 1, 0, 1, 1), "attach second grid child");
 
   // Rejected inputs keep their published wording.
-  rejected(context.widget("menu", window, ""), "widget kind", "unknown widget kind");
+  rejected(context.widget("calendar", window, ""), "widget kind", "unknown widget kind");
   rejected(context.widget("label", 0, ""), "handle", "unknown parent handle");
   rejected(context.set_number(button, "visible", 2), "0 or 1", "non-boolean flag");
   rejected(context.set_number(column, "spacing", 9000), "4096", "out-of-range spacing");
@@ -297,6 +299,48 @@ void input_probe(bool verbose) {
   require(saw_click, "Tab then Space reaches the button");
 }
 
+// Enter and Escape in a control reach the window as the commands 1 and 2.
+// Neither may choose a menu item; a shortcut must.
+void menu_key_contract() {
+  ny::ui::Context context;
+  const auto number = [&](const ny::ui::Result &result) { require(static_cast<bool>(result), result.error.c_str()); return result.number; };
+  const auto window = number(context.window("NIL menu keys", 240, 120));
+  const auto menu = number(context.widget("menu", window, "File"));
+  const auto first = number(context.widget("menu_item", menu, "First"));
+  number(context.widget("menu_item", menu, "Second"));
+  number(context.set_string(first, "shortcut", "F5"));
+  const auto entry = number(context.widget("entry", window, ""));
+  number(context.set_number(window, "visible", 1));
+  number(context.set_number(entry, "focus", 1));
+  const HWND top = FindWindowW(nullptr, L"NIL menu keys");
+  struct Search { HWND edit; } search{nullptr};
+  if (top) EnumChildWindows(top, [](HWND candidate, LPARAM raw) -> BOOL {
+    wchar_t name[16]{};
+    GetClassNameW(candidate, name, 16);
+    if (lstrcmpiW(name, L"EDIT") != 0) return TRUE;
+    reinterpret_cast<Search *>(raw)->edit = candidate;
+    return FALSE;
+  }, reinterpret_cast<LPARAM>(&search));
+  require(search.edit != nullptr, "menu key fixture has an entry");
+  const auto next = [&] {
+    for (int turn = 0; turn < 20; ++turn) {
+      if (const auto event = number(context.poll(window))) {
+        const auto target = number(context.event_number(event, "target"));
+        number(context.release_event(event));
+        return target;
+      }
+      Sleep(5);
+    }
+    return std::int64_t(0);
+  };
+  for (const WPARAM key : {WPARAM(VK_RETURN), WPARAM(VK_ESCAPE)}) {
+    PostMessageW(search.edit, WM_KEYDOWN, key, 0); PostMessageW(search.edit, WM_KEYUP, key, 0);
+    require(next() == 0, "Enter and Escape choose no menu item");
+  }
+  PostMessageW(search.edit, WM_KEYDOWN, VK_F5, 0); PostMessageW(search.edit, WM_KEYUP, VK_F5, 0);
+  require(next() == first, "a shortcut chooses its menu item");
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -316,12 +360,12 @@ int main(int argc, char **argv) {
   if (mode == "--display") {
     require(desktop, "--display requires an interactive window station");
     contract();
-    ui_layout_provider_contract(require);
+    ui_layout_provider_contract(require); ui_content_provider_contract(require); ui_controls_provider_contract(require); menu_key_contract();
     input_probe(false);
     std::cout << "UI runtime: " << checks << " checks passed (--display)\n";
     return 0;
   }
-  if (desktop) { contract(); ui_layout_provider_contract(require); }
+  if (desktop) { contract(); ui_layout_provider_contract(require); ui_content_provider_contract(require); ui_controls_provider_contract(require); menu_key_contract(); }
   else {
     // A service session has no desktop: creation must fail, and say why.
     ny::ui::Context context;

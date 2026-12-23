@@ -1,0 +1,90 @@
+!!! Arrays of records keep references: an element is the record itself, in the
+!!! interpreter and in native code.
+book tests.record-arrays-matrix
+
+Place begin record
+    field label as text
+end record
+
+Actor begin record
+    field name as text
+    field x as override double
+    field score as number
+    field alive as boolean
+    field home as Place
+end record
+
+make-actor receives name as text, score as number returns Actor begin paragraph
+    give build Actor with name being name, x being 0.5, score being score, alive being yes, home being (build Place with label being (name plus " home"))
+end paragraph
+
+raise-scores receives actors as array of Actor, amount as number returns nothing begin paragraph
+    variable index as number is 0
+    repeat while index is less than (the length of actors)
+        value actor-here is actors at index
+        set actor-here.score to actor-here.score plus amount
+        set actor-here.x to actor-here.x plus 1.25
+        set index to index plus 1
+    end repeat
+end paragraph
+
+describe receives who as Actor returns nothing begin paragraph
+    say formatted "{who.name} {who.x} {who.score} {who.alive} {who.home.label}"
+end paragraph
+
+main returns override integer begin paragraph
+    variable actors as array of Actor is []
+    say the length of actors
+    append (make-actor with "Ada", 1) to actors
+    append (make-actor with "Bo", 2) to actors
+    value ada is actors at 0
+    set ada.score to 40
+    evaluate raise-scores with actors, 2
+    evaluate describe with (actors at 0)
+    evaluate describe with (actors at 1)
+
+    !!! Replacing an element leaves the old record to whoever still holds it.
+    set actors at 0 to (make-actor with "Cy", 7)
+    set ada.alive to no
+    evaluate describe with ada
+    evaluate describe with (actors at 0)
+
+    !!! One record in two places is one record.
+    append (actors at 1) to actors
+    value same-actor is actors at 2
+    set same-actor.name to "Bo again"
+    evaluate describe with (actors at 1)
+
+    !!! Growth and many temporary records must not lose or move an element.
+    variable many as array of Actor is []
+    variable index as number is 0
+    repeat while index is less than 3000
+        append (make-actor with (formatted "actor {index}"), index) to many
+        set index to index plus 1
+    end repeat
+    variable rounds as number is 0
+    repeat while rounds is less than 20
+        set index to 0
+        repeat while index is less than 3000
+            value old is many at index
+            when index remainder 3 equals 0 then set many at index to (make-actor with (formatted "round {rounds}"), old.score) end when
+            set index to index plus 1
+        end repeat
+        set rounds to rounds plus 1
+    end repeat
+    evaluate raise-scores with many, 1
+    variable total as number is 0
+    set index to 0
+    repeat while index is less than 3000
+        value counted is many at index
+        set total to total plus counted.score
+        set index to index plus 1
+    end repeat
+    say total
+    evaluate describe with (many at 1)
+    evaluate describe with (many at 2997)
+
+    value pair as array of Actor is [(make-actor with "Di", 1), (make-actor with "Ed", 2)]
+    evaluate describe with (pair at 1)
+    give 0
+end paragraph

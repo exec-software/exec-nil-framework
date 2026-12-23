@@ -1,7 +1,7 @@
 {
   "schema": "ny.release-dependencies.v1",
-  "reviewed": true,
-  "notices_sha256": "5a533357935e77cf21e274cf3589e7b44c1482a5548caca0d2867c25ba979dee",
+  "reviewed": false,
+  "notices_sha256": "cb5c08ff72782f94da5a363fbe35ccbfd7d7ba09345db6d31d90f4f167078813",
   "expected_needed": [
     "ld-linux-x86-64.so.2",
     "libX11.so.6",
@@ -30,6 +30,18 @@
       "version": "13.3.0",
       "license": "GPL-3.0-or-later WITH GCC-exception-3.1",
       "notice_marker": "GCC runtime and standard C++ library notices"
+    },
+    {
+      "name": "stb",
+      "version": "21866938dc8288aec83f31bb02e655a0d3847cd7",
+      "license": "MIT OR Unlicense",
+      "notice_marker": "stb_image 2.34, stb_truetype 1.28 and stb_vorbis 1.25 license"
+    },
+    {
+      "name": "Noto Sans",
+      "version": "2.004",
+      "license": "OFL-1.1",
+      "notice_marker": "Noto Sans 2.004 subset license"
     }
   ]
 }

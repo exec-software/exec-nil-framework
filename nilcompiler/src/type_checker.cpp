@@ -6,11 +6,15 @@
 #include "type_checker.hpp"
 #include "diagnostics.hpp"
 #include "dynamic_type.hpp"
+#include "checked_conversion_intrinsic.hpp"
 #include "ui_intrinsic.hpp"
+#include "game_intrinsic.hpp"
+#include "webview_intrinsic.hpp"
 #include "nil_contract.hpp"
 #include "numeric_literal.hpp"
 #include "scalar_text.hpp"
 #include "ownership_check.hpp"
+#include "proof_check.hpp"
 #include "standard_namespace.hpp"
 #include <algorithm>
 #include <cctype>
@@ -585,6 +589,27 @@ bool type_checker::check(ast_program &program) {
   auto ownership = check_ownership(program);
   for (const auto &diagnostic : ownership.diagnostics)
     add_error(diagnostic.line, diagnostic.message);
+  // Resolve types and ownership first. A property belongs to its original
+  // free function and must succeed before any backend can use that body.
+  std::vector<ast_function_decl *> subjects;
+  for (const auto &declaration : program.declarations) {
+    if (!declaration || declaration->kind != ast_node_kind::function_decl_node) continue;
+    auto &fn = static_cast<ast_function_decl &>(*declaration);
+    fn.checked_proofs = false;
+    if (!fn.proof_clauses.empty()) subjects.push_back(&fn);
+  }
+  requires_proof_check_ = !subjects.empty();
+  if (diagnostics_.empty()) {
+    for (const auto *fn : subjects) {
+      if (auto error = check_properties(*fn)) {
+        diagnostics_.push_back({error->line, "Proof of '" + fn->name + "' failed: " +
+            error->message, fn->source_file, {}});
+        break;
+      }
+    }
+    if (diagnostics_.empty())
+      for (auto *fn : subjects) fn->checked_proofs = true;
+  }
   if (!diagnostics_.empty()) {
     for (auto *expression : ownership.expressions) expression->checked_ownership = false;
     for (auto *function : ownership.functions) function->checked_ownership = false;
@@ -2528,6 +2553,15 @@ void type_checker::bind_pattern_to_type(ast_pattern &pattern,
         // declaration follows the matching function in source order.
         if (!symbols_.lookup(owner_symbol->name + "::" + variant))
           add_error(line, "Unknown variant '" + variant + "' in match pattern for enum '" + owner + "'");
+        else if (!pattern.subpatterns.empty() && owner_symbol->defining_node) {
+          const auto &decl = static_cast<const ast_enum_decl &>(*owner_symbol->defining_node);
+          for (const auto &entry : decl.variants) {
+            if (entry.name == variant && !entry.associated_type) {
+              add_error(line, "Variant '" + owner + "." + variant + "' has no payload to bind");
+              break;
+            }
+          }
+        }
         const auto target_parts = parse_generic_type_string(resolve_type(inferred_type.name).name);
         const symbol *target_symbol = resolve_pattern_type_symbol(target_parts.base_name);
         const bool unknown_target = inferred_type.name == "<unknown>" ||
@@ -2791,6 +2825,10 @@ void type_checker::visit(ast_program &p) {
       const auto &variable = static_cast<const ast_variable_decl &>(*declaration);
       global_declarations_.emplace(global_module.empty() ? variable.name
           : global_module + "::" + variable.name, &variable);
+    } else if (declaration->kind == ast_node_kind::function_decl_node) {
+      const auto &function = static_cast<const ast_function_decl &>(*declaration);
+      function_declaration_names_[&function] = global_module.empty() ? function.name
+          : global_module + "::" + function.name;
     } else if (declaration->kind == ast_node_kind::import_decl_node) {
       global_imports_[global_module].push_back(
           &static_cast<const ast_import_decl &>(*declaration));
@@ -3307,18 +3345,54 @@ void type_checker::visit(ast_function_decl &p) {
     if (!annotation.has_name("intrinsic")) continue;
     const auto parsed = parse_annotation_arguments(annotation.args.value_or(""));
     const auto &arguments = annotation.typed_arguments ? *annotation.typed_arguments : parsed.arguments;
+    if (arguments.size() != 1 || arguments.front().name ||
+        (arguments.front().kind != "text" && arguments.front().kind != "symbol")) continue;
+    const auto &provider = arguments.front().value;
+    const auto payload = checked_conversion::payload(provider);
+    if (!payload) continue;
+    bool standard_owner = false;
+    if (p.return_type) {
+      const auto parts = parse_generic_type_string(*p.return_type);
+      const auto *owner = resolve_pattern_type_symbol(parts.base_name);
+      standard_owner = owner && owner->defining_node &&
+          owner->defining_node->kind == ast_node_kind::enum_decl_node &&
+          canonical_std_namespace(owner->name) == "nil::std::core::Result";
+      if (standard_owner &&
+          parts.type_args.size() == 2) {
+        p.return_type = "nil::std::core::Result<" + parts.type_args[0] + "," + parts.type_args[1] + ">";
+        current_function_return_type_ = type_info{*p.return_type, true};
+      }
+    }
+    const bool ordinary = !current_class_name_ && p.generic_params.empty() &&
+        p.params.size() == 1 && !p.params[0].is_ref && !p.params[0].is_variadic &&
+        !p.params[0].default_value &&
+        checked_conversion::abi_type(p.params[0].type_name.value_or("")) == "text";
+    if (!standard_owner || !ordinary || !checked_conversion::result_matches(p.return_type.value_or("void"), *payload))
+      add_error(p.line, checked_conversion::requirement(provider) +
+          "; use a module-level, non-generic function with one text parameter and import nil.std.core.result");
+  }
+
+  for (const auto &annotation : p.annotations) {
+    if (!annotation.has_name("intrinsic")) continue;
+    const auto parsed = parse_annotation_arguments(annotation.args.value_or(""));
+    const auto &arguments = annotation.typed_arguments ? *annotation.typed_arguments : parsed.arguments;
     if (arguments.size() != 1 || arguments.front().name || arguments.front().kind != "text") continue;
     const auto &provider = arguments.front().value;
-    if (provider.rfind("ui.v1.", 0) != 0) continue;
-    const auto contract = ui::intrinsic(provider);
-    if (!contract) {
-      add_error(p.line, "Unknown UI intrinsic '" + provider + "'");
+    const bool is_webview = provider.rfind("webview.v1.", 0) == 0;
+    const bool is_game = provider.rfind("game.v1.", 0) == 0;
+    if (!is_webview && !is_game && provider.rfind("ui.v1.", 0) != 0) continue;
+    const auto contract = is_webview ? webview::intrinsic(provider) : ui::intrinsic(provider);
+    const auto game = game::intrinsic(provider);
+    const std::string family = is_webview ? "WebView" : is_game ? "game" : "UI";
+    if (!contract && !game) {
+      add_error(p.line, "Unknown " + family + " intrinsic '" + provider + "'");
       continue;
     }
     // Core Result may remain a short built-in name after ordinary import
     // resolution. Prove its declaration owner before qualifying the ABI;
     // never accept an unrelated user enum merely because its leaf is Result.
-    if (contract->output != ui::Output::capability && p.return_type) {
+    const bool returns_result = game ? game->output != game::Output::capability : contract->output != ui::Output::capability;
+    if (returns_result && p.return_type) {
       const auto parts = parse_generic_type_string(*p.return_type);
       const auto *owner = resolve_pattern_type_symbol(parts.base_name);
       if (owner && canonical_std_namespace(owner->name) == "nil::std::core::Result" &&
@@ -3333,11 +3407,28 @@ void type_checker::visit(ast_function_decl &p) {
       parameters.push_back(parameter.type_name.value_or(""));
       ordinary = ordinary && !parameter.is_ref && !parameter.is_variadic && !parameter.default_value;
     }
-    if (!ordinary || !ui::signature_matches(*contract, parameters, p.return_type.value_or("void")))
-      add_error(p.line, provider + " requires the exact UI ABI " + ui::signature(*contract) +
+    const auto returned = p.return_type.value_or("void");
+    if (!ordinary || !(game ? game::signature_matches(*game, parameters, returned) : ui::signature_matches(*contract, parameters, returned)))
+      add_error(p.line, provider + " requires the exact " + family + " ABI " + (game ? game::signature(*game) : ui::signature(*contract)) +
           "; use a module-level, non-generic function without reference, variadic, or default parameters and import nil.std.core.result");
   }
 
+  // Bind parameter uses in guards and predicates for the same source index
+  // used by the editor. The result has its own scope in each predicate.
+  for (auto &clause : p.proof_clauses) {
+    if (clause.guard) clause.guard->accept(*this);
+    symbols_.enter_scope();
+    if (symbols_.insert_symbol_with_context(clause.binder, symbol_kind::variable_symbol,
+          nullptr, p.return_type, false, visibility_kind::visibility_private, std::nullopt)) {
+      if (auto *binding = symbols_.lookup_mut(clause.binder))
+        binding->semantic_id = semantic_declaration(clause.binder, "variable",
+            p.return_type.value_or(""), diagnostic_source_file_, clause.binder_span);
+    } else {
+      add_error(clause.line, "Cannot bind property result '" + clause.binder + "'");
+    }
+    if (clause.predicate) clause.predicate->accept(*this);
+    symbols_.leave_scope();
+  }
   if (p.body) {
     p.body->accept(*this);
   }
@@ -4151,7 +4242,62 @@ void type_checker::visit(ast_if_stmt &s) {
     s.else_branch->accept(*this);
 }
 
+std::shared_ptr<ast_identifier_expr>
+type_checker::module_function_reference(const ast_member_access_expr &member) const {
+  std::string path, root;
+  const std::function<bool(const ast_expr *)> collect = [&](const ast_expr *expression) {
+    if (!expression) return false;
+    if (expression->kind == ast_node_kind::identifier_expr_node) {
+      root = path = static_cast<const ast_identifier_expr &>(*expression).name;
+      return true;
+    }
+    if (expression->kind != ast_node_kind::member_access_expr_node) return false;
+    const auto &part = static_cast<const ast_member_access_expr &>(*expression);
+    if (!collect(part.object.get())) return false;
+    path += "::" + part.member_name;
+    return true;
+  };
+  if (!collect(member.object.get()) || symbols_.lookup_non_global(root)) return nullptr;
+  const auto module = current_module_.value_or("");
+  // A value in the current module is a receiver even if a namespace alias
+  // has the same spelling. Imported globals keep their normal resolution too.
+  if (global_declarations_.count(module.empty() ? root : module + "::" + root))
+    return nullptr;
+  if (const auto imported = resolve_imported_symbol(root)) {
+    const auto *value = symbols_.lookup(*imported);
+    if (value && value->kind == symbol_kind::variable_symbol) return nullptr;
+  }
+  const auto aliases = global_namespace_aliases_.find(module);
+  const auto prefix = root.substr(0, root.find("::"));
+  const bool alias = aliases != global_namespace_aliases_.end() && aliases->second.count(prefix);
+  const symbol *owner = symbols_.lookup(path);
+  if (!owner && !module.empty()) owner = symbols_.lookup(module + "::" + path);
+  const bool namespace_owner = owner && owner->defining_node &&
+      owner->defining_node->kind == ast_node_kind::module_decl_node;
+  if (!alias && !namespace_owner) return nullptr;
+  path += "::" + member.member_name;
+  const auto *function = resolve_qualified_name(path);
+  if (function && (function->kind != symbol_kind::function_symbol ||
+      !function->defining_node ||
+      function->defining_node->kind != ast_node_kind::function_decl_node ||
+      !function_declaration_names_.count(
+          static_cast<const ast_function_decl *>(function->defining_node))))
+    return nullptr;
+  auto reference = std::make_shared<ast_identifier_expr>(path, member.line);
+  reference->source_file = member.source_file;
+  reference->name_span = member.name_span;
+  return reference;
+}
+
 void type_checker::visit(ast_member_access_expr &e) {
+  e.resolved_module_function.reset();
+  if (auto reference = module_function_reference(e)) {
+    reference->accept(*this);
+    e.inferred_type = reference->inferred_type;
+    e.checked_callable_parameters = reference->checked_callable_parameters;
+    e.resolved_module_function = std::move(reference);
+    return;
+  }
   // std::cerr << "[type_checker] visit(member_access) member='" <<
   // e.member_name << "'" << std::endl; Check if object is a type (e.g. Enum
   // name)
@@ -5124,6 +5270,7 @@ void type_checker::visit(ast_switch_expr &e) {
 }
 
 void type_checker::visit(ast_match_stmt &s) {
+  s.rejected_pattern.reset();
   const auto tuple_errors_before = diagnostics_.size();
   // Evaluate the match target first; this establishes a type that arms may
   // use for variable bindings when none are explicitly deduced from patterns.
@@ -5133,6 +5280,7 @@ void type_checker::visit(ast_match_stmt &s) {
   type_info target_type = last_expr_type_.value_or(type_unknown);
 
   for (auto &arm : s.arms) {
+    const auto pattern_errors_before = diagnostics_.size();
     // Infer pattern type if possible
     std::optional<type_info> pattern_type =
         infer_type_from_pattern(arm.pattern);
@@ -5166,6 +5314,11 @@ void type_checker::visit(ast_match_stmt &s) {
     // Bind variables present in the pattern into the current scope
     bind_pattern_to_type(arm.pattern, binding_type,
                          arm.body ? arm.body->line : s.line);
+    // Remember only errors in the enum pattern itself. A guard or body
+    // error must never be attributed to selecting or unpacking a variant.
+    if (!s.rejected_pattern && diagnostics_.size() > pattern_errors_before &&
+        arm.pattern.kind == ast_pattern_kind::constructor_pattern && !arm.pattern.name.empty())
+      s.rejected_pattern = diagnostics_[pattern_errors_before].message;
 
     // Check guard expression (if any) - must be boolean
     if (arm.guard) {
@@ -5448,6 +5601,14 @@ static callable_parameter_contract callable_parameters(
 }
 
 void type_checker::visit(ast_call_expr &e) {
+  // Dotted namespace syntax is the same static call as `module::function`.
+  // Normalize only a proven namespace receiver, before any argument or method
+  // checking; lexical object receivers retain their ordinary member path.
+  if (e.callee && e.callee->kind == ast_node_kind::member_access_expr_node) {
+    if (auto reference = module_function_reference(
+            static_cast<const ast_member_access_expr &>(*e.callee)))
+      e.callee = std::move(reference);
+  }
   e.checked_any_type_test.reset();
   if (e.callee && e.callee->kind == ast_node_kind::identifier_expr_node &&
       static_cast<ast_identifier_expr &>(*e.callee).name == "anything_is") {
@@ -5557,7 +5718,8 @@ void type_checker::visit(ast_call_expr &e) {
   std::map<std::string, std::string> source_substitutions;
   if (!e.type_args.empty() && e.callee &&
       e.callee->kind == ast_node_kind::identifier_expr_node) {
-    const auto &name = static_cast<const ast_identifier_expr &>(*e.callee).name;
+    const auto &identifier = static_cast<const ast_identifier_expr &>(*e.callee);
+    const auto &name = identifier.resolved_function_name.value_or(identifier.name);
     if (const auto *function = symbols_.lookup(name))
       for (std::size_t i = 0; i < function->generic_params.size() && i < e.type_args.size(); ++i)
         source_substitutions[function->generic_params[i].name] = e.type_args[i];
@@ -6208,13 +6370,13 @@ void type_checker::visit(ast_call_expr &e) {
   if (e.callee && e.callee->kind == ast_node_kind::identifier_expr_node) {
     auto id = std::static_pointer_cast<ast_identifier_expr>(e.callee);
     const symbol *parent_type_sym = nullptr;
-    const symbol *s = symbols_.lookup(id->name);
+    const symbol *s = symbols_.lookup(id->resolved_function_name.value_or(id->name));
 
     // The symbol table retains unqualified aliases for compatibility. Do not
     // let an alias owned by another module outrank the caller's own module or
     // its explicit imports merely because that declaration was registered
     // later in the combined program.
-    if (s && id->name.find("::") == std::string::npos && current_module_ &&
+    if (s && !id->resolved_function_name && id->name.find("::") == std::string::npos && current_module_ &&
         s->module && *s->module != *current_module_)
       s = nullptr;
 
@@ -6243,7 +6405,7 @@ void type_checker::visit(ast_call_expr &e) {
     // Static Dispatch Lookup (e.g. vec::new) - Always attempt this for
     // qualified names, as it allows resolving struct methods even if a global
     // symbol (e.g. mangled or ghost) exists.
-    if (id->name.find("::") != std::string::npos) {
+    if (!id->resolved_function_name && id->name.find("::") != std::string::npos) {
       auto last_sep = id->name.rfind("::");
       std::string type_part = id->name.substr(0, last_sep);
       std::string method_part = id->name.substr(last_sep + 2);
@@ -7469,6 +7631,7 @@ void type_checker::visit(ast_assignment_expr &e) {
 void type_checker::visit(ast_identifier_expr &e) {
   capture_completion(e);
   e.resolved_global_name.reset();
+  e.resolved_function_name.reset();
   e.checked_callable_parameters.reset();
   const auto *fault_binding = symbols_.lookup_non_global(e.name);
   if (fault_binding && fault_binding->defining_node &&
@@ -7519,6 +7682,12 @@ void type_checker::visit(ast_identifier_expr &e) {
     if (value.kind == symbol_kind::function_symbol &&
         (!value.defining_node ||
          value.defining_node->kind == ast_node_kind::function_decl_node)) {
+      if (value.defining_node && is_symbol_visible(&value, current_module_.value_or(""))) {
+        const auto found = function_declaration_names_.find(
+            static_cast<const ast_function_decl *>(value.defining_node));
+        if (found != function_declaration_names_.end())
+          e.resolved_function_name = found->second;
+      }
       if (direct_call_callee_ != &e && std::any_of(value.params.begin(), value.params.end(),
             [](const ast_param &parameter) { return parameter.is_ref; }))
         add_error(e.line, "Functions with reference parameters must be called directly; reference-parameter function values are unavailable");
