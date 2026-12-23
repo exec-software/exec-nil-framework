@@ -38,8 +38,9 @@ jobs:
           sudo apt-get install --no-install-recommends -y \
             build-essential cmake ninja-build python3 pandoc \
             libffi-dev libtinfo-dev libx11-dev zlib1g-dev libzstd-dev \
-            libsqlite3-dev libpq-dev postgresql-16 \
-            libgtk-4-1 xvfb xauth libxtst6 dbus-daemon
+            libsqlite3-dev libpq-dev postgresql-16 libz3-dev \
+            libgtk-4-1 xvfb xauth libxtst6 dbus-daemon \
+            libegl1 libegl-mesa0 libgl1-mesa-dri
           if [ "$NIL_CI_LLVM" = ON ]; then
             sudo apt-get install --no-install-recommends -y llvm-18-dev
           fi
@@ -54,6 +55,7 @@ jobs:
           cmake -S . -B build/ci -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_TESTING=ON \
+            -DNIL_ENABLE_PROOFS=ON \
             -DNIL_ENABLE_LLVM="$NIL_CI_LLVM" \
             "${nil_cmake_args[@]}"
       - name: Build

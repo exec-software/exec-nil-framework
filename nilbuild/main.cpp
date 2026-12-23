@@ -5,6 +5,7 @@
 #include "../common/tool_discovery.hpp"
 #include "process.hpp"
 #include "toolchain_inputs.hpp"
+#include "packages.hpp"
 #include "digest_phase.hpp"
 #include "nil_version.hpp"
 
@@ -39,6 +40,7 @@ struct options {
   std::vector<std::string> test_ids;
   std::size_t jobs = std::min(4u, std::max(1u, std::thread::hardware_concurrency()));
   bool rebuild = false;
+  bool update = false, locked = false;
   std::vector<std::string> program_arguments;
 };
 // NIL-0026. An edition fixes what a project's source *means*, so that the
@@ -59,6 +61,7 @@ struct project {
   fs::path file, directory, entry, output_directory;
   std::string name;
   std::vector<fs::path> include_paths, references;
+  std::vector<nilbuild::packages::package> packages;
   std::string manifest_digest;
   std::optional<fs::path> sdk;
   std::vector<std::string> disabled_rules;
@@ -170,7 +173,7 @@ void protect_inputs(const project &value) {
 project load_project(const fs::path &file, const options &opts, const fs::path &caller) {
   const auto contents = read_file(file, manifest_limit);
   const auto data = nilbuild::parse_project_document(contents, file);
-  object_fields(data, {"schema", "name", "entry", "includePaths", "sdkPath", "outputDirectory", "analysis", "projectReferences", "edition"}, "project");
+  object_fields(data, {"schema", "name", "entry", "includePaths", "sdkPath", "outputDirectory", "analysis", "projectReferences", "edition", "dependencies"}, "project");
   if (string_value(data.at("schema"), "schema") != "nil.project.v1")
     throw std::runtime_error("project schema must be 'nil.project.v1'");
   project result;
@@ -201,6 +204,20 @@ project load_project(const fs::path &file, const options &opts, const fs::path &
       const auto resolved = absolute(path, result.directory);
       if (std::find(result.include_paths.begin(), result.include_paths.end(), resolved) == result.include_paths.end())
         result.include_paths.push_back(resolved);
+    }
+  }
+  // Package import roots follow the project's own, so a project module always
+  // wins over a package module of the same name.
+  if (data.object.count("dependencies") && opts.command != "convert") {
+    const auto requests = nilbuild::packages::parse_requests(data.at("dependencies"), "dependencies",
+                                                            result.directory, true, result.name);
+    auto resolved = nilbuild::packages::resolve(requests, result.directory, caller,
+                                                opts.update, opts.locked);
+    for (auto &package : resolved.packages) {
+      for (const auto &root : package.import_roots)
+        if (std::find(result.include_paths.begin(), result.include_paths.end(), root) == result.include_paths.end())
+          result.include_paths.push_back(root);
+      result.packages.push_back(std::move(package));
     }
   }
   if (data.object.count("edition")) {
@@ -256,6 +273,17 @@ json describe(const project &value) {
   for (const auto &code : value.disabled_rules) analysis.object["disabledRules"].array.push_back(json::str(code));
   analysis.object["warningsAsErrors"] = json::flag(value.warnings_as_errors);
   result.object["analysis"] = std::move(analysis);
+  if (!value.packages.empty()) {
+    result.object["packages"] = json::list();
+    for (const auto &package : value.packages) {
+      auto entry = json::map();
+      entry.object["name"] = json::str(package.name);
+      entry.object["commit"] = json::str(package.commit);
+      entry.object["digest"] = json::str(package.digest);
+      entry.object["directory"] = json::str(package.directory.string());
+      result.object["packages"].array.push_back(std::move(entry));
+    }
+  }
   if (!value.references.empty()) {
     result.object["projectReferences"] = json::list();
     for (const auto &reference : value.references) result.object["projectReferences"].array.push_back(json::str(reference.string()));
@@ -264,11 +292,13 @@ json describe(const project &value) {
 }
 void usage() {
   std::cout << "NIL project driver\n\n"
-      "Usage: nilbuild <init|convert|describe|check|build|run|test> [options] [-- program arguments]\n"
+      "Usage: nilbuild <init|convert|describe|check|build|run|test|fetch> [options] [-- program arguments]\n"
       "  --project FILE       Manifest (nearest nil.project.nildata, .json, .yaml or .yml)\n"
       "  --target vm|native|all  Artifact route (default: vm; all requires build or test)\n"
       "  --jobs N, -j N       Concurrent compiler processes/test cases, 1..64 (default: up to 4)\n"
       "  --rebuild            Ignore cached artifacts for this build/run\n"
+      "  --update             Resolve every package again, ignoring nil.lock.nildata (fetch only)\n"
+      "  --locked             Fail instead of changing nil.lock.nildata\n"
       "  --sdk PATH           Override manifest SDK, relative to caller directory\n"
       "  --compiler PATH      Override nilcompiler executable\n"
       "  --interpreter PATH   Override nilinterpreter executable\n"
@@ -286,13 +316,15 @@ void usage() {
       "New project files and build state use NILData. JSON/YAML project formats\n"
       "remain available for compatibility. Builds always analyze current inputs;\n"
       "unchanged artifacts skip compilation. Project references build first.\n"
+      "Packages listed under dependencies are downloaded with git into the\n"
+      "package cache (NIL_PACKAGE_CACHE) and locked in nil.lock.nildata.\n"
       "Compiler children are limited to 300 seconds and 16 MiB of output each.\n";
 }
 options parse_options(int argc, char **argv) {
   options result;
   if (argc < 2) throw std::runtime_error("expected a command; use --help");
   result.command = argv[1];
-  const std::set<std::string> commands{"init", "convert", "describe", "check", "build", "run", "test"};
+  const std::set<std::string> commands{"init", "convert", "describe", "check", "build", "run", "test", "fetch"};
   if (!commands.count(result.command)) throw std::runtime_error("unknown command: " + result.command);
   std::set<std::string> seen;
   for (int i = 2; i < argc; ++i) {
@@ -305,6 +337,8 @@ options parse_options(int argc, char **argv) {
     if (option == "-j") option = "--jobs";
     if (!seen.insert(option).second && option != "--test-id") throw std::runtime_error("duplicate option: " + option);
     if (option == "--rebuild") { result.rebuild = true; continue; }
+    if (option == "--update") { result.update = true; continue; }
+    if (option == "--locked") { result.locked = true; continue; }
     const std::set<std::string> flags{"--project", "--sdk", "--compiler", "--interpreter", "--target", "--format", "--jobs", "--output", "--name", "--entry", "--tester", "--filter", "--test-id", "--timeout"};
     if (!flags.count(option)) throw std::runtime_error("unknown option: " + option);
     if (++i >= argc || std::string(argv[i]).empty()) throw std::runtime_error("missing value for " + option);
@@ -335,6 +369,7 @@ options parse_options(int argc, char **argv) {
     }
   }
   const bool building = result.command == "build" || result.command == "run";
+  if (result.format && result.command == "fetch") throw std::runtime_error("--format does not apply to fetch");
   if (result.format && building) throw std::runtime_error("--format requires init, convert, describe or check");
   if (result.rebuild && !building) throw std::runtime_error("--rebuild requires build or run");
   if (seen.count("--jobs") && !building && result.command != "test") throw std::runtime_error("--jobs requires build, run or test");
@@ -342,6 +377,10 @@ options parse_options(int argc, char **argv) {
   if ((result.tester || result.filter || result.timeout || !result.test_ids.empty()) && result.command != "test")
     throw std::runtime_error("--tester, --filter, --test-id and --timeout require test");
   if ((result.name || result.entry) && result.command != "init") throw std::runtime_error("--name and --entry require init");
+  if (result.update && result.command != "fetch") throw std::runtime_error("--update requires fetch");
+  if (result.update && result.locked) throw std::runtime_error("--update and --locked cannot be combined");
+  if (result.locked && (result.command == "init" || result.command == "convert"))
+    throw std::runtime_error("--locked does not apply to init or convert");
   if (result.output && result.command != "convert") throw std::runtime_error("--output requires convert");
   return result;
 }
@@ -979,6 +1018,11 @@ int main(int argc, char **argv) {
     if (opts.command == "init") return create_project(opts, caller);
     const auto value = load_project(discover_project(opts, caller), opts, caller);
     if (opts.command == "convert") return convert_project(value, opts, caller);
+    if (opts.command == "fetch") {
+      for (const auto &package : value.packages)
+        std::cout << package.name << ' ' << package.commit << ' ' << package.directory.string() << '\n';
+      return 0;
+    }
     if (opts.command == "describe") {
       std::cout << nilbuild::serialize_project_document(describe(value), opts.format.value_or("nildata"));
       return 0;

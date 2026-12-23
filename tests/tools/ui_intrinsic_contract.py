@@ -43,6 +43,9 @@ def main():
             'number-result': (imported + '@intrinsic("ui.v1.poll")\nfn provider(handle: i64) -> Result<bool,text>\n', 'exact UI ABI'),
             'text-result': (imported + '@intrinsic("ui.v1.read_text")\nfn provider(handle: i64) -> Result<i64,text>\n', 'exact UI ABI'),
             'error-payload': (imported + '@intrinsic("ui.v1.poll")\nfn provider(handle: i64) -> Result<i64,i64>\n', 'exact UI ABI'),
+            'image-result': (imported + '@intrinsic("ui.v1.set_image")\nfn provider(handle: i64, path: text) -> Result<bool,text>\n', 'exact UI ABI'),
+            'dialog-arity': (imported + '@intrinsic("ui.v1.dialog")\nfn provider(window: i64, kind: text, title: text) -> Result<i64,text>\n', 'exact UI ABI'),
+            'link-argument': (imported + '@intrinsic("ui.v1.open_link")\nfn provider(window: i64, address: i64) -> Result<i64,text>\n', 'exact UI ABI'),
             'reference': (imported + '@intrinsic("ui.v1.read_text")\nfn provider(ref handle: i64) -> Result<text,text>\n', 'exact UI ABI'),
             'default': (imported + '@intrinsic("ui.v1.read_text")\nfn provider(handle: i64 = 0) -> Result<text,text>\n', 'exact UI ABI'),
             'variadic': (imported + '@intrinsic("ui.v1.read_text")\nfn provider(..handles: i64) -> Result<text,text>\n', 'exact UI ABI'),
@@ -152,8 +155,57 @@ fn provider_available() -> flag
 fn provider_text(handle: i64) -> Result<text,text>
 @intrinsic("ui.v1.destroy_widget")
 fn provider_destroy(handle: i64) -> Result<i64,text>
+@intrinsic("ui.v1.set_image")
+fn provider_image(handle: i64, path: text) -> Result<i64,text>
+@intrinsic("ui.v1.set_string")
+fn provider_set_string(a: i64, b: text, c: text) -> Result<i64,text>
+@intrinsic("ui.v1.dialog")
+fn provider_dialog(a: i64, b: text, c: text, d: text) -> Result<i64,text>
+@intrinsic("ui.v1.dismiss_dialog")
+fn provider_dismiss_dialog(a: i64) -> Result<i64,text>
+@intrinsic("ui.v1.set_clipboard")
+fn provider_set_clipboard(a: i64, b: text) -> Result<i64,text>
+@intrinsic("ui.v1.request_clipboard")
+fn provider_request_clipboard(a: i64) -> Result<i64,text>
+@intrinsic("ui.v1.open_link")
+fn provider_open_link(a: i64, b: text) -> Result<i64,text>
 fn main() -> i32
  let capability: bool = provider_available()
+ let pictured = provider_image(0, "unused.png")
+ match pictured
+  Result.Ok(status) -> return 7
+  Result.Error(message) -> println("checked image failure")
+ end match
+ let tried_set_string = provider_set_string(0, "tooltip", "x")
+ match tried_set_string
+  Result.Ok(status) -> return 6
+  Result.Error(message) -> println("checked set_string failure")
+ end match
+ let tried_dialog = provider_dialog(0, "message", "x", "y")
+ match tried_dialog
+  Result.Ok(status) -> return 6
+  Result.Error(message) -> println("checked dialog failure")
+ end match
+ let tried_dismiss_dialog = provider_dismiss_dialog(0)
+ match tried_dismiss_dialog
+  Result.Ok(status) -> return 6
+  Result.Error(message) -> println("checked dismiss_dialog failure")
+ end match
+ let tried_set_clipboard = provider_set_clipboard(0, "x")
+ match tried_set_clipboard
+  Result.Ok(status) -> return 6
+  Result.Error(message) -> println("checked set_clipboard failure")
+ end match
+ let tried_request_clipboard = provider_request_clipboard(0)
+ match tried_request_clipboard
+  Result.Ok(status) -> return 6
+  Result.Error(message) -> println("checked request_clipboard failure")
+ end match
+ let tried_open_link = provider_open_link(0, "https://example.org")
+ match tried_open_link
+  Result.Ok(status) -> return 6
+  Result.Error(message) -> println("checked open_link failure")
+ end match
  let destroyed = provider_destroy(0)
  match destroyed
   Result.Ok(status) -> return 8
@@ -176,7 +228,9 @@ end fn
             if route != 'jit':
                 command = [interpreter, '--no-ai', output] if route in ('text', 'binary') else [output]
                 result = run(command)
-            assert result.stdout == 'checked destroy failure\nchecked UI failure\n', (route, result.stdout, result.stderr)
+            assert result.stdout == 'checked image failure\n' + ''.join(
+                f'checked {name} failure\n' for name in ('set_string', 'dialog', 'dismiss_dialog', 'set_clipboard',
+                                                         'request_clipboard', 'open_link')) + 'checked destroy failure\nchecked UI failure\n', (route, result.stdout, result.stderr)
     print(f'UI intrinsic ABI: {checks} checks passed')
 
 

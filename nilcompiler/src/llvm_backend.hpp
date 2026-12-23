@@ -72,6 +72,10 @@ public:
   enum class CodeModel { Host, Small, Large };
   void setCodeModel(CodeModel model);
 
+  // Generate for another platform, e.g. aarch64-linux-gnu. Object
+  // emission only: a cross-target module cannot be executed by the JIT.
+  void setTargetTriple(const std::string &triple);
+
   // Write the generated LLVM IR, so what the backend produced can be
   // inspected and asserted rather than inferred from an object.
   bool emitLlvmIr(const std::string &path);

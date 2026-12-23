@@ -18,16 +18,24 @@ public EventKind begin choice
     when TextChanged
     when Toggled
     when CloseRequested
+    when SelectionChanged
+    when ValueChanged
+    when DialogFinished
+    when ClipboardText
+    when Suspended
+    when Resumed
 end choice
 
-!!! A complete copied event. A close request has no widget target. Text and
-!!! checked state belong to the event snapshot, not to later widget state.
+!!! A complete copied event. Events about a whole window have no widget target.
+!!! Position is the selected item or slider value. Text, position and checked
+!!! state belong to the event snapshot, not to later widget state.
 public Event begin record
     field kind as EventKind
     field window as Window
     field target as nil.std.core.Option of Widget
     field content as text
     field checked as boolean
+    field position as number
 end record
 
 !!! Alias keeps a nested optional event readable in Result type applications.

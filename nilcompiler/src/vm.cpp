@@ -10,6 +10,7 @@
 #include "nil_contract.hpp"
 #include "dynamic_type.hpp"
 #include "ui_intrinsic.hpp"
+#include "game_intrinsic.hpp"
 #include "ordinary_io_intrinsic.hpp"
 #include "webview_intrinsic.hpp"
 #include "numeric_literal.hpp"
@@ -750,6 +751,7 @@ bool VM::finishMemoryProfile(const char *status, bool completed) noexcept {
   // This hook runs at every invocation terminal, even without profiling.
   // Paused debugger steps retain their UI until completion/reset.
   ui_.clear();
+  game_.reset();
   file_locks_.clear();
   webview_.clear();
   cancelKeyringOperations();
@@ -6313,6 +6315,13 @@ void VM::executeInstruction(const Instruction &instr) {
       else if (op == "widget") result = ui_.widget(text_arg(0), word_arg(1), text_arg(2));
       else if (op == "grid_attach") result = ui_.grid_attach(word_arg(0), word_arg(1), word_arg(2), word_arg(3), word_arg(4), word_arg(5));
       else if (op == "set_text") result = ui_.set_text(word_arg(0), text_arg(1));
+      else if (op == "set_image") result = ui_.set_image(word_arg(0), text_arg(1));
+      else if (op == "set_string") result = ui_.set_string(word_arg(0), text_arg(1), text_arg(2));
+      else if (op == "dialog") result = ui_.dialog(word_arg(0), text_arg(1), text_arg(2), text_arg(3));
+      else if (op == "dismiss_dialog") result = ui_.dismiss_dialog(word_arg(0));
+      else if (op == "set_clipboard") result = ui_.set_clipboard(word_arg(0), text_arg(1));
+      else if (op == "request_clipboard") result = ui_.request_clipboard(word_arg(0));
+      else if (op == "open_link") result = ui_.open_link(word_arg(0), text_arg(1));
       else if (op == "read_text") result = ui_.read_text(word_arg(0));
       else if (op == "set_number") result = ui_.set_number(word_arg(0), text_arg(1), word_arg(2));
       else if (op == "read_number") result = ui_.read_number(word_arg(0), text_arg(1));
@@ -6327,6 +6336,72 @@ void VM::executeInstruction(const Instruction &instr) {
       value.variant_name = result ? "Result::Ok" : "Result::Error";
       if (!result) value.payloads.push_back(std::move(result.error));
       else if (contract->output == ui::Output::text) value.payloads.push_back(std::move(result.text));
+      else value.payloads.push_back(result.number);
+      pushStack(std::move(value));
+      return;
+    }
+
+    if (lib_name == "intrinsic" && fn_name.rfind("game.v1.", 0) == 0) {
+      const auto contract = game::intrinsic(fn_name);
+      if (!contract) throw std::runtime_error("game: unknown intrinsic '" + fn_name + "'");
+      const auto declared = call_stack_.empty() ? functions_.end() : functions_.find(call_stack_.back().fn_name);
+      if (declared == functions_.end() ||
+          !game::signature_matches(*contract, declared->second.parameter_types, declared->second.return_type) ||
+          instr.args.size() != 4 || ui::abi_type(instr.args[3]) != contract->return_type() ||
+          args.size() != contract->parameters.size())
+        throw std::runtime_error(fn_name + " requires the exact game ABI " + game::signature(*contract));
+      if (contract->output == game::Output::capability) { pushStack(int64_t(game::available())); return; }
+      // Games call this many times per frame, so each schema is checked once.
+      if (!game_schemas_.count(fn_name)) {
+        std::size_t schemas = 0;
+        if (class_metadata_)
+          for (const auto &definition : class_metadata_->enums)
+            if (game::result_schema_matches(*contract, definition)) ++schemas;
+        if (schemas != 1)
+          throw std::runtime_error(fn_name + " requires the standard Result schema with exact Ok and Error payloads");
+        game_schemas_.insert(fn_name);
+      }
+      for (std::size_t index = 0; index < args.size(); ++index) {
+        const auto &type = contract->parameters[index];
+        const bool valid = type == "text" ? std::holds_alternative<std::string>(args[index])
+            : type == "f64" ? std::holds_alternative<double>(args[index]) : std::holds_alternative<int64_t>(args[index]);
+        if (!valid) throw std::runtime_error(fn_name + " argument " + std::to_string(index + 1) + " requires " + type);
+      }
+      auto text_arg = [&](std::size_t index) -> const std::string & { return std::get<std::string>(args[index]); };
+      auto word_arg = [&](std::size_t index) { return std::get<int64_t>(args[index]); };
+      auto real_arg = [&](std::size_t index) { return std::get<double>(args[index]); };
+      game::Result result;
+      const auto &op = contract->operation;
+      if (op == "open") result = game_.open(text_arg(0), word_arg(1), word_arg(2));
+      else if (op == "open_canvas") result = game_.open(text_arg(0), word_arg(1), word_arg(2), true);
+      else if (op == "load") result = game_.load(word_arg(0), text_arg(1), text_arg(2));
+      else if (op == "begin_frame") result = game_.begin_frame(word_arg(0), word_arg(1));
+      else if (op == "wait_frame") result = game_.begin_frame(word_arg(0), word_arg(1), true);
+      else if (op == "end_frame") result = game_.end_frame(word_arg(0));
+      else if (op == "close") result = game_.close(word_arg(0));
+      else if (op == "release") result = game_.release(word_arg(0));
+      else if (op == "camera") result = game_.camera(word_arg(0), real_arg(1), real_arg(2), real_arg(3), real_arg(4));
+      else if (op == "push_clip") result = game_.push_clip(word_arg(0), real_arg(1), real_arg(2), real_arg(3), real_arg(4));
+      else if (op == "pop_clip") result = game_.pop_clip(word_arg(0));
+      else if (op == "sprite") result = game_.sprite(word_arg(0), word_arg(1), real_arg(2), real_arg(3), real_arg(4), real_arg(5), real_arg(6), word_arg(7));
+      else if (op == "region") result = game_.region(word_arg(0), word_arg(1), word_arg(2), word_arg(3), word_arg(4));
+      else if (op == "shape") result = game_.shape(word_arg(0), text_arg(1), real_arg(2), real_arg(3), real_arg(4), real_arg(5), real_arg(6), word_arg(7));
+      else if (op == "text") result = game_.text(word_arg(0), word_arg(1), text_arg(2), real_arg(3), real_arg(4), real_arg(5), word_arg(6), word_arg(7));
+      else if (op == "text_width") result = game_.text_width(word_arg(0), word_arg(1), text_arg(2), real_arg(3));
+      else if (op == "read") result = game_.read(word_arg(0), text_arg(1), word_arg(2));
+      else if (op == "key") result = game_.key(word_arg(0), text_arg(1), word_arg(2));
+      else if (op == "event_text") result = game_.event_text(word_arg(0), word_arg(1));
+      else if (op == "set_text_input") result = game_.set_text_input(word_arg(0), word_arg(1));
+      else if (op == "write_clipboard") result = game_.write_clipboard(word_arg(0), text_arg(1));
+      else if (op == "read_clipboard") result = game_.read_clipboard(word_arg(0));
+      else if (op == "play") result = game_.play(word_arg(0), real_arg(1), word_arg(2));
+      else if (op == "set_volume") result = game_.set_volume(word_arg(0), real_arg(1));
+      else if (op == "stop") result = game_.stop(word_arg(0));
+      EnumValue value;
+      value.variant_name = result ? "Result::Ok" : "Result::Error";
+      if (!result) value.payloads.push_back(std::move(result.error));
+      else if (contract->output == game::Output::real) value.payloads.push_back(result.real);
+      else if (contract->output == game::Output::text) value.payloads.push_back(std::move(result.text));
       else value.payloads.push_back(result.number);
       pushStack(std::move(value));
       return;

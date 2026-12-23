@@ -25,6 +25,12 @@ end of a non-void function without returning fails; it does not supply an
 implicit result. Void calls and assignments produce no placeholder value.
 The arrow-body shorthand `fn square(x) -> i32 => x * x` is not implemented.
 
+## Compile-time properties
+
+Use [checked properties](properties.md) to prove a condition about a scalar
+function's result. Ny places `assert property` after the signature. Matrix
+uses `giving … always …` before `begin paragraph`.
+
 ## Parameters
 
 Required positional parameters and ordinary recursion work across textual NIL,

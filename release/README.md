@@ -4,24 +4,17 @@ This directory contains the reviewed dependency policy and redistribution
 notices. It is not an upload destination. The supported profile and installation
 instructions are in [the v1 manual](../docs/release/v1-profile.md).
 
-The candidate release is **1.0.0-rc.1**. It is not stable v1.0.0.
+The current version is **1.0.0**, published as a source release. Binary
+artifacts are assembled and qualified separately, as described here.
 
-## Current preparation status
-
-The framework remains **1.0.0-rc.1** during public source preparation. The
-standard library now has 16 logical modules and neutral `nil.std.*` imports
-(with legacy `ny.lang.*` aliases), including declaration reflection and bounded
-SQLite/PostgreSQL providers. Compiler-backed editor analysis is available for
-both Ny and Matrix. See the [analysis API](../docs/analysis-api.md),
-[database contract](../docs/standard-library/database.md), and
-[current findings](../matrix/docs/next-version-findings.md) for their scope.
+## Binary release status
 
 The current development build uses LLVM 21.1.8 and GCC 15.2.0. The reviewed
 dependency policy still covers LLVM 18.1.3 and GCC 13.3.0 on Ubuntu 24.04;
 its ABI ceilings and notices have not been relaxed to accept a newer build.
 An SDK that passes development tests is not a qualified replacement for that
-binary release. Before stable v1, resolve or explicitly exclude known
-correctness gaps, select the exact source/version identity, rebuild with the
+binary release. Before publishing binaries, select the exact source/version
+identity, rebuild with the
 reviewed release profile (or review a replacement), rerun the required
 qualification, and verify the renamed artifact contract with the publishing
 service. A private GitHub push is source preparation, not a stable release.

@@ -417,7 +417,7 @@ static void print_usage(std::ostream &out = std::cerr) {
       << "  -I, --sdk, --sdk-path <path>   Add an SDK/standard-library search "
          "root\n"
       << "  --no-typecheck                 Continue after type-checking "
-         "errors\n"
+         "errors except in units with proof obligations\n"
       << "  --to-nildata <path>            Convert strict JSON to NILData 1 on stdout\n"
       << "  --to-json <path>               Convert NILData 1 to strict JSON on stdout\n"
       << "  --import-nydata <path>         Import the legacy library format as NILData 1\n"
@@ -1704,7 +1704,7 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
     return checked && !analysis->signature_recovered ? 0 : 1;
   }
   if (!checked) {
-    if (!skip_typecheck) {
+    if (!skip_typecheck || checker.requires_proof_check()) {
       report_checker_diagnostics("Type checking failed:");
       return 1;
     } else if (g_verbosity_level >= 1) {

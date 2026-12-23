@@ -34,6 +34,24 @@ def terminate(process):
         process.wait(timeout=3)
 
 
+# A session bus which starts no services. With the desktop's own service files a
+# file dialog would start portal helpers that outlive the test.
+SESSION_BUS = '''<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig><type>session</type><listen>unix:tmpdir=/tmp</listen><auth>EXTERNAL</auth>
+<policy context="default"><allow send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/><allow own="*"/></policy>
+</busconfig>
+'''
+
+
+def session_command(directory):
+    if not shutil.which('dbus-run-session'):
+        return []
+    configuration = Path(directory) / 'session.conf'
+    configuration.write_text(SESSION_BUS, encoding='utf-8')
+    return ['dbus-run-session', '--config-file=' + str(configuration), '--']
+
+
 @contextmanager
 def isolated_display(xvfb):
     with tempfile.TemporaryDirectory(prefix='nil-ui-display-') as directory:
@@ -65,6 +83,7 @@ def isolated_display(xvfb):
                     env.pop(key, None)
                 env.update(DISPLAY=display, XAUTHORITY=str(authority),
                     GDK_BACKEND='x11', GSK_RENDERER='cairo', GTK_A11Y='none',
+                    GSETTINGS_BACKEND='memory', GIO_USE_VFS='local',
                     XDG_RUNTIME_DIR=str(root))
                 yield env
             finally:
@@ -269,11 +288,23 @@ def checked(command, env, timeout=180, capture_prefix=None):
             if process.stderr: process.stderr.close()
 
 
+CONTROLS_SUITE = 'nil.std.ui.desktop.controls'
+
+
+def validate_controls_report(report, llvm):
+    validate_suite_report(report, llvm, CONTROLS_SUITE,
+                          {'choices_ranges_and_passwords', 'menus_dialogs_and_clipboard'})
+
+
 def validate_desktop_report(report, llvm):
-    names = {'widgets_layout_and_model_binding', 'window_ownership_and_size_errors',
-             'dynamic_subtrees_and_effective_state'}
+    validate_suite_report(report, llvm, 'nil.std.ui.gtk.desktop', {
+        'widgets_layout_and_model_binding', 'window_ownership_and_size_errors',
+        'dynamic_subtrees_and_effective_state', 'text_areas_scrolling_and_images'})
+
+
+def validate_suite_report(report, llvm, suite, names):
     routes = {'vm', 'native'} if llvm == 'ON' else {'vm'}
-    expected = {(name, 'nil.std.ui.gtk.desktop', route) for name in names for route in routes}
+    expected = {(name, suite, route) for name in names for route in routes}
     tests = report['tests']
     assert report['schema'] == 'nil.test.results.v1' and not report['errors'], report
     assert len(tests) == len(expected), report
@@ -424,6 +455,7 @@ def main():
     parser.add_argument('--sdk', type=Path)
     parser.add_argument('--source', type=Path)
     parser.add_argument('--interaction-source', type=Path)
+    parser.add_argument('--controls-source', type=Path, help='Choices, menus and dialogs, where the provider has them.')
     parser.add_argument('--provider-test', type=Path)
     parser.add_argument('--lifecycle-test', type=Path)
     parser.add_argument('--appkit-input-driver', type=Path)
@@ -453,7 +485,7 @@ def main():
         base = [args.tester.resolve(), 'run', '--compiler', args.compiler.resolve(),
             '--interpreter', args.interpreter.resolve(), '--sdk-path', args.sdk.resolve(),
             '--format', 'json', '--jobs', '1', '--timeout', '30']
-        session = ['dbus-run-session', '--'] if shutil.which('dbus-run-session') else []
+        session = session_command(env['XDG_RUNTIME_DIR'])
         if args.provider_test:
             checked([*session, args.provider_test.resolve(), '--display'], env)
         if args.lifecycle_test:
@@ -464,6 +496,11 @@ def main():
         assert report['tests'] and not report['errors'], report
         assert all(test['status'] == 'passed' for test in report['tests']), report
         checks = len(report['tests'])
+        if args.controls_source:
+            controls = json.loads(checked([*session, *base, '--target', 'all' if args.llvm == 'ON' else 'vm',
+                '--filter', CONTROLS_SUITE, args.controls_source.resolve()], env).stdout)
+            validate_controls_report(controls, args.llvm)
+            checks += len(controls['tests'])
         for route in (['vm', 'native'] if args.llvm == 'ON' else ['vm']):
             command = [*session, *base, '--target', route, '--filter', 'nil.std.ui.gtk.interaction',
                        args.interaction_source.resolve()]

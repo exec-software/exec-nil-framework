@@ -23,6 +23,9 @@ produces and the per-context escaping it lowers to.
 The [vector norm reference](math-vectors.md) describes stable two- and
 three-component lengths, finite-value checks, and checked normalization shared
 by Ny and Matrix.
+The [checked arithmetic reference](checked-arithmetic.md) covers signed
+64-bit addition, subtraction, multiplication, division, remainder and negation
+that return `Option`.
 The [socket reference](sockets.md) defines TCP listening, accepting,
 connecting and transfer, with opaque handles the runtime closes for a program
 that does not, and the poll-based event loop that lets one process serve many
@@ -89,12 +92,21 @@ execution routes, and editor integration.
 ## Desktop UI
 
 `nil.std.ui` supplies checked windows, rows, columns, grids, labels, buttons,
-text entries, and checkboxes. Copied typed events and explicit text/flag models
+text entries, checkboxes, multi-line text areas, scroll areas and images. Copied typed events and explicit text/flag models
 keep application logic in Matrix; the shared runtime owns native resources.
 The provider uses GTK4 on Linux, Win32 on Windows and AppKit on macOS, returning
 an explanatory error when the required provider or a display is unavailable.
 See the [UI reference](ui.md)
-and [NIL² counter application](../../examples/projects/nil2-counter).
+and the NIL² [counter](../../examples/projects/nil2-counter) and
+[notes](../../examples/projects/nil2-notes) applications.
+
+## Games and application canvases
+
+`nil.std.game` opens a window to draw shapes, pictures and text in, reads the
+keyboard, mouse and touch, and plays sound on Linux and Windows. Use a fixed
+game canvas or a responsive layout with on-demand drawing, nested clipping
+and ordered pointer, scroll, key and UTF-8 text events. See the
+[canvas reference](game.md).
 
 ## NILData
 
@@ -143,6 +155,9 @@ descriptor-observed modification time, and SHA-256 together.
 then atomically publishes them; `replace=false` cannot clobber an existing
 entry (including a dangling symlink), while `replace=true` only replaces a
 regular entry observed during preflight and never follows the destination.
+Android uses a no-replace rename for new files because application storage
+can disallow hard links. If the filesystem cannot honor that operation,
+creation fails and leaves any existing destination intact.
 Callers requiring namespace containment must control the parent directory,
 because a path entry can change after preflight. These errors are path-redacted.
 On POSIX every publication is a fresh private `0600` inode, including
