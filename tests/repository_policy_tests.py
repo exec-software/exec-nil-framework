@@ -127,6 +127,88 @@ class RepositoryPolicyTests(unittest.TestCase):
         with patch.object(Path, "stat", guarded), self.assertRaisesRegex(RuntimeError, "cannot inspect"):
             list(policy.iter_repository_files(self.root))
 
+    # --- nil.project.v1 manifests ------------------------------------------
+    #
+    # The project driver rejects an unknown field outright, so a manifest
+    # carrying one cannot be described, built, run or tested. These controls
+    # exist because nothing checked every manifest in the repository and
+    # sdkinstaller carried `warningsASerrors` for long enough to be committed.
+
+    VALID_MANIFEST = """nildata 1
+object
+  schema is "nil.project.v1"
+  name is "sample"
+  entry is "src/main.ny"
+  includePaths is an array
+    item is "src"
+  end array
+  outputDirectory is "build"
+  analysis is an object
+    disabledRules is an array
+    end array
+    warningsAsErrors is false
+  end object
+end object
+"""
+
+    def test_valid_project_manifest_is_accepted(self):
+        self.write("sample/nil.project.nildata", self.VALID_MANIFEST)
+        result, _, stderr = self.run_policy()
+        self.assertEqual((result, stderr), (0, ""))
+
+    def test_unknown_analysis_field_is_reported(self):
+        self.write(
+            "sample/nil.project.nildata",
+            self.VALID_MANIFEST.replace("warningsAsErrors is false",
+                                        "warningsASerrors is false"),
+        )
+        result, _, stderr = self.run_policy()
+        self.assertEqual(result, 1)
+        self.assertIn("warningsASerrors", stderr)
+        self.assertIn("analysis field", stderr)
+
+    def test_unknown_top_level_field_is_reported(self):
+        self.write(
+            "sample/nil.project.nildata",
+            self.VALID_MANIFEST.replace('outputDirectory is "build"',
+                                        'outputDirectory is "build"\n  unknownField is "x"'),
+        )
+        result, _, stderr = self.run_policy()
+        self.assertEqual(result, 1)
+        self.assertIn("unknownField", stderr)
+
+    def test_duplicate_field_is_reported(self):
+        self.write(
+            "sample/nil.project.nildata",
+            self.VALID_MANIFEST.replace('outputDirectory is "build"',
+                                        'outputDirectory is "build"\n  name is "again"'),
+        )
+        result, _, stderr = self.run_policy()
+        self.assertEqual(result, 1)
+        self.assertIn("set more than once", stderr)
+
+    def test_missing_schema_is_reported(self):
+        self.write(
+            "sample/nil.project.nildata",
+            self.VALID_MANIFEST.replace('  schema is "nil.project.v1"\n', ""),
+        )
+        result, _, stderr = self.run_policy()
+        self.assertEqual(result, 1)
+        self.assertIn("schema", stderr)
+
+    def test_array_members_are_not_mistaken_for_fields(self):
+        # `item is ...` names an array member, not a field. Were the reader to
+        # treat it as one, every manifest with an includePaths entry would be
+        # reported, so the accepted case above would already fail -- this
+        # pins the reason rather than leaving it to coincidence.
+        self.write(
+            "sample/nil.project.nildata",
+            self.VALID_MANIFEST.replace('    item is "src"',
+                                        '    item is "src"\n    item is "lib"'),
+        )
+        result, _, stderr = self.run_policy()
+        self.assertEqual((result, stderr), (0, ""))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
