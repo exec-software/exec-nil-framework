@@ -1,4 +1,4 @@
-# NIL-0033: Disambiguating a name two modules both export
+# NIL-0035: Disambiguating a name two modules both export
 
 - **Status:** Proposed; nothing shipped. No program that compiles today would
   change, because such a program necessarily avoids the collision already.

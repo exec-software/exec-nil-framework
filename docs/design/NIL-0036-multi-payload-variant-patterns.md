@@ -1,4 +1,4 @@
-# NIL-0034: A multi-payload variant binds a tuple that cannot be read
+# NIL-0036: A multi-payload variant binds a tuple that cannot be read
 
 **Status:** Proposed
 **Date:** 2026-12-22

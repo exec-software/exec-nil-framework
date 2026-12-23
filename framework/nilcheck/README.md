@@ -139,7 +139,7 @@ layout
 
 `vec<T>` does not lower when `T` is a struct -- any struct, not just a Matrix
 record; a two-field Ny struct fails identically. A tool whose main data path is
-"a list of findings" meets that immediately. Filed as NIL-0032.
+"a list of findings" meets that immediately. Filed as NIL-0034.
 
 Two places where this tool *did* reshape itself rather than wait, because the
 cost was nil:

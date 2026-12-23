@@ -1,4 +1,4 @@
-# NIL-0032: A vector field whose element is not a scalar, on the native route
+# NIL-0034: A vector field whose element is not a scalar, on the native route
 
 - **Status:** Proposed; nothing shipped. The interpreted route already runs
   the programs below unchanged, so this is a backend capability rather than a
