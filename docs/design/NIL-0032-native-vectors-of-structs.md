@@ -1,4 +1,4 @@
-# NIL-0032: A vector of structs on the native route
+# NIL-0032: A vector field whose element is not a scalar, on the native route
 
 - **Status:** Proposed; nothing shipped. The interpreted route already runs
   the programs below unchanged, so this is a backend capability rather than a
@@ -9,8 +9,34 @@
 
 ## The gap
 
-`vec<T>` does not lower through the LLVM backend when `T` is a struct. Any
-struct, not a particular one:
+A `vec<T>` **struct field** does not lower through the LLVM backend unless `T`
+is a scalar. First met with `T` a struct, which is how this record was
+originally written; it is broader than that, and the boundary turns out to sit
+somewhere more useful than "structs".
+
+Three measurements fix it exactly:
+
+| Shape | Native |
+| --- | --- |
+| `vec<i32>` as a struct field | **lowers** — `array<i32>` is a scalar array |
+| `vec<text>` as a struct field | **refused** |
+| `vec<Struct>` as a struct field, or behind `vec`'s own `items` | **refused** |
+| `vec<text>` as a parameter, local or return | **lowers, and runs** |
+
+So it is not about structs and it is not about `vec`. It is about a struct
+*field* whose type is a vector of anything the native field rule does not
+already accept -- and that rule accepts scalars, `text` itself, and scalar
+arrays, but not a vector of `text`.
+
+The last row matters as much as the others: the same `vec<text>` that is
+refused as a field is fine as a parameter and a return value, verified by
+running a program that builds one, passes it, searches it and answers from it
+on both routes with identical output. Whatever the field rule is protecting,
+the value itself is representable.
+
+### The original case
+
+With `T` a struct:
 
 ```ny
 struct Plain
@@ -37,8 +63,26 @@ The same program runs interpreted and prints `1`.
 
 This was first met as `vec<Finding>` where `Finding` is a Matrix record, which
 made it look like a cross-language problem. It is not. A two-field Ny struct
-fails identically, so the boundary is `array<Struct>` inside `vec`, and the
-language of the declaration is irrelevant.
+fails identically, so the language of the declaration is irrelevant.
+
+And with `T` as `text`, which is no struct at all:
+
+```ny
+struct Holder
+    numbers: vec<i32>   # fine
+    names: vec<text>    # refused
+end struct
+```
+
+```
+[NativeCodegen] native struct schema 'vectextfield::Holder' field 'names' has
+unsupported or opaque type 'nil::std::collections::vec<String>'
+```
+
+A struct may therefore hold a vector of numbers and not a vector of names,
+which is a line that falls in an awkward place: an arena of parallel integer
+columns is expressible and the same arena with one column of identifiers is
+not.
 
 ## Why it matters more than it looks
 
@@ -64,6 +108,12 @@ workarounds available are:
 - Give up the native route.
 
 Three of those four change the program's design to suit the backend.
+
+Lambda now carries a fifth, forced by the `vec<text>` row above: identity is
+kept **outside** the document struct and passed alongside it, because a
+`vec<text>` column cannot be a field while a `vec<text>` parameter can. That is
+recorded in exec-lambda ADR 0007, and it is a backend limitation wearing the
+costume of an architectural decision.
 
 ## What is already supported
 
