@@ -2595,8 +2595,12 @@ void VM::executeInstruction(const Instruction &instr) {
       throw std::runtime_error("RET bypasses live fault state");
     if (!instr.args.empty() &&
         instr.args.front() == nil_nonvoid_fallthrough_operand) {
+      std::string where = "unknown";
+      if (!call_stack_.empty())
+        where = call_stack_.back().fn_name;
       throw std::runtime_error(
-          "non-void function reached compiler-generated fallthrough");
+          "non-void function reached compiler-generated fallthrough in '" +
+          where + "'");
     }
     if (!instr.args.empty())
       throw std::runtime_error("invalid RET operand");
@@ -5161,12 +5165,35 @@ void VM::executeInstruction(const Instruction &instr) {
 
     // --- Additional Dir Intrinsics ---
     if (fn_name == "dir.create_all") {
-      if (args.size() == 1) {
-        std::error_code ec;
-        pushStack(
-            (int64_t)(fs::create_directories(get_str(args[0]), ec) ? 1 : 0));
-      } else
-        pushStack((int64_t)0);
+      // Declared Result<bool, text> (ordinary_io contract, Output::result):
+      // the payload must be an EnumValue, not a raw integer.  Pushing a bare
+      // int64 here left IS_VARIANT matching no variant when a caller asked
+      // .is_error, which fell through to the compiler-generated nonvoid
+      // return trap — the "non-void function reached compiler-generated
+      // fallthrough" runtime error.  Ok carries 1 when the directory is
+      // present afterwards (it may have been there already; "present" is the
+      // question a caller is asking); Error carries why it is not.
+      auto reply = [&](bool ok, bool present, const std::string &error) {
+        EnumValue result;
+        result.variant_name = ok ? "Result::Ok" : "Result::Error";
+        if (ok) result.payloads.push_back(static_cast<int64_t>(present ? 1 : 0));
+        else result.payloads.push_back(error);
+        pushStack(result);
+      };
+      if (args.size() != 1 || !std::holds_alternative<std::string>(args[0])) {
+        reply(false, false, "dir.create_all: expected a text path");
+        return;
+      }
+      const std::string &path = std::get<std::string>(args[0]);
+      std::error_code ec;
+      const bool created = fs::create_directories(path, ec);
+      if (ec) {
+        reply(false, false, "dir.create_all: " + ec.message());
+        return;
+      }
+      // create_directories returns false when the directory already existed,
+      // which is still success for the caller's question.
+      reply(true, created || fs::is_directory(path, ec), ec ? "" : "");
       return;
     }
     if (fn_name == "dir.delete_all") {
