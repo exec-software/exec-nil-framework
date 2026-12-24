@@ -27,7 +27,7 @@ are first-party packages rather than standard-library modules and live in
 The active tree contains 84 sources (72 Ny and 12 Matrix) organized into 19
 logical SDK modules:
 `prelude` plus `nil.std.core`, `collections`, `datetime`, `db`, `diagnostics`,
-`io`, `markup`, `math`, `net`, `nildata`, `reflection`, `runtime`, `security`, `system`, `testing`, `text`,
+`io`, `markup`, `math`, `net`, `nildata`, `nilmarkup`, `reflection`, `runtime`, `security`, `system`, `testing`, `text`,
 `threading`, and `ui`. The SDK packaging gate compiles every logical module with normal
 type checking, emits a NIL library (v2, or v4 when carrying classes), and fails
 atomically rather than publishing a partial set. Matrix sources retain their
@@ -64,6 +64,14 @@ for execution evidence and current scope.
 escaping for checked markup blocks in Ny and Matrix. See the
 [markup contract](../docs/standard-library/markup.md) for supported HTML contexts
 and the explicit trusted `raw` bypass.
+
+`nil.std.nilmarkup` reads NILMarkup documents ([NIL-0037](../docs/design/NIL-0037-nilmarkup.md)):
+prose in Markdown's inline spelling, plus named blocks whose bodies are NILData
+fields. Nothing in it executes anything — a `run` block is declared, and a
+`result` carries the hash of the source it came from, so recorded output rots
+visibly instead of silently. See the
+[NILMarkup contract](../docs/standard-library/nilmarkup.md). Not to be confused
+with `nil.std.markup`, which is escaping for the `begin markup` literal.
 
 `nil.std.nildata` replaces NyData with versioned data blocks, one array kind,
 exact numeric tokens and checked JSON interchange. The compiler conversions and

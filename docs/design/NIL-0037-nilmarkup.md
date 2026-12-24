@@ -1,6 +1,10 @@
 # NIL-0037: NILMarkup, and rendering that never executes
 
-- **Status:** Proposed. No parser, library or tool exists yet.
+- **Status:** Proposed. **A reader exists**: `nil.std.nilmarkup` parses
+  documents, reports result staleness and renders to text, under
+  `nil.nilmarkup-routes`. No executor, no NILHTML rendering, and no tool
+  renders a project's pages yet. A record stays Proposed until the whole of it
+  ships.
 - **Scope:** A document notation for the framework, its standard library
   surface `nil.std.nilmarkup`, and its relationship to NILData and NILHTML.
 
@@ -82,6 +86,27 @@ grammar invented here. This is the central structural decision: one value
 model, one set of escaping rules, one implementation to get right. Literal text
 uses the `begin text` form already in the language, so code and output can
 contain braces, quotes and closing-marker words without ambiguity.
+
+**Correction, found by implementing this.** `begin text` is *Matrix's* form.
+NILData does not have it and refuses it:
+
+```text
+nildata 1
+object
+  source begin text
+print("hello")
+  end text
+end object
+
+  -> expected 'is' followed by a value at line 4
+```
+
+while the quoted spelling of the same value loads and round-trips. The reader
+therefore lifts `begin text` spans itself and re-encodes each as a quoted
+NILData string before handing the body to `loads`, so NILData remains the only
+value model and the only escaping implementation for values and nilmarkup
+handles only the literal-block *spelling*. Whether NILData should gain the form
+instead is open question 6.
 
 ### Rendering never executes
 
@@ -174,6 +199,18 @@ rendering is not.
    prose; whether numbering is authored or assigned at render time is open.
 4. **The executor itself**, including its sandbox, is deliberately out of scope
    here and needs its own record before any execution ships.
+6. **Whether NILData should gain `begin text`.** This record assumed it had the
+   form; it does not, and the reader works around that by lifting literals and
+   re-encoding them. The workaround is small and keeps one value model, but it
+   does mean a literal's *spelling* is nilmarkup's business while its *value*
+   is NILData's, which is one more seam than the "one implementation to get
+   right" decision wanted. Giving NILData the form would remove the seam and
+   would change NIL-0017's notation, so it needs that record's agreement.
+7. **Whether an unknown block should be refused.** The reader refuses one,
+   because rendering it as prose would silently turn structure into text. That
+   makes every future block kind a breaking change for documents that use it,
+   which is the usual cost of a closed set and is worth stating rather than
+   discovering.
 5. **Whether shell belongs in the starting language set.** Found by writing the
    first document in this notation: the commonest thing a document does is show
    a tool's own output, and a tool is invoked as a command, which NIL and
