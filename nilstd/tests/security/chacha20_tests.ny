@@ -74,8 +74,16 @@ pub fn test_chacha20_rfc8439_242() -> bool
     end while
     let plaintext = chacha20_test_bytes(pt_vals)
 
-    let ciphertext = chacha20_xor(key, nonce, 1 as u32, plaintext)
+    let ciphertext_result = chacha20_xor(key, nonce, 1 as u32, plaintext)
+    if ciphertext_result.is_error() then
+        println("[FAIL] ChaCha20 returned an error: " + ciphertext_result.unwrap_error())
+        return false
+    end if
+    return chacha20_check_242(ciphertext_result.unwrap(), plaintext.length())
+end fn
 
+# Compare a ciphertext against the RFC 8439 2.4.2 expected first 16 bytes.
+fn chacha20_check_242(ciphertext: vec<u8>, pt_len: i32) -> bool
     # RFC 8439 2.4.2 expected ciphertext, first 16 bytes:
     #   6e 2e 35 9a 25 68 f9 80 41 ba 07 28 dd 0d 69 81
     let mut expected_vals: vec<i32> = vec<i32>.new()
@@ -96,7 +104,7 @@ pub fn test_chacha20_rfc8439_242() -> bool
     expected_vals.push(105)
     expected_vals.push(129)
     let expected_first16 = expected_vals
-    let mut ok = ciphertext.length() == plaintext.length()
+    let mut ok = ciphertext.length() == pt_len
     let mut k: i32 = 0
     while k < 16 do
         match expected_first16.get(k)
@@ -141,9 +149,20 @@ pub fn test_chacha20_round_trip() -> bool
     end while
     let message = chacha20_test_bytes(msg_vals)
 
-    let encrypted = chacha20_xor(key, nonce, 1 as u32, message)
-    let decrypted = chacha20_xor(key, nonce, 1 as u32, encrypted)
+    let encrypted_result = chacha20_xor(key, nonce, 1 as u32, message)
+    if encrypted_result.is_error() then
+        println("[FAIL] ChaCha20 round trip errored: " + encrypted_result.unwrap_error())
+        return false
+    end if
+    let decrypted_result = chacha20_xor(key, nonce, 1 as u32, encrypted_result.unwrap())
+    if decrypted_result.is_error() then
+        println("[FAIL] ChaCha20 decrypt errored: " + decrypted_result.unwrap_error())
+        return false
+    end if
+    return chacha20_check_round_trip(message, decrypted_result.unwrap())
+end fn
 
+fn chacha20_check_round_trip(message: vec<u8>, decrypted: vec<u8>) -> bool
     let mut ok = decrypted.length() == message.length()
     let mut k: i32 = 0
     while k < message.length() do
@@ -170,12 +189,59 @@ pub fn test_chacha20_round_trip() -> bool
     end if
 end fn
 
+# Test: a wrong-sized key or nonce is refused, not silently used.
+pub fn test_chacha20_rejects_bad_sizes() -> bool
+    let good_key = chacha20_test_key()
+    let mut good_nonce: vec<i32> = vec<i32>.new()
+    let mut i: i32 = 0
+    while i < 12 do
+        good_nonce.push(0)
+        i = i + 1
+    end while
+    let nonce = chacha20_test_bytes(good_nonce)
+    let mut data: vec<i32> = vec<i32>.new()
+    data.push(1)
+    data.push(2)
+    data.push(3)
+    let payload = chacha20_test_bytes(data)
+
+    # A 31-byte key must be refused.
+    let mut short_key_vals: vec<i32> = vec<i32>.new()
+    let mut j: i32 = 0
+    while j < 31 do
+        short_key_vals.push(j)
+        j = j + 1
+    end while
+    let short_key = chacha20_test_bytes(short_key_vals)
+    let bad_key_rejected = chacha20_xor(short_key, nonce, 1 as u32, payload).is_error()
+
+    # An 11-byte nonce must be refused.
+    let mut short_nonce: vec<u8> = vec<u8>.new()
+    let mut k: i32 = 0
+    while k < 11 do
+        short_nonce.push(0)
+        k = k + 1
+    end while
+    let bad_nonce_rejected = chacha20_xor(good_key, short_nonce, 1 as u32, payload).is_error()
+
+    if bad_key_rejected and bad_nonce_rejected then
+        println("[pass] ChaCha20 rejects wrong-sized key and nonce")
+        return true
+    else
+        println("[FAIL] ChaCha20 rejected a wrong-sized key or nonce")
+        return false
+    end if
+end fn
+
 pub fn main() -> i32
     let mut all_ok = true
     if not test_chacha20_rfc8439_242() then
         all_ok = false
     end if
     if not test_chacha20_round_trip() then
+        all_ok = false
+    end if
+    if not test_chacha20_rejects_bad_sizes() then
         all_ok = false
     end if
     if all_ok then

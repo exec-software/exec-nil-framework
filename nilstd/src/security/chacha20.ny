@@ -178,19 +178,58 @@ fn chacha20_store_word(out: vec<u8>, value: u32) -> void
     out.push(((value >> 24 as u32) & 0xFF as u32) as u8)
 end fn
 
+# ChaCha20 uses a 256-bit key and a 96-bit nonce.  These are the only valid
+# sizes; anything else is a programming error, not something to paper over.
+const CHACHA20_KEY_LEN: i32 = 32
+const CHACHA20_NONCE_LEN: i32 = 12
+
+# Validate the key and nonce.  Returns an error text when either is the wrong
+# size, or an empty text when both are valid.  A wrong-sized key or nonce would
+# otherwise read past the end of the byte slice and silently produce keystream
+# from zero-filled padding — which looks like it works and is not.
+fn chacha20_validate(key: vec<u8>, nonce: vec<u8>) -> text
+    if key.length() != CHACHA20_KEY_LEN then
+        return "chacha20: key must be exactly 32 bytes"
+    end if
+    if nonce.length() != CHACHA20_NONCE_LEN then
+        return "chacha20: nonce must be exactly 12 bytes"
+    end if
+    return ""
+end fn
+
 # Generate len bytes of keystream from key/nonce/counter.  counter is the
-# starting block counter; it increments once per 64-byte block.
-pub fn chacha20_keystream(key: vec<u8>, nonce: vec<u8>, counter: u32, len: i32) -> vec<u8>
+# starting block counter; it increments once per 64-byte block.  The counter is
+# a 32-bit word, so a single (key, nonce) pair is limited to 2^32 blocks
+# (256 GiB); this function refuses to wrap it, because wrapping would reuse the
+# keystream and break the cipher outright.
+pub fn chacha20_keystream(key: vec<u8>, nonce: vec<u8>, counter: u32, len: i32) -> Result<vec<u8>, text>
+    let invalid = chacha20_validate(key, nonce)
+    if invalid != "" then
+        return Result.Error<vec<u8>, text>(invalid)
+    end if
+    if len < 0 then
+        return Result.Error<vec<u8>, text>("chacha20: keystream length must not be negative")
+    end if
+    # The last block index this call will reach.  If starting at `counter` and
+    # producing `len` bytes would push the counter past 2^32-1, refuse.
+    let blocks_needed = (len + 63) / 64
+    if blocks_needed > 0 then
+        let last_block = counter + (blocks_needed - 1) as u32
+        if last_block < counter then
+            # the addition wrapped past 2^32
+            return Result.Error<vec<u8>, text>("chacha20: block counter would overflow; use a fresh nonce")
+        end if
+    end if
     let mut out: vec<u8> = vec<u8>.new()
     let mut produced: i32 = 0
     let mut block_counter = counter
     while produced < len do
         let block = chacha20_block(key, block_counter, nonce)
         let mut i: i32 = 0
+        let mut done = false
         while i < 64 do
             if produced >= len then
-                # stop mid-block once we have enough
-                let break_inner = true
+                done = true
                 i = 64
             else
                 let ks_byte = chacha20_byte_at(block, i)
@@ -199,15 +238,23 @@ pub fn chacha20_keystream(key: vec<u8>, nonce: vec<u8>, counter: u32, len: i32) 
                 i = i + 1
             end if
         end while
+        if done then
+            produced = len
+        end if
         block_counter = block_counter + 1 as u32
     end while
-    return out
+    return Result.Ok<vec<u8>, text>(out)
 end fn
 
 # Encrypt or decrypt (the same operation) data with key and nonce.  The counter
-# starts at the given value (commonly 1 for a message nonce at 0).
-pub fn chacha20_xor(key: vec<u8>, nonce: vec<u8>, counter: u32, data: vec<u8>) -> vec<u8>
-    let keystream = chacha20_keystream(key, nonce, counter, data.length())
+# starts at the given value (commonly 1 for a message nonce at 0).  Returns an
+# error when the key or nonce is the wrong size, or the counter would overflow.
+pub fn chacha20_xor(key: vec<u8>, nonce: vec<u8>, counter: u32, data: vec<u8>) -> Result<vec<u8>, text>
+    let keystream_result = chacha20_keystream(key, nonce, counter, data.length())
+    if keystream_result.is_error() then
+        return Result.Error<vec<u8>, text>(keystream_result.unwrap_error())
+    end if
+    let keystream = keystream_result.unwrap()
     let mut out: vec<u8> = vec<u8>.new()
     let mut i: i32 = 0
     while i < data.length() do
@@ -216,5 +263,5 @@ pub fn chacha20_xor(key: vec<u8>, nonce: vec<u8>, counter: u32, data: vec<u8>) -
         out.push(d ^ k as u8)
         i = i + 1
     end while
-    return out
+    return Result.Ok<vec<u8>, text>(out)
 end fn
