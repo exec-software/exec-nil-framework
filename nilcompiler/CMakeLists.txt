@@ -11,6 +11,8 @@ include(GNUInstallDirs)
 find_package(Threads REQUIRED)
 
 option(NIL_ENABLE_LLVM "Enable the optional LLVM native backend" ON)
+option(NIL_ENABLE_OPENSSL_TLS "Enable interpreter TLS on Linux using OpenSSL 3" OFF)
+option(NIL_ENABLE_LIBSECRET_KEYRING "Enable interpreter desktop keyring on Linux using libsecret" OFF)
 set(
     NIL_NATIVE_LINKER_DRIVER
     "${CMAKE_CXX_COMPILER}"
@@ -33,6 +35,7 @@ set(NILCOMPILER_CORE_SOURCES
     src/matrix_hag_bridge.cpp
     src/codegen.cpp
     src/vm.cpp
+    src/keyring_support.cpp
     src/preprocessor.cpp
     src/type_checker.cpp
     src/proof_check.cpp
@@ -124,6 +127,26 @@ nil_apply_version(nilcompiler_core)
 target_compile_features(nilcompiler_core PUBLIC cxx_std_17)
 set_target_properties(nilcompiler_core PROPERTIES CXX_EXTENSIONS OFF)
 target_link_libraries(nilcompiler_core PUBLIC nilruntime)
+
+if(NIL_ENABLE_OPENSSL_TLS)
+    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        message(FATAL_ERROR "NIL_ENABLE_OPENSSL_TLS is currently supported on Linux")
+    endif()
+    find_package(OpenSSL 3.0 REQUIRED COMPONENTS SSL)
+    target_sources(nilcompiler_core PRIVATE src/net_tls.cpp)
+    target_compile_definitions(nilcompiler_core PRIVATE NIL_ENABLE_OPENSSL_TLS)
+    target_link_libraries(nilcompiler_core PRIVATE OpenSSL::SSL)
+endif()
+
+if(NIL_ENABLE_LIBSECRET_KEYRING)
+    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        message(FATAL_ERROR "NIL_ENABLE_LIBSECRET_KEYRING is currently supported on Linux")
+    endif()
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(NIL_LIBSECRET REQUIRED IMPORTED_TARGET libsecret-1>=0.20)
+    target_compile_definitions(nilcompiler_core PRIVATE NIL_ENABLE_LIBSECRET_KEYRING)
+    target_link_libraries(nilcompiler_core PRIVATE PkgConfig::NIL_LIBSECRET)
+endif()
 
 # Only the compiler discharges properties. No generated program needs a
 # solver. ON makes a missing dependency an error for release/CI builds.

@@ -1,0 +1,18 @@
+nildata 1
+object
+  schema is "nilcheck.profile.v1"
+  name is "ci"
+  style is an object
+    indentWidth is 4
+    maxLineLength is 0
+    allowTabIndent is false
+    requireFinalNewline is true
+    allowTrailingWhitespace is false
+    allowCarriageReturn is false
+  end object
+  rules is an object
+    disabled is an array
+      item is "style.line-length"
+    end array
+  end object
+end object

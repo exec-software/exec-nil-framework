@@ -1,0 +1,111 @@
+book nil.tests.keyring
+
+read everything from nil.std.core
+read nil.std.security.keyring
+read nil.std.system.std_sys
+read nil.std.threading
+read nil.std.datetime.std_time
+
+constant application as text is "org.nilframework.contract"
+constant other as text is "org.nilframework.contract.other"
+constant account as text is "isolated-profile/account:one"
+constant first-secret as text is "fixture-secret-first-☃"
+constant next-secret as text is "fixture-secret-replacement-λ"
+
+wait-ticket receives launched as Result of number, text, expected as text, expected-secret as text returns boolean begin paragraph
+    when launched.is-error with nothing then give no end when
+    value ticket is launched.unwrap with nothing
+    value deadline is (nil.std.datetime::monotonic_milliseconds with nothing) plus 6000
+    repeat while (nil.std.datetime::monotonic_milliseconds with nothing) is less than deadline
+        value received is nil.std.security::keyring_poll with ticket
+        when received.is-error with nothing then give no end when
+        value reply is received.unwrap with nothing
+        when reply.status equals "pending" then
+            when reply.secret does not equal "" or reply.complaint does not equal "" then give no end when
+            evaluate sleep-ms with 5
+            continue repeating
+        end when
+        value stale is nil.std.security::keyring_poll with ticket
+        when stale.is-ok with nothing then give no end when
+        when reply.status does not equal expected then
+            say "Unexpected keyring state " plus reply.status plus "."
+            give no
+        end when
+        when expected equals "unavailable" and reply.complaint equals "" then give no end when
+        give reply.secret equals expected-secret
+    end repeat
+    give no
+end paragraph
+
+available returns Result of number, text begin paragraph
+    give nil.std.security::keyring_available_begin with nothing
+end paragraph
+
+lookup receives app as text, key as text returns Result of number, text begin paragraph
+    give nil.std.security::keyring_lookup_begin with app, key
+end paragraph
+
+store receives app as text, key as text, secret-value as text returns Result of number, text begin paragraph
+    give nil.std.security::keyring_store_begin with app, key, secret-value
+end paragraph
+
+remove receives app as text, key as text returns Result of number, text begin paragraph
+    give nil.std.security::keyring_remove_begin with app, key
+end paragraph
+
+all-unavailable returns number begin paragraph
+    when not (wait-ticket with (available with nothing), "unavailable", "") then give 10 end when
+    when not (wait-ticket with (lookup with application, account), "unavailable", "") then give 11 end when
+    when not (wait-ticket with (store with application, account, first-secret), "unavailable", "") then give 12 end when
+    when not (wait-ticket with (remove with application, account), "unavailable", "") then give 13 end when
+    give 0
+end paragraph
+
+exercise returns number begin paragraph
+    when not (wait-ticket with (available with nothing), "ready", "") then give 20 end when
+    when not (wait-ticket with (lookup with application, account), "missing", "") then give 21 end when
+    when not (wait-ticket with (remove with application, account), "missing", "") then give 22 end when
+    when not (wait-ticket with (store with application, account, first-secret), "ready", "") then give 23 end when
+    when not (wait-ticket with (lookup with application, account), "ready", first-secret) then give 24 end when
+    when not (wait-ticket with (lookup with other, account), "missing", "") then give 25 end when
+    when not (wait-ticket with (store with other, account, first-secret), "ready", "") then give 26 end when
+    when not (wait-ticket with (store with application, account, next-secret), "ready", "") then give 27 end when
+    when not (wait-ticket with (lookup with application, account), "ready", next-secret) then give 28 end when
+    when not (wait-ticket with (lookup with other, account), "ready", first-secret) then give 29 end when
+    when (lookup with "bad namespace", account).is-ok with nothing then give 30 end when
+    when (store with application, account, "").is-ok with nothing then give 31 end when
+    value to-cancel is available with nothing
+    when to-cancel.is-error with nothing then give 32 end when
+    value ticket is to-cancel.unwrap with nothing
+    value cancelled is nil.std.security::keyring_cancel with ticket
+    when (cancelled.is-error with nothing) or not (cancelled.unwrap with nothing) then give 33 end when
+    value repeated is nil.std.security::keyring_cancel with ticket
+    when (repeated.is-error with nothing) or (repeated.unwrap with nothing) then give 34 end when
+    when (nil.std.security::keyring_poll with ticket).is-ok with nothing then give 35 end when
+    give 0
+end paragraph
+
+read-and-remove returns number begin paragraph
+    when not (wait-ticket with (lookup with application, account), "ready", next-secret) then give 41 end when
+    when not (wait-ticket with (remove with application, account), "ready", "") then give 42 end when
+    when not (wait-ticket with (lookup with application, account), "missing", "") then give 43 end when
+    when not (wait-ticket with (remove with application, account), "missing", "") then give 44 end when
+    when not (wait-ticket with (remove with other, account), "ready", "") then give 45 end when
+    give 0
+end paragraph
+
+main returns number begin paragraph
+    value mode is nil.std.system::arg with 0
+    consider mode
+        when "unavailable" then give all-unavailable with nothing
+        when "timeout" then give when (wait-ticket with (available with nothing), "unavailable", "") give 0 otherwise give 14 end when
+        when "exercise" then give exercise with nothing
+        when "remove" then give read-and-remove with nothing
+        when "teardown" then begin block
+            value abandoned is lookup with application, account
+            when abandoned.is-error with nothing then give 50 end when
+            give 0
+        end block
+        otherwise give 51
+    end consider
+end paragraph

@@ -1,0 +1,17 @@
+nildata 1
+object
+  schema is "nilcheck.profile.v1"
+  name is "nil-ny"
+  style is an object
+    indentWidth is 4
+    maxLineLength is 100
+    allowTabIndent is false
+    requireFinalNewline is true
+    allowTrailingWhitespace is false
+    allowCarriageReturn is false
+  end object
+  rules is an object
+    disabled is an array
+    end array
+  end object
+end object
