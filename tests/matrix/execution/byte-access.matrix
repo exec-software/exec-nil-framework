@@ -48,5 +48,20 @@ main returns number begin paragraph
     !!! Outside the byte range there is nothing to give.
     say nil.std.text::length with s being (nil.std.text::from_byte with code being 256)
     say nil.std.text::length with s being (nil.std.text::from_byte with code being 0 minus 1)
+    value source is "café" plus (nil.std.text::from_byte with 0)
+        plus (nil.std.text::from_byte with 255)
+    value copied is nil.std.text::to_bytes with source
+    when (the length of copied) does not equal 7
+        or (copied at 3) does not equal (195 becomes override byte)
+        or (copied at 4) does not equal (169 becomes override byte)
+        or (copied at 5) does not equal (0 becomes override byte)
+        or (copied at 6) does not equal (255 becomes override byte) then
+        give 1
+    end when
+    when (nil.std.text::from_bytes with copied) does not equal source then give 2 end when
+    when (the length of (nil.std.text::to_bytes with "")) does not equal 0 then give 3 end when
+    set copied at 0 to 81 becomes override byte
+    when (copied at 0) does not equal (81 becomes override byte)
+        or (nil.std.text::byte_at with source, 0) does not equal 99 then give 4 end when
     give 0
 end paragraph
