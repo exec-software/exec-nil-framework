@@ -1,0 +1,268 @@
+!!! Parser checks.
+!!!
+!!! Each check parses a program and compares its whole rendered tree, rather
+!!! than poking one field.  A shape check that only looks at the root passes
+!!! happily while the children are wrong.
+!!!
+!!! Copyright MMVIII - MMXXVI Execute Software.  All rights reserved.
+
+book goblin.tests.parser
+
+read nil.std.core
+read nil.std.text
+read everything from goblin.tests.harness
+read everything from goblin.parser
+read everything from goblin.ast
+read everything from goblin.form
+
+
+!!! --- Parse and render, or render the complaint so a failure reads well.
+
+shape-of receives source as text returns text begin paragraph
+    value parsed is parse with source being source
+    when not parsed.ok then
+        give "!error " plus parsed.complaint
+    end when
+    give render with nodes being parsed.nodes, which being parsed.root
+end paragraph
+
+
+refused receives source as text returns boolean begin paragraph
+    give not (parse with source being source).ok
+end paragraph
+
+
+complaint-of receives source as text returns text begin paragraph
+    value parsed is parse with source being source
+    when parsed.ok then
+        give "<accepted>"
+    end when
+    give parsed.complaint
+end paragraph
+
+
+public parser-tests returns nothing begin paragraph
+    say ""
+    say "goblin.parser — statements"
+
+    evaluate same-text with label being "an empty program",
+        actual being (shape-of with source being ""), expected being "(program)"
+
+    evaluate same-text with label being "blank lines are not statements",
+        actual being (shape-of with source being (newline plus newline)),
+        expected being "(program)"
+
+    evaluate same-text with label being "a let binding",
+        actual being (shape-of with source being "let x = 1"),
+        expected being "(program (let " plus quote plus "x" plus quote plus " (int "
+            plus quote plus "1" plus quote plus ")))"
+
+    evaluate same-text with label being "a version declaration is kept, not discarded",
+        actual being (shape-of with source being ("goblin 0.1" plus newline plus "x")),
+        expected being "(program (version " plus quote plus "0.1" plus quote plus ") (express (name "
+            plus quote plus "x" plus quote plus ")))"
+
+    evaluate same-text with label being "a semicolon separates statements",
+        actual being (shape-of with source being "a; b"),
+        expected being "(program (express (name " plus quote plus "a" plus quote
+            plus ")) (express (name " plus quote plus "b" plus quote plus ")))"
+
+    say ""
+    say "goblin.parser — expressions"
+
+    evaluate same-text with label being "a qualified name",
+        actual being (shape-of with source being "fs.list"),
+        expected being "(program (express (name " plus quote plus "fs.list" plus quote plus ")))"
+
+    evaluate same-text with label being "a call with a named argument",
+        actual being (shape-of with source being "path(of: 1)"),
+        expected being "(program (express (call " plus quote plus "path" plus quote
+            plus " (args (arg " plus quote plus "of" plus quote plus " (int "
+            plus quote plus "1" plus quote plus "))))))"
+
+    evaluate same-text with label being "a call with no arguments",
+        actual being (shape-of with source being "now()"),
+        expected being "(program (express (call " plus quote plus "now" plus quote plus " (args))))"
+
+    evaluate same-text with label being "booleans are their own kind",
+        actual being (shape-of with source being "true"),
+        expected being "(program (express (bool " plus quote plus "true" plus quote plus ")))"
+
+    evaluate same-text with label being "a list",
+        actual being (shape-of with source being "[1, 2]"),
+        expected being "(program (express (list (int " plus quote plus "1" plus quote
+            plus ") (int " plus quote plus "2" plus quote plus "))))"
+
+    evaluate same-text with label being "a record",
+        actual being (shape-of with source being "{ a: 1 }"),
+        expected being "(program (express (record (field " plus quote plus "a" plus quote
+            plus " (int " plus quote plus "1" plus quote plus ")))))"
+
+    evaluate same-text with label being "a trailing comma is accepted",
+        actual being (shape-of with source being "[1,]"),
+        expected being "(program (express (list (int " plus quote plus "1" plus quote plus "))))"
+
+    evaluate same-text with label being "a group is transparent",
+        actual being (shape-of with source being "(1)"),
+        expected being "(program (express (int " plus quote plus "1" plus quote plus ")))"
+
+    evaluate same-text with label being "the question mark propagates",
+        actual being (shape-of with source being "a?"),
+        expected being "(program (express (try (name " plus quote plus "a" plus quote plus "))))"
+
+    say ""
+    say "goblin.parser — pipelines"
+
+    evaluate same-text with label being "one stage",
+        actual being (shape-of with source being "a |> b(c: 1)"),
+        expected being "(program (express (pipeline (name " plus quote plus "a" plus quote
+            plus ") (call " plus quote plus "b" plus quote plus " (args (arg "
+            plus quote plus "c" plus quote plus " (int " plus quote plus "1" plus quote plus ")))))))"
+
+    evaluate same-text with label being "a single primary is not a pipeline node",
+        actual being (shape-of with source being "a"),
+        expected being "(program (express (name " plus quote plus "a" plus quote plus ")))"
+
+    evaluate is-true with label being "a stage must be a call, not a bare name",
+        actual being (refused with source being "a |> b")
+
+    evaluate same-text with label being "and it says why",
+        actual being (complaint-of with source being "a |> b"),
+        expected being "a pipeline stage is a call, so " plus quote plus "b" plus quote
+            plus " needs its arguments"
+
+    say ""
+    say "goblin.parser — authority"
+
+    evaluate same-text with label being "invoke carries its rite, args and bindings",
+        actual being (shape-of with source being "invoke fs.list(at: 1) with [read]"),
+        expected being "(program (express (invoke " plus quote plus "fs.list" plus quote
+            plus " (args (arg " plus quote plus "at" plus quote plus " (int "
+            plus quote plus "1" plus quote plus "))) (authority (binding "
+            plus quote plus "read" plus quote plus ")))))"
+
+    evaluate same-text with label being "preview is tagged apart from invoke",
+        actual being (shape-of with source being "preview fs.write(at: 1) with [w]"),
+        expected being "(program (express (preview " plus quote plus "fs.write" plus quote
+            plus " (args (arg " plus quote plus "at" plus quote plus " (int "
+            plus quote plus "1" plus quote plus "))) (authority (binding "
+            plus quote plus "w" plus quote plus ")))))"
+
+    evaluate same-text with label being "an empty authority clause is still explicit",
+        actual being (shape-of with source being "invoke a.b() with []"),
+        expected being "(program (express (invoke " plus quote plus "a.b" plus quote
+            plus " (args) (authority))))"
+
+    evaluate is-true with label being "invoke without a with clause is refused",
+        actual being (refused with source being "invoke fs.list(at: 1)")
+
+    evaluate same-text with label being "and the complaint names what is missing",
+        actual being (complaint-of with source being "invoke fs.list(at: 1)"),
+        expected being "invoke must name the bindings it presents, with a "
+            plus quote plus "with" plus quote plus " clause"
+
+    evaluate is-true with label being "commit needs a with clause too",
+        actual being (refused with source being "commit(p)")
+
+    evaluate same-text with label being "commit takes a plan and its bindings",
+        actual being (shape-of with source being "commit(p) with [w]"),
+        expected being "(program (express (commit (name " plus quote plus "p" plus quote
+            plus ") (authority (binding " plus quote plus "w" plus quote plus ")))))"
+
+    say ""
+    say "goblin.parser — requires"
+
+    evaluate same-text with label being "a requires block",
+        actual being (shape-of with source being "requires { workspace_read: [fs.list] }"),
+        expected being "(program (requires (requirement " plus quote plus "workspace_read" plus quote
+            plus " (name " plus quote plus "fs.list" plus quote plus "))))"
+
+    evaluate is-true with label being "a requires block holds no values",
+        actual being (refused with source being "requires { a: [1] }")
+
+    say ""
+    say "goblin.parser — refusals"
+
+    evaluate is-false with label being "one positional argument is accepted",
+        actual being (refused with source being "path(" plus quote plus "./src" plus quote plus ")")
+
+    evaluate same-text with label being "and it is tagged as an unlabelled argument",
+        actual being (shape-of with source being "path(1)"),
+        expected being "(program (express (call " plus quote plus "path" plus quote
+            plus " (args (arg (int " plus quote plus "1" plus quote plus "))))))"
+
+    evaluate is-true with label being "two positional arguments are refused",
+        actual being (refused with source being "f(1, 2)")
+
+    evaluate same-text with label being "and the complaint teaches the rule",
+        actual being (complaint-of with source being "f(1, 2)"),
+        expected being "a call takes one positional argument at most; name the arguments of the call to f"
+
+    evaluate is-true with label being "a positional argument after a named one is refused",
+        actual being (refused with source being "f(a: 1, 2)")
+
+    evaluate is-true with label being "a duplicate argument is refused",
+        actual being (refused with source being "f(a: 1, a: 2)")
+
+    evaluate is-true with label being "a duplicate record field is refused",
+        actual being (refused with source being "{ a: 1, a: 2 }")
+
+    evaluate is-true with label being "an unclosed call is refused",
+        actual being (refused with source being "f(a: 1")
+
+    evaluate is-true with label being "an unclosed list is refused",
+        actual being (refused with source being "[1")
+
+    evaluate is-true with label being "a let with no name is refused",
+        actual being (refused with source being "let = 1")
+
+    evaluate is-true with label being "two expressions on one line are refused",
+        actual being (refused with source being "a b")
+
+    evaluate is-true with label being "a lexical fault reaches the parser",
+        actual being (refused with source being "let Path = 1")
+
+    say ""
+    say "goblin.parser — the spec's example"
+
+    !!! The program from the Canticle architecture, parsed whole.  It is the
+    !!! one end-to-end check that the slice is actually the specified slice.
+    value example is "goblin 0.1" plus newline plus newline
+        plus "requires {" plus newline
+        plus "    workspace_read: [fs.list]" plus newline
+        plus "}" plus newline plus newline
+        plus "let entries = invoke fs.list(" plus newline
+        plus "    at: path(" plus quote plus "./src" plus quote plus ")," plus newline
+        plus "    include_hidden: false," plus newline
+        plus ") with [workspace_read]?" plus newline plus newline
+        plus "entries" plus newline
+        plus "    |> records.select(fields: [" plus quote plus "name" plus quote plus "])" plus newline
+        plus "    |> records.sort(field: " plus quote plus "name" plus quote plus ")" plus newline
+
+    evaluate is-false with label being "the example program parses",
+        actual being (refused with source being example)
+
+    evaluate same-text with label being "and it has the version, requires, let and pipeline",
+        actual being (statement-kinds with source being example),
+        expected being "version requires let express"
+
+    give nothing
+end paragraph
+
+
+!!! --- The kinds of a program's top-level statements, joined.
+
+statement-kinds receives source as text returns text begin paragraph
+    value parsed is parse with source being source
+    when not parsed.ok then
+        give "!error " plus parsed.complaint
+    end when
+    variable out as text is ""
+    repeat for each kid in (parsed.nodes at parsed.root).children
+        when not (out equals "") then
+            set out to out plus " "
+        end when
+        set out to out plus (parsed.nodes at kid).kind
+    end repeat
+    give out
+end paragraph

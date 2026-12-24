@@ -1,0 +1,28 @@
+!!! The test entry point.  The exit code is the verdict, so
+!!! `nilinterpreter tests.nil` is the whole check.
+!!!
+!!! Copyright MMVIII - MMXXVI Execute Software.  All rights reserved.
+
+book goblin.tests.run
+
+read nil.std.core
+read everything from goblin.tests.harness
+read everything from goblin.tests.lexer
+read everything from goblin.tests.parser
+
+main returns number begin paragraph
+    evaluate lexer-tests with nothing
+    evaluate parser-tests with nothing
+
+    say ""
+    when goblin.tests.harness::checks-failed is greater than 0 then
+        say (goblin.tests.harness::as-text with amount being goblin.tests.harness::checks-run)
+            plus " checks, "
+            plus (goblin.tests.harness::as-text with amount being goblin.tests.harness::checks-failed)
+            plus " FAILED."
+        give 1
+    end when
+    say (goblin.tests.harness::as-text with amount being goblin.tests.harness::checks-run)
+        plus " checks, all passed."
+    give 0
+end paragraph
