@@ -27,3 +27,4 @@ import nil.std.security.encoding
 import nil.std.security.random
 
 import nil.std.security.keyring
+import nil.std.security.chacha20
