@@ -1,6 +1,7 @@
 // Exercise the OS socket/entropy adapters without an interpreter or public port.
 // Include the CRT first: entropy must not depend on an earlier feature macro.
 #include <cstdlib>
+#include "net_resolve.hpp"
 #include "net_support.hpp"
 #include "entropy_support.hpp"
 #include <chrono>
@@ -136,6 +137,132 @@ void stream() {
   require(blocked && total > 0, "slow peer produces would-block without blocking the process");
 }
 
+void nonblocking_connect() {
+  const auto name = net::begin_numeric_connect("localhost", 80);
+  require(!name.ok() && name.error.find("numeric") != std::string::npos,
+          "nonblocking connect cannot resolve names");
+  require(!net::begin_numeric_connect("127.0.0.1", 0).ok(), "zero port rejected");
+  const std::string embedded_nul("127.0.0.1\0suffix", 16);
+  require(!net::begin_numeric_connect(embedded_nul, 80).ok(), "nonblocking connect rejects NUL");
+
+  const int port = unused_port();
+  const auto opened = net::listen_on("127.0.0.1", port, 4);
+  require(opened.ok(), opened.error);
+  Socket listener(opened.descriptor);
+  const auto started = net::begin_numeric_connect("127.0.0.1", port);
+  require(started.ok(), started.error);
+  Socket client(started.descriptor);
+  const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+  net::ConnectProgress progress;
+  do {
+    progress = net::poll_connect(client.value);
+    require(progress.error.empty(), progress.error);
+    if (progress.complete) break;
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  } while (std::chrono::steady_clock::now() < until);
+  require(progress.complete, "nonblocking connection completes");
+  const auto accepted = net::accept_on(listener.value);
+  require(accepted.ok(), accepted.error);
+  Socket server(accepted.descriptor);
+  require(net::read_some(client.value, 1).would_block, "connected socket remains nonblocking");
+
+  Socket bound(::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP));
+  require(bound.value != net::invalid_socket, "open refusal probe");
+  sockaddr_in address{};
+  address.sin_family = AF_INET;
+  address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  require(::bind(bound.value, reinterpret_cast<const sockaddr *>(&address), sizeof(address)) == 0,
+          "bind without listening for deterministic refusal");
+#if defined(_WIN32)
+  int size = sizeof(address);
+#else
+  socklen_t size = sizeof(address);
+#endif
+  require(::getsockname(bound.value, reinterpret_cast<sockaddr *>(&address), &size) == 0,
+          "read refusal probe port");
+  const auto refused = net::begin_numeric_connect("127.0.0.1", ntohs(address.sin_port));
+  Socket refused_socket(refused.descriptor);
+  if (refused.ok()) {
+    progress = {};
+    const auto refusal_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    do {
+      progress = net::poll_connect(refused_socket.value);
+      if (progress.complete || !progress.error.empty()) break;
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    } while (std::chrono::steady_clock::now() < refusal_deadline);
+    require(!progress.complete && !progress.error.empty(), "pending refusal reports SO_ERROR");
+  } else {
+    require(!refused.error.empty(), "immediate refusal reports an error");
+  }
+}
+
+std::atomic<bool> release_resolver_fixture{false};
+
+std::vector<std::string> wait_for_release(const std::string &) {
+  while (!release_resolver_fixture.load(std::memory_order_acquire))
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  return {"127.0.0.1"};
+}
+
+void async_resolution() {
+  const std::string truncated("localhost\0suffix", 16);
+  for (const auto &bad : {std::string{}, truncated, std::string("https://localhost"),
+                        std::string("host..local"), std::string("-host.local"),
+                        std::string("host-.local"), std::string(64, 'a')})
+    require(!net::begin_resolution(bad).job, "reject malformed DNS host without starting a worker");
+  require(net::resolution_detail::valid_hostname("api.example.test."), "fully qualified host syntax");
+  require(net::resolution_detail::valid_hostname("xn--maana-pta.example"), "ASCII IDN label syntax");
+
+  const auto wait_for = [](auto predicate) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (!predicate() && std::chrono::steady_clock::now() < deadline)
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    return predicate();
+  };
+
+  const auto local = net::begin_resolution("localhost");
+  require(local.job != nullptr, "start system lookup of localhost");
+  require(wait_for([&] { return local.job->progress.load(std::memory_order_acquire) !=
+                         net::ResolutionProgress::pending; }), "local lookup completes");
+  require(local.job->progress.load(std::memory_order_acquire) == net::ResolutionProgress::resolved,
+          "local lookup succeeds");
+  require(!local.job->addresses.empty() && local.job->addresses.size() <= net::max_resolved_addresses,
+          "bounded list of local addresses");
+  for (const auto &address : local.job->addresses) {
+    in_addr ipv4{};
+    in6_addr ipv6{};
+    require(::inet_pton(AF_INET, address.c_str(), &ipv4) == 1 ||
+            ::inet_pton(AF_INET6, address.c_str(), &ipv6) == 1, "candidate is a bare numeric address");
+    require(std::count(local.job->addresses.begin(), local.job->addresses.end(), address) == 1,
+            "numeric candidates are unique");
+  }
+
+  const auto failed = net::resolution_detail::start("localhost", +[](const std::string &) {
+    return std::vector<std::string>{};
+  });
+  require(failed.job != nullptr, "start a bounded failure fixture");
+  require(wait_for([&] { return failed.job->progress.load(std::memory_order_acquire) ==
+                         net::ResolutionProgress::failed; }), "empty results become a terminal lookup error");
+  require(wait_for([] { return net::resolution_detail::active_workers.load() == 0; }),
+          "system lookup returns its worker slot");
+  struct ReleaseOnExit {
+    ~ReleaseOnExit() { release_resolver_fixture.store(true, std::memory_order_release); }
+  } release;
+  std::vector<std::shared_ptr<net::AsyncResolution>> held;
+  for (unsigned index = 0; index < net::max_resolver_workers; ++index) {
+    auto started = net::resolution_detail::start("localhost", wait_for_release);
+    require(started.job != nullptr, "bounded resolver slot accepts work without waiting");
+    require(started.job->progress.load() == net::ResolutionProgress::pending, "unreleased fixture is pending");
+    held.push_back(std::move(started.job));
+  }
+  const auto full = net::resolution_detail::start("localhost", wait_for_release);
+  require(!full.job && !full.error.empty(), "full resolver fails promptly");
+  held.clear();
+  release_resolver_fixture.store(true, std::memory_order_release);
+  require(wait_for([] { return net::resolution_detail::active_workers.load() == 0; }),
+          "abandoned lookups return their worker slots when the system completes");
+}
+
 void peer_close() {
   const int port = unused_port();
   const auto opened = net::listen_on("127.0.0.1", port, 8);
@@ -217,7 +344,7 @@ int main() {
 #else
     std::signal(SIGPIPE, SIG_DFL);
 #endif
-    binding(); stream(); peer_close(); entropy();
+    binding(); stream(); nonblocking_connect(); async_resolution(); peer_close(); entropy();
 #if !defined(_WIN32)
     interrupted_wait();
 #endif

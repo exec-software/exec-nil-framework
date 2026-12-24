@@ -1341,6 +1341,39 @@ if(BUILD_TESTING)
                     --interpreter $<TARGET_FILE:nilinterpreter>
                     --root "${CMAKE_CURRENT_SOURCE_DIR}")
         set_tests_properties(net.socket-contract PROPERTIES LABELS "net;routes;rc" TIMEOUT 300)
+        if(NIL_ENABLE_OPENSSL_TLS)
+            find_program(NIL_TEST_OPENSSL_EXECUTABLE openssl REQUIRED)
+            add_test(NAME net.verified-tls-contract
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/net_tls_contract.py"
+                        --compiler $<TARGET_FILE:nilcompiler>
+                        --interpreter $<TARGET_FILE:nilinterpreter>
+                        --root "${CMAKE_CURRENT_SOURCE_DIR}"
+                        --openssl "${NIL_TEST_OPENSSL_EXECUTABLE}")
+            set_tests_properties(net.verified-tls-contract PROPERTIES LABELS "net;routes" TIMEOUT 90)
+        endif()
+        if(NIL_ENABLE_LIBSECRET_KEYRING)
+            find_program(NIL_TEST_DBUS_RUN_SESSION dbus-run-session)
+            find_program(NIL_TEST_GDBUS gdbus)
+            find_program(NIL_TEST_GNOME_KEYRING_DAEMON gnome-keyring-daemon)
+            if(NIL_TEST_DBUS_RUN_SESSION AND NIL_TEST_GDBUS AND NIL_TEST_GNOME_KEYRING_DAEMON)
+                add_test(NAME security.keyring-contract
+                    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/keyring_contract.py"
+                            --compiler $<TARGET_FILE:nilcompiler>
+                            --interpreter $<TARGET_FILE:nilinterpreter>
+                            --root "${CMAKE_CURRENT_SOURCE_DIR}"
+                            --dbus-run-session "${NIL_TEST_DBUS_RUN_SESSION}"
+                            --daemon "${NIL_TEST_GNOME_KEYRING_DAEMON}")
+                set_tests_properties(security.keyring-contract PROPERTIES LABELS "security;routes" TIMEOUT 90)
+            endif()
+        endif()
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            add_test(NAME io.rooted-workspace-contract
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/rooted_workspace_contract.py"
+                        --compiler $<TARGET_FILE:nilcompiler>
+                        --interpreter $<TARGET_FILE:nilinterpreter>
+                        --root "${CMAKE_CURRENT_SOURCE_DIR}")
+            set_tests_properties(io.rooted-workspace-contract PROPERTIES LABELS "io;routes" TIMEOUT 60)
+        endif()
         add_test(NAME nil.file-modified-at-contract
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/file_modified_at_contract.py"
                     --compiler $<TARGET_FILE:nilcompiler>
@@ -1951,6 +1984,16 @@ if(BUILD_TESTING)
                     --stdlib "${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src")
             set_tests_properties(nil.database-contract PROPERTIES LABELS "database;native" SKIP_RETURN_CODE 77 TIMEOUT 120)
         endif()
+
+        add_ny_route_test(
+            ny.routes.async-hostname-resolution
+            --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/async-hostname-resolution.matrix"
+            --expected-stdout "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/async-hostname-resolution.stdout"
+            --expected-exit 0
+            --routes text-interpreter,binary-interpreter
+            --compiler-arg=--sdk-path
+            --compiler-arg=${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src
+        )
 
         add_ny_route_test(
             ny.routes.checked-array-matrix-runtime
