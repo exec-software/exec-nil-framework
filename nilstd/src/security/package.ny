@@ -44,3 +44,4 @@ import nil.std.security.keyring
 import nil.std.security.chacha20
 import nil.std.security.poly1305
 import nil.std.security.chacha20_poly1305
+import nil.std.security.kdf
