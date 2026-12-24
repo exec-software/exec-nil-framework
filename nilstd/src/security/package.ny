@@ -28,3 +28,4 @@ import nil.std.security.random
 
 import nil.std.security.keyring
 import nil.std.security.chacha20
+import nil.std.security.poly1305
