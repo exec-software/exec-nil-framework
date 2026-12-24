@@ -35,6 +35,44 @@ RootedFileSnapshot read_rooted_file_snapshot_utf8(const std::string &root,
                                                  const std::string &relative,
                                                  std::uint64_t maximum_bytes);
 
+struct RootedDirectory {
+  bool ok = false;
+  std::string path;
+  std::string identity;
+  std::string error;
+};
+
+struct RootedDirectoryEntry {
+  std::string name;
+  std::string kind;
+  std::int64_t size = 0;
+  std::int64_t modified_ms = 0;
+};
+
+struct RootedDirectoryListing {
+  bool ok = false;
+  std::vector<RootedDirectoryEntry> entries;
+  std::string error;
+};
+
+struct RootedReplacement {
+  bool ok = false;
+  std::string sha256;
+  std::string error;
+};
+
+// Linux workspace operations. The optional identity binds the root open to
+// one directory previously identified by inspect_rooted_directory_utf8.
+RootedDirectory inspect_rooted_directory_utf8(const std::string &root);
+RootedDirectoryListing list_rooted_directory_utf8(const std::string &root, const std::string &relative,
+                                                  std::uint64_t maximum_entries,
+                                                  const std::string &root_identity = {});
+RootedFileSnapshot read_verified_rooted_snapshot_utf8(const std::string &root, const std::string &root_identity,
+                                                       const std::string &relative, std::uint64_t maximum_bytes);
+RootedReplacement replace_rooted_snapshot_utf8(const std::string &root, const std::string &relative,
+                                                const std::string &expected_sha256, const std::vector<char> &bytes,
+                                                std::uint64_t maximum_bytes, const std::string &root_identity = {});
+
 struct AtomicFileWrite {
   bool ok = false;
   std::string error;

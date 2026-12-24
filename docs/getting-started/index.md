@@ -13,6 +13,7 @@ native routes and API boundaries as the framework approaches v1.
 - Python 3.12 or newer for the documented Ubuntu 24.04 environment
 - Pandoc when packaging the SDK's HTML documentation
 - optional LLVM development packages for the LLVM backend
+- optional Z3 headers and library for [compile-time properties](../language-reference/properties.md)
 - X11 development headers/libraries on Linux only to enable the experimental
   `nilagent` window-control features
 
@@ -22,7 +23,7 @@ On Ubuntu, install the development dependencies with:
 ```bash
 sudo apt update
 sudo apt install build-essential cmake ninja-build python3 pandoc llvm-dev \
-  zlib1g-dev libzstd-dev libx11-dev libsqlite3-dev libpq-dev
+  zlib1g-dev libzstd-dev libx11-dev libsqlite3-dev libpq-dev libz3-dev
 ```
 
 `libsqlite3-dev` and `libpq-dev` enable the optional SQLite and PostgreSQL
@@ -30,6 +31,14 @@ providers; they are not required for the core language. The October 2026
 development workstation uses Ubuntu 26.04,
 GCC 15.2 and LLVM 21.1.8. This development setup is separate from the published
 [release profile](../release/v1-profile.md), which targets Ubuntu 24.04 and LLVM 18.
+
+For a development SDK that must check properties, run
+`NIL_ENABLE_PROOFS=ON ./scripts/build-sdk.sh` or configure CMake with
+`-DNIL_ENABLE_PROOFS=ON`. With the default `AUTO`, CMake enables the
+checker when it finds both the Z3 headers and library. With `OFF` the
+compiler rejects any proof clause. A dynamically linked proof-enabled
+compiler needs the Z3 shared library on its host. Proof checking adds
+no solver calls to a compiled program.
 
 ## Build the SDK
 

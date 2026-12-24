@@ -234,3 +234,40 @@ end fn
 pub fn vec_filter<T>(value: vec<T>, predicate: fn(T) -> bool) -> vec<T>
     return value.filter(predicate)
 end fn
+
+# The rest of the method surface, which had no free-function form.
+#
+# `insert`, `remove_at`, `pop`, `clear` and `contains` were reachable only as
+# methods, so code written against the free-function API hit a wall the method
+# API did not have. That asymmetry is the whole reason these exist: a reader
+# who has seen vec_push and vec_get reasonably expects vec_pop, and finding it
+# absent reads as "a vector cannot be popped" rather than "try the other
+# spelling".
+#
+# The mutating wrappers that have nothing better to answer return the vector,
+# matching vec_push and vec_set so they chain. vec_remove_at and vec_pop
+# answer the element instead, because that is the question being asked; the
+# mutation is still visible through the caller's own binding, since a vector
+# carries its logical length in a shared one-element array.
+
+pub fn vec_insert<T>(mut value: vec<T>, index: i32, element: T) -> vec<T>
+    value.insert(index, element)
+    return value
+end fn
+
+pub fn vec_remove_at<T>(mut value: vec<T>, index: i32) -> Option<T>
+    return value.remove_at(index)
+end fn
+
+pub fn vec_pop<T>(mut value: vec<T>) -> Option<T>
+    return value.pop()
+end fn
+
+pub fn vec_clear<T>(mut value: vec<T>) -> vec<T>
+    value.clear()
+    return value
+end fn
+
+pub fn vec_contains<T>(value: vec<T>, element: T) -> bool
+    return value.contains(element)
+end fn

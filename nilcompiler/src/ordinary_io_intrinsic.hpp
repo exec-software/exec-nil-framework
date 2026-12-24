@@ -59,6 +59,15 @@ inline std::optional<Contract> intrinsic(const std::string &name) {
   if (name == "checksum.sha256_hex")
     return Contract{{"array<u8>"}, "text", Output::result};
   if (name == "environment.get") return Contract{{"text"}, "text", Output::option};
+  if (name == "dir.exists") return Contract{{"text"}, "bool"};
+  if (name == "dir.create_all") return Contract{{"text"}, "bool", Output::result};
+  // A listing is a token, like a stream. -1 reports refusal, so the output is
+  // direct rather than a Result: the standard library turns it into one.
+  if (name == "dir.open_listing") return Contract{{"text"}, "i64"};
+  if (name == "dir.listing_count") return Contract{{"i64"}, "i64"};
+  if (name == "dir.listing_name") return Contract{{"i64", "i64"}, "text"};
+  if (name == "dir.listing_is_directory") return Contract{{"i64", "i64"}, "bool"};
+  if (name == "dir.close_listing") return Contract{{"i64"}, "bool"};
   if (name == "console.read_line_option")
     return Contract{{}, "text", Output::option};
   // Hex only. random.bytes yields arbitrary bytes, which can include NUL, and

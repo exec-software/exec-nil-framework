@@ -404,6 +404,7 @@ static void print_usage(std::ostream &out = std::cerr) {
       << "  --native                       Compile through the optional LLVM "
          "backend\n"
       << "  --embed-context                Embed annotated context in native ELF/PE/Mach-O output\n"
+      << "  --no-context-registration      Retain annotations without generated AI runtime registration\n"
       << "  --debug-info                   Retain source paths and lexical locals in NIL\n"
       << "  --inspect-context <artifact>   Print context JSON from NIL or ELF/PE/Mach-O; no execution\n"
       << "  --jit                          Execute through LLVM JIT (requires "
@@ -419,7 +420,7 @@ static void print_usage(std::ostream &out = std::cerr) {
       << "  -I, --sdk, --sdk-path <path>   Add an SDK/standard-library search "
          "root\n"
       << "  --no-typecheck                 Continue after type-checking "
-         "errors\n"
+         "errors except in units with proof obligations\n"
       << "  --to-nildata <path>            Convert strict JSON to NILData 1 on stdout\n"
       << "  --to-json <path>               Convert NILData 1 to strict JSON on stdout\n"
       << "  --import-nydata <path>         Import the legacy library format as NILData 1\n"
@@ -740,6 +741,7 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
   bool skip_typecheck = false;
   bool unmanaged = false;
   bool embed_context = false;
+  bool no_context_registration = false;
   bool source_debug = false;
   bool bundle_output = true;
   bool explicit_bundle_option = false;
@@ -810,6 +812,12 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
         return 1;
       }
       embed_context = true;
+    } else if (a == "--no-context-registration") {
+      if (no_context_registration) {
+        std::cerr << "Error: --no-context-registration was provided more than once\n";
+        return 1;
+      }
+      no_context_registration = true;
     } else if (a == "--jit") {
       use_jit = true;
     } else if (a == "--no-bundle" || a == "--bundle=false") {
@@ -875,7 +883,8 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
     return 1;
   }
   if (list_tests && (!output_path.empty() || use_native || use_jit || emit_binary_nil ||
-                     unmanaged || embed_context || source_debug || explicit_bundle_option ||
+                     unmanaged || embed_context || source_debug ||
+                     no_context_registration || explicit_bundle_option ||
                      bundle_interpreter || bundle_strict_bounds ||
                      !link_libraries.empty() || has_program_argument_boundary)) {
     std::cerr << "Error: --test-list is discovery only; output, backend, execution, linking, and artifact options are not accepted\n";
@@ -902,6 +911,10 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
   }
   if (embed_context && (!use_native || use_jit)) {
     std::cerr << "Error: --embed-context requires native file output, not NIL, bundles or JIT\n";
+    return 1;
+  }
+  if (no_context_registration && emit_library) {
+    std::cerr << "Error: --no-context-registration applies to executable compilation, not source-bearing NIL libraries\n";
     return 1;
   }
   if (source_debug && (use_native || emit_library)) {
@@ -1727,7 +1740,7 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
     return checked && !analysis->signature_recovered ? 0 : 1;
   }
   if (!checked) {
-    if (!skip_typecheck) {
+    if (!skip_typecheck || checker.requires_proof_check()) {
       report_checker_diagnostics("Type checking failed:");
       return 1;
     } else if (g_verbosity_level >= 1) {
@@ -1824,6 +1837,7 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
 
   ny::codegen_options opts;
   opts.include_source_debug = source_debug;
+  opts.emit_context_registration = !no_context_registration;
   if (compile_tests || list_tests) opts.mode = ny::build_mode::test_mode;
   ny::codegen generator(opts);
   std::vector<ny::codegen_diagnostic> codegen_diags;

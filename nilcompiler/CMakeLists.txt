@@ -11,6 +11,8 @@ include(GNUInstallDirs)
 find_package(Threads REQUIRED)
 
 option(NIL_ENABLE_LLVM "Enable the optional LLVM native backend" ON)
+option(NIL_ENABLE_OPENSSL_TLS "Enable interpreter TLS on Linux using OpenSSL 3" OFF)
+option(NIL_ENABLE_LIBSECRET_KEYRING "Enable interpreter desktop keyring on Linux using libsecret" OFF)
 set(
     NIL_NATIVE_LINKER_DRIVER
     "${CMAKE_CXX_COMPILER}"
@@ -33,8 +35,10 @@ set(NILCOMPILER_CORE_SOURCES
     src/matrix_hag_bridge.cpp
     src/codegen.cpp
     src/vm.cpp
+    src/keyring_support.cpp
     src/preprocessor.cpp
     src/type_checker.cpp
+    src/proof_check.cpp
     src/ownership_check.cpp
     src/owned_contract.cpp
     src/concurrency_contract.cpp
@@ -51,14 +55,17 @@ set(NILCOMPILER_CORE_SOURCES
 # exactly one of them is ever compiled into the runtime.
 if(WIN32)
     set(NIL_UI_PROVIDER_SOURCE src/ui_runtime_win32.cpp)
+    set(NIL_GAME_PLATFORM_SOURCE src/game_platform_win32.cpp)
 elseif(APPLE)
     enable_language(OBJCXX)
     set(NIL_UI_PROVIDER_SOURCE src/ui_runtime_appkit.mm)
+    set(NIL_GAME_PLATFORM_SOURCE src/game_platform_none.cpp)
     # ARC owns the toolkit objects the provider stores in its node table.
     set_source_files_properties(src/ui_runtime_appkit.mm PROPERTIES
         COMPILE_OPTIONS "-fobjc-arc")
 else()
     set(NIL_UI_PROVIDER_SOURCE src/ui_runtime.cpp)
+    set(NIL_GAME_PLATFORM_SOURCE src/game_platform_linux.cpp)
 endif()
 
 # Compile the runtime once as PIC so both the portable SDK shared library and
@@ -71,6 +78,9 @@ add_library(nilruntime_objects OBJECT
     src/database_runtime.cpp
     src/webview_runtime.cpp
     ${NIL_UI_PROVIDER_SOURCE}
+    src/game_runtime.cpp
+    src/game_vorbis.cpp
+    ${NIL_GAME_PLATFORM_SOURCE}
     src/pattern_engine.cpp
     src/nildata.cpp
 )
@@ -117,6 +127,47 @@ nil_apply_version(nilcompiler_core)
 target_compile_features(nilcompiler_core PUBLIC cxx_std_17)
 set_target_properties(nilcompiler_core PROPERTIES CXX_EXTENSIONS OFF)
 target_link_libraries(nilcompiler_core PUBLIC nilruntime)
+
+if(NIL_ENABLE_OPENSSL_TLS)
+    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        message(FATAL_ERROR "NIL_ENABLE_OPENSSL_TLS is currently supported on Linux")
+    endif()
+    find_package(OpenSSL 3.0 REQUIRED COMPONENTS SSL)
+    target_sources(nilcompiler_core PRIVATE src/net_tls.cpp)
+    target_compile_definitions(nilcompiler_core PRIVATE NIL_ENABLE_OPENSSL_TLS)
+    target_link_libraries(nilcompiler_core PRIVATE OpenSSL::SSL)
+endif()
+
+if(NIL_ENABLE_LIBSECRET_KEYRING)
+    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        message(FATAL_ERROR "NIL_ENABLE_LIBSECRET_KEYRING is currently supported on Linux")
+    endif()
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(NIL_LIBSECRET REQUIRED IMPORTED_TARGET libsecret-1>=0.20)
+    target_compile_definitions(nilcompiler_core PRIVATE NIL_ENABLE_LIBSECRET_KEYRING)
+    target_link_libraries(nilcompiler_core PRIVATE PkgConfig::NIL_LIBSECRET)
+endif()
+
+# Only the compiler discharges properties. No generated program needs a
+# solver. ON makes a missing dependency an error for release/CI builds.
+set(NIL_ENABLE_PROOFS AUTO CACHE STRING "Compile-time property checker (AUTO, ON or OFF)")
+set_property(CACHE NIL_ENABLE_PROOFS PROPERTY STRINGS AUTO ON OFF)
+if(NOT NIL_ENABLE_PROOFS MATCHES "^(AUTO|ON|OFF)$")
+    message(FATAL_ERROR "NIL_ENABLE_PROOFS must be AUTO, ON or OFF")
+endif()
+if(NOT NIL_ENABLE_PROOFS STREQUAL "OFF")
+    find_path(NIL_Z3_INCLUDE_DIR z3++.h)
+    find_library(NIL_Z3_LIBRARY NAMES z3 libz3)
+    if(NIL_Z3_INCLUDE_DIR AND NIL_Z3_LIBRARY)
+        target_compile_definitions(nilcompiler_core PRIVATE NIL_HAS_Z3=1)
+        target_include_directories(nilcompiler_core SYSTEM PRIVATE "${NIL_Z3_INCLUDE_DIR}")
+        target_link_libraries(nilcompiler_core PRIVATE "${NIL_Z3_LIBRARY}")
+        set_property(TARGET nilcompiler_core PROPERTY NIL_HAS_PROOFS TRUE)
+        message(STATUS "Compile-time property checker enabled with ${NIL_Z3_LIBRARY}")
+    elseif(NIL_ENABLE_PROOFS STREQUAL "ON")
+        message(FATAL_ERROR "NIL_ENABLE_PROOFS=ON requires the Z3 C++ headers and library")
+    endif()
+endif()
 
 # These headers are currently internal build headers. Keep the source directory
 # available to build-tree consumers without advertising a deleted install tree.
@@ -166,11 +217,16 @@ if(NIL_ENABLE_LLVM)
             )
         endif()
 
+        if("AArch64" IN_LIST LLVM_TARGETS_TO_BUILD)
+            set(NIL_LLVM_CROSS_COMPONENTS AArch64)
+            target_compile_definitions(nilcompiler_core PRIVATE NIL_LLVM_AARCH64=1)
+        endif()
         llvm_map_components_to_libnames(
             NILCOMPILER_LLVM_LIBRARIES
             Core
             Support
             native
+            ${NIL_LLVM_CROSS_COMPONENTS}
             OrcJIT
             ExecutionEngine
         )

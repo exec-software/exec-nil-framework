@@ -58,6 +58,43 @@ end struct
 @intrinsic("file.read_rooted_snapshot")
 pub fn read_rooted_snapshot(root: text, relative: text, maximum_bytes: i64) -> Result<FileSnapshot, text>
 
+# Linux interpreter workspace admission and rooted operations.
+pub struct RootedDirectory
+    path: text
+    identity: text
+end struct
+
+pub struct RootedDirectoryEntry
+    name: text
+    kind: text
+    size: i64
+    modified_ms: i64
+end struct
+
+# Open an absolute root and report its physical pathname and device/inode.
+@intrinsic("file.inspect_rooted_directory")
+pub fn inspect_rooted_directory(root: text) -> Result<RootedDirectory, text>
+
+# Empty relative selects the root. Returns file/directory entries sorted by
+# name. A limit violation fails rather than returning an incomplete listing.
+@intrinsic("file.list_rooted_directory")
+pub fn list_rooted_directory(root: text, relative: text, maximum_entries: i64) -> Result<array<RootedDirectoryEntry>, text>
+
+# Verified versions check the admission identity on the actual root descriptor.
+@intrinsic("file.list_verified_rooted_directory")
+pub fn list_verified_rooted_directory(root: text, root_identity: text, relative: text, maximum_entries: i64) -> Result<array<RootedDirectoryEntry>, text>
+
+@intrinsic("file.read_verified_rooted_snapshot")
+pub fn read_verified_rooted_snapshot(root: text, root_identity: text, relative: text, maximum_bytes: i64) -> Result<FileSnapshot, text>
+
+# Compare current SHA-256 and publish replacement bytes from a staging file
+# in the same directory. Success returns the replacement's lowercase SHA-256.
+@intrinsic("file.replace_rooted_snapshot")
+pub fn replace_rooted_snapshot(root: text, relative: text, expected_sha256: text, content: array<u8>, maximum_bytes: i64) -> Result<text, text>
+
+@intrinsic("file.replace_verified_rooted_snapshot")
+pub fn replace_verified_rooted_snapshot(root: text, root_identity: text, relative: text, expected_sha256: text, content: array<u8>, maximum_bytes: i64) -> Result<text, text>
+
 # Write text to a file (creates or overwrites)
 @intrinsic("file.write_text")
 pub fn write_text(path: text, content: text) -> Result<bool, text>

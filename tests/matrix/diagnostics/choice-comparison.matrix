@@ -1,0 +1,12 @@
+book diagnostics.choice_comparison
+
+method begin choice
+    when Get
+    when Post
+end choice
+
+main returns number begin paragraph
+    value verb is method.Get
+    when verb does not equal method.Post then give 0 end when
+    give 1
+end paragraph

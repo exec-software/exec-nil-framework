@@ -331,6 +331,12 @@ if(BUILD_TESTING)
     add_test(NAME context.manifest COMMAND $<TARGET_FILE:ny_context_manifest_tests>)
     set_tests_properties(context.manifest PROPERTIES LABELS "tools;rc" TIMEOUT 30)
 
+    add_executable(nil_context_registration_tests tests/context_registration_tests.cpp)
+    target_link_libraries(nil_context_registration_tests PRIVATE nilcompiler_core)
+    target_compile_features(nil_context_registration_tests PRIVATE cxx_std_17)
+    add_test(NAME context.registration COMMAND $<TARGET_FILE:nil_context_registration_tests>)
+    set_tests_properties(context.registration PROPERTIES LABELS "tools;codegen" TIMEOUT 30)
+
     add_executable(ny_parallel_runtime_tests tests/parallel_runtime_tests.cpp)
     target_link_libraries(ny_parallel_runtime_tests PRIVATE nilcompiler_core)
     target_compile_features(ny_parallel_runtime_tests PRIVATE cxx_std_17)
@@ -470,6 +476,16 @@ if(BUILD_TESTING)
         target_include_directories(nil_ui_runtime_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/nilcompiler/src")
         target_compile_features(nil_ui_runtime_tests PRIVATE cxx_std_17)
         set(NIL_UI_PROVIDER_TEST nil_ui_runtime_tests)
+        if(NOT APPLE)
+            add_executable(nil_game_runtime_tests tests/game_runtime_tests.cpp)
+            target_link_libraries(nil_game_runtime_tests PRIVATE nilruntime Threads::Threads)
+            target_compile_features(nil_game_runtime_tests PRIVATE cxx_std_17)
+            add_executable(nil_game_input_tests tests/game_input_tests.cpp)
+            target_link_libraries(nil_game_input_tests PRIVATE nilruntime Threads::Threads)
+            target_compile_features(nil_game_input_tests PRIVATE cxx_std_17)
+            add_test(NAME nil.game-input COMMAND $<TARGET_FILE:nil_game_input_tests>)
+            set_tests_properties(nil.game-input PROPERTIES LABELS "game;runtime" TIMEOUT 15)
+        endif()
     endif()
     add_test(NAME nil.ui-runtime COMMAND $<TARGET_FILE:${NIL_UI_PROVIDER_TEST}>)
     set_tests_properties(nil.ui-runtime PROPERTIES LABELS "ui;runtime" TIMEOUT 30)
@@ -887,6 +903,11 @@ if(BUILD_TESTING)
                 --appkit-compile-driver $<TARGET_FILE:nil_ui_appkit_compile_driver>
                 --appkit-evidence-directory "${CMAKE_CURRENT_BINARY_DIR}/appkit-input-evidence")
         endif()
+        set(NIL_UI_DISPLAY_CONTROLS_ARGS)
+        if(NOT APPLE) # The AppKit provider does not have these controls yet.
+            set(NIL_UI_DISPLAY_CONTROLS_ARGS
+                --controls-source "${CMAKE_CURRENT_SOURCE_DIR}/tests/ui/desktop_controls.matrix")
+        endif()
         if(WIN32)
             set(NIL_UI_DISPLAY_CONTRACT "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/windows_ui_display_contract.py")
             set(NIL_UI_DISPLAY_TIMEOUT 660)
@@ -901,8 +922,29 @@ if(BUILD_TESTING)
                 --interaction-source "${CMAKE_CURRENT_SOURCE_DIR}/tests/ui/gtk_interaction.matrix"
                 --provider-test $<TARGET_FILE:${NIL_UI_PROVIDER_TEST}>
                 --lifecycle-test $<TARGET_FILE:nil_ui_lifecycle_tests>
-                --llvm "${NIL_ENABLE_LLVM}" ${NIL_UI_DISPLAY_APPKIT_ARGS})
+                --llvm "${NIL_ENABLE_LLVM}" ${NIL_UI_DISPLAY_CONTROLS_ARGS} ${NIL_UI_DISPLAY_APPKIT_ARGS})
         set_tests_properties(nil.ui-display PROPERTIES LABELS "ui;routes" SKIP_RETURN_CODE 77 TIMEOUT "${NIL_UI_DISPLAY_TIMEOUT}")
+        if(TARGET nil_game_runtime_tests)
+            add_test(NAME nil.game-display
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/game_display_contract.py"
+                    --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
+                    --stdlib "${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src" --core $<TARGET_FILE:nil_game_runtime_tests>
+                    --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/game/contract.matrix"
+                    --ny-source "${CMAKE_CURRENT_SOURCE_DIR}/tests/game/small.ny" --llvm "${NIL_ENABLE_LLVM}")
+            set_tests_properties(nil.game-display PROPERTIES LABELS "game;routes" SKIP_RETURN_CODE 77 TIMEOUT 180)
+            add_test(NAME nil.game-wait-frame
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/game_wait_contract.py"
+                    --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
+                    --stdlib "${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src"
+                    --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/game/wait_frame.matrix" --llvm "${NIL_ENABLE_LLVM}")
+            set_tests_properties(nil.game-wait-frame PROPERTIES LABELS "game;routes" SKIP_RETURN_CODE 77 TIMEOUT 180)
+            add_test(NAME nil.game-responsive
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/game_wait_contract.py"
+                    --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
+                    --stdlib "${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src" --responsive
+                    --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/game/responsive.matrix" --llvm "${NIL_ENABLE_LLVM}")
+            set_tests_properties(nil.game-responsive PROPERTIES LABELS "game;routes" SKIP_RETURN_CODE 77 TIMEOUT 180)
+        endif()
         add_test(NAME nil.webview-intrinsic-contract
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/webview_intrinsic_contract.py"
                 --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
@@ -913,6 +955,28 @@ if(BUILD_TESTING)
                 --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
                 --llvm "${NIL_ENABLE_LLVM}")
         set_tests_properties(nil.ui-intrinsic-contract PROPERTIES LABELS "ui;routes;typecheck" TIMEOUT 180)
+        add_test(NAME nil.pattern-loop-contract
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/pattern_loop_contract.py"
+                --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
+                --llvm "${NIL_ENABLE_LLVM}")
+        set_tests_properties(nil.pattern-loop-contract PROPERTIES LABELS "matrix;ny;routes;typecheck" TIMEOUT 180)
+        add_test(NAME nil.checked-arithmetic-contract
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/checked_arithmetic_contract.py"
+                --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
+                --llvm "${NIL_ENABLE_LLVM}")
+        set_tests_properties(nil.checked-arithmetic-contract PROPERTIES LABELS "matrix;ny;routes;stdlib" TIMEOUT 180)
+        get_target_property(NIL_HAS_PROOFS nilcompiler_core NIL_HAS_PROOFS)
+        set(NIL_PROOF_TEST_ARGS)
+        if(NOT NIL_HAS_PROOFS)
+            list(APPEND NIL_PROOF_TEST_ARGS --unavailable)
+        elseif(NIL_ENABLE_LLVM)
+            list(APPEND NIL_PROOF_TEST_ARGS --native)
+        endif()
+        add_test(NAME nil.proof-contract
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/proof_contract.py"
+                --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
+                ${NIL_PROOF_TEST_ARGS})
+        set_tests_properties(nil.proof-contract PROPERTIES LABELS "matrix;ny;routes;typecheck" TIMEOUT 180)
         add_test(NAME nil.checked-conversion-intrinsic-contract
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/checked_conversion_intrinsic_contract.py"
                 --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
@@ -943,6 +1007,13 @@ if(BUILD_TESTING)
                     ${NIL_SYMBOL_TOOL_ARGUMENTS})
             set_tests_properties(nil.native-symbol-surface PROPERTIES
                 LABELS "native;abi;rc" SKIP_RETURN_CODE 77 TIMEOUT 180)
+        endif()
+        if(NIL_ENABLE_LLVM)
+            add_test(NAME nil.cross-target-objects
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/cross_target_contract.py"
+                    --compiler $<TARGET_FILE:nilcompiler> --assembler $<TARGET_FILE:nilassembler>)
+            set_tests_properties(nil.cross-target-objects PROPERTIES
+                LABELS "native;abi" SKIP_RETURN_CODE 77 TIMEOUT 180)
         endif()
         # Prove the freestanding boundary closes: object plus runtime, linked
         # with no C library and its own entry, actually runs.
@@ -976,6 +1047,13 @@ if(BUILD_TESTING)
                     ${NY_IDENTITY_TEST_ARGUMENTS}
         )
         set_tests_properties(ny.release-identity PROPERTIES LABELS "tools;release;rc" TIMEOUT 60)
+        add_test(NAME nilbuild.package-contract
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/package_contract.py"
+                --builder $<TARGET_FILE:nilbuild>
+                --compiler $<TARGET_FILE:nilcompiler>
+                --interpreter $<TARGET_FILE:nilinterpreter>)
+        set_tests_properties(nilbuild.package-contract PROPERTIES
+            LABELS "tools;project;rc" SKIP_RETURN_CODE 77 TIMEOUT 180)
         add_test(
             NAME nilbuild.project-contract
             COMMAND "${Python3_EXECUTABLE}"
@@ -1294,6 +1372,39 @@ if(BUILD_TESTING)
                     --interpreter $<TARGET_FILE:nilinterpreter>
                     --root "${CMAKE_CURRENT_SOURCE_DIR}")
         set_tests_properties(net.socket-contract PROPERTIES LABELS "net;routes;rc" TIMEOUT 300)
+        if(NIL_ENABLE_OPENSSL_TLS)
+            find_program(NIL_TEST_OPENSSL_EXECUTABLE openssl REQUIRED)
+            add_test(NAME net.verified-tls-contract
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/net_tls_contract.py"
+                        --compiler $<TARGET_FILE:nilcompiler>
+                        --interpreter $<TARGET_FILE:nilinterpreter>
+                        --root "${CMAKE_CURRENT_SOURCE_DIR}"
+                        --openssl "${NIL_TEST_OPENSSL_EXECUTABLE}")
+            set_tests_properties(net.verified-tls-contract PROPERTIES LABELS "net;routes" TIMEOUT 90)
+        endif()
+        if(NIL_ENABLE_LIBSECRET_KEYRING)
+            find_program(NIL_TEST_DBUS_RUN_SESSION dbus-run-session)
+            find_program(NIL_TEST_GDBUS gdbus)
+            find_program(NIL_TEST_GNOME_KEYRING_DAEMON gnome-keyring-daemon)
+            if(NIL_TEST_DBUS_RUN_SESSION AND NIL_TEST_GDBUS AND NIL_TEST_GNOME_KEYRING_DAEMON)
+                add_test(NAME security.keyring-contract
+                    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/keyring_contract.py"
+                            --compiler $<TARGET_FILE:nilcompiler>
+                            --interpreter $<TARGET_FILE:nilinterpreter>
+                            --root "${CMAKE_CURRENT_SOURCE_DIR}"
+                            --dbus-run-session "${NIL_TEST_DBUS_RUN_SESSION}"
+                            --daemon "${NIL_TEST_GNOME_KEYRING_DAEMON}")
+                set_tests_properties(security.keyring-contract PROPERTIES LABELS "security;routes" TIMEOUT 90)
+            endif()
+        endif()
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            add_test(NAME io.rooted-workspace-contract
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/rooted_workspace_contract.py"
+                        --compiler $<TARGET_FILE:nilcompiler>
+                        --interpreter $<TARGET_FILE:nilinterpreter>
+                        --root "${CMAKE_CURRENT_SOURCE_DIR}")
+            set_tests_properties(io.rooted-workspace-contract PROPERTIES LABELS "io;routes" TIMEOUT 60)
+        endif()
         add_test(NAME nil.file-modified-at-contract
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/file_modified_at_contract.py"
                     --compiler $<TARGET_FILE:nilcompiler>
@@ -1340,6 +1451,12 @@ if(BUILD_TESTING)
                 --runtime $<TARGET_FILE:nilruntime>
                 --llvm "${NIL_ENABLE_LLVM}")
         set_tests_properties(ny.tools.context-manifest PROPERTIES LABELS "tools;rc" TIMEOUT 180)
+
+        add_test(NAME nil.tools.context-registration
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/context_registration.py"
+                --compiler $<TARGET_FILE:nilcompiler>
+                --interpreter $<TARGET_FILE:nilinterpreter>)
+        set_tests_properties(nil.tools.context-registration PROPERTIES LABELS "tools;codegen" TIMEOUT 180)
 
         add_test(NAME ny.concurrency-contract
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/concurrency_contract.py"
@@ -2058,6 +2175,16 @@ if(BUILD_TESTING)
                     --stdlib "${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src")
             set_tests_properties(nil.database-contract PROPERTIES LABELS "database;native" SKIP_RETURN_CODE 77 TIMEOUT 120)
         endif()
+
+        add_ny_route_test(
+            ny.routes.async-hostname-resolution
+            --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/async-hostname-resolution.matrix"
+            --expected-stdout "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/async-hostname-resolution.stdout"
+            --expected-exit 0
+            --routes text-interpreter,binary-interpreter
+            --compiler-arg=--sdk-path
+            --compiler-arg=${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src
+        )
 
         add_ny_route_test(
             ny.routes.checked-array-matrix-runtime
@@ -3411,6 +3538,7 @@ if(BUILD_TESTING)
         foreach(parity_fixture IN ITEMS scientific-literals scientific-literals-matrix
                                         formatted-text formatted-text-matrix
                                         tuple-arrays tuple-arrays-matrix
+                                        record-array-references-matrix
                                         text-patterns text-patterns-matrix
                                         pattern-operations pattern-operations-matrix
                                         nildata-roundtrip nildata-roundtrip-matrix
@@ -3841,10 +3969,14 @@ if(BUILD_TESTING)
             struct-equality
             core-struct-equality-reject.stderr
         )
-        add_ny_core_comparison_reject_test(
+        add_ny_route_test(
             ny.routes.core-enum-equality-reject
-            enum-equality
-            core-enum-equality-reject.stderr
+            --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/matrix/diagnostics/choice-comparison-twin.ny"
+            --expected-stdout "${CMAKE_CURRENT_SOURCE_DIR}/tests/routes/empty.stdout"
+            --expected-stderr "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/core-enum-equality-reject.stderr"
+            --expected-exit 1
+            --routes text-interpreter,binary-interpreter
+            --compiler-arg=--no-typecheck
         )
         add_ny_core_comparison_reject_test(
             ny.routes.core-array-equality-reject

@@ -97,6 +97,38 @@ while i < 10
 end while
 ```
 
+### While a variant matches
+
+Use a pattern loop to read an optional value until the producer returns
+`Option.None`. For a function `next` returning `Option<i32>`, Ny accepts
+
+```ny
+while let Option.Some(item) = next()
+    println(item)
+end while
+```
+
+The Matrix form combines the ordinary `value … is` binding with the
+`holding` pattern used in a `consider` arm.
+
+```matrix
+repeat while value Option.Some holding item is next with nothing
+    say item
+end repeat
+```
+
+The loop evaluates the expression once before each iteration. A matching
+variant enters the body and binds its payload for that iteration only.
+A mismatch ends the loop, including on the first test. A `continue` or
+`continue repeating` evaluates the expression again. A `break` or
+`stop repeating` leaves the loop without another evaluation.
+
+Use a qualified variant name such as `Status.Idle` or `Status.Ready`.
+A loop can bind one payload or ignore it with `_`. A variant without
+a payload cannot bind one. Bare names and nested patterns are rejected.
+The first mismatched value is consumed. Use an explicit `match` or
+`consider` when the other variant carries an error you need to handle.
+
 ### For Loop
 ```ny
 for item in items

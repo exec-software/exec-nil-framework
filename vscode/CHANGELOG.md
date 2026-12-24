@@ -2,7 +2,7 @@
 
 All notable changes to the NIL Framework VS Code extension are documented here.
 
-## 1.0.0-rc.1
+## 1.0.0
 
 - Prefer bundled interpreted executables for project build/run commands and
   tasks. Resolve the interpreter at build time, retain explicit native targets,

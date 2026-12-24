@@ -7,6 +7,7 @@
 #include "dynamic_type.hpp"
 #include "database_runtime.hpp"
 #include "ui_runtime.hpp"
+#include "game_runtime.hpp"
 #include "webview_runtime.hpp"
 #include "integer_conversion.hpp"
 #include "memory_profile.hpp"
@@ -104,14 +105,26 @@ struct runtime_context {
   ny::memory_profile::Session profile;
   ny::database::Context databases;
   ny::ui::Context ui;
-  ny::webview::Context webview;
+  ny::game::Context game;
   ny::detail::FileLockRegistry file_locks;
+  ny::webview::Context webview;
   struct file {
     std::unique_ptr<std::fstream> stream;
     bool readable = false;
     bool writable = false;
   };
   std::map<std::int64_t, file> files;
+  // A directory listing is read once into a snapshot the program indexes by
+  // token. Entries are sorted by name so this route and the interpreted one
+  // agree; the host's own order is arbitrary and differs between them.
+  struct listing {
+    struct entry {
+      std::string name;
+      bool is_directory = false;
+    };
+    std::vector<entry> entries;
+  };
+  std::map<std::int64_t, listing> listings;
   struct allocation {
     void *data;
     std::size_t size;
@@ -148,6 +161,7 @@ struct runtime_context {
 thread_local runtime_context context;
 thread_local const char *parallel_failure = nullptr;
 std::atomic<std::uint64_t> next_file_token{1};
+std::atomic<std::uint64_t> next_listing_token{1};
 std::mutex ordinary_environment_mutex;
 
 [[noreturn]] void invalid_fault_protocol() noexcept {
@@ -782,6 +796,29 @@ const char *integer_to_text(Integer value) noexcept {
 } // namespace
 
 namespace {
+template <typename Value, typename Invoke>
+std::int32_t game_result(Value *value, const char **error, Invoke invoke) noexcept {
+  if (!value || !error) return 0;
+  *value = 0; *error = nullptr;
+  try {
+    const auto result = invoke();
+    if (!result) { set_error(error, result.error); return 0; }
+    if constexpr (std::is_same<Value, double>::value) *value = result.real;
+    else if constexpr (std::is_same<Value, const char *>::value) {
+      *value = own_string(result.text);
+      if (!*value) { *error = "game: host allocation failed"; return 0; }
+    }
+    else *value = result.number;
+    return 1;
+  } catch (const std::invalid_argument &invalid) { set_error(error, invalid.what()); return 0; }
+  catch (...) { *error = "game: host allocation failed"; return 0; }
+}
+const char *game_text(const char *text) {
+  if (!text) throw std::invalid_argument("game: text argument is null");
+  return text;
+}
+} // namespace
+namespace {
 template <typename Invoke>
 std::int32_t ui_number_result(std::int64_t *value, const char **error,
                              Invoke invoke) noexcept {
@@ -886,6 +923,83 @@ std::int32_t nyrt_webview_v1_event_text(std::int64_t handle, const char *text, c
   return webview_text_result(value, error, [&] { return context.webview.event_text(handle, webview_text_argument(text)); });
 }
 
+std::int64_t nyrt_game_v1_available() noexcept { return ny::game::available() ? 1 : 0; }
+std::int32_t nyrt_game_v1_open(const char *a0, std::int64_t a1, std::int64_t a2, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.open(game_text(a0), a1, a2); });
+}
+std::int32_t nyrt_game_v1_open_canvas(const char *a0, std::int64_t a1, std::int64_t a2, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.open(game_text(a0), a1, a2, true); });
+}
+std::int32_t nyrt_game_v1_push_clip(std::int64_t a0, double a1, double a2, double a3, double a4, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.push_clip(a0, a1, a2, a3, a4); });
+}
+std::int32_t nyrt_game_v1_pop_clip(std::int64_t a0, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.pop_clip(a0); });
+}
+std::int32_t nyrt_game_v1_load(std::int64_t a0, const char *a1, const char *a2, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.load(a0, game_text(a1), game_text(a2)); });
+}
+std::int32_t nyrt_game_v1_begin_frame(std::int64_t a0, std::int64_t a1, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.begin_frame(a0, a1); });
+}
+std::int32_t nyrt_game_v1_wait_frame(std::int64_t a0, std::int64_t a1, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.begin_frame(a0, a1, true); });
+}
+std::int32_t nyrt_game_v1_end_frame(std::int64_t a0, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.end_frame(a0); });
+}
+std::int32_t nyrt_game_v1_close(std::int64_t a0, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.close(a0); });
+}
+std::int32_t nyrt_game_v1_release(std::int64_t a0, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.release(a0); });
+}
+std::int32_t nyrt_game_v1_camera(std::int64_t a0, double a1, double a2, double a3, double a4, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.camera(a0, a1, a2, a3, a4); });
+}
+std::int32_t nyrt_game_v1_sprite(std::int64_t a0, std::int64_t a1, double a2, double a3, double a4, double a5, double a6, std::int64_t a7, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.sprite(a0, a1, a2, a3, a4, a5, a6, a7); });
+}
+std::int32_t nyrt_game_v1_region(std::int64_t a0, std::int64_t a1, std::int64_t a2, std::int64_t a3, std::int64_t a4, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.region(a0, a1, a2, a3, a4); });
+}
+std::int32_t nyrt_game_v1_shape(std::int64_t a0, const char *a1, double a2, double a3, double a4, double a5, double a6, std::int64_t a7, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.shape(a0, game_text(a1), a2, a3, a4, a5, a6, a7); });
+}
+std::int32_t nyrt_game_v1_text(std::int64_t a0, std::int64_t a1, const char *a2, double a3, double a4, double a5, std::int64_t a6, std::int64_t a7, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.text(a0, a1, game_text(a2), a3, a4, a5, a6, a7); });
+}
+std::int32_t nyrt_game_v1_text_width(std::int64_t a0, std::int64_t a1, const char *a2, double a3, double *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.text_width(a0, a1, game_text(a2), a3); });
+}
+std::int32_t nyrt_game_v1_read(std::int64_t a0, const char *a1, std::int64_t a2, double *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.read(a0, game_text(a1), a2); });
+}
+std::int32_t nyrt_game_v1_key(std::int64_t a0, const char *a1, std::int64_t a2, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.key(a0, game_text(a1), a2); });
+}
+std::int32_t nyrt_game_v1_event_text(std::int64_t a0, std::int64_t a1, const char **value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.event_text(a0, a1); });
+}
+std::int32_t nyrt_game_v1_set_text_input(std::int64_t a0, std::int64_t a1, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.set_text_input(a0, a1); });
+}
+std::int32_t nyrt_game_v1_write_clipboard(std::int64_t a0, const char *a1, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.write_clipboard(a0, game_text(a1)); });
+}
+std::int32_t nyrt_game_v1_read_clipboard(std::int64_t a0, const char **value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.read_clipboard(a0); });
+}
+std::int32_t nyrt_game_v1_play(std::int64_t a0, double a1, std::int64_t a2, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.play(a0, a1, a2); });
+}
+std::int32_t nyrt_game_v1_set_volume(std::int64_t a0, double a1, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.set_volume(a0, a1); });
+}
+std::int32_t nyrt_game_v1_stop(std::int64_t a0, std::int64_t *value, const char **error) noexcept {
+  return game_result(value, error, [&] { return context.game.stop(a0); });
+}
+
 std::int64_t nyrt_ui_v1_available() noexcept { return ny::ui::available() ? 1 : 0; }
 std::int32_t nyrt_ui_v1_window(const char *title, std::int64_t width, std::int64_t height,
     std::int64_t *value, const char **error) noexcept {
@@ -902,6 +1016,34 @@ std::int32_t nyrt_ui_v1_grid_attach(std::int64_t grid, std::int64_t child, std::
 std::int32_t nyrt_ui_v1_set_text(std::int64_t handle, const char *text,
     std::int64_t *value, const char **error) noexcept {
   return ui_number_result(value, error, [&] { return context.ui.set_text(handle, ui_text_argument(text)); });
+}
+std::int32_t nyrt_ui_v1_set_image(std::int64_t handle, const char *path,
+    std::int64_t *value, const char **error) noexcept {
+  return ui_number_result(value, error, [&] { return context.ui.set_image(handle, ui_text_argument(path)); });
+}
+std::int32_t nyrt_ui_v1_set_string(std::int64_t handle, const char *property, const char *text,
+    std::int64_t *value, const char **error) noexcept {
+  return ui_number_result(value, error, [&] { return context.ui.set_string(handle, ui_text_argument(property), ui_text_argument(text)); });
+}
+std::int32_t nyrt_ui_v1_dialog(std::int64_t window, const char *kind, const char *title, const char *detail,
+    std::int64_t *value, const char **error) noexcept {
+  return ui_number_result(value, error, [&] { return context.ui.dialog(window, ui_text_argument(kind), ui_text_argument(title), ui_text_argument(detail)); });
+}
+std::int32_t nyrt_ui_v1_dismiss_dialog(std::int64_t dialog,
+    std::int64_t *value, const char **error) noexcept {
+  return ui_number_result(value, error, [&] { return context.ui.dismiss_dialog(dialog); });
+}
+std::int32_t nyrt_ui_v1_set_clipboard(std::int64_t window, const char *text,
+    std::int64_t *value, const char **error) noexcept {
+  return ui_number_result(value, error, [&] { return context.ui.set_clipboard(window, ui_text_argument(text)); });
+}
+std::int32_t nyrt_ui_v1_request_clipboard(std::int64_t window,
+    std::int64_t *value, const char **error) noexcept {
+  return ui_number_result(value, error, [&] { return context.ui.request_clipboard(window); });
+}
+std::int32_t nyrt_ui_v1_open_link(std::int64_t window, const char *address,
+    std::int64_t *value, const char **error) noexcept {
+  return ui_number_result(value, error, [&] { return context.ui.open_link(window, ui_text_argument(address)); });
 }
 std::int32_t nyrt_ui_v1_read_text(std::int64_t handle,
     const char **value, const char **error) noexcept {
@@ -1104,6 +1246,7 @@ void nyrt_context_end() noexcept {
     nyrt_fail("NIL native runtime error: memory capture failed\n");
   context.databases.clear();
   context.ui.clear();
+  context.game.reset();
   context.webview.clear();
   context.files.clear();
   context.file_locks.clear();
@@ -1128,6 +1271,7 @@ void nyrt_profile_site(const char *file, const char *function,
 
 [[noreturn]] void nyrt_fail(const char *message) noexcept {
   context.ui.clear();
+  context.game.reset();
   context.webview.clear();
   (void)context.profile.finish("failed", false);
   if (message != nullptr)
@@ -1831,7 +1975,7 @@ std::uint64_t nyrt_array_get(const void *value, std::uint32_t expected_kind,
   const auto result = load_value(*array, static_cast<std::uint64_t>(index));
   validate_array_item(*array, result);
   if (expected_kind == NYRT_ARRAY_TUPLE && result == 0)
-    nyrt_fail("NIL native runtime error: tuple array read encountered an uninitialized element\n");
+    nyrt_fail("NIL native runtime error: record or tuple array read encountered an uninitialized element\n");
   return result;
 }
 
@@ -2252,6 +2396,87 @@ std::int32_t nyrt_io_v1(const char *operation, std::uint64_t first,
         return output_text(resolved->pw_name);
 #endif
       }
+    }
+
+    // --- Directories --------------------------------------------------------
+    //
+    // dir.list is not reachable from here: it answers with an array of named
+    // structs, which this boundary does not carry (see the note at the top of
+    // ordinary_io_intrinsic.hpp). These operations carry only numbers and text,
+    // so one standard-library API covers both routes.
+    if (name.rfind("dir.", 0) == 0) {
+      std::error_code code;
+      if (name == "dir.exists") {
+        *value = std::filesystem::is_directory(host_path(first), code) && !code;
+        return 1;
+      }
+      if (name == "dir.create_all") {
+        const auto target = host_path(first);
+        const bool made = std::filesystem::create_directories(target, code);
+        if (code) return fail("cannot create the directory");
+        // create_directories answers false when it created nothing, and that
+        // includes the directory already being there. Present is success.
+        *value = made || std::filesystem::is_directory(target, code);
+        return 1;
+      }
+      if (name == "dir.open_listing") {
+        *value = static_cast<std::uint64_t>(-1);
+        const auto target = host_path(first);
+        if (!std::filesystem::is_directory(target, code) || code) return 1;
+        if (context.listings.size() >= 4096) return 1;
+        std::filesystem::directory_iterator cursor(target, code);
+        if (code) return 1;
+        runtime_context::listing snapshot;
+        for (const auto &entry : cursor) {
+          std::error_code kind;
+          snapshot.entries.push_back(
+              {entry.path().filename().string(), entry.is_directory(kind) && !kind});
+        }
+        std::sort(snapshot.entries.begin(), snapshot.entries.end(),
+                  [](const runtime_context::listing::entry &left,
+                     const runtime_context::listing::entry &right) {
+                    return left.name < right.name;
+                  });
+        // Saturate rather than wrap: an old token must not become valid again.
+        auto token = next_listing_token.load(std::memory_order_relaxed);
+        do {
+          if (token > static_cast<std::uint64_t>(INT64_MAX)) return 1;
+        } while (!next_listing_token.compare_exchange_weak(token, token + 1,
+                                                           std::memory_order_relaxed));
+        context.listings.emplace(static_cast<std::int64_t>(token), std::move(snapshot));
+        *value = token;
+        return 1;
+      }
+      auto found = context.listings.find(static_cast<std::int64_t>(first));
+      if (name == "dir.close_listing") {
+        *value = found != context.listings.end() ? 1 : 0;
+        if (found != context.listings.end()) context.listings.erase(found);
+        return 1;
+      }
+      const bool wants_name = name == "dir.listing_name";
+      if (found == context.listings.end()) {
+        if (wants_name) return output_text("");
+        *value = name == "dir.listing_count" ? static_cast<std::uint64_t>(-1) : 0;
+        return 1;
+      }
+      if (name == "dir.listing_count") {
+        *value = found->second.entries.size();
+        return 1;
+      }
+      const auto index = static_cast<std::int64_t>(second);
+      if (index < 0 ||
+          index >= static_cast<std::int64_t>(found->second.entries.size())) {
+        if (wants_name) return output_text("");
+        *value = 0;
+        return 1;
+      }
+      const auto &row = found->second.entries[static_cast<std::size_t>(index)];
+      if (wants_name) return output_text(row.name);
+      if (name == "dir.listing_is_directory") {
+        *value = row.is_directory ? 1 : 0;
+        return 1;
+      }
+      return fail("unknown directory operation");
     }
 
     if (name.rfind("file.handle_", 0) == 0) {

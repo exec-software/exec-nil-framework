@@ -12,6 +12,13 @@ compiled through it will not find them.
 | `listen_reuse_port(host: text, port: i32, backlog: i32) -> Result<i64, text>` | Opt into POSIX port sharing before binding; unsupported on Windows. |
 | `accept(handle: i64) -> Result<i64, text>` | Block until a connection arrives; gives back a handle to it. |
 | `connect(host: text, port: i32) -> Result<i64, text>` | Connect out, resolving a name if it is one. |
+| `resolve_async(host: text) -> Result<i64, text>` | Queue system hostname resolution without waiting. |
+| `poll_resolve(handle: i64) -> Result<array<text>, text>` | An empty array is pending. A nonempty numeric address list or an error consumes the handle. |
+| `cancel_resolve(handle: i64) -> Result<i64, text>` | Release the handle and give 1, or give 0 if absent. |
+| `begin_numeric_connect(host: text, port: i32) -> Result<i64, text>` | Start a nonblocking TCP connection to a numeric IPv4 or IPv6 address. |
+| `poll_connect(handle: i64) -> Result<i64, text>` | Poll one connection independently. Gives 0 while pending or 1 when connected. |
+| `begin_tls(handle: i64, peer_name: text, ca_file: text) -> Result<i64, text>` | Start a verified TLS client handshake on a connected socket. |
+| `poll_tls(handle: i64) -> Result<i64, text>` | Poll a TLS handshake independently. Gives 0 while pending or 1 after verification. |
 | `read(handle: i64, maximum_bytes: i64) -> Result<text, text>` | Read what has arrived, up to a ceiling. |
 | `write(handle: i64, data: text) -> Result<i64, text>` | Send all of it; gives back the byte count. |
 | `close(handle: i64) -> Result<i64, text>` | Close and release the handle. |
@@ -69,6 +76,50 @@ caller chooses and the library does not choose for them.
 
 `connect` does resolve, because a client is handed names. A host with both an
 IPv4 and an IPv6 address is tried in turn and the first to connect wins.
+
+For an event loop, `begin_numeric_connect` parses a numeric address directly
+and starts the handshake in nonblocking mode. `poll_connect` checks only that
+handle and leaves the shared watch set and ready queue alone. Connect progress
+must report 1 before reading or writing the socket. A failed poll closes the
+handle. To cancel, call `close`. Use the interpreter's
+`nil.std.datetime.monotonic_milliseconds` to set an elapsed-time deadline for
+the handshake and subsequent transfers.
+
+For hostname connections in the same event loop, start `resolve_async` with
+an ASCII DNS name and poll it under the same elapsed-time deadline. The
+runtime returns up to 16 unique IPv4 or unscoped IPv6 numeric literals in
+system order. Apply address policy to those literals, then pass a selected
+literal to `begin_numeric_connect`. Keep the original hostname for protocols
+that need to verify server identity. DNS results do not authenticate a peer.
+
+Resolution uses at most 16 system lookup workers process-wide and each VM can
+hold up to 64 handles, including completed lookups that have yet to be polled.
+Cancellation and VM teardown release the caller's handle immediately. A system
+resolver already in progress may finish later and continues to occupy a worker
+slot until it returns. A full worker budget returns an error, and polling never
+waits for a worker.
+
+## Verified TLS on Linux
+
+Build the Linux interpreter with `-DNIL_ENABLE_OPENSSL_TLS=ON` and OpenSSL 3.
+Call `begin_tls` after TCP connection completes. The peer identity is the DNS
+name or unbracketed numeric IP address the caller expects to authenticate.
+DNS identities are sent in SNI and verified against DNS certificate SANs.
+Numeric identities are verified against IP certificate SANs. The minimum
+version is TLS 1.2.
+
+An empty `ca_file` uses OpenSSL's default trust paths. An explicit PEM file
+replaces those trust paths. The explicit file must be regular and at most
+4 MiB. Certificate verification is mandatory with either trust source. A
+failed TLS setup, handshake, or record transfer closes its socket.
+
+Drive `poll_tls` from the application's existing event loop and enforce its
+deadline with the same monotonic clock used for TCP. After verification,
+`receive`, `received`, and `send_some` transfer encrypted application data.
+Each transfer considers at most 64 KiB. Retry a blocked send with the same
+data and offset. A verified `close_notify` produces EOF and an unexpected
+connection loss is a TLS error. `close` cancels immediately at any phase and
+does not wait for reciprocal TLS shutdown.
 
 ## Reads are short, and a close is not an error
 

@@ -83,6 +83,14 @@ The framework includes:
   ordering and projection. [Text patterns](docs/standard-library/text-patterns.md)
   offer readable declarations, bounded regex matching with named captures,
   splitting and literal replacement.
+- **Checked properties.** In a compiler built with Z3, Ny and Matrix can
+  [prove facts about scalar functions](docs/language-reference/properties.md)
+  for every input in a stated domain. A failed proof can show the exact
+  input that breaks the guarantee. The compiler checks intermediate
+  overflows before generating NIL.
+- **Pattern loops.** [Loop while a variant matches](docs/language-reference/statements.md#while-a-variant-matches)
+  in either language. For example, [checked arithmetic](docs/standard-library/checked-arithmetic.md)
+  can double a buffer capacity until the next value would overflow.
 - **A shared standard library.** `nil.std.*` provides collections, text,
   mathematics, binary I/O, diagnostics, and reflection, alongside SQLite and
   PostgreSQL access. [NILData](docs/standard-library/nildata.md) provides
@@ -116,6 +124,16 @@ The framework includes:
   Intel and Apple Silicon macOS. Linux requires an external GTK4 runtime;
   desktop tests require an interactive session. Installed SDK and release
   qualification remain separate from these development checks.
+- **Games and application canvases.** [`nil.std.game`](docs/standard-library/game.md)
+  draws shapes, pictures and text, reads keyboard, mouse and touch input, and
+  plays sound. Use `open-canvas` for a responsive layout with nested clips and
+  ordered pointer, wheel, key and text events, or `open-game` for a fixed
+  logical size. Editors can display input method previews, track modifiers
+  on each event and [transfer plain text](docs/standard-library/game.md#plain-text-clipboard)
+  on explicit clipboard commands. Both window types can
+  animate with `next-frame` or redraw on demand with `wait-frame`.
+  The VM and native code support Linux and Windows. Windows canvas
+  testing has used Wine.
 - **Aperture runtime diagnostics.** Memory profiles record runtime allocations,
   frees, retained storage, peaks and source locations for VM and native programs.
   Saved JSON reports support inspection and automated analysis. See
@@ -133,7 +151,8 @@ describes executable artifacts and the current library import model.
 Building on Linux requires a C++17 compiler, CMake 3.21 or later, Python 3.12 or
 later, LLVM development packages, and Pandoc. The
 [setup guide](docs/getting-started/index.md) lists platform dependencies and
-options for database support and builds without LLVM.
+options for database support and builds without LLVM. Install the Z3
+development headers and library to enable compile-time properties.
 
 ```sh
 git clone https://github.com/exec-software/exec-nil-framework.git
@@ -286,14 +305,14 @@ function-boundary contracts. Binary networking, callbacks and platform SDK quali
 separate work. The [notebook](notebook/2026-11-26-language-library-hardening.md) records
 validation and the remaining sequence before mainline consolidation.
 
-The current version is **1.0.0-rc.1**. Development coverage spans Linux x86_64,
-Windows x86_64, Intel macOS and Apple Silicon macOS. The earlier platform
-qualification campaign verified relocated development SDKs on all four hosts:
-1,184 installed standard-library routes, twelve PostgreSQL source/binary routes,
-146 debugger checks and same-process execution checkpoints. Its Linux SDK also
-passed all 590 source tests, twenty installed GTK desktop/input cases and all 88
-real VS Code host groups without exclusions. The newer Goetic/Enigma integration
-results are recorded separately below.
+The current version is **1.0.0**, published as source. The
+[v1 release profile](docs/release/v1-profile.md) lists what it supports and its known
+limitations. Development coverage spans Linux x86_64,
+Windows x86_64, Intel macOS and Apple Silicon macOS. Relocated development SDKs
+on all four hosts pass 1,184 installed standard-library routes, twelve PostgreSQL
+source/binary routes, 146 debugger checks and same-process execution checkpoints.
+Linux's current SDK also passes all 590 source tests, twenty installed GTK
+desktop/input cases and all 88 real VS Code host groups without exclusions.
 
 Windows uses Win32 and macOS uses AppKit. Windows and both Mac architectures
 also pass twenty installed desktop/input cases, four desktop debugger sessions

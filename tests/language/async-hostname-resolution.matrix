@@ -1,0 +1,45 @@
+book tests.async_hostname_resolution
+
+read nil.std.core.result
+read nil.std.net.socket
+read nil.std.datetime.std_time
+read nil.std.threading.thread
+
+main returns number begin paragraph
+    consider nil.std.net::resolve_async with "https://localhost"
+        when Result.Ok holding invalid then give 1
+        when Result.Error holding failure then begin block end block
+    end consider
+
+    value began is nil.std.net::resolve_async with "localhost"
+    when began.is-error with nothing then give 2 end when
+    value lookup is began.unwrap with nothing
+    when lookup is less than 1 or (nil.std.net::is_open with lookup) then give 3 end when
+
+    value started is nil.std.datetime::monotonic_milliseconds with nothing
+    variable found-loopback as boolean is no
+    repeat while ((nil.std.datetime::monotonic_milliseconds with nothing) minus started) is less than 4000
+        value outcome is nil.std.net::poll_resolve with lookup
+        when outcome.is-error with nothing then give 4 end when
+        value candidates is outcome.unwrap with nothing
+        when the length of candidates is greater than 0 then
+            repeat for each candidate in candidates
+                when candidate equals "127.0.0.1" or candidate equals "::1" then
+                    set found-loopback to yes
+                end when
+            end repeat
+            stop repeating
+        end when
+        evaluate nil.std.threading::sleep_ms with 5
+    end repeat
+    when not found-loopback then give 5 end when
+    when (nil.std.net::poll_resolve with lookup).is-ok with nothing then give 6 end when
+
+    value cancels is (nil.std.net::resolve_async with "localhost").unwrap with nothing
+    when cancels is at most lookup then give 7 end when
+    when (nil.std.net::cancel_resolve with cancels).unwrap with nothing does not equal 1 then give 8 end when
+    when (nil.std.net::cancel_resolve with cancels).unwrap with nothing does not equal 0 then give 9 end when
+    when (nil.std.net::poll_resolve with cancels).is-ok with nothing then give 10 end when
+    say "async hostname resolution"
+    give 0
+end paragraph

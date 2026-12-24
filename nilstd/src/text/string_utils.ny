@@ -27,13 +27,20 @@ import nil.std.collections
 # Platform Intrinsics
 # =============================================================================
 
-@interop("runtime")
-fn _char_code(c: text) -> i32
-end fn
-
-@interop("runtime")
-fn _char_from_code(code: i32) -> text
-end fn
+# ASCII case folding, as a pair of parallel alphabets.
+#
+# These replace two `@interop("runtime")` declarations, `_char_code` and
+# `_char_from_code`, which existed only to turn a one-character text into a byte
+# and back so that 32 could be added to it. That interop has no versioned native
+# ABI, so every function built on them was interpreted-only: `to_upper`,
+# `to_lower`, `capitalize` and `title_case` all failed to lower with
+# "external interop library 'runtime' ... has no supported versioned native ABI".
+#
+# Finding a character's position in one alphabet and taking the same position
+# from the other needs no interop, lowers on both routes, and does not depend on
+# how text compares one character against another.
+const _ascii_upper: text = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+const _ascii_lower: text = "abcdefghijklmnopqrstuvwxyz"
 
 fn to_upper_impl(s: text) -> text
     let mut result = ""
@@ -41,9 +48,9 @@ fn to_upper_impl(s: text) -> text
     let mut i = 0
     while i < len do
         let c = s.substr(i, 1)
-        if c >= "a" and c <= "z" then
-            let code = _char_code(c) - 32
-            result = result + _char_from_code(code)
+        let at = index_of(_ascii_lower, c)
+        if at >= 0 then
+            result = result + substring(_ascii_upper, at, 1)
         else
             result = result + c
         end if
@@ -58,9 +65,9 @@ fn to_lower_impl(s: text) -> text
     let mut i = 0
     while i < len do
         let c = s.substr(i, 1)
-        if c >= "A" and c <= "Z" then
-            let code = _char_code(c) + 32
-            result = result + _char_from_code(code)
+        let at = index_of(_ascii_upper, c)
+        if at >= 0 then
+            result = result + substring(_ascii_lower, at, 1)
         else
             result = result + c
         end if
@@ -831,3 +838,9 @@ pub fn from_byte(code: i64) -> text
 # NUL-free values, so native compilation rejects this intrinsic explicitly.
 @intrinsic("text.from_bytes")
 pub fn from_bytes(data: array<u8>) -> text
+
+# Copy all bytes from interpreter text into a fresh byte array. Embedded NUL
+# and non-UTF-8 bytes are preserved, including invalid UTF-8 sequences.
+# Like from_bytes, this operation is available on the interpreter route.
+@intrinsic("text.to_bytes")
+pub fn to_bytes(s: text) -> array<u8>

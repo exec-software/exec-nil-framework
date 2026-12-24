@@ -12,13 +12,19 @@
 #include "nil_contract.hpp"
 #include "dynamic_type.hpp"
 #include "ui_intrinsic.hpp"
-#include "webview_intrinsic.hpp"
+#include "game_intrinsic.hpp"
 #include "ordinary_io_intrinsic.hpp"
+#include "webview_intrinsic.hpp"
 #include "numeric_literal.hpp"
 #include "scalar_text.hpp"
 #include "integer_conversion.hpp"
 #include "entropy_support.hpp"
+#include "keyring_support.hpp"
+#include "net_resolve.hpp"
 #include "net_support.hpp"
+#ifdef NIL_ENABLE_OPENSSL_TLS
+#include "net_tls.hpp"
+#endif
 #include "secure_file_io.hpp"
 #include "../../common/content_digest.hpp"
 #include "time_support.hpp"
@@ -745,6 +751,7 @@ VM::VM() : pc_(0) {}
 
 VM::~VM() noexcept {
   file_locks_.clear();
+  cancelKeyringOperations();
   closeOpenSockets();
 }
 
@@ -760,9 +767,12 @@ bool VM::finishMemoryProfile(const char *status, bool completed) noexcept {
   // This hook runs at every invocation terminal, even without profiling.
   // Paused debugger steps retain their UI until completion/reset.
   ui_.clear();
-  webview_.clear();
+  game_.reset();
   file_locks_.clear();
+  webview_.clear();
+  cancelKeyringOperations();
   closeOpenSockets();
+  resolutions_.clear();
   if (!memory_profile_started_ || memory_profile_finished_)
     return true;
   memory_profile_finished_ = true;
@@ -777,6 +787,12 @@ std::ostream &VM::outputStream() {
   return output_stream_ ? *output_stream_ : std::cout;
 }
 
+void VM::cancelKeyringOperations() noexcept {
+  for (auto &entry : keyring_operations_)
+    keyring_support::cancel(*entry.second);
+  keyring_operations_.clear();
+}
+
 /**
  * Closes every socket a run still holds.
  *
@@ -787,8 +803,10 @@ std::ostream &VM::outputStream() {
  * with the code just changed.
  */
 void VM::closeOpenSockets() noexcept {
-  for (auto &entry : socket_handles_)
+  for (auto &entry : socket_handles_) {
+    entry.second.tls.reset();
     net_support::close_descriptor(entry.second.descriptor);
+  }
   socket_handles_.clear();
   // Tokens remain monotonic across resets so an old program value cannot name
   // a new socket. Readiness and receive buffers belong to this invocation.
@@ -1150,6 +1168,8 @@ void VM::validateCheckpointAdmission() const {
     throw std::runtime_error("VM checkpoints do not support open file handles");
   if (!file_locks_.empty())
     throw std::runtime_error("VM checkpoints do not support open file locks");
+  if (!resolutions_.empty())
+    throw std::runtime_error("VM checkpoints do not support outstanding hostname lookups");
   if (!socket_handles_.empty())
     throw std::runtime_error("VM checkpoints do not support open sockets");
   for (const auto &instruction : program_) {
@@ -4089,6 +4109,14 @@ void VM::executeInstruction(const Instruction &instr) {
         pushStack(time_support::now_ms());
         return;
       }
+      if (fn_name == "monotonic_milliseconds") {
+        if (!args.empty())
+          throw std::runtime_error("std_time.monotonic_milliseconds: expected no arguments");
+        const auto now = std::chrono::steady_clock::now().time_since_epoch();
+        pushStack(static_cast<std::int64_t>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(now).count()));
+        return;
+      }
       if (fn_name == "sleep") {
         if (args.size() != 1 || !std::holds_alternative<int64_t>(args[0]))
           throw std::runtime_error("std_time.sleep: expected one integer duration");
@@ -4147,6 +4175,91 @@ void VM::executeInstruction(const Instruction &instr) {
       }
     }
 
+    if (fn_name.rfind("keyring.", 0) == 0) {
+      auto push_result = [&](bool success, EnumPayload payload) {
+        EnumValue reply;
+        reply.variant_name = success ? "Result::Ok" : "Result::Error";
+        reply.payloads.push_back(std::move(payload));
+        pushStack(std::move(reply));
+      };
+      auto push_error = [&](const char *message) { push_result(false, std::string(message)); };
+
+      if (fn_name == "keyring.poll" || fn_name == "keyring.cancel") {
+        const auto *ticket = args.size() == 1 ? std::get_if<std::int64_t>(&args[0]) : nullptr;
+        if (!ticket) {
+          push_error("keyring: expected an operation ticket");
+          return;
+        }
+        auto found = keyring_operations_.find(*ticket);
+        if (fn_name == "keyring.cancel") {
+          const bool active = found != keyring_operations_.end();
+          if (active) {
+            keyring_support::cancel(*found->second);
+            keyring_operations_.erase(found);
+          }
+          push_result(true, static_cast<std::int64_t>(active));
+          return;
+        }
+        if (found == keyring_operations_.end()) {
+          push_error("keyring: that operation ticket is not open");
+          return;
+        }
+        auto polled = keyring_support::poll(*found->second);
+        if (polled.complete) keyring_operations_.erase(found);
+        StructValue record;
+        record.type_name = "nil::std::security::KeyringReply";
+        record.string_fields()["status"] = polled.status;
+        record.string_fields()["secret"] = std::move(polled.secret);
+        record.string_fields()["complaint"] = polled.complaint;
+        push_result(true, std::move(record));
+        return;
+      }
+
+      using Action = keyring_support::Action;
+      Action action;
+      if (fn_name == "keyring.available_begin") action = Action::available;
+      else if (fn_name == "keyring.lookup_begin") action = Action::lookup;
+      else if (fn_name == "keyring.store_begin") action = Action::store;
+      else if (fn_name == "keyring.remove_begin") action = Action::remove;
+      else {
+        push_error("keyring: unsupported operation");
+        return;
+      }
+      const auto expected = action == Action::available ? 0U : action == Action::store ? 3U : 2U;
+      if (args.size() != expected ||
+          std::any_of(args.begin(), args.end(), [](const Value &arg) {
+            return !std::holds_alternative<std::string>(arg);
+          })) {
+        push_error("keyring: invalid operation arguments");
+        return;
+      }
+      if (keyring_operations_.size() >= keyring_support::maximum_operations_per_vm) {
+        push_error("keyring: too many open operation tickets");
+        return;
+      }
+      const auto ticket = keyring_support::next_ticket();
+      if (!ticket) {
+        push_error("keyring: no more operation tickets are available");
+        return;
+      }
+      auto text_at = [&](std::size_t index) -> std::string_view {
+        return index < args.size() ? std::string_view(std::get<std::string>(args[index])) : std::string_view{};
+      };
+      auto started = keyring_support::begin(action, text_at(0), text_at(1), text_at(2));
+      if (!started.operation) {
+        push_result(false, std::move(started.error));
+        return;
+      }
+      try {
+        keyring_operations_.emplace(ticket, started.operation);
+      } catch (...) {
+        keyring_support::cancel(*started.operation);
+        throw;
+      }
+      push_result(true, ticket);
+      return;
+    }
+
     // --- Network intrinsics ---
     //
     // The standard library has described sockets and an HTTP server for a
@@ -4202,7 +4315,8 @@ void VM::executeInstruction(const Instruction &instr) {
         return true;
       };
 
-      auto retain_socket = [&](net_support::socket_descriptor descriptor, bool listening) {
+      auto retain_socket = [&](net_support::socket_descriptor descriptor, bool listening,
+                               bool connecting = false) {
         if (next_socket_handle_ > (std::numeric_limits<std::int64_t>::max)() / 8) {
           net_support::close_descriptor(descriptor);
           push_error("net: socket handle space is exhausted");
@@ -4210,13 +4324,92 @@ void VM::executeInstruction(const Instruction &instr) {
         }
         const auto token = next_socket_handle_;
         try {
-          socket_handles_.emplace(token, VM::SocketHandle{descriptor, listening});
+          socket_handles_.emplace(token, VM::SocketHandle{descriptor, listening, connecting, nullptr});
         } catch (...) {
           net_support::close_descriptor(descriptor);
           throw;
         }
         ++next_socket_handle_;
         push_ok_number(token);
+      };
+
+      if (fn_name == "net.resolve_async") {
+        std::string host;
+        if (args.size() != 1 || !text_at(0, host)) {
+          push_error("net.resolve_async: expected a host name");
+          return;
+        }
+        if (resolutions_.size() >= net_support::max_resolutions_per_vm ||
+            next_socket_handle_ > (std::numeric_limits<std::int64_t>::max)() / 8) {
+          push_error("net.resolve_async: no hostname lookup handles are available");
+          return;
+        }
+        auto started = net_support::begin_resolution(host);
+        if (!started.job) {
+          push_error(started.error);
+          return;
+        }
+        const auto token = next_socket_handle_++;
+        resolutions_.emplace(token, std::move(started.job));
+        push_ok_number(token);
+        return;
+      }
+
+      if (fn_name == "net.poll_resolve" || fn_name == "net.cancel_resolve") {
+        std::int64_t token = 0;
+        if (args.size() != 1 || !number_at(0, token)) {
+          push_error(fn_name + ": expected a hostname lookup handle");
+          return;
+        }
+        if (fn_name == "net.cancel_resolve") {
+          push_ok_number(static_cast<std::int64_t>(resolutions_.erase(token)));
+          return;
+        }
+        const auto found = resolutions_.find(token);
+        if (found == resolutions_.end()) {
+          push_error("net.poll_resolve: that hostname lookup is not open");
+          return;
+        }
+
+        const auto progress = found->second->progress.load(std::memory_order_acquire);
+        std::vector<std::string> addresses;
+        if (progress != net_support::ResolutionProgress::pending) {
+          addresses = std::move(found->second->addresses);
+          resolutions_.erase(found);
+          if (progress == net_support::ResolutionProgress::failed) {
+            push_error("net.poll_resolve: the host could not be resolved");
+            return;
+          }
+        }
+        HeapBlock block;
+        block.type_name = "array";
+        block.element_type = "text";
+        block.element_count = addresses.size();
+        block.data.reserve(addresses.size());
+        for (auto &address : addresses) block.data.emplace_back(std::move(address));
+        const auto extent = std::max<std::uint64_t>(1, block.element_count) * 8;
+        if (next_ptr_ < 0 || extent > static_cast<std::uint64_t>(
+                std::numeric_limits<std::int64_t>::max() - next_ptr_))
+          throw std::runtime_error("Hostname lookup result allocation is too large");
+        const auto handle = next_ptr_;
+        next_ptr_ += static_cast<std::int64_t>(extent);
+        storeHeapBlock(handle, std::move(block));
+        EnumValue ok;
+        ok.variant_name = "Result::Ok";
+        ok.payloads.push_back(ArrayHandle{handle});
+        pushStack(ok);
+        if (memory_mode_ == MemoryMode::SAFE_GC && gc_critical_depth_ == 0 &&
+            ++alloc_count_ >= gc_threshold_) gcCollect();
+        return;
+      }
+
+      auto close_socket = [&](std::int64_t token) {
+        auto found = socket_handles_.find(token);
+        if (found == socket_handles_.end()) return false;
+        found->second.tls.reset();
+        net_support::close_descriptor(found->second.descriptor);
+        socket_handles_.erase(found);
+        return true;
       };
 
       if (fn_name == "net.listen" || fn_name == "net.listen_reuse_port") {
@@ -4278,6 +4471,115 @@ void VM::executeInstruction(const Instruction &instr) {
         return;
       }
 
+      if (fn_name == "net.begin_numeric_connect") {
+        std::string host;
+        std::int64_t port = 0;
+        if (!text_at(0, host) || !number_at(1, port)) {
+          push_error("net.begin_numeric_connect: expected a numeric host and a port");
+          return;
+        }
+        auto opened = net_support::begin_numeric_connect(host, port);
+        if (!opened.ok()) {
+          push_error(opened.error);
+          return;
+        }
+        retain_socket(opened.descriptor, false, true);
+        return;
+      }
+
+      if (fn_name == "net.poll_connect") {
+        VM::SocketHandle *held = nullptr;
+        std::string complaint;
+        if (!socket_at(0, held, complaint)) {
+          push_error(complaint);
+          return;
+        }
+        if (held->listening) {
+          push_error("net.poll_connect: that socket is a listener, not a connection");
+          return;
+        }
+        if (held->connecting) {
+          const auto progress = net_support::poll_connect(held->descriptor);
+          if (!progress.error.empty()) {
+            std::int64_t token = 0;
+            number_at(0, token);
+            close_socket(token);
+            push_error(progress.error);
+            return;
+          }
+          if (!progress.complete) {
+            push_ok_number(0);
+            return;
+          }
+          held->connecting = false;
+        }
+        push_ok_number(1);
+        return;
+      }
+
+      if (fn_name == "net.begin_tls") {
+        VM::SocketHandle *held = nullptr;
+        std::string complaint, peer, ca_file;
+        if (!socket_at(0, held, complaint)) {
+          push_error(complaint);
+          return;
+        }
+        if (!text_at(1, peer) || !text_at(2, ca_file)) {
+          push_error("net.begin_tls: expected a peer name and trust file");
+          return;
+        }
+        if (held->listening || held->connecting || held->tls) {
+          push_error("net.begin_tls: expected a connected plaintext socket");
+          return;
+        }
+        std::int64_t token = 0;
+        number_at(0, token);
+#ifdef NIL_ENABLE_OPENSSL_TLS
+        complaint = net_support::set_blocking(held->descriptor, false);
+        if (complaint.empty()) {
+          auto opened = tls_support::begin(held->descriptor, peer, ca_file);
+          if (opened.session) {
+            held->tls = std::move(opened.session);
+            push_ok_number(token);
+            return;
+          }
+          complaint = std::move(opened.error);
+        }
+#else
+        complaint = "net: TLS is unavailable in this interpreter build";
+#endif
+        close_socket(token);
+        push_error(complaint);
+        return;
+      }
+
+      if (fn_name == "net.poll_tls") {
+        VM::SocketHandle *held = nullptr;
+        std::string complaint;
+        if (!socket_at(0, held, complaint)) {
+          push_error(complaint);
+          return;
+        }
+        if (!held->tls) {
+          push_error("net.poll_tls: that socket has no TLS session");
+          return;
+        }
+#ifdef NIL_ENABLE_OPENSSL_TLS
+        const auto progress = tls_support::poll(*held->tls);
+        if (progress.error.empty()) {
+          push_ok_number(progress.complete ? 1 : 0);
+        } else {
+          std::int64_t token = 0;
+          number_at(0, token);
+          close_socket(token);
+          push_error(progress.error);
+        }
+#else
+        push_error("net: TLS is unavailable in this interpreter build");
+#endif
+        return;
+      }
+
       // Reads what has arrived, which may be less than asked for. An orderly
       // close comes back as empty text and not as an error, so a caller
       // reading to the end of a request sees the same shape either way;
@@ -4296,6 +4598,14 @@ void VM::executeInstruction(const Instruction &instr) {
         }
         if (held->listening) {
           push_error("net.read: that socket is a listener, not a connection");
+          return;
+        }
+        if (held->connecting) {
+          push_error("net.read: poll the pending connection before using it");
+          return;
+        }
+        if (held->tls) {
+          push_error("net.read: use net.receive on a TLS socket");
           return;
         }
         auto taken = net_support::read_some(held->descriptor, wanted);
@@ -4327,6 +4637,14 @@ void VM::executeInstruction(const Instruction &instr) {
           push_error("net.write: that socket is a listener, not a connection");
           return;
         }
+        if (held->connecting) {
+          push_error("net.write: poll the pending connection before using it");
+          return;
+        }
+        if (held->tls) {
+          push_error("net.write: use net.send_some on a TLS socket");
+          return;
+        }
         auto sent = net_support::write_all(held->descriptor, data);
         if (!sent.ok()) {
           push_error(sent.error);
@@ -4342,16 +4660,8 @@ void VM::executeInstruction(const Instruction &instr) {
           push_error("net.close: expected a socket handle");
           return;
         }
-        auto found = socket_handles_.find(token);
-        if (found == socket_handles_.end()) {
-          // Closing something already closed is not worth a failure: it is
-          // what a cleanup path does when an earlier one already ran.
-          push_ok_number(0);
-          return;
-        }
-        net_support::close_descriptor(found->second.descriptor);
-        socket_handles_.erase(found);
-        push_ok_number(1);
+        // Closing something already closed succeeds for idempotent cleanup.
+        push_ok_number(close_socket(token) ? 1 : 0);
         return;
       }
 
@@ -4418,9 +4728,23 @@ void VM::executeInstruction(const Instruction &instr) {
           push_error("net.receive: that socket is a listener, not a connection");
           return;
         }
+        if (held->connecting) {
+          push_error("net.receive: poll the pending connection before using it");
+          return;
+        }
+#ifdef NIL_ENABLE_OPENSSL_TLS
+        auto taken = held->tls ? tls_support::receive(*held->tls, wanted)
+                               : net_support::read_some(held->descriptor, wanted);
+#else
         auto taken = net_support::read_some(held->descriptor, wanted);
+#endif
         if (!taken.ok()) {
           last_received_.clear();
+          if (held->tls) {
+            std::int64_t token = 0;
+            number_at(0, token);
+            close_socket(token);
+          }
           push_error(taken.error);
           return;
         }
@@ -4465,13 +4789,27 @@ void VM::executeInstruction(const Instruction &instr) {
           push_error("net.send_some: that socket is a listener, not a connection");
           return;
         }
+        if (held->connecting) {
+          push_error("net.send_some: poll the pending connection before using it");
+          return;
+        }
         if (offset < 0) {
           push_error("net.send_some: an offset cannot be negative");
           return;
         }
-        auto sent = net_support::write_some(held->descriptor, data,
-                                            static_cast<std::size_t>(offset));
+        const auto start = static_cast<std::size_t>(offset);
+#ifdef NIL_ENABLE_OPENSSL_TLS
+        auto sent = held->tls ? tls_support::send_some(*held->tls, data, start)
+                              : net_support::write_some(held->descriptor, data, start);
+#else
+        auto sent = net_support::write_some(held->descriptor, data, start);
+#endif
         if (!sent.ok()) {
+          if (held->tls) {
+            std::int64_t token = 0;
+            number_at(0, token);
+            close_socket(token);
+          }
           push_error(sent.error);
           return;
         }
@@ -4492,6 +4830,10 @@ void VM::executeInstruction(const Instruction &instr) {
           return;
         }
         number_at(1, blocking);
+        if (blocking != 0 && held->tls) {
+          push_error("net.set_blocking: a TLS socket must remain nonblocking");
+          return;
+        }
         const auto error = net_support::set_blocking(held->descriptor, blocking != 0);
         if (!error.empty()) {
           push_error(error);
@@ -4807,6 +5149,25 @@ void VM::executeInstruction(const Instruction &instr) {
       return;
     }
 
+    if (fn_name == "text.to_bytes") {
+      if (args.size() != 1 || !std::holds_alternative<std::string>(args[0]))
+        throw std::runtime_error("text.to_bytes: expected text");
+      const auto &subject = std::get<std::string>(args[0]);
+      if (subject.size() > max_intrinsic_file_bytes)
+        throw std::runtime_error("text.to_bytes: input exceeds size limit");
+
+      HeapBlock block;
+      block.type_name = "bytes";
+      block.element_count = subject.size();
+      block.byte_data.assign(subject.begin(), subject.end());
+      const int64_t handle = next_ptr_;
+      const std::size_t storage = std::max<std::size_t>(subject.size(), 1U);
+      next_ptr_ += static_cast<int64_t>((storage + 7U) & ~std::size_t(7U));
+      storeHeapBlock(handle, std::move(block));
+      pushStack(ArrayHandle{handle});
+      return;
+    }
+
     if (fn_name == "text.from_byte") {
       std::int64_t code = -1;
       if (!args.empty()) {
@@ -4919,6 +5280,96 @@ void VM::executeInstruction(const Instruction &instr) {
         pushStack((int64_t)fs::remove_all(get_str(args[0]), ec));
       } else
         pushStack((int64_t)0);
+      return;
+    }
+    // --- Directory listing as a snapshot -----------------------------------
+    //
+    // dir.list returns an array of structs, which cannot cross the native
+    // boundary. These five carry only numbers and text, so one stdlib API
+    // works on both routes. See DirectoryListing in vm.hpp for why the
+    // snapshot is taken once and sorted.
+    if (fn_name == "dir.open_listing") {
+      if (args.size() != 1 || !std::holds_alternative<std::string>(args[0])) {
+        pushStack((int64_t)-1);
+        return;
+      }
+      const std::string target = get_str(args[0]);
+      std::error_code ec;
+      if (!fs::exists(target, ec) || ec || !fs::is_directory(target, ec) || ec) {
+        pushStack((int64_t)-1);
+        return;
+      }
+      DirectoryListing listing;
+      fs::directory_iterator cursor(target, ec);
+      if (ec) {
+        pushStack((int64_t)-1);
+        return;
+      }
+      for (const auto &entry : cursor) {
+        DirectoryListing::Entry row;
+        row.name = entry.path().filename().string();
+        std::error_code kind;
+        row.is_directory = entry.is_directory(kind) && !kind;
+        listing.entries.push_back(std::move(row));
+      }
+      std::sort(listing.entries.begin(), listing.entries.end(),
+                [](const DirectoryListing::Entry &left,
+                   const DirectoryListing::Entry &right) {
+                  return left.name < right.name;
+                });
+      if (next_directory_listing_ >= INT64_MAX) {
+        pushStack((int64_t)-1);
+        return;
+      }
+      const int64_t token = next_directory_listing_++;
+      directory_listings_.emplace(token, std::move(listing));
+      pushStack(token);
+      return;
+    }
+    if (fn_name == "dir.listing_count") {
+      if (args.size() != 1 || !std::holds_alternative<int64_t>(args[0])) {
+        pushStack((int64_t)-1);
+        return;
+      }
+      auto found = directory_listings_.find(std::get<int64_t>(args[0]));
+      if (found == directory_listings_.end()) {
+        pushStack((int64_t)-1);
+        return;
+      }
+      pushStack((int64_t)found->second.entries.size());
+      return;
+    }
+    if (fn_name == "dir.listing_name" ||
+        fn_name == "dir.listing_is_directory") {
+      const bool wants_name = fn_name == "dir.listing_name";
+      if (args.size() != 2 || !std::holds_alternative<int64_t>(args[0]) ||
+          !std::holds_alternative<int64_t>(args[1])) {
+        if (wants_name) pushStack(std::string(""));
+        else pushStack((int64_t)0);
+        return;
+      }
+      auto found = directory_listings_.find(std::get<int64_t>(args[0]));
+      const int64_t index = std::get<int64_t>(args[1]);
+      if (found == directory_listings_.end() || index < 0 ||
+          index >= (int64_t)found->second.entries.size()) {
+        if (wants_name) pushStack(std::string(""));
+        else pushStack((int64_t)0);
+        return;
+      }
+      const auto &row = found->second.entries[(size_t)index];
+      if (wants_name) pushStack(row.name);
+      else pushStack((int64_t)(row.is_directory ? 1 : 0));
+      return;
+    }
+    if (fn_name == "dir.close_listing") {
+      if (args.size() != 1 || !std::holds_alternative<int64_t>(args[0])) {
+        pushStack((int64_t)0);
+        return;
+      }
+      pushStack((int64_t)(directory_listings_.erase(
+                              std::get<int64_t>(args[0])) > 0
+                              ? 1
+                              : 0));
       return;
     }
     if (fn_name == "dir.list") {
@@ -5475,27 +5926,168 @@ void VM::executeInstruction(const Instruction &instr) {
       pushStack(result);
       return;
     }
+    if (fn_name == "file.inspect_rooted_directory" || fn_name == "file.list_rooted_directory" ||
+        fn_name == "file.list_verified_rooted_directory" || fn_name == "file.replace_rooted_snapshot" ||
+        fn_name == "file.replace_verified_rooted_snapshot") {
+      auto finish = [&](bool ok, EnumPayload value) {
+        EnumValue reply;
+        reply.variant_name = ok ? "Result::Ok" : "Result::Error";
+        reply.payloads.push_back(std::move(value));
+        pushStack(std::move(reply));
+      };
+      auto invalid = [&]() { finish(false, fn_name + ": invalid arguments"); };
+      auto text_at = [&](std::size_t index) -> const std::string * {
+        return index < args.size() ? std::get_if<std::string>(&args[index]) : nullptr;
+      };
+      auto number_at = [&](std::size_t index) -> const std::int64_t * {
+        return index < args.size() ? std::get_if<std::int64_t>(&args[index]) : nullptr;
+      };
+      const auto *root = text_at(0);
+      if (!root) {
+        invalid();
+        return;
+      }
+      try {
+        if (fn_name == "file.inspect_rooted_directory") {
+          if (args.size() != 1) {
+            invalid();
+            return;
+          }
+          auto admitted = detail::inspect_rooted_directory_utf8(*root);
+          if (!admitted.ok) {
+            finish(false, std::move(admitted.error));
+            return;
+          }
+          StructValue directory;
+          directory.type_name = "nil::std::io::RootedDirectory";
+          directory.string_fields()["path"] = std::move(admitted.path);
+          directory.string_fields()["identity"] = std::move(admitted.identity);
+          finish(true, std::move(directory));
+          return;
+        }
+
+        const bool verified = fn_name == "file.list_verified_rooted_directory" ||
+                              fn_name == "file.replace_verified_rooted_snapshot";
+        const bool listing = fn_name == "file.list_rooted_directory" ||
+                             fn_name == "file.list_verified_rooted_directory";
+        const std::size_t relative_at = verified ? 2 : 1;
+        const auto *relative = text_at(relative_at);
+        const std::string empty;
+        const auto *identity = verified ? text_at(1) : &empty;
+        const std::size_t limit_at = relative_at + (listing ? 1 : 3);
+        const auto *limit = number_at(limit_at);
+        if (args.size() != limit_at + 1 || !relative || !identity ||
+            (verified && identity->empty()) || !limit || *limit < 0) {
+          invalid();
+          return;
+        }
+        if (listing) {
+          auto listed = detail::list_rooted_directory_utf8(*root, *relative, *limit, *identity);
+          if (!listed.ok) {
+            finish(false, std::move(listed.error));
+            return;
+          }
+          constexpr const char *element_type = "nil::std::io::RootedDirectoryEntry";
+          HeapBlock block;
+          block.type_name = "array";
+          block.element_type = element_type;
+          block.element_count = listed.entries.size();
+          block.data.reserve(listed.entries.size());
+          for (auto &item : listed.entries) {
+            StructValue entry;
+            entry.type_name = element_type;
+            entry.string_fields()["name"] = std::move(item.name);
+            entry.string_fields()["kind"] = std::move(item.kind);
+            entry.fields()["size"] = item.size;
+            entry.fields()["modified_ms"] = item.modified_ms;
+            block.data.push_back(std::move(entry));
+          }
+          const auto extent = std::max<std::size_t>(listed.entries.size(), 1U) * 8U;
+          if (next_ptr_ < 0 || extent > static_cast<std::uint64_t>(
+                    std::numeric_limits<std::int64_t>::max() - next_ptr_)) {
+            finish(false, fn_name + ": could not allocate the directory list");
+            return;
+          }
+          const auto address = next_ptr_;
+          next_ptr_ += static_cast<std::int64_t>(extent);
+          storeHeapBlock(address, std::move(block));
+          finish(true, ArrayHandle{address});
+          return;
+        }
+
+        const auto *digest = text_at(relative_at + 1);
+        const auto *array = std::get_if<ArrayHandle>(&args[relative_at + 2]);
+        if (!digest || !array || static_cast<std::uint64_t>(*limit) > max_intrinsic_file_bytes) {
+          invalid();
+          return;
+        }
+        const auto stored = heap_.find(array->address);
+        if (stored == heap_.end()) {
+          invalid();
+          return;
+        }
+        const auto &block = stored->second;
+        const std::vector<char> *bytes = nullptr;
+        std::vector<char> converted;
+        const auto maximum = static_cast<std::uint64_t>(*limit);
+        if (is_byte_heap_type(block.type_name) && block.byte_data.size() <= maximum) {
+          bytes = &block.byte_data;
+        } else if (block.type_name == "array" && canonical_array_scalar(block.element_type) == "u8" &&
+                   block.data.size() <= maximum) {
+          converted.reserve(block.data.size());
+          for (const auto &value : block.data) {
+            const auto *octet = std::get_if<std::int64_t>(&value);
+            if (!octet || *octet < 0 || *octet > 255) {
+              invalid();
+              return;
+            }
+            converted.push_back(static_cast<char>(static_cast<unsigned char>(*octet)));
+          }
+          bytes = &converted;
+        }
+        if (!bytes) {
+          invalid();
+          return;
+        }
+        auto written = detail::replace_rooted_snapshot_utf8(
+            *root, *relative, *digest, *bytes, maximum, *identity);
+        if (!written.ok) finish(false, std::move(written.error));
+        else finish(true, std::move(written.sha256));
+      } catch (...) {
+        finish(false, fn_name + ": host operation failed");
+      }
+      return;
+    }
+
     // Return bytes, timestamp and content identity from one anchored read.
-    if (fn_name == "file.read_rooted_snapshot") {
+    if (fn_name == "file.read_rooted_snapshot" || fn_name == "file.read_verified_rooted_snapshot") {
+      const bool verified = fn_name == "file.read_verified_rooted_snapshot";
+      const std::size_t relative_at = verified ? 2 : 1;
+      const std::size_t limit_at = relative_at + 1;
       auto push_error = [&](const std::string &message) {
         EnumValue result;
         result.variant_name = "Result::Error";
         result.payloads.push_back(message);
         pushStack(result);
       };
-      if (args.size() != 3 || !std::holds_alternative<std::string>(args[0]) ||
+      if (args.size() != limit_at + 1 || !std::holds_alternative<std::string>(args[0]) ||
           !std::holds_alternative<std::string>(args[1]) ||
-          !std::holds_alternative<std::int64_t>(args[2]) ||
-          std::get<std::int64_t>(args[2]) < 0 ||
-          static_cast<std::uint64_t>(std::get<std::int64_t>(args[2])) >
-              max_intrinsic_file_bytes) {
-        push_error("file.read_rooted_snapshot: invalid arguments");
+          !std::holds_alternative<std::string>(args[relative_at]) ||
+          !std::holds_alternative<std::int64_t>(args[limit_at])) {
+        push_error(fn_name + ": invalid arguments");
+        return;
+      }
+      const auto limit = std::get<std::int64_t>(args[limit_at]);
+      if (limit < 0 || static_cast<std::uint64_t>(limit) > max_intrinsic_file_bytes) {
+        push_error(fn_name + ": invalid arguments");
         return;
       }
       try {
-        auto loaded = detail::read_rooted_file_snapshot_utf8(
-            std::get<std::string>(args[0]), std::get<std::string>(args[1]),
-            static_cast<std::uint64_t>(std::get<std::int64_t>(args[2])));
+        const auto &root = std::get<std::string>(args[0]);
+        const auto &relative = std::get<std::string>(args[relative_at]);
+        auto loaded = verified
+            ? detail::read_verified_rooted_snapshot_utf8(root, std::get<std::string>(args[1]), relative, limit)
+            : detail::read_rooted_file_snapshot_utf8(root, relative, limit);
         if (!loaded.ok) {
           push_error(loaded.error);
           return;
@@ -5522,7 +6114,7 @@ void VM::executeInstruction(const Instruction &instr) {
         result.payloads.push_back(std::move(snapshot));
         pushStack(result);
       } catch (...) {
-        push_error("file.read_rooted_snapshot: host operation failed");
+        push_error(fn_name + ": host operation failed");
       }
       return;
     }
@@ -6129,6 +6721,13 @@ void VM::executeInstruction(const Instruction &instr) {
       else if (op == "widget") result = ui_.widget(text_arg(0), word_arg(1), text_arg(2));
       else if (op == "grid_attach") result = ui_.grid_attach(word_arg(0), word_arg(1), word_arg(2), word_arg(3), word_arg(4), word_arg(5));
       else if (op == "set_text") result = ui_.set_text(word_arg(0), text_arg(1));
+      else if (op == "set_image") result = ui_.set_image(word_arg(0), text_arg(1));
+      else if (op == "set_string") result = ui_.set_string(word_arg(0), text_arg(1), text_arg(2));
+      else if (op == "dialog") result = ui_.dialog(word_arg(0), text_arg(1), text_arg(2), text_arg(3));
+      else if (op == "dismiss_dialog") result = ui_.dismiss_dialog(word_arg(0));
+      else if (op == "set_clipboard") result = ui_.set_clipboard(word_arg(0), text_arg(1));
+      else if (op == "request_clipboard") result = ui_.request_clipboard(word_arg(0));
+      else if (op == "open_link") result = ui_.open_link(word_arg(0), text_arg(1));
       else if (op == "read_text") result = ui_.read_text(word_arg(0));
       else if (op == "set_number") result = ui_.set_number(word_arg(0), text_arg(1), word_arg(2));
       else if (op == "read_number") result = ui_.read_number(word_arg(0), text_arg(1));
@@ -6143,6 +6742,72 @@ void VM::executeInstruction(const Instruction &instr) {
       value.variant_name = result ? "Result::Ok" : "Result::Error";
       if (!result) value.payloads.push_back(std::move(result.error));
       else if (contract->output == ui::Output::text) value.payloads.push_back(std::move(result.text));
+      else value.payloads.push_back(result.number);
+      pushStack(std::move(value));
+      return;
+    }
+
+    if (lib_name == "intrinsic" && fn_name.rfind("game.v1.", 0) == 0) {
+      const auto contract = game::intrinsic(fn_name);
+      if (!contract) throw std::runtime_error("game: unknown intrinsic '" + fn_name + "'");
+      const auto declared = call_stack_.empty() ? functions_.end() : functions_.find(call_stack_.back().fn_name);
+      if (declared == functions_.end() ||
+          !game::signature_matches(*contract, declared->second.parameter_types, declared->second.return_type) ||
+          instr.args.size() != 4 || ui::abi_type(instr.args[3]) != contract->return_type() ||
+          args.size() != contract->parameters.size())
+        throw std::runtime_error(fn_name + " requires the exact game ABI " + game::signature(*contract));
+      if (contract->output == game::Output::capability) { pushStack(int64_t(game::available())); return; }
+      // Games call this many times per frame, so each schema is checked once.
+      if (!game_schemas_.count(fn_name)) {
+        std::size_t schemas = 0;
+        if (class_metadata_)
+          for (const auto &definition : class_metadata_->enums)
+            if (game::result_schema_matches(*contract, definition)) ++schemas;
+        if (schemas != 1)
+          throw std::runtime_error(fn_name + " requires the standard Result schema with exact Ok and Error payloads");
+        game_schemas_.insert(fn_name);
+      }
+      for (std::size_t index = 0; index < args.size(); ++index) {
+        const auto &type = contract->parameters[index];
+        const bool valid = type == "text" ? std::holds_alternative<std::string>(args[index])
+            : type == "f64" ? std::holds_alternative<double>(args[index]) : std::holds_alternative<int64_t>(args[index]);
+        if (!valid) throw std::runtime_error(fn_name + " argument " + std::to_string(index + 1) + " requires " + type);
+      }
+      auto text_arg = [&](std::size_t index) -> const std::string & { return std::get<std::string>(args[index]); };
+      auto word_arg = [&](std::size_t index) { return std::get<int64_t>(args[index]); };
+      auto real_arg = [&](std::size_t index) { return std::get<double>(args[index]); };
+      game::Result result;
+      const auto &op = contract->operation;
+      if (op == "open") result = game_.open(text_arg(0), word_arg(1), word_arg(2));
+      else if (op == "open_canvas") result = game_.open(text_arg(0), word_arg(1), word_arg(2), true);
+      else if (op == "load") result = game_.load(word_arg(0), text_arg(1), text_arg(2));
+      else if (op == "begin_frame") result = game_.begin_frame(word_arg(0), word_arg(1));
+      else if (op == "wait_frame") result = game_.begin_frame(word_arg(0), word_arg(1), true);
+      else if (op == "end_frame") result = game_.end_frame(word_arg(0));
+      else if (op == "close") result = game_.close(word_arg(0));
+      else if (op == "release") result = game_.release(word_arg(0));
+      else if (op == "camera") result = game_.camera(word_arg(0), real_arg(1), real_arg(2), real_arg(3), real_arg(4));
+      else if (op == "push_clip") result = game_.push_clip(word_arg(0), real_arg(1), real_arg(2), real_arg(3), real_arg(4));
+      else if (op == "pop_clip") result = game_.pop_clip(word_arg(0));
+      else if (op == "sprite") result = game_.sprite(word_arg(0), word_arg(1), real_arg(2), real_arg(3), real_arg(4), real_arg(5), real_arg(6), word_arg(7));
+      else if (op == "region") result = game_.region(word_arg(0), word_arg(1), word_arg(2), word_arg(3), word_arg(4));
+      else if (op == "shape") result = game_.shape(word_arg(0), text_arg(1), real_arg(2), real_arg(3), real_arg(4), real_arg(5), real_arg(6), word_arg(7));
+      else if (op == "text") result = game_.text(word_arg(0), word_arg(1), text_arg(2), real_arg(3), real_arg(4), real_arg(5), word_arg(6), word_arg(7));
+      else if (op == "text_width") result = game_.text_width(word_arg(0), word_arg(1), text_arg(2), real_arg(3));
+      else if (op == "read") result = game_.read(word_arg(0), text_arg(1), word_arg(2));
+      else if (op == "key") result = game_.key(word_arg(0), text_arg(1), word_arg(2));
+      else if (op == "event_text") result = game_.event_text(word_arg(0), word_arg(1));
+      else if (op == "set_text_input") result = game_.set_text_input(word_arg(0), word_arg(1));
+      else if (op == "write_clipboard") result = game_.write_clipboard(word_arg(0), text_arg(1));
+      else if (op == "read_clipboard") result = game_.read_clipboard(word_arg(0));
+      else if (op == "play") result = game_.play(word_arg(0), real_arg(1), word_arg(2));
+      else if (op == "set_volume") result = game_.set_volume(word_arg(0), real_arg(1));
+      else if (op == "stop") result = game_.stop(word_arg(0));
+      EnumValue value;
+      value.variant_name = result ? "Result::Ok" : "Result::Error";
+      if (!result) value.payloads.push_back(std::move(result.error));
+      else if (contract->output == game::Output::real) value.payloads.push_back(result.real);
+      else if (contract->output == game::Output::text) value.payloads.push_back(std::move(result.text));
       else value.payloads.push_back(result.number);
       pushStack(std::move(value));
       return;

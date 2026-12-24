@@ -278,6 +278,18 @@ def main() -> None:
                     assert not output.stdout, output.stdout
                     checks += 1
 
+        if args.llvm == 'ON':
+            # Records are elements too, and have no default value either.
+            path, artifact = root / 'record-past-end.ny', root / 'record-past-end'
+            path.write_text(program('ny', 'let items = [Record { value: 1 }]\nlet missing = items[1]',
+                                    'struct Record\nvalue: i32\nend struct\n'), newline='\n')
+            run([compiler, '--quiet', '--no-stdlib', '--native', '-o', artifact, path])
+            output = subprocess.run([artifact], cwd=root, env=environment, text=True, capture_output=True, timeout=30)
+            assert output.returncode != 0 and 'record' in output.stderr and not output.stdout, output
+            checks += 1
+            # Enum, nested-array and class elements are no longer refused: this branch
+            # implements them. Their positive coverage is the enum-arrays, nested-arrays,
+            # class-reference-arrays and recursive-arrays route fixtures.
     print(f'tuple array contract: {checks} checks passed')
 
 

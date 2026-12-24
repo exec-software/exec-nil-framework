@@ -350,6 +350,14 @@ void analysis_session::reflect(const ast_program &program, const std::string &pa
     r.qualified_name = join(scope, r.name);
     const int id = append(r, &d);
     if (id < 0) return;
+    if (function) for (const auto &claim : function->proof_clauses) {
+      if (properties.size() >= declaration_limit || !reserve_bytes(sizeof(reflected_property))) {
+        truncated = true;
+        return;
+      }
+      properties.push_back({id, source_line(claim.line), bool(claim.guard),
+                            semantic_checked && function->checked_proofs});
+    }
     if (function) for (const auto &p : function->params)
       if (append({"parameter", p.name, join(r.qualified_name, p.name),
               p.type_name.value_or(""), path, p.line, id, false, semantic_checked}, nullptr) < 0) return;
@@ -980,7 +988,19 @@ std::string analysis_session::json(bool success) const {
     }
     out << "]}";
   }
-  out << "]}";
+  out << ']';
+  if (!properties.empty()) {
+    out << ",\"properties\":[";
+    for (std::size_t i = 0; i < properties.size(); ++i) {
+      if (i) out << ',';
+      const auto &p = properties[i];
+      out << "{\"owner_id\":" << p.owner_id << ",\"line\":" << p.line
+          << ",\"conditional\":" << (p.conditional ? "true" : "false")
+          << ",\"verified\":" << (p.verified ? "true" : "false") << '}';
+    }
+    out << ']';
+  }
+  out << '}';
   if (semantic_requested) {
     auto semantic = success ? semantic_json() : "null";
     // Optional navigation must not crowd otherwise valid diagnostics out of

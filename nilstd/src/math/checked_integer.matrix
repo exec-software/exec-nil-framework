@@ -1,0 +1,59 @@
+!!! Checked signed arithmetic for Ny i64 and Matrix number.
+!!! Each bound is safe to compute in the branch that uses it.
+book nil.std.math
+
+read everything from nil.std.core
+
+public checked-add-i64 receives left as number, right as number returns Option of number begin paragraph
+    when right is greater than 0 then
+        when left is greater than (9223372036854775807 minus right) then give Option.None end when
+    otherwise when right is less than 0 then
+        when left is less than (-9223372036854775808 minus right) then give Option.None end when
+    end when
+    give Option.Some holding (left plus right)
+end paragraph
+
+public checked-sub-i64 receives left as number, right as number returns Option of number begin paragraph
+    when right is greater than 0 then
+        when left is less than (-9223372036854775808 plus right) then give Option.None end when
+    otherwise when right is less than 0 then
+        when left is greater than (9223372036854775807 plus right) then give Option.None end when
+    end when
+    give Option.Some holding (left minus right)
+end paragraph
+
+public checked-mul-i64 receives left as number, right as number returns Option of number begin paragraph
+    when left equals 0 or right equals 0 then give Option.Some holding 0 end when
+    !!! Division rounds toward zero. Divide the lower bound only by a
+    !!! positive operand so even the checks avoid minimum divided by -1.
+    when left is greater than 0 and right is greater than 0 then
+        when left is greater than (9223372036854775807 over right) then give Option.None end when
+    otherwise when left is greater than 0 then
+        when right is less than (-9223372036854775808 over left) then give Option.None end when
+    otherwise when right is greater than 0 then
+        when left is less than (-9223372036854775808 over right) then give Option.None end when
+    otherwise when left is less than (9223372036854775807 over right) then
+        give Option.None
+    end when
+    give Option.Some holding (left times right)
+end paragraph
+
+!!! NIL rejects both quotient and remainder when the quotient cannot fit.
+invalid-i64-division receives left as number, right as number returns boolean begin paragraph
+    give right equals 0 or (left equals -9223372036854775808 and right equals -1)
+end paragraph
+
+public checked-div-i64 receives left as number, right as number returns Option of number begin paragraph
+    when invalid-i64-division with left being left, right being right then give Option.None end when
+    give Option.Some holding (left over right)
+end paragraph
+
+public checked-rem-i64 receives left as number, right as number returns Option of number begin paragraph
+    when invalid-i64-division with left being left, right being right then give Option.None end when
+    give Option.Some holding (left remainder right)
+end paragraph
+
+public checked-neg-i64 receives operand as number returns Option of number begin paragraph
+    when operand equals -9223372036854775808 then give Option.None end when
+    give Option.Some holding (negative operand)
+end paragraph

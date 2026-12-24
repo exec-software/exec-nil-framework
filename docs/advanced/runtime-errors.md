@@ -76,7 +76,7 @@ with no change to the program and nothing to import:
 [meta]
 format = nycrash/1
 source = interpreter_self
-nil_version = 1.0.0-rc.1
+nil_version = 1.0.0
 pid = 2975478
 
 [error]

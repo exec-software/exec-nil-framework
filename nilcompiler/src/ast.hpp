@@ -474,9 +474,21 @@ struct ast_param {
 
 // Declarations
 
+// A compile-time postcondition. The binder names the returned value inside
+// the predicate only. An absent guard means the predicate is unconditional.
+struct ast_proof_clause {
+  std::string binder;
+  std::optional<source_span> binder_span;
+  ast_expr_ptr predicate;
+  ast_expr_ptr guard;
+  int line = 0;
+};
+
 // Function declaration
 struct ast_function_decl : public ast_decl {
   bool checked_ownership = false;
+  std::vector<ast_proof_clause> proof_clauses;
+  bool checked_proofs = false;
   std::string name;
   std::vector<ast_param> params;
   std::vector<ast_generic_param> generic_params;
@@ -1301,6 +1313,9 @@ struct ast_match_stmt : public ast_stmt {
   // Semantic proof over the resolved bool/enum/tuple identity, never spelling.
   bool checked_exhaustive = false;
   std::size_t checked_exhaustive_arm = 0;
+  // A rejected enum pattern cannot safely test a tag or unpack a payload,
+  // even when --no-typecheck allows later diagnostics to be collected.
+  std::optional<std::string> rejected_pattern;
 
   ast_match_stmt(ast_expr_ptr t, std::vector<ast_match_arm> a, int ln = 0)
       : ast_stmt(ast_node_kind::match_stmt_node, ln), target(std::move(t)),

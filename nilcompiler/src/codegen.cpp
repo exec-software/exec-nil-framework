@@ -2864,6 +2864,11 @@ public:
     }
     case ast_node_kind::match_stmt_node: {
       const auto &match_s = static_cast<const ast_match_stmt &>(s);
+      if (match_s.rejected_pattern) {
+        cg_.reject_codegen_construct(match_s.line, *match_s.rejected_pattern,
+            "use a variant of the matched enum and bind only an existing payload");
+        break;
+      }
       // Evaluate the match target once, store into a temporary local.
       std::string tmp_target = new_temp("match_target");
       if (match_s.target) {
@@ -3005,8 +3010,14 @@ public:
             }
 
             std::vector<std::string> bindings;
+            // Only the pattern KIND decides whether a payload is discarded. A
+            // payload named "_" is not automatically a wildcard: an ordinary
+            // `consider` keeps its historical underscore binding, and its arm
+            // body may read `_` as the value it bound. The new pattern-loop form
+            // converts an unescaped underscore to a wildcard in the parser, so
+            // that form still discards, by kind, where it is written.
             for (const auto &payload : arm.pattern.subpatterns)
-              bindings.push_back(payload.kind == ast_pattern_kind::wildcard_pattern || payload.name == "_"
+              bindings.push_back(payload.kind == ast_pattern_kind::wildcard_pattern
                   ? std::string{} : payload.name);
             emit_variant_pattern_bindings(bindings, tmp_target, variant_fqn,
                                           match_enum_type, match_s.line);
@@ -7073,6 +7084,11 @@ codegen::assemble_module(const ast_program &program,
       }
     } else if (decl->kind == ast_node_kind::function_decl_node) {
       auto &fn_decl = static_cast<const ast_function_decl &>(*decl);
+      if (!fn_decl.proof_clauses.empty() && !fn_decl.checked_proofs) {
+        reject_codegen_construct(fn_decl.line, "Unverified function property",
+                                 "check the function and prove every property before generating NIL");
+        continue;
+      }
       const bool declared_test = std::any_of(fn_decl.annotations.begin(), fn_decl.annotations.end(),
           [](const auto &annotation) { return annotation.has_name("test"); });
       if (options_.mode == build_mode::test_mode && declared_test && !fn_decl.checked_test_function) {
@@ -7199,7 +7215,7 @@ codegen::assemble_module(const ast_program &program,
         }
       }
 
-      if (!ai_context_json.empty() &&
+      if (options_.emit_context_registration && !ai_context_json.empty() &&
           options_.mode != build_mode::release_mode) {
         if (options_.mode == build_mode::test_mode ||
             options_.mode == build_mode::debug_mode) {
@@ -7346,6 +7362,7 @@ codegen::assemble_module(const ast_program &program,
             if (intrinsic_name.rfind("regex.", 0) == 0 ||
                 intrinsic_name.rfind("nildata.", 0) == 0 ||
                 intrinsic_name.rfind("ui.v1.", 0) == 0 ||
+                intrinsic_name.rfind("game.v1.", 0) == 0 ||
                 intrinsic_name.rfind("webview.v1.", 0) == 0) {
               ret_type_str = canonical_nil_type_name(fn.return_type);
             } else if (is_declared_enum_type(*this, fn.return_type)) {

@@ -322,7 +322,7 @@ provide separately compiled Ny modules or a frozen cross-target ABI.
 ### `nilassembler`
 
 ```text
-nilassembler [-o <output.o>] [--unmanaged] [--embed-context] <input.nil>
+nilassembler [-o <output.o>] [--unmanaged] [--embed-context] [--target <triple>] <input.nil>
 nilassembler --version
 ```
 
@@ -332,7 +332,11 @@ routes. Its output is a genuine host relocatable object (`.o` on POSIX and
 `.obj` on Windows), not a Ny-specific container. With no `-o`, it replaces the
 input suffix with the host object suffix. NIL libraries, legacy binary magic,
 missing backend metadata, and malformed input are rejected. The command reports
-a capability error when the SDK was built without LLVM. Safe/runtime-managed
+a capability error when the SDK was built without LLVM. `--target` emits a
+position-independent object for another platform, such as
+`aarch64-linux-gnu`, when LLVM includes that backend. Linking it needs
+that platform's toolchain and a `libnil` built for it; `nillinker` links only
+for the host. Safe/runtime-managed
 native memory is the default; `--unmanaged` deliberately selects the unchecked
 manual-memory lowering used by the compiler's native route.
 
@@ -449,6 +453,6 @@ the utility's incomplete desktop-automation features. See the
 ## Components without shipped commands
 
 - `nilaix` is an experimental source tree, not an SDK command.
-- `nypm` is a package-manager proposal; there is no `nypm` executable yet.
+- `nypm` is a package-manager proposal; there is no `nypm` executable yet. `nilbuild` resolves source packages from git; see [packages](packages.md).
 - The AI context extractor exists as C++ implementation code under
   `nilcompiler/src`, but it is not currently built as a standalone CLI.

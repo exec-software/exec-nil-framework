@@ -2,7 +2,7 @@
   "name": "ny-language-support",
   "displayName": "NIL Framework (Ny + Matrix)",
   "description": "Ny and Matrix language support, NILData highlighting, and native/VM toolchain integration for the NIL Framework.",
-  "version": "1.0.0-rc.1",
+  "version": "1.0.0",
   "publisher": "exec-software",
   "license": "MIT",
   "author": "Execute Software",

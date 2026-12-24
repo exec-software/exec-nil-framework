@@ -33,6 +33,7 @@ package nil.std.io
 
 import nil.std.io.console
 import nil.std.io.file
+import nil.std.io.directory
 # Experimental: file_system
 import nil.std.io.stream
 import nil.std.io.path

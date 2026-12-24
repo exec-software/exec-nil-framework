@@ -2769,3 +2769,15 @@ lexical scopes with activation after the initializer, and completion resolves
 names at its cursor position. The retained baseline reproduces the old unknown
 `Error` call; `matrix.routes.lexical-name-scopes` now executes the constructor,
 nested shadowing and restored outer bindings across all six routes.
+
+### F94 — Comparing variants needs a source diagnostic
+
+**Observed:** Antimatter's first Matrix HTTP endpoint compared two members of
+a request-method choice with `does not equal`. The compiler accepted the
+expression and emitted `CMP_NE`, which the interpreter rejected when the
+first request arrived. The native backend already rejects enum operands.
+
+**Fixed:** The shared type checker diagnoses comparison operators on choice
+and enum operands. Matrix advises `consider` and Ny advises `match`. Variant
+matching and scalar payload comparisons use the same existing operations.
+Unchecked and previously built NIL still receive the original runtime rejection.

@@ -11,6 +11,12 @@ and explicit about evidence, uncertainty, and implementation status.
 
 ## Contents
 
+- [Rattle and NIL](2026-12-21-rattle-and-nil.md) — which verification and
+  language features transfer to both front ends, the first implementation
+  and the limits of the current guarantees.
+- [`2026-11-26-language-library-hardening.md`](2026-11-26-language-library-hardening.md) —
+  compiler correctness, real collection storage, native array capability,
+  binary32 contracts and the sequence before mainline consolidation.
 - [`2026-11-21-goetic-enigma-sdk.md`](2026-11-21-goetic-enigma-sdk.md) —
   compiler/editor and durable-I/O integration, installed consumer qualification,
   and the explicit POSIX boundary for Goetic's Enigma migration.

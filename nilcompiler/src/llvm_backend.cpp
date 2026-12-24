@@ -8,6 +8,7 @@
 #include "dynamic_type.hpp"
 #include "checked_conversion_intrinsic.hpp"
 #include "ui_intrinsic.hpp"
+#include "game_intrinsic.hpp"
 #include "webview_intrinsic.hpp"
 #include "executable_context.hpp"
 #include "native_runtime.hpp"
@@ -1335,6 +1336,7 @@ struct NativeCodegen::Impl {
   bool freestanding_entry = false;
   bool disable_red_zone = false;
   NativeCodegen::CodeModel code_model = NativeCodegen::CodeModel::Host;
+  std::string requested_triple;
   llvm::Function *current_function = nullptr;
 
   // State matching generateModule usage
@@ -1534,6 +1536,10 @@ void NativeCodegen::setDisableRedZone(bool enabled) {
 
 void NativeCodegen::setCodeModel(CodeModel model) { impl_->code_model = model; }
 
+void NativeCodegen::setTargetTriple(const std::string &triple) {
+  impl_->requested_triple = triple;
+}
+
 bool NativeCodegen::emitLlvmIr(const std::string &path) {
   if (!impl_->module) {
     std::cerr << "[NativeCodegen] no module to write\n";
@@ -1560,7 +1566,19 @@ bool NativeCodegen::initialize() {
   // must remain available on hosts that cannot create an executable JIT
   // session, and the module must have its final target layout before any IR is
   // generated.
-  const std::string target_triple = llvm::sys::getDefaultTargetTriple();
+  const bool cross_target = !impl_->requested_triple.empty();
+#ifdef NIL_LLVM_AARCH64
+  if (cross_target) {
+    LLVMInitializeAArch64TargetInfo();
+    LLVMInitializeAArch64Target();
+    LLVMInitializeAArch64TargetMC();
+    LLVMInitializeAArch64AsmPrinter();
+    LLVMInitializeAArch64AsmParser();
+  }
+#endif
+  const std::string target_triple =
+      cross_target ? llvm::Triple::normalize(impl_->requested_triple)
+                   : llvm::sys::getDefaultTargetTriple();
   std::string target_error;
   const llvm::Target *target =
       llvm::TargetRegistry::lookupTarget(target_triple, target_error);
@@ -1593,7 +1611,8 @@ bool NativeCodegen::initialize() {
   }
   auto target_machine = std::unique_ptr<llvm::TargetMachine>(
       target->createTargetMachine(target_spec, "generic", "", target_options,
-                                  std::optional<llvm::Reloc::Model>(),
+                                  cross_target ? std::optional<llvm::Reloc::Model>(llvm::Reloc::PIC_)
+                                               : std::optional<llvm::Reloc::Model>(),
                                   code_model));
   if (!target_machine) {
     std::cerr << "[NativeCodegen] Failed to create target machine for '"
@@ -2138,7 +2157,7 @@ bool NativeCodegen::generateModule(const nil_module &mod) {
           canonical_array_type(impl_->nilType(value)) != canonical_array_type(element_type) ||
           !is_native_aggregate_nil_type(mod, element_type)) {
         std::cerr << "[NativeCodegen] " << operation
-                  << " requires an exact tuple element of type '" << element_type << "'\n";
+                  << " requires an exact tuple or record element of type '" << element_type << "'\n";
         return nullptr;
       }
       return impl_->builder->CreatePtrToInt(value, i64_type, "ny.array.tuple.bits");
@@ -3317,6 +3336,73 @@ bool NativeCodegen::generateModule(const nil_module &mod) {
           impl_->builder->SetInsertPoint(failure);
           auto *error = impl_->builder->CreateLoad(pointer_type, error_out);
           auto *failed = emit_single_payload_variant("Result::Error", error, fn.return_type, "text");
+          if (!failed) return false;
+          impl_->builder->CreateRet(failed);
+        }
+        annotation_handled = true;
+      } else if (dispatch_name == "@intrinsic" && dispatch_provider.rfind("game.v1.", 0) == 0) {
+        const auto contract = game::intrinsic(dispatch_provider);
+        if (!contract) {
+          std::cerr << "[NativeCodegen] unknown game intrinsic '" << dispatch_provider << "'\n";
+          return false;
+        }
+        auto *word_type = llvm::Type::getInt64Ty(ctx);
+        auto *pointer_type = llvm::PointerType::getUnqual(ctx);
+        const bool capability = contract->output == game::Output::capability;
+        std::vector<std::string> parameter_types;
+        for (const auto &parameter : fn.params) parameter_types.push_back(nil_parameter_type(parameter));
+        auto *declared_result = impl_->current_function->getReturnType();
+        bool valid = game::signature_matches(*contract, parameter_types, fn.return_type) &&
+            impl_->current_function->arg_size() == contract->parameters.size() &&
+            (capability ? declared_result->isIntegerTy() : declared_result->isIntegerTy(64));
+        for (std::size_t index = 0; valid && index < contract->parameters.size(); ++index) {
+          auto *actual = impl_->current_function->getArg(index)->getType();
+          const auto &type = contract->parameters[index];
+          valid = type == "text" ? actual->isPointerTy() : actual->isIntegerTy(64) || (type == "f64" && actual->isDoubleTy());
+        }
+        if (!capability) {
+          std::size_t schemas = 0;
+          for (const auto &definition : mod.enums)
+            if (game::result_schema_matches(*contract, definition)) ++schemas;
+          valid = valid && schemas == 1;
+        }
+        if (!valid) {
+          std::cerr << "[NativeCodegen] " << dispatch_provider << " requires the exact game ABI "
+                    << game::signature(*contract) << " and the standard Result schema\n";
+          return false;
+        }
+        std::vector<llvm::Value *> arguments;
+        for (auto &argument : impl_->current_function->args()) {
+          // The NIL ABI carries f64 as its 64 bits.
+          const bool real = contract->parameters[argument.getArgNo()] == "f64" && argument.getType()->isIntegerTy(64);
+          arguments.push_back(real ? impl_->builder->CreateBitCast(&argument, llvm::Type::getDoubleTy(ctx)) : &argument);
+        }
+        llvm::Type *payload_type = contract->output == game::Output::real ? llvm::Type::getDoubleTy(ctx) : word_type;
+        if (contract->output == game::Output::text) payload_type = pointer_type;
+        llvm::AllocaInst *value_out = nullptr, *error_out = nullptr;
+        if (!capability) {
+          value_out = impl_->builder->CreateAlloca(payload_type);
+          error_out = impl_->builder->CreateAlloca(pointer_type);
+          arguments.push_back(value_out); arguments.push_back(error_out);
+        }
+        std::vector<llvm::Type *> types;
+        for (auto *argument : arguments) types.push_back(argument->getType());
+        auto *status_type = capability ? word_type : llvm::Type::getInt32Ty(ctx);
+        auto *runtime_type = llvm::FunctionType::get(status_type, types, false);
+        auto runtime = impl_->module->getOrInsertFunction("nyrt_game_v1_" + contract->operation, runtime_type);
+        auto *status = impl_->builder->CreateCall(runtime_type, runtime.getCallee(), arguments);
+        if (capability) {
+          impl_->builder->CreateRet(impl_->builder->CreateIntCast(status, declared_result, false));
+        } else {
+          auto *success = llvm::BasicBlock::Create(ctx, "game.success", impl_->current_function);
+          auto *failure = llvm::BasicBlock::Create(ctx, "game.failure", impl_->current_function);
+          impl_->builder->CreateCondBr(impl_->builder->CreateICmpNE(status, llvm::ConstantInt::get(status_type, 0)), success, failure);
+          impl_->builder->SetInsertPoint(success);
+          auto *ok = emit_single_payload_variant("Result::Ok", impl_->builder->CreateLoad(payload_type, value_out), fn.return_type, contract->payload());
+          if (!ok) return false;
+          impl_->builder->CreateRet(ok);
+          impl_->builder->SetInsertPoint(failure);
+          auto *failed = emit_single_payload_variant("Result::Error", impl_->builder->CreateLoad(pointer_type, error_out), fn.return_type, "text");
           if (!failed) return false;
           impl_->builder->CreateRet(failed);
         }
@@ -8702,7 +8788,7 @@ bool NativeCodegen::generateModule(const nil_module &mod) {
           std::cerr << "[NativeCodegen] NEW_ARRAY_LITERAL in function '"
                     << fn.name
                     << "' requires exact contextual element metadata "
-                       "(i32, i64, bool, u8, f64, text, or tuple); got '"
+                       "(i32, i64, bool, u8, f64, text, tuple, or record); got '"
                     << (minstr.args.size() < 2 ? std::string("<missing>")
                                                : minstr.args[1])
                     << "'\n";
@@ -9843,11 +9929,44 @@ int NativeCodegen::executeJIT(const std::vector<std::string> &program_args) {
   expose_runtime_symbol("nyrt_webview_v1_evaluate_function", &nyrt_webview_v1_evaluate_function);
   expose_runtime_symbol("nyrt_webview_v1_event_number", &nyrt_webview_v1_event_number);
   expose_runtime_symbol("nyrt_webview_v1_event_text", &nyrt_webview_v1_event_text);
+  expose_runtime_symbol("nyrt_game_v1_available", &nyrt_game_v1_available);
+  expose_runtime_symbol("nyrt_game_v1_open", &nyrt_game_v1_open);
+  expose_runtime_symbol("nyrt_game_v1_open_canvas", &nyrt_game_v1_open_canvas);
+  expose_runtime_symbol("nyrt_game_v1_push_clip", &nyrt_game_v1_push_clip);
+  expose_runtime_symbol("nyrt_game_v1_pop_clip", &nyrt_game_v1_pop_clip);
+  expose_runtime_symbol("nyrt_game_v1_load", &nyrt_game_v1_load);
+  expose_runtime_symbol("nyrt_game_v1_begin_frame", &nyrt_game_v1_begin_frame);
+  expose_runtime_symbol("nyrt_game_v1_wait_frame", &nyrt_game_v1_wait_frame);
+  expose_runtime_symbol("nyrt_game_v1_end_frame", &nyrt_game_v1_end_frame);
+  expose_runtime_symbol("nyrt_game_v1_close", &nyrt_game_v1_close);
+  expose_runtime_symbol("nyrt_game_v1_release", &nyrt_game_v1_release);
+  expose_runtime_symbol("nyrt_game_v1_camera", &nyrt_game_v1_camera);
+  expose_runtime_symbol("nyrt_game_v1_sprite", &nyrt_game_v1_sprite);
+  expose_runtime_symbol("nyrt_game_v1_region", &nyrt_game_v1_region);
+  expose_runtime_symbol("nyrt_game_v1_shape", &nyrt_game_v1_shape);
+  expose_runtime_symbol("nyrt_game_v1_text", &nyrt_game_v1_text);
+  expose_runtime_symbol("nyrt_game_v1_text_width", &nyrt_game_v1_text_width);
+  expose_runtime_symbol("nyrt_game_v1_read", &nyrt_game_v1_read);
+  expose_runtime_symbol("nyrt_game_v1_key", &nyrt_game_v1_key);
+  expose_runtime_symbol("nyrt_game_v1_event_text", &nyrt_game_v1_event_text);
+  expose_runtime_symbol("nyrt_game_v1_set_text_input", &nyrt_game_v1_set_text_input);
+  expose_runtime_symbol("nyrt_game_v1_write_clipboard", &nyrt_game_v1_write_clipboard);
+  expose_runtime_symbol("nyrt_game_v1_read_clipboard", &nyrt_game_v1_read_clipboard);
+  expose_runtime_symbol("nyrt_game_v1_play", &nyrt_game_v1_play);
+  expose_runtime_symbol("nyrt_game_v1_set_volume", &nyrt_game_v1_set_volume);
+  expose_runtime_symbol("nyrt_game_v1_stop", &nyrt_game_v1_stop);
   expose_runtime_symbol("nyrt_ui_v1_available", &nyrt_ui_v1_available);
   expose_runtime_symbol("nyrt_ui_v1_window", &nyrt_ui_v1_window);
   expose_runtime_symbol("nyrt_ui_v1_widget", &nyrt_ui_v1_widget);
   expose_runtime_symbol("nyrt_ui_v1_grid_attach", &nyrt_ui_v1_grid_attach);
   expose_runtime_symbol("nyrt_ui_v1_set_text", &nyrt_ui_v1_set_text);
+  expose_runtime_symbol("nyrt_ui_v1_set_image", &nyrt_ui_v1_set_image);
+  expose_runtime_symbol("nyrt_ui_v1_set_string", &nyrt_ui_v1_set_string);
+  expose_runtime_symbol("nyrt_ui_v1_dialog", &nyrt_ui_v1_dialog);
+  expose_runtime_symbol("nyrt_ui_v1_dismiss_dialog", &nyrt_ui_v1_dismiss_dialog);
+  expose_runtime_symbol("nyrt_ui_v1_set_clipboard", &nyrt_ui_v1_set_clipboard);
+  expose_runtime_symbol("nyrt_ui_v1_request_clipboard", &nyrt_ui_v1_request_clipboard);
+  expose_runtime_symbol("nyrt_ui_v1_open_link", &nyrt_ui_v1_open_link);
   expose_runtime_symbol("nyrt_ui_v1_read_text", &nyrt_ui_v1_read_text);
   expose_runtime_symbol("nyrt_ui_v1_set_number", &nyrt_ui_v1_set_number);
   expose_runtime_symbol("nyrt_ui_v1_read_number", &nyrt_ui_v1_read_number);

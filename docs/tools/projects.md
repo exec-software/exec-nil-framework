@@ -116,6 +116,7 @@ parent directory.
 | `name` | Required artifact basename, at most 128 ASCII characters; starts with a letter or digit and otherwise uses letters, digits, `.`, `_` or `-`. It cannot end in a source extension. |
 | `entry` | Required Ny or Matrix source entrypoint. Its imports define the compilation graph. |
 | `includePaths` | Optional array of import roots. The project directory is always included. |
+| `dependencies` | Optional array of source packages from git, each with `name`, `git` and one of `tag` or `commit`. Their import roots follow `includePaths`. See [packages](packages.md). |
 | `projectReferences` | Optional array of paths to project manifests that must build first. Paths are relative to this manifest. |
 | `sdkPath` | Optional compiler SDK/import location. A CLI `--sdk` override takes precedence. |
 | `outputDirectory` | Optional output directory, default `build`. |
@@ -132,8 +133,9 @@ A project reference establishes build ordering. It does not add an import
 root, expose the referenced program's symbols, or link its executable into the
 caller. Configure `includePaths` for shared source modules as before. A project
 shared by several dependents is built once; each manifest must list distinct
-reference paths. Reference cycles are errors. Package resolution, remote downloads, arbitrary hooks
-and publishing remain outside this profile. Compiler-backed tests use the same
+reference paths. Reference cycles are errors. Source packages are resolved
+through `dependencies` ([packages](packages.md)); arbitrary hooks and publishing
+remain outside this profile. Compiler-backed tests use the same
 entrypoint and import settings; see [testing](testing.md).
 
 ## Incremental and parallel builds
@@ -239,6 +241,7 @@ nilbuild check    [--project FILE] [--format nildata|json|yaml]
 nilbuild build    [--project FILE] [--target vm|native|all] [--no-bundle] [--jobs N] [--rebuild]
 nilbuild run      [--project FILE] [--target vm|native] [--no-bundle] [--jobs N] [--rebuild] [-- PROGRAM_ARGUMENTS...]
 nilbuild test     [--project FILE] [--target vm|native|all] [--jobs N] [--filter TEXT] [--test-id ID] [--timeout SECONDS] [--format human|json|nildata]
+nilbuild fetch    [--project FILE] [--update | --locked]
 ```
 
 `test` delegates to `niltest` and uses fresh temporary test artifacts. It does not

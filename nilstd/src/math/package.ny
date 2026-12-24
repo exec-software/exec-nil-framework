@@ -10,6 +10,7 @@
 #   - Trigonometry: sin, cos, tan, asin, acos, atan, atan2 (trig.ny)
 #   - Vectors: vec2, vec3 with dot, cross, normalize, length (vector.ny)
 #   - Stable norms: hypot2, hypot3, is_finite (norms.matrix)
+#   - Checked i64 arithmetic returning Option (checked_integer.matrix)
 #   - Checked vectors: is_finite, try_normalize -> Option (vector.ny)
 #   - Random: deterministic global and independent seeded generators
 #
@@ -21,6 +22,7 @@
 package nil.std.math
 
 import nil.std.math.math
+import nil.std.math.checked_integer
 import nil.std.math.norms
 import nil.std.math.trig
 import nil.std.math.vector
