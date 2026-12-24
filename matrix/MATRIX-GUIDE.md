@@ -272,6 +272,8 @@ Operators are words, lowest precedence first:
 
 `(` `)` group. `[1, 2, 3]` is an array literal.
 
+Use `consider` to match choice variants. Compare any captured payloads separately.
+
 ```matrix
 value area    is limit times limit
 value average is (count plus limit) over 2

@@ -2688,3 +2688,15 @@ that source workaround. Avoid local or parameter names differing only in case
 from imported type names within a page until resolution becomes lexical or
 reports the collision before code generation. No compiler behavior, loader
 provenance check, or ABI rule was relaxed, and no failing CI fixture was added.
+
+### F94 — Comparing variants needs a source diagnostic
+
+**Observed:** Antimatter's first Matrix HTTP endpoint compared two members of
+a request-method choice with `does not equal`. The compiler accepted the
+expression and emitted `CMP_NE`, which the interpreter rejected when the
+first request arrived. The native backend already rejects enum operands.
+
+**Fixed:** The shared type checker diagnoses comparison operators on choice
+and enum operands. Matrix advises `consider` and Ny advises `match`. Variant
+matching and scalar payload comparisons use the same existing operations.
+Unchecked and previously built NIL still receive the original runtime rejection.

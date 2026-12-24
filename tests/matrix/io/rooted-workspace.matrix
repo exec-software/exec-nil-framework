@@ -1,0 +1,83 @@
+book nil.tests.rooted_workspace
+
+read everything from nil.std.core
+read nil.std.io.file
+read nil.std.system.std_sys
+
+argument receives index as number returns text begin paragraph
+    give nil.std.system::arg with index
+end paragraph
+
+show-admission receives root as text returns number begin paragraph
+    consider nil.std.io::inspect_rooted_directory with root
+        when Result.Ok holding directory then begin block
+            say directory.path
+            say directory.identity
+            give 0
+        end block
+        when Result.Error holding failure then begin block
+            say failure
+            give 1
+        end block
+    end consider
+end paragraph
+
+show-list receives root as text, identity as text, relative as text, limit as number returns number begin paragraph
+    consider nil.std.io::list_verified_rooted_directory with root, identity, relative, limit
+        when Result.Ok holding items then begin block
+            repeat for each entry in items
+                say entry.name plus tab plus entry.kind plus tab plus (entry.size becomes text)
+            end repeat
+            give 0
+        end block
+        when Result.Error holding failure then begin block
+            say failure
+            give 1
+        end block
+    end consider
+end paragraph
+
+show-snapshot receives root as text, identity as text, relative as text, limit as number returns number begin paragraph
+    consider nil.std.io::read_verified_rooted_snapshot with root, identity, relative, limit
+        when Result.Ok holding snapshot then begin block
+            say snapshot.sha256
+            say (the length of snapshot.content) becomes text
+            give 0
+        end block
+        when Result.Error holding failure then begin block
+            say failure
+            give 1
+        end block
+    end consider
+end paragraph
+
+replace-with-fixture receives root as text, identity as text, relative as text,
+    expected as text, limit as number returns number begin paragraph
+    value bytes as array of override byte is [0 becomes override byte, 65 becomes override byte,
+        195 becomes override byte, 169 becomes override byte, 10 becomes override byte]
+    consider nil.std.io::replace_verified_rooted_snapshot with root, identity, relative, expected, bytes, limit
+        when Result.Ok holding digest then begin block
+            say digest
+            give 0
+        end block
+        when Result.Error holding failure then begin block
+            say failure
+            give 1
+        end block
+    end consider
+end paragraph
+
+main returns number begin paragraph
+    value action is argument with 0
+    value root is argument with 1
+    when action equals "inspect" then give show-admission with root end when
+    value identity is argument with 2
+    value relative is argument with 3
+    value limit is (argument with 4) becomes number
+    consider action
+        when "list" then give show-list with root, identity, relative, limit
+        when "read" then give show-snapshot with root, identity, relative, limit
+        when "replace" then give replace-with-fixture with root, identity, relative, (argument with 5), limit
+        otherwise give 2
+    end consider
+end paragraph

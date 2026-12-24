@@ -24,6 +24,13 @@
 
 namespace ny {
 
+namespace net_support {
+struct AsyncResolution;
+}
+
+namespace tls_support { struct Session; }
+namespace keyring_support { struct Operation; }
+
 class UncaughtFault : public std::runtime_error {
 public:
   UncaughtFault(const std::string &type, int line)
@@ -619,6 +626,8 @@ private:
   std::unordered_map<int64_t, FileHandle> file_handles_;
   int64_t next_file_handle_ = 1;
   detail::FileLockRegistry file_locks_;
+  std::unordered_map<int64_t, std::shared_ptr<keyring_support::Operation>> keyring_operations_;
+  void cancelKeyringOperations() noexcept;
 
   // A directory is read once into a snapshot the program then indexes. Reading
   // it again per call would race the filesystem -- an entry created between
@@ -652,9 +661,13 @@ private:
     int descriptor = -1;
 #endif
     bool listening = false;
+    bool connecting = false;
+    std::shared_ptr<tls_support::Session> tls;
   };
   std::unordered_map<int64_t, SocketHandle> socket_handles_;
   int64_t next_socket_handle_ = 1;
+  // Resolver handles use the same monotonic token source as sockets.
+  std::unordered_map<int64_t, std::shared_ptr<net_support::AsyncResolution>> resolutions_;
 
   // The event loop's watch set and the result of its last wait.
   //

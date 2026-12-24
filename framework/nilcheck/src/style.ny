@@ -185,7 +185,15 @@ pub fn fix_content(content: text, profile: StyleProfile) -> text
     let mut working = content
 
     if starts_with(working, byte_order_mark) then
-        working = working.substr(1, working.len() - 1)
+        # THREE bytes, not one. `substr` and `len` are byte-indexed -- measured,
+        # not assumed: a 3-byte mark on "abc" gives len 6, and substr(1, 5) gave
+        # back 5 bytes. So stripping one unit left \xBB\xBF at the head of the
+        # file, and because the result no longer starts with the WHOLE mark, the
+        # corrupted file then PASSED check_content. `--fix` produced a file that
+        # was both broken and clean, which is worse than either alone and breaks
+        # this module's rule that check and fix agree.
+        let mark_bytes = byte_order_mark.len()
+        working = working.substr(mark_bytes, working.len() - mark_bytes)
     end if
 
     if not profile.allow_carriage_return then

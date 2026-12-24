@@ -3,8 +3,14 @@
 #
 # The walk is iterative, over an explicit worklist, rather than recursive. A
 # source tree is not deep, so recursion would work -- but a worklist cannot
-# overflow a stack on a pathological tree, and a symlink loop becomes a visited
-# check rather than a crash.
+# overflow a stack on a pathological tree.
+#
+# A symlink loop is caught by a BUDGET, not by a visited set: this said "a
+# symlink loop becomes a visited check", and there is no visited set in here,
+# only the counter below. So a loop costs the budget in listings before the walk
+# gives up, rather than being recognised on the second visit. That is a real
+# limit and it is written down rather than implied away; a visited set keyed on
+# a canonical path is the fix when it starts to matter.
 #
 # Directories that hold build output or someone else's source are skipped by
 # name. A formatter that reformatted a vendored dependency, or a scanner that
@@ -112,7 +118,19 @@ pub fn source_files(root: text, extensions: vec<text>,
             Option.Some(directory) ->
                 visited = visited + 1
                 match open_listing(directory)
-                    Result.Error(why) -> visited = visited
+                    # A DIRECTORY WE CANNOT READ FAILS THE SCAN. This was
+                    # `visited = visited`, a no-op: a directory blocked by
+                    # permissions or sitting on a broken mount was skipped with
+                    # no finding and no diagnostic, so a secret scan over a
+                    # partly unreadable tree reported clean and exited 0. That is
+                    # the one outcome this tool must never produce, and it
+                    # contradicted this module's own reason for failing loudly.
+                    #
+                    # Skipping by NAME stays the way to exclude a tree, because
+                    # that choice is recorded in the profile where a reader can
+                    # see it.
+                    Result.Error(why) ->
+                        return Result.Error("cannot read '" + directory + "': " + why)
                     Result.Ok(listing) ->
                         let count = listing_count(listing)
                         let mut index: i64 = 0

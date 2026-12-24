@@ -838,3 +838,9 @@ pub fn from_byte(code: i64) -> text
 # NUL-free values, so native compilation rejects this intrinsic explicitly.
 @intrinsic("text.from_bytes")
 pub fn from_bytes(data: array<u8>) -> text
+
+# Copy all bytes from interpreter text into a fresh byte array. Embedded NUL
+# and non-UTF-8 bytes are preserved, including invalid UTF-8 sequences.
+# Like from_bytes, this operation is available on the interpreter route.
+@intrinsic("text.to_bytes")
+pub fn to_bytes(s: text) -> array<u8>
