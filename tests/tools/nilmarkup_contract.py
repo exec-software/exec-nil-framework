@@ -190,6 +190,16 @@ def cases() -> list[tuple[str, str, list[str]]]:
             ["REFUSED line 3", "'sidebar' is not a block this dialect knows"],
         ),
         (
+            "a known kind alone at column 0 is a header, not prose",
+            "nilmarkup 1\n\nfigure\n\nThat word, alone.\n",
+            ["REFUSED line 3", "never closed by 'end figure'"],
+        ),
+        (
+            "a word that merely starts with a kind's letters is prose",
+            "nilmarkup 1\n\nrunning the tool is easy\n\nmore prose\n",
+            ["OK dialect 1 blocks 1"],
+        ),
+        (
             "a lone word in prose is prose, not an unknown block",
             "nilmarkup 1\n\nOverview\n\nSome prose.\n",
             ["OK dialect 1 blocks 1"],

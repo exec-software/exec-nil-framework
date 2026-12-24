@@ -73,6 +73,12 @@ A block's body is **NILData fields**, parsed by `nil.std.nildata`. There is one
 value model and one set of escaping rules across NILData, NILHTML and this
 notation.
 
+A **known** kind at column 0 is always a block header. A paragraph cannot begin
+a line with `figure`, `run` or `result` alone — that reads as an unclosed block
+and is refused. The three words are reserved at column 0 and nowhere else; a
+line beginning `running the tool is easy` is prose, because the first word is
+`running`.
+
 An unknown block is **refused, not rendered as prose**. Rendering it as
 paragraphs would silently turn structure into text, and the author would get a
 plausible-looking document with their block spelled out inside it. A header is
