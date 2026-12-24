@@ -235,3 +235,83 @@ fn chacha20_poly1305_compute_tag(key: vec<u8>, nonce: vec<u8>, aad: vec<u8>, cip
 
     return poly1305_tag(chacha20_poly1305_otk_first32(otk), mac_data)
 end fn
+
+# =============================================================================
+# Hex interfaces, for callers that cannot carry byte vectors
+# =============================================================================
+#
+# Matrix — the prose surface that shares this semantic core — cannot carry an Ny
+# generic across a function boundary: a Matrix paragraph cannot name a vec<u8>,
+# pass one, or take one back.  The nil-web authors hit exactly this and worked
+# around it by re-implementing over array-of-text, which Matrix owns.  Re-
+# implementing ChaCha20-Poly1305 in Matrix would be both absurd and unsafe, so
+# instead the byte-level work stays here, in verified Ny, and these wrappers
+# speak the hex text Matrix can carry.
+#
+# Every argument and every result is lowercase hex.  A wrapper hex-decodes its
+# inputs, calls the verified vec<u8> primitive above unchanged, and hex-encodes
+# the result.  The cryptography is not reimplemented or touched; these are thin
+# bridges, and the primitives they call are the ones the RFC vectors check.
+
+# Decode a hex string into a vec<u8>, or an error.
+fn chacha20_poly1305_hex_to_vec(hex_text: text) -> Result<vec<u8>, text>
+    let decoded = kdf_hex_decode(hex_text)
+    if decoded.is_error() then
+        return Result.Error<vec<u8>, text>(decoded.unwrap_error())
+    end if
+    return Result.Ok<vec<u8>, text>(vec_from(decoded.unwrap()))
+end fn
+
+# Encrypt and authenticate, hex in and hex out.  key, nonce, aad and plaintext
+# are lowercase hex; the result is the ciphertext-with-tag as lowercase hex, or
+# an error.  See chacha20_poly1305_encrypt for the construction itself.
+pub fn chacha20_poly1305_encrypt_hex(key_hex: text, nonce_hex: text, aad_hex: text, plaintext_hex: text) -> Result<text, text>
+    let key_result = chacha20_poly1305_hex_to_vec(key_hex)
+    if key_result.is_error() then
+        return Result.Error<text, text>(key_result.unwrap_error())
+    end if
+    let nonce_result = chacha20_poly1305_hex_to_vec(nonce_hex)
+    if nonce_result.is_error() then
+        return Result.Error<text, text>(nonce_result.unwrap_error())
+    end if
+    let aad_result = chacha20_poly1305_hex_to_vec(aad_hex)
+    if aad_result.is_error() then
+        return Result.Error<text, text>(aad_result.unwrap_error())
+    end if
+    let plaintext_result = chacha20_poly1305_hex_to_vec(plaintext_hex)
+    if plaintext_result.is_error() then
+        return Result.Error<text, text>(plaintext_result.unwrap_error())
+    end if
+    let encrypted = chacha20_poly1305_encrypt(key_result.unwrap(), nonce_result.unwrap(), aad_result.unwrap(), plaintext_result.unwrap())
+    if encrypted.is_error() then
+        return Result.Error<text, text>(encrypted.unwrap_error())
+    end if
+    return Result.Ok<text, text>(hex_encode(encrypted.unwrap()))
+end fn
+
+# Decrypt and verify, hex in and hex out.  key, nonce, aad and ciphertext-with-
+# tag are lowercase hex; the result is the plaintext as lowercase hex, or an
+# error when the tag does not verify.  See chacha20_poly1305_decrypt.
+pub fn chacha20_poly1305_decrypt_hex(key_hex: text, nonce_hex: text, aad_hex: text, ciphertext_hex: text) -> Result<text, text>
+    let key_result = chacha20_poly1305_hex_to_vec(key_hex)
+    if key_result.is_error() then
+        return Result.Error<text, text>(key_result.unwrap_error())
+    end if
+    let nonce_result = chacha20_poly1305_hex_to_vec(nonce_hex)
+    if nonce_result.is_error() then
+        return Result.Error<text, text>(nonce_result.unwrap_error())
+    end if
+    let aad_result = chacha20_poly1305_hex_to_vec(aad_hex)
+    if aad_result.is_error() then
+        return Result.Error<text, text>(aad_result.unwrap_error())
+    end if
+    let ciphertext_result = chacha20_poly1305_hex_to_vec(ciphertext_hex)
+    if ciphertext_result.is_error() then
+        return Result.Error<text, text>(ciphertext_result.unwrap_error())
+    end if
+    let decrypted = chacha20_poly1305_decrypt(key_result.unwrap(), nonce_result.unwrap(), aad_result.unwrap(), ciphertext_result.unwrap())
+    if decrypted.is_error() then
+        return Result.Error<text, text>(decrypted.unwrap_error())
+    end if
+    return Result.Ok<text, text>(hex_encode(decrypted.unwrap()))
+end fn
