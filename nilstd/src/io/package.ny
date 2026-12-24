@@ -6,6 +6,10 @@
 #
 # Provides:
 #   - Console I/O: write, writeln, read_line, write_error, flush (console.ny)
+#   - Terminal: is-a-terminal, window size, raw mode and unbuffered
+#     reads (terminal.ny) -- the line-oriented console cannot read a
+#     key or measure a window, so nothing that draws is expressible
+#     through it. POSIX only.
 #   - File: checked whole-file operations, bounded regular-file input, atomic
 #     byte publication, and opaque-handle streams (file.ny)
 #   - POSIX durable publication, directory synchronization, context-owned locks
@@ -31,6 +35,7 @@
 package nil.std.io
 
 import nil.std.io.console
+import nil.std.io.terminal
 import nil.std.io.file
 import nil.std.io.directory
 # Experimental: file_system

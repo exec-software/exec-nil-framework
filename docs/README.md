@@ -32,6 +32,8 @@ command-line help, and executable tests as bugs.
   what is deliberately outside the core library.
 - [NILData](standard-library/nildata.md) — structured data, JSON interchange and explicit NyData migration.
 - [Tests beside code](tools/testing.md) — co-located suites, inline checks and VM/native execution.
+- [The terminal](standard-library/terminal.md) — measuring the window, raw mode,
+  and reading a key before Return. POSIX only.
 - [Desktop UI](standard-library/ui.md) — Matrix windows, layouts, controls and typed events.
 - [Games](standard-library/game.md) — drawing, input and sound, from one source.
 - [Examples](../examples/README.md) — small examples tied to repository fixtures.

@@ -3108,6 +3108,10 @@ ny::ast_expr_ptr parser::parse_primary() {
   if (match(kw::quote)) return std::make_shared<ny::ast_string_literal>("\"", line);
   if (match(kw::newline)) return std::make_shared<ny::ast_string_literal>("\n", line);
   if (match(kw::tab)) return std::make_shared<ny::ast_string_literal>("\t", line);
+  // The one a terminal cannot do without: every cursor movement, colour and
+  // screen operation begins with it, and a framework that owns that
+  // vocabulary should be able to write it rather than build it from a byte.
+  if (match(kw::escape)) return std::make_shared<ny::ast_string_literal>("\x1b", line);
 
   if (match(matrix::token_kind::left_paren)) {
     auto inner = parse_expression();
@@ -3712,7 +3716,7 @@ bool parser::is_switch_start() const {
   case kw::true_: case kw::false_: case kw::negative: case kw::minus:
   case kw::not_: case kw::when: case kw::consider: case kw::build:
   case kw::anonymous: case kw::reference: case kw::my: case kw::the:
-  case kw::quote: case kw::newline: case kw::tab:
+  case kw::quote: case kw::newline: case kw::tab: case kw::escape:
     return true;
   default:
     return false;

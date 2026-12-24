@@ -792,6 +792,17 @@ if(BUILD_TESTING)
                 --nilstd "${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src" --runtime $<TARGET_FILE:nilruntime>
                 --llvm "${NIL_ENABLE_LLVM}" --output "${CMAKE_BINARY_DIR}/durable-io-evidence")
         set_tests_properties(nil.durable-file-io-routes PROPERTIES LABELS "storage;stl;routes;rc" TIMEOUT 300)
+        # The terminal below nil.std.io's line-oriented console. Driven on a
+        # real pseudo-terminal, because the whole of what was added is what a
+        # pipe cannot show: a measured window, a key read before Return, and
+        # echo actually off.
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+            add_test(NAME nil.terminal-routes
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/terminal_contract.py"
+                    --compiler $<TARGET_FILE:nilcompiler>
+                    --nilstd "${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src")
+            set_tests_properties(nil.terminal-routes PROPERTIES LABELS "io;stl;routes;rc" TIMEOUT 300)
+        endif()
         if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
             add_test(NAME nil.darwin-heap-accounting
                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/darwin_heap_accounting_contract.py"

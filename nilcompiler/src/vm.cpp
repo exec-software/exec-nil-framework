@@ -17,6 +17,7 @@
 #include "scalar_text.hpp"
 #include "integer_conversion.hpp"
 #include "entropy_support.hpp"
+#include "terminal_support.hpp"
 #include "keyring_support.hpp"
 #include "net_resolve.hpp"
 #include "net_support.hpp"
@@ -4712,6 +4713,86 @@ void VM::executeInstruction(const Instruction &instr) {
       }
 
       throw std::runtime_error("unsupported network intrinsic: " + fn_name);
+    }
+
+    // --- Terminal intrinsics ---
+    //
+    // nil.std.io's console is line-oriented: it cannot read a key until
+    // Return is pressed and cannot measure the window it writes into, so
+    // nothing that draws is expressible through it. These five ask the
+    // operating system the questions only it can answer -- is a terminal
+    // there, how big is it, take it out of line mode, read what was typed,
+    // give it back -- and everything above them is escape sequences a caller
+    // writes as ordinary text.
+    if (fn_name.rfind("terminal.", 0) == 0) {
+      auto push_ok_number = [&](std::int64_t number) {
+        EnumValue ok; ok.variant_name = "Result::Ok"; ok.payloads.push_back(number);
+        pushStack(ok);
+      };
+      auto push_ok_text = [&](std::string text) {
+        EnumValue ok; ok.variant_name = "Result::Ok"; ok.payloads.push_back(std::move(text));
+        pushStack(ok);
+      };
+      auto push_error = [&](const std::string &message) {
+        EnumValue bad; bad.variant_name = "Result::Error"; bad.payloads.push_back(message);
+        pushStack(bad);
+      };
+      auto number_at = [&](std::size_t index, std::int64_t &into) -> bool {
+        if (index >= args.size()) return false;
+        if (const auto *wide = std::get_if<int64_t>(&args[index])) { into = *wide; return true; }
+        return false;
+      };
+
+      if (fn_name == "terminal.is_input_terminal") {
+        push_ok_number(terminal_support::is_input_terminal() ? 1 : 0);
+        return;
+      }
+      if (fn_name == "terminal.is_output_terminal") {
+        push_ok_number(terminal_support::is_output_terminal() ? 1 : 0);
+        return;
+      }
+      if (fn_name == "terminal.columns" || fn_name == "terminal.rows") {
+        const auto measured = fn_name == "terminal.columns" ? terminal_support::columns()
+                                                            : terminal_support::rows();
+        if (!measured.ok()) { push_error(measured.error); return; }
+        push_ok_number(measured.value);
+        return;
+      }
+      if (fn_name == "terminal.begin_raw") {
+        std::int64_t mode = 0;
+        if (!number_at(0, mode)) { push_error("terminal.begin_raw: expected an interrupt mode"); return; }
+        // Pending output is published first. A caller that has written a
+        // prompt expects it on screen before the terminal stops echoing.
+        outputStream() << std::flush;
+        const auto taken = terminal_support::begin_raw(mode);
+        if (!taken.ok()) { push_error(taken.error); return; }
+        push_ok_number(1);
+        return;
+      }
+      if (fn_name == "terminal.end_raw") {
+        outputStream() << std::flush;
+        const auto given_back = terminal_support::end_raw();
+        if (!given_back.ok()) { push_error(given_back.error); return; }
+        push_ok_number(1);
+        return;
+      }
+      if (fn_name == "terminal.read_available") {
+        std::int64_t timeout_ms = 0;
+        if (!number_at(0, timeout_ms)) { push_error("terminal.read_available: expected a timeout"); return; }
+        // Anything drawn for this frame reaches the screen before the wait,
+        // not after it: a frame published late is a frame the person sees
+        // late, however quickly it was composed.
+        outputStream() << std::flush;
+        auto taken = terminal_support::read_available(timeout_ms);
+        if (!taken.ok()) { push_error(taken.error); return; }
+        // Bytes as text, which is what crosses into Matrix. An escape
+        // sequence is not valid UTF-8 as a whole: read it with
+        // nil.std.text's byte_at, never as characters.
+        push_ok_text(std::move(taken.bytes));
+        return;
+      }
+
+      throw std::runtime_error("unsupported terminal intrinsic: " + fn_name);
     }
 
     // --- Entropy intrinsics ---

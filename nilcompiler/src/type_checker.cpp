@@ -1190,6 +1190,35 @@ std::optional<std::string> type_checker::resolve_type_name_with_imports(
         if (s) {
           return std::optional<std::string>(candidate);
         }
+        // An import names a FILE; the declarations in it belong to the module
+        // that file declares, which may be a prefix of the import path. In
+        // Matrix a book is routinely written across several pages --
+        // `read nilshell.types` brings in a page of book `nilshell`, where the
+        // record is `nilshell::Frame` and never `nilshell::types::Frame`. Ny
+        // has the same shape wherever a module spans files. Without this, the
+        // type still resolved by name, so a parameter could be DECLARED of an
+        // imported record type and then had no fields: every member access on
+        // it failed with "has no member", while the identical value returned
+        // from a call worked, because that carried its qualified type with it.
+        std::string prefix = module_or_local;
+        for (;;) {
+          const std::size_t last = prefix.rfind("::");
+          if (last == std::string::npos) break;
+          prefix.resize(last);
+          const std::string shortened = prefix + "::" + type_name;
+          if (const symbol *outer = symbols_.lookup(shortened)) {
+            // Only a real declaration answers here. A module whose own name
+            // ends in the word being resolved -- `nil::std::text` for the
+            // primitive `text` -- is registered too, and accepting it would
+            // rename a builtin to a module path.
+            if (outer->kind == symbol_kind::type_symbol && outer->defining_node &&
+                (outer->defining_node->kind == ast_node_kind::struct_decl_node ||
+                 outer->defining_node->kind == ast_node_kind::class_decl_node ||
+                 outer->defining_node->kind == ast_node_kind::enum_decl_node)) {
+              return std::optional<std::string>(shortened);
+            }
+          }
+        }
       }
     }
 

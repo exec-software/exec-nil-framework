@@ -124,7 +124,7 @@ const keyword_entry keyword_table[] = {
   // text values, concatenated with 'plus', which is already text
   // concatenation -- so no escaping syntax exists to get wrong.
   {"quote", kw::quote, "quote"}, {"newline", kw::newline, "newline"},
-  {"tab", kw::tab, "tab"},
+  {"tab", kw::tab, "tab"}, {"escape", kw::escape, "escape"},
   {"pointer", kw::pointer, "pointer"}, {"array", kw::array, "array"},
   {"tuple", kw::tuple, "tuple"},
   {"owned", kw::owned, "owned"}, {"shared", kw::shared, "shared"},
