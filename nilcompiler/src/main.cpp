@@ -1413,7 +1413,40 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
     module_to_index[mname] = i;
   }
 
-  if (analysis) {
+  // An import that resolves to no file and to no module any unit declares is
+  // an error, and it is an error in an ORDINARY COMPILE and not only under
+  // --analyze -- EXCEPT under --no-stdlib, where it is expected. This block used to be gated on `analysis`, so the analyzer and
+  // the IDE reported NIL0003 while the compiler said nothing at all: a typo in
+  // a module name was dropped in silence, and the author was handed
+  // "Undefined identifier 'x'" for every name the missing module was supposed
+  // to provide. The cause was never in the error, and the error was never
+  // about the cause.
+  //
+  // The check cannot run inside the resolver, where an import is tried
+  // against the search paths. A unit named directly on the command line is
+  // unresolved there and perfectly fine, so the question is only answerable
+  // once every unit has been parsed and its module name is known -- which is
+  // here.
+  //
+  // --no-stdlib IS EXCLUDED, and that exclusion is the whole reason this
+  // cannot simply be ungated. Under --no-stdlib the standard library is
+  // deliberately absent, so `read ny.lang.core` is deliberately unresolved
+  // and the front end is meant to carry on: most of the Matrix conformance
+  // corpus compiles that way on purpose, to test the front end rather than
+  // the evolving library. Refusing an unresolved import there turns an
+  // intended mode into a hard error. Four suites (matrix.execution,
+  // matrix.samples, ny.sdk-matrix-sources and
+  // ny.routes.reject-unbacked-concurrency) failed exactly this way before
+  // the flag was consulted here, which is how the exclusion was found.
+  //
+  // The exclusion applies to ORDINARY COMPILES ONLY. Under --analyze the
+  // check runs whatever --no-stdlib says, exactly as it did when this block
+  // was gated on `analysis` alone: an editor wants the unresolved import
+  // reported so it can underline it, and suppressing it there broke
+  // nil.analysis and nil.completion, which assert that it is reported. The
+  // analyzer describes what it sees; the compiler decides what to refuse, and
+  // only the second of those is what --no-stdlib is about.
+  if (analysis || !no_stdlib) {
     std::unordered_set<std::string> declared_modules;
     for (const auto &u : units) for (const auto &d : u.program->declarations)
       if (d && d->kind == ny::ast_node_kind::module_decl_node)
@@ -1427,7 +1460,14 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
       const auto alias = import_aliases.find(target);
       if (alias != import_aliases.end()) target = alias->second;
       if (!resolved_import_paths.count(target) && !declared_modules.count(target)) {
-        analysis->add("NIL0003", "error", "Cannot resolve import '" + target + "'", u.path, d->line);
+        if (analysis) {
+          analysis->add("NIL0003", "error", "Cannot resolve import '" + target + "'", u.path, d->line);
+        } else {
+          std::cerr << u.path << ":" << d->line
+                    << ": error NIL0003: Cannot resolve import '" << target << "'\n"
+                    << "  no file for it on any search path, and no unit in this"
+                       " build declares that module\n";
+        }
         unresolved = true;
       }
     }
