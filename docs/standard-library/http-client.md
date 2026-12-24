@@ -99,6 +99,14 @@ than one that refuses, because it looks like it is protecting something.
 So: plain HTTP, for a server on your own machine or your own network. Anything
 else needs the TLS question answered first.
 
+## A note for anyone writing Matrix in `nil.std.net`
+
+`http.ny` declares an `http_method` enum in the same module, and Matrix folds
+case, so a local binding named `head` becomes its `HEAD` variant. That resolved
+one way through the ordinary route and another through the SDK's strict
+packaging, which is where it was caught. Bindings in this module avoid the
+method names.
+
 ## What is checked
 
 `nil.http-client-routes` runs the client against a socket server that answers in

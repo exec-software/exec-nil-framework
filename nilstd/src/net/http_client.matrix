@@ -195,12 +195,12 @@ read-until receives link as Connection, marker as text returns Result of text, t
     repeat forever
         value found is nil.std.text::index_of with s being (link.pending), needle being marker
         when found is at least 0 then
-            value head is nil.std.text::substring with s being (link.pending), start being 0, length being found
+            value message-head is nil.std.text::substring with s being (link.pending), start being 0, length being found
             value rest-start is found plus marker-width
             value rest-length is (nil.std.text::length with s being (link.pending)) minus rest-start
             set link.pending to (nil.std.text::substring with s being (link.pending),
                 start being rest-start, length being rest-length)
-            give Result.Ok holding head
+            give Result.Ok holding message-head
         end when
         when (fill with link being link) equals false then
             give Result.Error holding "http: the connection ended before the message did"
@@ -336,18 +336,18 @@ public read-head receives link as Connection returns Result of Response, text be
     value break-twice is (carriage-return with nothing) plus (carriage-return with nothing)
     consider read-until with link being link, marker being break-twice
         when Result.Error holding why then give Result.Error holding why
-        when Result.Ok holding head then begin block
-            value line-end is nil.std.text::index_of with s being head, needle being (carriage-return with nothing)
+        when Result.Ok holding message-head then begin block
+            value line-end is nil.std.text::index_of with s being message-head, needle being (carriage-return with nothing)
             value status-line is when line-end is at least 0
-                give (nil.std.text::substring with s being head, start being 0, length being line-end)
-                otherwise give head end when
+                give (nil.std.text::substring with s being message-head, start being 0, length being line-end)
+                otherwise give message-head end when
             value code is status-code with line being status-line
             when code is less than 0 then
                 give Result.Error holding ("http: the answer did not begin with a status line: " plus status-line)
             end when
             value header-start is when line-end is at least 0 give (line-end plus 2) otherwise give 0 end when
-            value header-length is (nil.std.text::length with s being head) minus header-start
-            value header-block is nil.std.text::substring with s being head,
+            value header-length is (nil.std.text::length with s being message-head) minus header-start
+            value header-block is nil.std.text::substring with s being message-head,
                 start being header-start, length being header-length
             give Result.Ok holding (build nil.std.net.Response with
                 status being code, reason being status-line, headers being header-block, body being "")

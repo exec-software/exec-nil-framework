@@ -5655,6 +5655,27 @@ void type_checker::visit(ast_call_expr &e) {
       e.callee = std::move(reference);
   }
   e.checked_any_type_test.reset();
+  // A constant is not a paragraph. `book::CONSTANT with nothing` used to type
+  // check, reach code generation, and fail at run time with "unknown function
+  // 'caller__book__CONSTANT'" -- a name nobody wrote, because the call was
+  // mangled against the calling module. Rejected here, where the spelling is
+  // still on screen. Only qualified names are checked: an unqualified callee
+  // reaches this visitor through several other forms, and a value holding a
+  // function is a legitimate callee, so a callable type is left alone.
+  if (e.callee && e.callee->kind == ast_node_kind::identifier_expr_node) {
+    const auto &named = static_cast<const ast_identifier_expr &>(*e.callee);
+    if (named.name.find("::") != std::string::npos) {
+      const symbol *held = symbols_.lookup(named.name);
+      if (held && held->kind == symbol_kind::variable_symbol &&
+          held->type_name && held->type_name->rfind("fn(", 0) != 0) {
+        add_error(e.line, "'" + named.name + "' is a value of type '" + *held->type_name +
+                          "', not a paragraph; use it without 'with'");
+        last_expr_type_ = type_unknown;
+        e.inferred_type = type_unknown.name;
+        return;
+      }
+    }
+  }
   if (e.callee && e.callee->kind == ast_node_kind::identifier_expr_node &&
       static_cast<ast_identifier_expr &>(*e.callee).name == "anything_is") {
     const auto before = diagnostics_.size();
