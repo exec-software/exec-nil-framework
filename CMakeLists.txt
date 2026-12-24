@@ -802,6 +802,11 @@ if(BUILD_TESTING)
                     --compiler $<TARGET_FILE:nilcompiler>
                     --nilstd "${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src")
             set_tests_properties(nil.terminal-routes PROPERTIES LABELS "io;stl;routes;rc" TIMEOUT 300)
+            add_test(NAME nil.http-client-routes
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/http_client_contract.py"
+                    --compiler $<TARGET_FILE:nilcompiler>
+                    --nilstd "${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src")
+            set_tests_properties(nil.http-client-routes PROPERTIES LABELS "net;stl;routes;rc" TIMEOUT 300)
         endif()
         if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
             add_test(NAME nil.darwin-heap-accounting

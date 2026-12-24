@@ -155,6 +155,16 @@ cannot be measured answers with an error rather than 80 by 24. POSIX only;
 every call refuses on Windows and names the limit. See
 [NIL-0038](../design/NIL-0038-the-terminal-below-the-console.md).
 
+Above the sockets, [`nil.std.net.http_client`](http-client.md) is the HTTP/1.1
+provider `nil.std.net.http` said it was waiting for: a request and its answer,
+with a body whose length is declared, chunked, or ended only by the close, and a
+`poll-line` for a body that arrives over time. Deliberately a client and not a
+library -- no pool, no redirects, no cookies, no retry, each of which is a policy
+that hides something when it sits inside a transport. A status that is not 200 is
+an answer rather than an error, so the body explaining it is not thrown away. No
+TLS: the intrinsics exist, and using them needs the certificate-verification
+question answered first.
+
 For untrusted file/container input, `nil.std.io.read_regular_bytes` accepts an
 explicit byte ceiling and rejects the final-component symlink, special file,
 short/growing read, and observed metadata change before returning bytes.

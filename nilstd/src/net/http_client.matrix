@@ -1,0 +1,520 @@
+@pragma once
+book nil.std.net
+
+read nil.std.core
+read nil.std.core.option
+read nil.std.text.string_utils
+read nil.std.net.socket
+
+!!! An HTTP/1.1 client over nil.std.net's sockets.
+!!!
+!!! nil.std.net has had the protocol values -- methods, statuses, header
+!!! rules -- since before it had sockets, and http.ny says in its own comments
+!!! that network I/O is "intentionally absent from this active module until an
+!!! HTTP provider is built and tested". This is that provider, built because
+!!! the first consumer needed it: every local model server, every registry and
+!!! every webhook in this house speaks HTTP, and until now a NIL program could
+!!! open a socket to one and had to write the message by hand.
+!!!
+!!! It is deliberately a client and not a library. No connection pool, no
+!!! redirect following, no cookie jar, no retry. Each of those is a policy, and
+!!! a policy inside a transport is a policy nobody can see: a retry hides a
+!!! server that is failing, a redirect hides a URL that moved, a pool hides
+!!! which connection a request went down. A caller that wants one writes four
+!!! lines and owns the decision.
+!!!
+!!! Three things it does do, because they are the message format rather than a
+!!! policy: it reads a response whose length is declared, a response whose
+!!! length is chunked, and a response that is a stream a caller consumes as it
+!!! arrives.
+!!!
+!!! Interpreter-backed, like the sockets under it.
+
+!!! What a response turned out to be.
+public Response begin record
+    field status as number
+    field reason as text
+    field headers as text
+    field body as text
+end record
+
+!!! A connection with a reading buffer in front of it.
+!!!
+!!! The buffer is the reason this is a record rather than a handle: reading a
+!!! response means reading until a marker, which always overshoots. The bytes
+!!! past the marker belong to the next read and would otherwise be lost -- which
+!!! is exactly the bug that makes a hand-written HTTP client work for one
+!!! request and then fail on the second.
+public Connection begin record
+    field handle as number
+    field pending as text
+    field at-end as boolean
+end record
+
+!!! Open a connection to a host and port.
+!!!
+!!! No TLS. nil.std.net has the intrinsics for it and wiring them here needs
+!!! its own argument about certificate verification, which is not a thing to
+!!! settle in passing: a client that accepts any certificate is worse than one
+!!! that refuses, because it looks like it is protecting something.
+public connect-http receives host as text, port as number returns Result of Connection, text begin paragraph
+    consider nil.std.net::connect with host being host, port being port
+        when Result.Error holding why then give Result.Error holding why
+        when Result.Ok holding handle then begin block
+            !!! Nagle off. A request is one small write and waiting 40
+            !!! milliseconds to see whether another follows is 40 milliseconds
+            !!! added to every call.
+            evaluate nil.std.net::set_no_delay with handle being handle, enabled being true
+            give Result.Ok holding (build nil.std.net.Connection with
+                handle being handle, pending being "", at-end being false)
+        end block
+        otherwise give Result.Error holding "http: the connection neither opened nor failed"
+    end consider
+end paragraph
+
+public close-http receives link as Connection returns nothing begin paragraph
+    evaluate nil.std.net::close with handle being (link.handle)
+    set link.at-end to true
+end paragraph
+
+!!! How long a read may block. Set on the socket, so a server that accepts a
+!!! connection and then says nothing fails rather than hanging.
+public set-read-timeout receives link as Connection, milliseconds as number returns Result of number, text begin paragraph
+    give nil.std.net::set_timeout with handle being (link.handle), milliseconds being milliseconds
+end paragraph
+
+!!! Send a request. The body may be empty; a method that takes one must say
+!!! its own Content-Type in `headers`.
+!!!
+!!! `headers` is the extra fields, one per line, each ending in a carriage
+!!! return and a newline. Host, Content-Length and Connection are written here
+!!! because getting any of them wrong is a protocol error rather than a
+!!! preference.
+public send-request receives link as Connection, method as text, path as text,
+        host-header as text, headers as text, body as text returns Result of number, text begin paragraph
+    value measured is nil.std.text::length with s being body
+    variable message as text is method plus " " plus path plus " HTTP/1.1" plus (carriage-return with nothing)
+    set message to message plus "Host: " plus host-header plus (carriage-return with nothing)
+    set message to message plus "Connection: close" plus (carriage-return with nothing)
+    set message to message plus "Content-Length: " plus (formatted "{measured}") plus (carriage-return with nothing)
+    set message to message plus headers
+    set message to message plus (carriage-return with nothing)
+    set message to message plus body
+
+    value total is nil.std.text::length with s being message
+    variable sent as number is 0
+    repeat while sent is less than total
+        value still-to-send is nil.std.text::substring with s being message, start being sent, length being (total minus sent)
+        consider nil.std.net::write with handle being (link.handle), data being still-to-send
+            when Result.Error holding why then give Result.Error holding why
+            when Result.Ok holding wrote then begin block
+                when wrote is at most 0 then
+                    give Result.Error holding "http: the connection accepted none of the request"
+                end when
+                set sent to sent plus wrote
+            end block
+            otherwise give Result.Error holding "http: the write neither succeeded nor failed"
+        end consider
+    end repeat
+    give Result.Ok holding sent
+end paragraph
+
+!!! The two bytes that end a header line. Matrix has `newline` and no carriage
+!!! return, and HTTP requires both in that order.
+public carriage-return returns text begin paragraph
+    give (nil.std.text::from_byte with code being 13) plus (nil.std.text::from_byte with code being 10)
+end paragraph
+
+!!! What one read attempt found.
+!!!
+!!! Three outcomes and not two, because a socket deadline and a closed socket
+!!! are different facts and a client that confuses them either hangs or ends an
+!!! answer halfway through. A caller that can wait loops on NOTHING-YET; a
+!!! caller drawing a frame between reads returns and tries again next frame.
+public ARRIVED returns number begin paragraph
+    give 1
+end paragraph
+
+public NOTHING-YET returns number begin paragraph
+    give 0
+end paragraph
+
+public STREAM-CLOSED returns number begin paragraph
+    give 0 minus 1
+end paragraph
+
+!!! One read attempt.
+attempt-read receives link as Connection returns number begin paragraph
+    when link.at-end then
+        give 0 minus 1
+    end when
+    consider nil.std.net::read with handle being (link.handle), maximum_bytes being 65536
+        when Result.Error holding why then begin block
+            !!! The runtime says "no bytes arrived before the socket deadline
+            !!! or the socket would block" for a deadline, which is the one
+            !!! error that does not mean the connection is finished.
+            when nil.std.text::contains with s being why, needle being "deadline" then
+                give 0
+            end when
+            set link.at-end to true
+            give 0 minus 1
+        end block
+        when Result.Ok holding taken then begin block
+            value measured is nil.std.text::length with s being taken
+            when measured equals 0 then
+                set link.at-end to true
+                give 0 minus 1
+            end when
+            set link.pending to (link.pending) plus taken
+            give 1
+        end block
+        otherwise give 0 minus 1
+    end consider
+end paragraph
+
+!!! Pull more bytes into the buffer, waiting through deadlines.
+!!! Answers false at end of stream.
+fill receives link as Connection returns boolean begin paragraph
+    repeat forever
+        value outcome is attempt-read with link being link
+        when outcome equals 1 then
+            give true
+        end when
+        when outcome is less than 0 then
+            give false
+        end when
+    end repeat
+end paragraph
+
+!!! Read until a marker appears, and answer everything before it.
+!!!
+!!! The marker is consumed and the bytes after it stay in the buffer, which is
+!!! the whole reason the buffer exists.
+read-until receives link as Connection, marker as text returns Result of text, text begin paragraph
+    value marker-width is nil.std.text::length with s being marker
+    repeat forever
+        value found is nil.std.text::index_of with s being (link.pending), needle being marker
+        when found is at least 0 then
+            value head is nil.std.text::substring with s being (link.pending), start being 0, length being found
+            value rest-start is found plus marker-width
+            value rest-length is (nil.std.text::length with s being (link.pending)) minus rest-start
+            set link.pending to (nil.std.text::substring with s being (link.pending),
+                start being rest-start, length being rest-length)
+            give Result.Ok holding head
+        end when
+        when (fill with link being link) equals false then
+            give Result.Error holding "http: the connection ended before the message did"
+        end when
+    end repeat
+end paragraph
+
+!!! Read an exact number of bytes.
+read-exactly receives link as Connection, wanted as number returns Result of text, text begin paragraph
+    repeat while (nil.std.text::length with s being (link.pending)) is less than wanted
+        when (fill with link being link) equals false then
+            give Result.Error holding "http: the connection ended inside the body"
+        end when
+    end repeat
+    value taken is nil.std.text::substring with s being (link.pending), start being 0, length being wanted
+    value rest-length is (nil.std.text::length with s being (link.pending)) minus wanted
+    set link.pending to (nil.std.text::substring with s being (link.pending), start being wanted, length being rest-length)
+    give Result.Ok holding taken
+end paragraph
+
+!!! Read to the end of the stream.
+read-to-end receives link as Connection returns text begin paragraph
+    repeat while fill with link being link
+        evaluate 0
+    end repeat
+    value taken is link.pending
+    set link.pending to ""
+    give taken
+end paragraph
+
+!!! Whether a header block declares a chunked body.
+!!!
+!!! Compared in lower case because a header value is not case-sensitive and a
+!!! server is entitled to spell it `Chunked`.
+chunked-body receives headers as text returns boolean begin paragraph
+    value folded is nil.std.text::to_lower with s being headers
+    give (nil.std.text::index_of with s being folded, needle being "transfer-encoding: chunked") is at least 0
+end paragraph
+
+!!! The declared length, or minus one when none was declared.
+declared-length receives headers as text returns number begin paragraph
+    value folded is nil.std.text::to_lower with s being headers
+    value found-at is nil.std.text::index_of with s being folded, needle being "content-length:"
+    when found-at is less than 0 then
+        give 0 minus 1
+    end when
+    value after is found-at plus 15
+    value total is nil.std.text::length with s being folded
+    variable scan as number is after
+    variable measured as number is 0
+    variable seen-digit as boolean is false
+    repeat while scan is less than total
+        value byte-value is nil.std.text::byte_at with s being folded, index being scan
+        when byte-value is at least 0x30 and byte-value is at most 0x39 then
+            set measured to (measured times 10) plus (byte-value minus 0x30)
+            set seen-digit to true
+        end when
+        when seen-digit and (byte-value is less than 0x30 or byte-value is greater than 0x39) then
+            set scan to total
+        end when
+        set scan to scan plus 1
+    end repeat
+    when seen-digit equals false then
+        give 0 minus 1
+    end when
+    give measured
+end paragraph
+
+!!! A hexadecimal chunk size, as a chunked body states it.
+chunk-size receives stated as text returns number begin paragraph
+    value total is nil.std.text::length with s being stated
+    variable measured as number is 0
+    variable scan as number is 0
+    repeat while scan is less than total
+        value byte-value is nil.std.text::byte_at with s being stated, index being scan
+        variable digit as number is 0 minus 1
+        when byte-value is at least 0x30 and byte-value is at most 0x39 then
+            set digit to byte-value minus 0x30
+        end when
+        when byte-value is at least 0x61 and byte-value is at most 0x66 then
+            set digit to byte-value minus 0x61 plus 10
+        end when
+        when byte-value is at least 0x41 and byte-value is at most 0x46 then
+            set digit to byte-value minus 0x41 plus 10
+        end when
+        when digit is less than 0 then
+            !!! A chunk-size line may carry an extension after a semicolon.
+            !!! Everything from the first non-digit is not the size.
+            set scan to total
+        end when
+        when digit is at least 0 then
+            set measured to (measured times 16) plus digit
+            set scan to scan plus 1
+        end when
+    end repeat
+    give measured
+end paragraph
+
+!!! The status line's code, or minus one if it is not a status line.
+status-code receives line as text returns number begin paragraph
+    value total is nil.std.text::length with s being line
+    when total is less than 12 then
+        give 0 minus 1
+    end when
+    value start is nil.std.text::index_of with s being line, needle being " "
+    when start is less than 0 then
+        give 0 minus 1
+    end when
+    variable measured as number is 0
+    variable scan as number is start plus 1
+    variable digits as number is 0
+    repeat while scan is less than total and digits is less than 3
+        value byte-value is nil.std.text::byte_at with s being line, index being scan
+        when byte-value is less than 0x30 or byte-value is greater than 0x39 then
+            give 0 minus 1
+        end when
+        set measured to (measured times 10) plus (byte-value minus 0x30)
+        set digits to digits plus 1
+        set scan to scan plus 1
+    end repeat
+    when digits is less than 3 then
+        give 0 minus 1
+    end when
+    give measured
+end paragraph
+
+!!! Read the status line and the header block.
+!!!
+!!! Called before the body, and separately from it, so a caller that wants to
+!!! stream the body can read the headers, decide, and then consume at its own
+!!! pace.
+public read-head receives link as Connection returns Result of Response, text begin paragraph
+    value break-twice is (carriage-return with nothing) plus (carriage-return with nothing)
+    consider read-until with link being link, marker being break-twice
+        when Result.Error holding why then give Result.Error holding why
+        when Result.Ok holding head then begin block
+            value line-end is nil.std.text::index_of with s being head, needle being (carriage-return with nothing)
+            value status-line is when line-end is at least 0
+                give (nil.std.text::substring with s being head, start being 0, length being line-end)
+                otherwise give head end when
+            value code is status-code with line being status-line
+            when code is less than 0 then
+                give Result.Error holding ("http: the answer did not begin with a status line: " plus status-line)
+            end when
+            value header-start is when line-end is at least 0 give (line-end plus 2) otherwise give 0 end when
+            value header-length is (nil.std.text::length with s being head) minus header-start
+            value header-block is nil.std.text::substring with s being head,
+                start being header-start, length being header-length
+            give Result.Ok holding (build nil.std.net.Response with
+                status being code, reason being status-line, headers being header-block, body being "")
+        end block
+        otherwise give Result.Error holding "http: the head neither arrived nor failed"
+    end consider
+end paragraph
+
+!!! Read the whole body, however its length was stated.
+public read-body receives link as Connection, answered as Response returns Result of text, text begin paragraph
+    when chunked-body with headers being (answered.headers) then
+        variable collected as text is ""
+        repeat forever
+            consider read-until with link being link, marker being (carriage-return with nothing)
+                when Result.Error holding why then give Result.Error holding why
+                when Result.Ok holding stated then begin block
+                    value size is chunk-size with stated being stated
+                    when size is at most 0 then
+                        !!! The last chunk, then the trailer. Not read: this
+                        !!! client closes the connection after a response, so
+                        !!! anything after the body goes nowhere.
+                        give Result.Ok holding collected
+                    end when
+                    consider read-exactly with link being link, wanted being size
+                        when Result.Error holding why then give Result.Error holding why
+                        when Result.Ok holding piece then set collected to collected plus piece
+                        otherwise give Result.Error holding "http: a chunk neither arrived nor failed"
+                    end consider
+                    evaluate read-exactly with link being link, wanted being 2
+                end block
+                otherwise give Result.Error holding "http: a chunk size neither arrived nor failed"
+            end consider
+        end repeat
+    end when
+
+    value stated-length is declared-length with headers being (answered.headers)
+    when stated-length is at least 0 then
+        give read-exactly with link being link, wanted being stated-length
+    end when
+
+    !!! Neither declared nor chunked: the body is everything up to the close,
+    !!! which is what HTTP/1.0 did and what `Connection: close` still permits.
+    give Result.Ok holding (read-to-end with link being link)
+end paragraph
+
+!!! One request, one answer, one connection.
+!!!
+!!! The shape for anything that is not a stream. The connection is opened,
+!!! used and closed, because a client with no pool is honest about having no
+!!! pool.
+public request receives host as text, port as number, method as text, path as text,
+        headers as text, body as text, timeout-ms as number returns Result of Response, text begin paragraph
+    consider connect-http with host being host, port being port
+        when Result.Error holding why then give Result.Error holding why
+        when Result.Ok holding link then begin block
+            evaluate set-read-timeout with link being link, milliseconds being timeout-ms
+            value host-header is host plus ":" plus (formatted "{port}")
+
+            consider send-request with link being link, method being method, path being path,
+                    host-header being host-header, headers being headers, body being body
+                when Result.Error holding why then begin block
+                    evaluate close-http with link being link
+                    give Result.Error holding why
+                end block
+                otherwise evaluate 0
+            end consider
+
+            consider read-head with link being link
+                when Result.Error holding why then begin block
+                    evaluate close-http with link being link
+                    give Result.Error holding why
+                end block
+                when Result.Ok holding answered then begin block
+                    consider read-body with link being link, answered being answered
+                        when Result.Error holding why then begin block
+                            evaluate close-http with link being link
+                            give Result.Error holding why
+                        end block
+                        when Result.Ok holding content then begin block
+                            set answered.body to content
+                            evaluate close-http with link being link
+                            give Result.Ok holding answered
+                        end block
+                        otherwise begin block
+                            evaluate close-http with link being link
+                            give Result.Error holding "http: the body neither arrived nor failed"
+                        end block
+                    end consider
+                end block
+                otherwise begin block
+                    evaluate close-http with link being link
+                    give Result.Error holding "http: the head neither arrived nor failed"
+                end block
+            end consider
+        end block
+        otherwise give Result.Error holding "http: the connection neither opened nor failed"
+    end consider
+end paragraph
+
+!!! Take the next line of a streaming body, waiting for it if necessary.
+!!!
+!!! For a server-sent-event stream, which is how every model server in this
+!!! house delivers tokens: the body never ends until the answer does, so a
+!!! caller reads it a line at a time and shows each one. Answers None at the
+!!! end of the stream.
+!!!
+!!! Chunk framing is stepped over here rather than decoded, because a chunk
+!!! boundary falls wherever the server flushed and carries no meaning for the
+!!! caller.
+public next-line receives link as Connection returns Result of Option of text, text begin paragraph
+    repeat forever
+        value found is nil.std.text::index_of with s being (link.pending), needle being (nil.std.text::from_byte with code being 10)
+        when found is at least 0 then
+            value line is nil.std.text::substring with s being (link.pending), start being 0, length being found
+            value rest-length is (nil.std.text::length with s being (link.pending)) minus found minus 1
+            set link.pending to (nil.std.text::substring with s being (link.pending),
+                start being (found plus 1), length being rest-length)
+            give Result.Ok holding (Option.Some holding line)
+        end when
+        when (fill with link being link) equals false then
+            value remaining is nil.std.text::length with s being (link.pending)
+            when remaining is greater than 0 then
+                value last is link.pending
+                set link.pending to ""
+                give Result.Ok holding (Option.Some holding last)
+            end when
+            give Result.Ok holding Option.None
+        end when
+    end repeat
+end paragraph
+
+!!! Take a line if one is there, without waiting for it.
+!!!
+!!! For a caller that has something else to do between reads -- drawing a
+!!! frame, counting elapsed time, watching for a key. Answers None both when
+!!! nothing has arrived yet and when the stream has finished; `at-end` on the
+!!! connection tells those apart, and the caller has to look, because the two
+!!! mean opposite things.
+!!!
+!!! Set a short deadline with `set-read-timeout` before using this. Without one
+!!! the socket has no deadline to miss and the read blocks, which is the whole
+!!! thing this paragraph exists to avoid.
+public poll-line receives link as Connection returns Option of text begin paragraph
+    repeat forever
+        value found is nil.std.text::index_of with s being (link.pending),
+            needle being (nil.std.text::from_byte with code being 10)
+        when found is at least 0 then
+            value line is nil.std.text::substring with s being (link.pending), start being 0, length being found
+            value rest-length is (nil.std.text::length with s being (link.pending)) minus found minus 1
+            set link.pending to (nil.std.text::substring with s being (link.pending),
+                start being (found plus 1), length being rest-length)
+            give Option.Some holding line
+        end when
+
+        value outcome is attempt-read with link being link
+        when outcome equals 0 then
+            give Option.None
+        end when
+        when outcome is less than 0 then
+            !!! Finished. Anything left without a newline is still a line.
+            value remaining is nil.std.text::length with s being (link.pending)
+            when remaining is greater than 0 then
+                value last is link.pending
+                set link.pending to ""
+                give Option.Some holding last
+            end when
+            give Option.None
+        end when
+    end repeat
+end paragraph
