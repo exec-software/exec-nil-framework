@@ -235,3 +235,46 @@ rendering is not.
   solve the figure and executable-output problems. Rejected because both execute
   at build time by design, and because the framework's notations are meant to
   share one value model and one implementation.
+
+8. **Whether a block header needs a sigil.** This record describes a block as
+   a name at column 0, closed by the same name. Converting a real page found
+   the ambiguity that leaves: **prose wraps**, and a continuation line whose
+   first word happens to be `run` or `figure` is, by that description, a block
+   header. In this repository's own standards pages, a paragraph reading
+
+       Put the cheap check first: a tripwire that fails loudly, an
+       instrumented self-check, a small probe
+       run against the real thing.
+
+   failed to parse, because the author's text editor broke the line before the
+   word "run". Where a paragraph wraps decided whether the document was valid.
+
+   The reader now resolves it without a sigil: a known block word opens a
+   block only when the document closes it by name, or when indented fields
+   follow it. The second arm is what keeps an *unclosed* block an error rather
+   than silent prose, and it rests on a block having fields. A legal block
+   with no fields at all and no closer is still indistinguishable from prose,
+   and the reader treats it as prose, because nothing in the document says
+   otherwise.
+
+   A sigil on the header -- some mark no prose line would start with -- would
+   remove the ambiguity outright rather than inferring past it. Against that:
+   every mark costs the plainness the notation is for, and the inference has
+   so far cost nothing on real documents. Worth deciding before the dialect is
+   fixed, because it is not a change that can be made later without breaking
+   every document.
+
+9. **Whether the dialect needs a block for tabular data.** NILMarkup 1 has
+   prose, `figure`, `run` and `result`, and nothing for a table. The case that
+   exposed it is this template's company roster: it is the canonical list of
+   people and the roles they are credited under, every project's
+   `contributors.md` is supposed to render from it, and it is three Markdown
+   tables that no tool can read. Converting the page to NILMarkup left them as
+   prose, so the conversion bought a single source of truth for the words and
+   nothing at all for the data -- the part a tool actually needs.
+
+   The shape is already in the notation. A `run` block carries a NILData field
+   body, and so would a `data` block; the reader parses those bodies today.
+   The question is not how, it is whether the dialect should own rendering a
+   table, or whether tabular data belongs in a NILData document beside the
+   page with the page citing it.

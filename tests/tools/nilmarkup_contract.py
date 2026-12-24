@@ -195,8 +195,30 @@ def cases() -> list[tuple[str, str, list[str]]]:
             ["REFUSED line 3", "'sidebar' is not a block this dialect knows"],
         ),
         (
-            "a known kind alone at column 0 is a header, not prose",
+            # This route asserted the opposite until a real page disproved it:
+            # a bare known word with NO fields and NO closer is
+            # indistinguishable from the word in prose, and the notation
+            # cannot tell. Demanding a refusal here made where a paragraph
+            # WRAPPED decide whether a document parsed.
+            "a known kind with neither fields nor a closer is prose",
             "nilmarkup 1\n\nfigure\n\nThat word, alone.\n",
+            ["OK dialect 1 blocks 1"],
+        ),
+        (
+            # The regression that found it, from this repository's own
+            # experiments page: a paragraph wrapped so that a continuation
+            # line began with "run".
+            "prose wrapping onto a line that starts with a kind stays prose",
+            "nilmarkup 1\n\nPut the cheap check first: a small probe\n"
+            "run against the real thing. Prefer a harness you can iterate in.\n",
+            ["OK dialect 1 blocks 1"],
+        ),
+        (
+            # The second arm of the rule: indented fields are evidence the
+            # author meant a block, so an unclosed one is still refused
+            # rather than silently becoming prose.
+            "a known kind with fields but no closer is still refused",
+            'nilmarkup 1\n\nfigure\n  source is "x.effigy"\n\nprose\n',
             ["REFUSED line 3", "never closed by 'end figure'"],
         ),
         (

@@ -201,6 +201,19 @@ fn opens_a_block(lines: array<text>, at: i64) -> text
     return ""
 end fn
 
+# True when the line after `at` is indented, which is what a block's field
+# body looks like. Used as evidence that a header was MEANT as a block.
+fn fields_follow(lines: array<text>, at: i64) -> bool
+    let next = at + 1
+    if next >= lines.len() then
+        return false
+    end if
+    if length(trim(lines[next])) == 0 then
+        return false
+    end if
+    return is_indented(lines[next])
+end fn
+
 # Which named block a header opens, or "" when it opens none.
 fn block_kind_of(header: text) -> text
     let first = word_at(header, 0)
@@ -354,6 +367,26 @@ pub fn parse(source: text) -> document
         let mut kind = ""
         if not is_indented(line) then
             kind = block_kind_of(trim(line))
+            if length(kind) > 0 then
+                # A KNOWN block word at column 0 is not enough. Prose wraps,
+                # and a wrapped line whose first word happens to be `run` or
+                # `figure` was being captured as a block -- so where a
+                # paragraph broke decided whether the document parsed. That is
+                # a real page: "a small probe\nrun against the real thing"
+                # in this repository's own experiments page.
+                #
+                # So a known word opens a block on the same terms as an
+                # unknown one -- the document closes it by name -- or when
+                # indented fields follow it, which is evidence the author
+                # meant a block and lets an UNCLOSED one still be reported
+                # rather than silently becoming prose. Without that second
+                # arm, a typo'd closer would turn structure into text with no
+                # complaint, which is the failure this reader exists to
+                # refuse.
+                if length(opens_a_block(lines, cursor)) == 0 && not fields_follow(lines, cursor) then
+                    kind = ""
+                end if
+            end if
             if length(kind) == 0 then
                 let opened = opens_a_block(lines, cursor)
                 if length(opened) > 0 then
