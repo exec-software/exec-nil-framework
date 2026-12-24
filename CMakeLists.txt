@@ -3790,10 +3790,14 @@ if(BUILD_TESTING)
             struct-equality
             core-struct-equality-reject.stderr
         )
-        add_ny_core_comparison_reject_test(
+        add_ny_route_test(
             ny.routes.core-enum-equality-reject
-            enum-equality
-            core-enum-equality-reject.stderr
+            --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/matrix/diagnostics/choice-comparison-twin.ny"
+            --expected-stdout "${CMAKE_CURRENT_SOURCE_DIR}/tests/routes/empty.stdout"
+            --expected-stderr "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/core-enum-equality-reject.stderr"
+            --expected-exit 1
+            --routes text-interpreter,binary-interpreter
+            --compiler-arg=--no-typecheck
         )
         add_ny_core_comparison_reject_test(
             ny.routes.core-array-equality-reject
