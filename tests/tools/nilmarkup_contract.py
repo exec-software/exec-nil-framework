@@ -154,6 +154,11 @@ def cases() -> list[tuple[str, str, list[str]]]:
             ["STATE no-digest a"],
         ),
         (
+            "a document of nothing but blank lines is refused as empty",
+            "\n\n   \n",
+            ["REFUSED line 0", "the document is empty"],
+        ),
+        (
             "a document with no version line is refused",
             "hello\n",
             ["REFUSED line 1", "must begin with a 'nilmarkup <dialect>' line"],
