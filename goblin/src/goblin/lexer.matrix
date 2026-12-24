@@ -1,0 +1,599 @@
+!!! goblin.lexer — source text to tokens.
+!!!
+!!! The surface is ADR 0002's: Canticle's, renamed.  ASCII snake_case
+!!! identifiers, qualified names joined with ".", "|>" for pure pipelines,
+!!! K&R braces, "//" line comments, and double-quoted strings with no
+!!! interpolation of any kind.
+!!!
+!!! Two rules here are security properties rather than conveniences, and both
+!!! come from ADR 0010:
+!!!
+!!!   * A string is inert.  There is no $name, no ${...}, no backtick, no
+!!!     command substitution.  A string is never re-lexed, never split on
+!!!     whitespace and never expanded as a glob.  The lexer is where that is
+!!!     true or false, so it is stated here and tested.
+!!!   * Bidirectional formatting characters are rejected outside a string.
+!!!     Source that renders differently from how it parses is the Trojan
+!!!     Source attack, and a shell is exactly where it would be aimed.
+!!!
+!!! Every paragraph is total.  A malformed program is an ordinary Tuesday for
+!!! a shell, so nothing here faults: a bad byte becomes an "error" token
+!!! carrying its complaint and the scan continues, because reporting one fault
+!!! per run is how a parser wastes somebody's afternoon.
+!!!
+!!! Copyright MMVIII - MMXXVI Execute Software.  All rights reserved.
+
+book goblin.lexer
+
+read nil.std.text
+read nil.std.text.string_utils
+
+
+!!! A token.  `kind` is one of the names in the table below; `content` is the
+!!! decoded payload for text and bytes, and the literal spelling otherwise.
+!!!
+!!!   ident    a snake_case name                     foo_bar
+!!!   keyword  a reserved word                       let, invoke, with
+!!!   int      a base-ten integer, as spelled        250
+!!!   text     a decoded string payload              hello
+!!!   bytes    a decoded byte-string payload         b"..."
+!!!   op       punctuation or an operator            |>  (  )  :  ?
+!!!   newline  a statement terminator                a newline or ";"
+!!!   eof      the end of input
+!!!   error    a complaint, with the offending span
+!!!
+!!! Line and column are 1-based and count bytes, not scalars, which is what a
+!!! diagnostic needs to point at the right place in a monospaced terminal.
+public token begin record
+    field kind as text
+    field content as text
+    field line as number
+    field column as number
+end record
+
+
+!!! --- Byte classification.
+!!!
+!!! By code rather than by character, because Matrix text has no escape
+!!! sequences and a literal " cannot be written inside one.  The numbers are
+!!! ASCII and they are spelled out where they are used.
+
+is-digit receives code as number returns boolean begin paragraph
+    give code is greater than 47 and code is less than 58
+end paragraph
+
+
+is-lower receives code as number returns boolean begin paragraph
+    give code is greater than 96 and code is less than 123
+end paragraph
+
+
+is-ident-start receives code as number returns boolean begin paragraph
+    !!! [a-z_] only.  Not A-Z: ADR 0010 fixes identifiers as snake_case, and a
+    !!! lexer that quietly accepts CamelCase makes the rule a style guide.
+    give (is-lower with code being code) or code equals 95
+end paragraph
+
+
+is-ident-part receives code as number returns boolean begin paragraph
+    give (is-ident-start with code being code) or (is-digit with code being code)
+end paragraph
+
+
+is-space receives code as number returns boolean begin paragraph
+    !!! Space and tab.  Not newline: a newline terminates a statement and is a
+    !!! token, so it must not be eaten as whitespace here.
+    give code equals 32 or code equals 9
+end paragraph
+
+
+!!! --- The reserved words.
+!!!
+!!! A keyword is an identifier the parser must not treat as a name, and the
+!!! set is closed deliberately: `fs.list` is a qualified name resolved by the
+!!! registry, not a builtin, so adding a rite never adds a keyword.
+
+public is-keyword receives word as text returns boolean begin paragraph
+    give word equals "goblin" or word equals "let" or word equals "invoke"
+        or word equals "preview" or word equals "commit" or word equals "with"
+        or word equals "requires" or word equals "true" or word equals "false"
+end paragraph
+
+
+!!! --- One step: the token at `offset`, and where the scan resumes.
+!!!
+!!! Pulled out of the loop so that `scan` is a short, obviously-terminating
+!!! paragraph and each lexical form is one arm of one chain.  `emits` is false
+!!! for whitespace and comments, which advance the cursor and produce nothing.
+
+scan-step begin record
+    field made as token
+    field emits as boolean
+    field next as number
+    field next-line as number
+    field next-column as number
+end record
+
+
+skip-step receives next as number, next-line as number, next-column as number
+    returns scan-step begin paragraph
+    give build scan-step with
+        made being (build token with kind being "eof", content being "", line being 0, column being 0),
+        emits being false, next being next,
+        next-line being next-line, next-column being next-column
+end paragraph
+
+
+!!! --- Scan a whole program.
+!!!
+!!! One pass, no backtracking, and it always terminates: every arm of
+!!! `scan-step` advances `next` past `offset`, so the cursor is strictly
+!!! monotonic and the loop is bounded by the length of the source.
+
+public scan receives source as text returns array of token begin paragraph
+    variable tokens as array of token is []
+    value total is nil.std.text::length with s being source
+    variable offset as number is 0
+    variable line as number is 1
+    variable column as number is 1
+
+    repeat while offset is less than total
+        value step is scan-step-at with source being source, offset being offset,
+            total being total, line being line, column being column
+        when step.emits then
+            append step.made to tokens
+        end when
+        set offset to step.next
+        set line to step.next-line
+        set column to step.next-column
+    end repeat
+
+    append (build token with kind being "eof", content being "",
+        line being line, column being column) to tokens
+    give tokens
+end paragraph
+
+
+scan-step-at receives source as text, offset as number, total as number,
+    line as number, column as number returns scan-step begin paragraph
+    value code is byte_at with s being source, index being offset
+
+    when code equals 10 then
+        !!! End of line: a statement terminator, and where line/column reset.
+        give build scan-step with
+            made being (build token with kind being "newline", content being "",
+                line being line, column being column),
+            emits being true, next being (offset plus 1),
+            next-line being (line plus 1), next-column being 1
+
+    otherwise when code equals 13 then
+        !!! CRLF is one terminator, and a lone CR is treated as one too
+        !!! rather than as content -- a file written on Windows must not lex
+        !!! differently from the same file written on Linux.
+        value after-cr is when (offset plus 1) is less than total
+            give (when (byte_at with s being source, index being (offset plus 1)) equals 10
+                give offset plus 2 otherwise give offset plus 1 end when)
+            otherwise give offset plus 1
+        end when
+        give build scan-step with
+            made being (build token with kind being "newline", content being "",
+                line being line, column being column),
+            emits being true, next being after-cr,
+            next-line being (line plus 1), next-column being 1
+
+    otherwise when is-space with code being code then
+        give skip-step with next being (offset plus 1), next-line being line,
+            next-column being (column plus 1)
+
+    otherwise when is-comment-at with source being source, offset being offset, total being total then
+        !!! Run to the end of the line, leaving the newline itself for the arm
+        !!! above: a comment must not swallow the terminator of the statement
+        !!! it trails.
+        variable cursor as number is offset
+        variable walked as number is column
+        repeat while cursor is less than total
+            value here is byte_at with s being source, index being cursor
+            when here equals 10 or here equals 13 then
+                stop repeating
+            end when
+            set cursor to cursor plus 1
+            set walked to walked plus 1
+        end repeat
+        give skip-step with next being cursor, next-line being line, next-column being walked
+
+    otherwise when code equals 34 or (opens-bytes-at with source being source,
+        offset being offset, total being total) then
+        value is-byte-string is opens-bytes-at with source being source,
+            offset being offset, total being total
+        value body-kind is when is-byte-string give "bytes" otherwise give "text" end when
+        value quote-at is when is-byte-string give offset plus 1 otherwise give offset end when
+        value scanned is scan-string with source being source,
+            opens-at being quote-at, total being total,
+            allows-nul being is-byte-string, line being line,
+            column being column, body-kind being body-kind
+        give build scan-step with
+            made being scanned.made, emits being true, next being scanned.next,
+            next-line being line, next-column being (column plus (scanned.next minus offset))
+
+    otherwise when is-ident-start with code being code then
+        variable finish as number is offset
+        repeat while finish is less than total
+            value here is byte_at with s being source, index being finish
+            when not (is-ident-part with code being here) then
+                stop repeating
+            end when
+            set finish to finish plus 1
+        end repeat
+        value word is nil.std.text::substring with s being source,
+            start being offset, length being (finish minus offset)
+        value word-kind is when is-keyword with word being word
+            give "keyword" otherwise give "ident" end when
+        give build scan-step with
+            made being (build token with kind being word-kind, content being word,
+                line being line, column being column),
+            emits being true, next being finish,
+            next-line being line, next-column being (column plus (finish minus offset))
+
+    otherwise when code is greater than 64 and code is less than 91 then
+        !!! An uppercase letter.  Named as a snake_case violation rather than
+        !!! lexed as a stray byte, because "identifiers are snake_case" is a
+        !!! rule somebody will break on their first day and the message is the
+        !!! only place it gets taught.
+        variable upper-end as number is offset
+        repeat while upper-end is less than total
+            value here is byte_at with s being source, index being upper-end
+            when not ((is-ident-part with code being here)
+                or (here is greater than 64 and here is less than 91)) then
+                stop repeating
+            end when
+            set upper-end to upper-end plus 1
+        end repeat
+        value spelled is nil.std.text::substring with s being source,
+            start being offset, length being (upper-end minus offset)
+        give build scan-step with
+            made being (build token with kind being "error",
+                content being ("identifiers are snake_case; " plus quote plus spelled
+                    plus quote plus " has a capital in it"),
+                line being line, column being column),
+            emits being true, next being upper-end,
+            next-line being line, next-column being (column plus (upper-end minus offset))
+
+    otherwise when is-digit with code being code then
+        variable digits-end as number is offset
+        repeat while digits-end is less than total
+            value here is byte_at with s being source, index being digits-end
+            when not (is-digit with code being here) then
+                stop repeating
+            end when
+            set digits-end to digits-end plus 1
+        end repeat
+        give build scan-step with
+            made being (build token with kind being "int",
+                content being (nil.std.text::substring with s being source,
+                    start being offset, length being (digits-end minus offset)),
+                line being line, column being column),
+            emits being true, next being digits-end,
+            next-line being line, next-column being (column plus (digits-end minus offset))
+
+    otherwise
+        value punct is punctuation-at with source being source, offset being offset, total being total
+        when punct equals "" then
+            give build scan-step with
+                made being (build token with kind being "error",
+                    content being ("that byte has no meaning in goblin here: "
+                        plus (spell-byte with code being code)),
+                    line being line, column being column),
+                emits being true, next being (offset plus 1),
+                next-line being line, next-column being (column plus 1)
+        end when
+        value punct-width is nil.std.text::length with s being punct
+        !!! ";" is an explicit statement terminator, so it is the same token
+        !!! kind as a newline.  The parser then has one terminator to handle.
+        value punct-kind is when punct equals ";" give "newline" otherwise give "op" end when
+        give build scan-step with
+            made being (build token with kind being punct-kind, content being punct,
+                line being line, column being column),
+            emits being true, next being (offset plus punct-width),
+            next-line being line, next-column being (column plus punct-width)
+    end when
+end paragraph
+
+
+is-comment-at receives source as text, offset as number, total as number returns boolean begin paragraph
+    when not ((byte_at with s being source, index being offset) equals 47) then
+        give false
+    end when
+    when (offset plus 1) is greater than (total minus 1) then
+        give false
+    end when
+    give (byte_at with s being source, index being (offset plus 1)) equals 47
+end paragraph
+
+
+opens-bytes-at receives source as text, offset as number, total as number returns boolean begin paragraph
+    when not ((byte_at with s being source, index being offset) equals 98) then
+        give false
+    end when
+    when (offset plus 1) is greater than (total minus 1) then
+        give false
+    end when
+    give (byte_at with s being source, index being (offset plus 1)) equals 34
+end paragraph
+
+
+!!! --- What a string scan produced, and where to resume.
+
+scanned-string begin record
+    field made as token
+    field next as number
+end record
+
+
+!!! --- Scan from the opening quote to the closing one.
+!!!
+!!! The escape set is ADR 0010's and nothing more: \\ \" \n \r \t, \u{hex},
+!!! and \0 only inside a byte literal.  An unknown escape is an error rather
+!!! than a pass-through, because pass-through is how \e and \x creep in and
+!!! become a dialect nobody wrote down.
+
+scan-string receives source as text, opens-at as number, total as number,
+    allows-nul as boolean, line as number, column as number, body-kind as text
+    returns scanned-string begin paragraph
+    variable offset as number is opens-at plus 1
+    variable decoded as text is ""
+
+    repeat while offset is less than total
+        value code is byte_at with s being source, index being offset
+
+        when code equals 34 then
+            give build scanned-string with
+                made being (build token with kind being body-kind, content being decoded,
+                    line being line, column being column),
+                next being (offset plus 1)
+        end when
+
+        when code equals 10 or code equals 13 then
+            give build scanned-string with
+                made being (build token with kind being "error",
+                    content being "a string is not closed before the end of its line",
+                    line being line, column being column),
+                next being offset
+        end when
+
+        when code equals 92 then
+            set offset to offset plus 1
+            when offset is greater than (total minus 1) then
+                give build scanned-string with
+                    made being (build token with kind being "error",
+                        content being "the source ends in the middle of an escape",
+                        line being line, column being column),
+                    next being total
+            end when
+            value escape is byte_at with s being source, index being offset
+            variable handled as boolean is true
+            when escape equals 92 then
+                set decoded to decoded plus (from_byte with code being 92)
+            end when
+            when escape equals 34 then
+                set decoded to decoded plus quote
+            end when
+            when escape equals 110 then
+                set decoded to decoded plus newline
+            end when
+            when escape equals 114 then
+                set decoded to decoded plus (from_byte with code being 13)
+            end when
+            when escape equals 116 then
+                set decoded to decoded plus tab
+            end when
+            when escape equals 48 then
+                !!! \0 is a byte, not a character.  A NUL inside a text value
+                !!! is the classic truncation bug against any C consumer
+                !!! downstream, so text refuses it and bytes allows it.
+                when not allows-nul then
+                    give build scanned-string with
+                        made being (build token with kind being "error",
+                            content being "a zero byte is only allowed in a b-string",
+                            line being line, column being column),
+                        next being (offset plus 1)
+                end when
+                set decoded to decoded plus (from_byte with code being 0)
+            end when
+            when escape equals 117 then
+                value unicode is scan-unicode-escape with source being source,
+                    offset being (offset plus 1), total being total
+                when not unicode.ok then
+                    give build scanned-string with
+                        made being (build token with kind being "error",
+                            content being unicode.complaint,
+                            line being line, column being column),
+                        next being unicode.next
+                end when
+                set decoded to decoded plus unicode.produced
+                set offset to unicode.next minus 1
+            end when
+            value known is escape equals 92 or escape equals 34 or escape equals 110
+                or escape equals 114 or escape equals 116 or escape equals 48
+                or escape equals 117
+            when not known then
+                give build scanned-string with
+                    made being (build token with kind being "error",
+                        content being ("that escape is not one goblin has: backslash "
+                            plus (from_byte with code being escape)),
+                        line being line, column being column),
+                    next being (offset plus 1)
+            end when
+            set offset to offset plus 1
+        end when
+
+        when not (code equals 92 or code equals 34 or code equals 10 or code equals 13) then
+            set decoded to decoded plus (from_byte with code being code)
+            set offset to offset plus 1
+        end when
+    end repeat
+
+    give build scanned-string with
+        made being (build token with kind being "error",
+            content being "a string is not closed before the end of the source",
+            line being line, column being column),
+        next being total
+end paragraph
+
+
+!!! --- \u{hex}: one Unicode scalar, spelled explicitly.
+
+unicode-escape begin record
+    field ok as boolean
+    field produced as text
+    field complaint as text
+    field next as number
+end record
+
+
+scan-unicode-escape receives source as text, offset as number, total as number
+    returns unicode-escape begin paragraph
+    when offset is greater than (total minus 1) then
+        give build unicode-escape with ok being false, produced being "",
+            complaint being "a unicode escape needs a brace after it", next being total
+    end when
+    when not ((byte_at with s being source, index being offset) equals 123) then
+        give build unicode-escape with ok being false, produced being "",
+            complaint being "a unicode escape is written backslash-u then a braced hex number",
+            next being offset
+    end when
+
+    variable cursor as number is offset plus 1
+    variable value-so-far as number is 0
+    variable digit-count as number is 0
+
+    repeat while cursor is less than total
+        value code is byte_at with s being source, index being cursor
+        when code equals 125 then
+            stop repeating
+        end when
+        value nibble is hex-value with code being code
+        when nibble is less than 0 then
+            give build unicode-escape with ok being false, produced being "",
+                complaint being "a unicode escape takes hex digits only", next being cursor
+        end when
+        set value-so-far to (value-so-far times 16) plus nibble
+        set digit-count to digit-count plus 1
+        when digit-count is greater than 6 then
+            give build unicode-escape with ok being false, produced being "",
+                complaint being "a unicode scalar has offset most six hex digits", next being cursor
+        end when
+        set cursor to cursor plus 1
+    end repeat
+
+    when cursor is greater than (total minus 1) then
+        give build unicode-escape with ok being false, produced being "",
+            complaint being "a unicode escape is not closed", next being total
+    end when
+    when digit-count is less than 1 then
+        give build unicode-escape with ok being false, produced being "",
+            complaint being "a unicode escape has no digits in it", next being (cursor plus 1)
+    end when
+    when value-so-far is greater than 1114111 then
+        give build unicode-escape with ok being false, produced being "",
+            complaint being "that is past the highest unicode scalar", next being (cursor plus 1)
+    end when
+    !!! A surrogate half is not a scalar value.  Permitting one here is how
+    !!! ill-formed UTF-8 reaches a consumer that trusted the lexer.
+    when value-so-far is greater than 55295 and value-so-far is less than 57344 then
+        give build unicode-escape with ok being false, produced being "",
+            complaint being "a surrogate half is not a character", next being (cursor plus 1)
+    end when
+
+    give build unicode-escape with ok being true,
+        produced being (utf8-of with scalar being value-so-far),
+        complaint being "", next being (cursor plus 1)
+end paragraph
+
+
+hex-value receives code as number returns number begin paragraph
+    when code is greater than 47 and code is less than 58 then
+        give code minus 48
+    end when
+    when code is greater than 96 and code is less than 103 then
+        give code minus 87
+    end when
+    when code is greater than 64 and code is less than 71 then
+        give code minus 55
+    end when
+    give minus 1
+end paragraph
+
+
+!!! --- A scalar as UTF-8 bytes.
+!!!
+!!! Written out rather than borrowed: nil.std.core's char_to_i32 aborts the
+!!! process on a partial scalar, which is a fatal fault and not something
+!!! `attempt` can catch, and this code runs on whatever somebody typed.
+
+utf8-of receives scalar as number returns text begin paragraph
+    when scalar is less than 128 then
+        give from_byte with code being scalar
+    end when
+    when scalar is less than 2048 then
+        give (from_byte with code being (192 bitwise or (scalar shifted right by 6)))
+            plus (from_byte with code being (128 bitwise or (scalar bitwise and 63)))
+    end when
+    when scalar is less than 65536 then
+        give (from_byte with code being (224 bitwise or (scalar shifted right by 12)))
+            plus (from_byte with code being (128 bitwise or ((scalar shifted right by 6) bitwise and 63)))
+            plus (from_byte with code being (128 bitwise or (scalar bitwise and 63)))
+    end when
+    give (from_byte with code being (240 bitwise or (scalar shifted right by 18)))
+        plus (from_byte with code being (128 bitwise or ((scalar shifted right by 12) bitwise and 63)))
+        plus (from_byte with code being (128 bitwise or ((scalar shifted right by 6) bitwise and 63)))
+        plus (from_byte with code being (128 bitwise or (scalar bitwise and 63)))
+end paragraph
+
+
+!!! --- Punctuation, longest match first.
+!!!
+!!! "|>" before "|" is the only ordering that matters today, and it is the
+!!! reason this is a paragraph rather than a lookup: a single "|" is not an
+!!! operator in goblin offset all, so the two-byte form is the whole story.
+
+punctuation-at receives source as text, offset as number, total as number returns text begin paragraph
+    value code is byte_at with s being source, index being offset
+    value following is when offset plus 1 is less than total
+        give byte_at with s being source, index being (offset plus 1)
+        otherwise give minus 1
+    end when
+
+    when code equals 124 then
+        when following equals 62 then
+            give "|" plus ">"
+        end when
+        give ""
+    end when
+
+    when code equals 40 then give "(" end when
+    when code equals 41 then give ")" end when
+    when code equals 91 then give "[" end when
+    when code equals 93 then give "]" end when
+    when code equals 123 then give "{" end when
+    when code equals 125 then give "}" end when
+    when code equals 44 then give "," end when
+    when code equals 58 then give ":" end when
+    when code equals 46 then give "." end when
+    when code equals 59 then give ";" end when
+    when code equals 61 then give "=" end when
+    when code equals 63 then give "?" end when
+    give ""
+end paragraph
+
+
+!!! --- Name a byte in a diagnostic without printing it.
+!!!
+!!! A bidirectional override printed into an error message reorders the error
+!!! message.  So an unprintable byte is described, never echoed.
+
+spell-byte receives code as number returns text begin paragraph
+    when code is less than 32 or code is greater than 126 then
+        give "byte " plus (code becomes text)
+    end when
+    give quote plus (from_byte with code being code) plus quote
+end paragraph
