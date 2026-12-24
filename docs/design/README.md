@@ -60,6 +60,7 @@ not assigned architecture identifiers.
 | NIL-0031 | [Games](NIL-0031-games.md) | Implemented for Linux and Windows; installed/release SDK qualification separate |
 | NIL-0032 | [Source packages](NIL-0032-source-packages.md) | Implemented in `nilbuild` for source packages; native package artifacts are future work |
 | NIL-0033 | [Checked function properties](NIL-0033-checked-properties.md) | Implemented for scalar Ny and Matrix functions in compilers built with Z3 |
+| NIL-0037 | [NILMarkup, and rendering that never executes](NIL-0037-nilmarkup.md) | Proposed; no parser, library or tool exists yet |
 | NIL-0034 | [A vector field whose element is not a scalar, on the native route](NIL-0034-native-vectors-of-structs.md) | Proposed; nothing shipped |
 | NIL-0035 | [Disambiguating a name two modules both export](NIL-0035-disambiguating-imported-names.md) | Proposed; nothing shipped |
 | NIL-0036 | [A multi-payload variant binds a tuple that cannot be read](NIL-0036-multi-payload-variant-patterns.md) | Proposed; nothing shipped |
