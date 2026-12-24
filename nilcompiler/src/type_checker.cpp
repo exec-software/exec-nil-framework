@@ -63,13 +63,29 @@ static std::optional<std::string> module_context(const std::string &name) {
 static std::optional<std::string> promoted_scalar_join(const std::string &left,
                                                        const std::string &right) {
   const auto numeric = [](const std::string &type) {
-    return type == "i32" || type == "i64" || type == "u8" || type == "f64";
+    return type == "i32" || type == "i64" || type == "u8" ||
+           type == "u16" || type == "u32" || type == "u64" ||
+           type == "f64";
   };
   if (!numeric(left) || !numeric(right))
     return std::nullopt;
-  return left == "f64" || right == "f64" ? "f64" :
-         left == "i64" || right == "i64" ? "i64" :
-         left == "i32" || right == "i32" ? "i32" : "u8";
+  // Promotion follows the ADR 0180 ladder: f64 dominates; then the widest
+  // signed type that can represent both operands; then the widest unsigned
+  // type.  u64 has no wider signed type, so a u64 operand forces u64 (or a
+  // refusal elsewhere) rather than silently narrowing to i64.
+  if (left == "f64" || right == "f64")
+    return "f64";
+  if (left == "u64" || right == "u64")
+    return "u64";
+  if (left == "i64" || right == "i64")
+    return "i64";
+  if (left == "u32" || right == "u32")
+    return "u32";
+  if (left == "i32" || right == "i32")
+    return "i32";
+  if (left == "u16" || right == "u16")
+    return "u16";
+  return "u8";
 }
 
 // Function values carry structural signatures, including nested tuple/generic
@@ -7214,11 +7230,11 @@ void type_checker::visit(ast_cast_expr &e) {
       add_error(e.line, "Boolean numeric values must be exactly 0 or 1");
   const auto scalar = [](const std::string &name) {
     return name == "bool" || name == "i32" || name == "i64" ||
-           name == "u8" || name == "f64";
+           name == "u8" || name == "u16" || name == "u32" ||
+           name == "u64" || name == "f64";
   };
   const auto unavailable_scalar = [](const std::string &name) {
-    return name == "i8" || name == "i16" || name == "u16" ||
-           name == "u32" || name == "u64" || name == "isize" ||
+    return name == "i8" || name == "i16" || name == "isize" ||
            name == "usize" || name == "char" || name == "f32" ||
            name == "float" || name == "double";
   };
@@ -7239,7 +7255,7 @@ void type_checker::visit(ast_cast_expr &e) {
   if (unavailable_scalar(target.name) || unavailable_scalar(source.name)) {
     add_error(e.line, "Unsupported scalar cast from '" + source.name +
                           "' to '" + target.name +
-                          "'; supported scalar types are bool, i32, i64, u8, f64");
+                          "'; supported scalar types are bool, i32, i64, u8, u16, u32, u64, f64");
   } else if (source.name.rfind("fn(", 0) == 0 && scalar(target.name)) {
     add_error(e.line, "Cannot cast a function value to scalar type '" +
                           target.name + "'");

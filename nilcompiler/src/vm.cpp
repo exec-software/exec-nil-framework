@@ -310,6 +310,7 @@ static Value scalar_arithmetic(const Instruction &instruction,
     type = std::holds_alternative<double>(left) ||
                (!unary && std::holds_alternative<double>(right)) ? "f64" : "i64";
   if (type != "i32" && type != "i64" && type != "u8" &&
+      type != "u16" && type != "u32" && type != "u64" &&
       !(type == "f64" && !bitwise))
     throw std::runtime_error("Unsupported scalar arithmetic type '" + type + "'");
   if (type == "f64") {
@@ -331,8 +332,10 @@ static Value scalar_arithmetic(const Instruction &instruction,
   if (!std::holds_alternative<int64_t>(left) ||
       (!unary && !std::holds_alternative<int64_t>(right)))
     throw std::runtime_error("Integer arithmetic operands must be integers");
-  const unsigned width = type == "i32" ? 32 : type == "u8" ? 8 : 64;
-  const bool is_unsigned = type == "u8";
+  const unsigned width = type == "i32" ? 32 : type == "u8" ? 8 :
+                         type == "u16" ? 16 : type == "u32" ? 32 : 64;
+  const bool is_unsigned = type == "u8" || type == "u16" ||
+                           type == "u32" || type == "u64";
   const auto a = scalar_integer_bits(std::uint64_t(std::get<int64_t>(left)),
                                      width, is_unsigned);
   const auto raw_b = unary ? int64_t(0) : std::get<int64_t>(right);
@@ -8428,11 +8431,22 @@ void VM::executeInstruction(const Instruction &instr) {
     const auto type = instr.args.empty() ? "" : scalar_text_type(instr.args[0]);
     if (const auto *integer = std::get_if<int64_t>(&a);
         integer && (type.empty() || type == "bool" || type == "i32" ||
-                    type == "i64" || type == "u8")) {
+                    type == "i64" || type == "u8" || type == "u16" ||
+                    type == "u32" || type == "u64")) {
       if (type == "bool" && *integer != 0 && *integer != 1)
         throw std::runtime_error("TO_STRING: boolean values must be exactly 0 or 1");
-      pushStack(type == "bool" ? std::string(*integer ? "true" : "false")
-                               : scalar_text(*integer));
+      if (type == "bool")
+        pushStack(std::string(*integer ? "true" : "false"));
+      else if (type == "u8")
+        pushStack(scalar_text_unsigned(*integer, 8));
+      else if (type == "u16")
+        pushStack(scalar_text_unsigned(*integer, 16));
+      else if (type == "u32")
+        pushStack(scalar_text_unsigned(*integer, 32));
+      else if (type == "u64")
+        pushStack(scalar_text_unsigned(*integer, 64));
+      else
+        pushStack(scalar_text(*integer));
     } else if (const auto *floating = std::get_if<double>(&a);
                floating && (type.empty() || type == "f64")) {
       pushStack(scalar_text(*floating));
@@ -8455,13 +8469,11 @@ void VM::executeInstruction(const Instruction &instr) {
       throw std::runtime_error("CAST cannot fabricate or erase class provenance");
 
     if (target_type == "i8" || target_type == "i16" ||
-        target_type == "u16" || target_type == "u32" ||
-        target_type == "u64" || target_type == "isize" ||
-        target_type == "usize" || target_type == "char" ||
-        target_type == "f32" || target_type == "float" ||
-        target_type == "double") {
+        target_type == "isize" || target_type == "usize" ||
+        target_type == "char" || target_type == "f32" ||
+        target_type == "float" || target_type == "double") {
       throw std::runtime_error("CAST: unsupported scalar target '" + target_type +
-                               "'; supported targets are bool, i32, i64, u8, f64");
+                               "'; supported targets are bool, i32, i64, u8, u16, u32, u64, f64");
     }
     const auto floating_integer_word = [](double value) -> int64_t {
       // INT64_MAX rounds up to 2^63 as a double, so the upper comparison must
@@ -8495,11 +8507,22 @@ void VM::executeInstruction(const Instruction &instr) {
                                target_type + "'");
     };
 
-    // u8 is a value conversion, not a range assertion: retain the low eight
-    // bits on every route before the value reaches an array, pointer, or file
-    // boundary.
+    // The unsigned widths are value conversions, not range assertions: retain
+    // the low N bits on every route before the value reaches an array, pointer,
+    // or file boundary.  This is what makes a u32 word wrap at 2^32 instead of
+    // trapping or sign-extending, which is the behaviour fixed-width crypto
+    // arithmetic depends on (ADR 0180).
     if (target_type == "u8") {
       pushStack(static_cast<int64_t>(static_cast<std::uint8_t>(integer_word())));
+    }
+    else if (target_type == "u16") {
+      pushStack(static_cast<int64_t>(static_cast<std::uint16_t>(integer_word())));
+    }
+    else if (target_type == "u32") {
+      pushStack(static_cast<int64_t>(static_cast<std::uint32_t>(integer_word())));
+    }
+    else if (target_type == "u64") {
+      pushStack(static_cast<int64_t>(static_cast<std::uint64_t>(integer_word())));
     }
     // Explicit integer narrowing retains low bits, matching scalar storage.
     // Floating inputs first use the checked signed-i64 intermediate above.

@@ -410,6 +410,7 @@ void validate_instruction(Opcode opcode, const std::string &name,
   if ((arithmetic || bitwise) && !arguments.empty()) {
     const auto &type = arguments.front();
     if (type != "i32" && type != "i64" && type != "u8" &&
+        type != "u16" && type != "u32" && type != "u64" &&
         !(arithmetic && type == "f64"))
       throw std::runtime_error("NIL opcode '" + name +
           "' has unsupported scalar arithmetic type '" + type + "'" + context);
@@ -1360,7 +1361,8 @@ void validate_nil_dynamic_type(const nil_module &module, const std::string &raw,
     if (!visited.insert(type).second) continue;
     if (visited.size() > 4096 || !dynamic_type_syntax_supported(type, true)) fail(type);
     if (type == "anything" || type == "bool" || type == "i32" || type == "i64" ||
-        type == "u8" || type == "f64" || type == "text") continue;
+        type == "u8" || type == "u16" || type == "u32" || type == "u64" ||
+        type == "f64" || type == "text") continue;
     if (const auto signature = fault_callable_signature(type)) {
       pending.insert(pending.end(), signature->first.begin(), signature->first.end());
       if (signature->second != "void") pending.push_back(signature->second);
