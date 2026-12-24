@@ -176,6 +176,39 @@ pub fn kdf_hmac_sha256_hex(key: array<u8>, message: array<u8>) -> text
     return kdf_sha256_hex_bytes(outer_input)
 end fn
 
+
+# The precomputed HMAC key schedule: the ipad and opad blocks derived from the
+# block-padded key.  Computing these once and reusing them across many HMACs
+# with the same key is the difference between a usable and an unusable PBKDF2
+# in the interpreted VM — the pad-key rebuild and the ipad/opad XOR were the
+# dominant per-iteration cost.
+fn kdf_hmac_key_schedule(key: array<u8>) -> tuple<array<u8>, array<u8>>
+    let padded = kdf_hmac_pad_key(key)
+    let mut ipad_block = new_u8(KDF_SHA256_BLOCK, 0 as u8)
+    let mut opad_block = new_u8(KDF_SHA256_BLOCK, 0 as u8)
+    let mut i: i32 = 0
+    while i < KDF_SHA256_BLOCK do
+        set_u8(ipad_block, i, get_u8(padded, i) ^ (0x36 as u8))
+        set_u8(opad_block, i, get_u8(padded, i) ^ (0x5c as u8))
+        i = i + 1
+    end while
+    return (ipad_block, opad_block)
+end fn
+
+# HMAC-SHA256 with a precomputed key schedule.  Same result as kdf_hmac_sha256_hex
+# for the same key and message, but the key schedule is passed in rather than
+# rebuilt.  Returns the tag as a hex string.
+fn kdf_hmac_with_schedule(ipad_block: array<u8>, opad_block: array<u8>, message: array<u8>) -> text
+    let inner_input = kdf_concat(ipad_block, message)
+    let inner_hex = kdf_sha256_hex_bytes(inner_input)
+    let inner = kdf_hex_decode(inner_hex)
+    if inner.is_error() then
+        return ""
+    end if
+    let outer_input = kdf_concat(opad_block, inner.unwrap())
+    return kdf_sha256_hex_bytes(outer_input)
+end fn
+
 # HMAC-SHA256 where the key and message are hex strings (the form the vault and
 # the KDF callers use).  Returns the tag as a hex string.
 pub fn kdf_hmac_sha256_hex_hex(key_hex: text, message_hex: text) -> text
@@ -225,6 +258,14 @@ pub fn kdf_pbkdf2_sha256_hex(passphrase_hex: text, salt_hex: text, iterations: i
     let p = passphrase.unwrap()
     let s = salt.unwrap()
 
+    # The HMAC key schedule depends only on the passphrase, which is fixed for
+    # the whole derivation.  Computing it once — rather than per iteration — is
+    # the optimisation that makes PBKDF2 usable in the interpreted VM: the pad-
+    # key rebuild and the ipad/opad XOR were the dominant per-iteration cost.
+    let schedule = kdf_hmac_key_schedule(p)
+    let ipad_block = schedule.0
+    let opad_block = schedule.1
+
     # SHA-256 output is 32 bytes = 64 hex characters per block.
     let hlen = 32
     let blocks_needed = (key_length + hlen - 1) / hlen
@@ -238,7 +279,7 @@ pub fn kdf_pbkdf2_sha256_hex(passphrase_hex: text, salt_hex: text, iterations: i
         set_u8(be, 2, ((block_index >> 8) as u8))
         set_u8(be, 3, (block_index as u8))
         let block_input = kdf_concat(s, be)
-        let mut u_hex = kdf_hmac_sha256_hex(p, block_input)
+        let mut u_hex = kdf_hmac_with_schedule(ipad_block, opad_block, block_input)
         let mut u = kdf_hex_decode(u_hex)
         if u.is_error() then
             return Result.Error<text, text>("kdf: pbkdf2 internal hex failure")
@@ -251,7 +292,7 @@ pub fn kdf_pbkdf2_sha256_hex(passphrase_hex: text, salt_hex: text, iterations: i
             if u_bytes.is_error() then
                 return Result.Error<text, text>("kdf: pbkdf2 internal hex failure")
             end if
-            let next_hex = kdf_hmac_sha256_hex(p, u_bytes.unwrap())
+            let next_hex = kdf_hmac_with_schedule(ipad_block, opad_block, u_bytes.unwrap())
             let next = kdf_hex_decode(next_hex)
             if next.is_error() then
                 return Result.Error<text, text>("kdf: pbkdf2 internal hex failure")
