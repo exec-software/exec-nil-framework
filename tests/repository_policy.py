@@ -9,7 +9,7 @@ import re
 from pathlib import Path
 import stat
 import sys
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 
 SKIP_DIRECTORIES = {
@@ -156,6 +156,89 @@ def check_design_records(root: Path) -> List[str]:
     return violations
 
 
+# nil.project.v1, as documented in docs/tools/projects.md. The driver rejects
+# an unknown field, so a manifest carrying one cannot be described, built, run
+# or tested at all -- but nothing checked every manifest in the repository, and
+# sdkinstaller carried `warningsASerrors` for long enough to be committed. This
+# closes that: the driver validates the manifest you point it at, and this
+# validates all of them.
+PROJECT_FIELDS = {
+    "schema",
+    "name",
+    "entry",
+    "includePaths",
+    "projectReferences",
+    "sdkPath",
+    "outputDirectory",
+    "analysis",
+}
+PROJECT_ANALYSIS_FIELDS = {"disabledRules", "warningsAsErrors"}
+
+
+def manifest_fields(text: str) -> List[Tuple[Tuple[str, ...], str, int]]:
+    """Key names in a NILData document, each with the container path holding it.
+
+    A focused reader rather than a parser: it tracks only the container stack,
+    because the question here is which names appear where, not what they mean.
+    """
+    found: List[Tuple[Tuple[str, ...], str, int]] = []
+    stack: List[str] = []
+    for line_number, raw in enumerate(text.splitlines(), start=1):
+        line = raw.strip()
+        if not line or line.startswith("#") or line == "nildata 1":
+            continue
+        if line in ("end object", "end array"):
+            if stack:
+                stack.pop()
+            continue
+        if line == "object" or line == "array":
+            stack.append("")
+            continue
+        match = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)\s+is\s+(.*)$", line)
+        if not match:
+            continue
+        key, remainder = match.group(1), match.group(2).strip()
+        # Array members are spelled `item is ...` and are values, not fields.
+        if key != "item":
+            found.append((tuple(stack), key, line_number))
+        if remainder in ("an object", "an array"):
+            stack.append(key)
+    return found
+
+
+def check_project_manifests(root: Path) -> List[str]:
+    violations: List[str] = []
+    for relative, path in iter_repository_files(root):
+        if path.name != "nil.project.nildata":
+            continue
+        text = read_text(path)
+        if text is None:
+            continue
+        seen: set = set()
+        for container, key, line_number in manifest_fields(text):
+            # The root object is the one anonymous container on the stack.
+            if container == ("",):
+                allowed, where = PROJECT_FIELDS, "nil.project.v1"
+            elif container == ("", "analysis"):
+                allowed, where = PROJECT_ANALYSIS_FIELDS, "nil.project.v1 analysis"
+            else:
+                continue
+            if key not in allowed:
+                violations.append(
+                    f"{relative}:{line_number}: '{key}' is not a {where} field; "
+                    f"the project driver rejects the manifest outright"
+                )
+            marker = (container, key)
+            if marker in seen:
+                violations.append(
+                    f"{relative}:{line_number}: '{key}' is set more than once"
+                )
+            seen.add(marker)
+        if not any(key == "schema" for _, key, _ in manifest_fields(text)):
+            violations.append(f"{relative}: missing the required 'schema' field")
+    return violations
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -185,6 +268,7 @@ def main() -> int:
     }
 
     violations: List[str] = check_design_records(root)
+    violations.extend(check_project_manifests(root))
     retired_design_id = re.compile(
         r"\bNY" + r"[DGL]-[0-9]+\b|\bA" + r"DR[ -]+[0-9]+\b"
     )

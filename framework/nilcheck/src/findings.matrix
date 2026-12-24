@@ -1,0 +1,137 @@
+@pragma once
+!!! What nilcheck found, and how it says so.
+!!!
+!!! The model is Matrix and the engines are Ny. That split is deliberate: a
+!!! finding is read by people far more often than it is computed, and prose
+!!! reads better for the part that has to be reviewed. The rules themselves are
+!!! loops over bytes and belong in Ny.
+
+book nilcheck.findings
+
+read everything from nil.std.core
+
+!!! How much a finding matters.
+!!!
+!!! Named after ReSharper's levels so that anyone arriving from those tools
+!!! reads them without translating. `Hint` rather than `Note` because `note` is
+!!! a reserved word in Matrix.
+!!!
+!!! The order is load-bearing: `rank` turns these into numbers and `worst`
+!!! compares them. A new level is appended, never inserted.
+public Severity begin choice
+    when Hint
+    when Suggestion
+    when Warning
+    when Error
+end choice
+
+!!! One thing found in one place.
+!!!
+!!! Line and column are one-based, because that is what an editor shows and
+!!! what a person types. Offset is zero-based, because that is what a buffer
+!!! indexes. Carrying both costs a few bytes and saves every consumer from
+!!! guessing which convention a field follows.
+!!!
+!!! `rule` is the stable identifier a profile switches on and CI pins. `message`
+!!! is prose for a person and may be reworded between versions; nothing should
+!!! ever match on it.
+public Finding begin record
+    field rule as text
+    field severity as Severity
+    field path as text
+    field line as override integer
+    field column as override integer
+    field offset as override integer
+    field message as text
+end record
+
+public Findings means array of Finding
+
+!!! Position in the ordering. Private: the numbers are an implementation
+!!! detail, and a consumer that branched on them would be depending on the
+!!! order never changing.
+rank receives level as Severity returns override integer begin paragraph
+    consider level
+        when Severity.Hint then give 0
+        when Severity.Suggestion then give 1
+        when Severity.Warning then give 2
+        when Severity.Error then give 3
+    end consider
+end paragraph
+
+public severity-rank receives level as Severity returns override integer begin paragraph
+    give rank with level
+end paragraph
+
+!!! The name a report prints and a profile writes.
+public severity-name receives level as Severity returns text begin paragraph
+    consider level
+        when Severity.Hint then give "hint"
+        when Severity.Suggestion then give "suggestion"
+        when Severity.Warning then give "warning"
+        when Severity.Error then give "error"
+    end consider
+end paragraph
+
+!!! Read a severity back from a profile.
+!!!
+!!! Returns an Option so an unknown name in a profile is a reported problem
+!!! rather than a silent downgrade to the mildest level.
+public severity-from-name receives name as text returns Option of Severity begin paragraph
+    switch name
+        case "hint" then
+            give Option.Some holding Severity.Hint
+        case "suggestion" then
+            give Option.Some holding Severity.Suggestion
+        case "warning" then
+            give Option.Some holding Severity.Warning
+        case "error" then
+            give Option.Some holding Severity.Error
+        otherwise
+            give Option.None
+    end switch
+end paragraph
+
+!!! Whether a level should fail a build.
+!!!
+!!! Named cases rather than a comparison against Warning: the comparison
+!!! invites the reader to work out the ordering and get it wrong.
+public fails-the-build receives level as Severity returns boolean begin paragraph
+    switch level
+        case Severity.Error then
+            give true
+        case Severity.Warning then
+            give true
+        otherwise
+            give false
+    end switch
+end paragraph
+
+!!! One finding, in the shape every compiler since the seventies has used.
+!!!
+!!! path:line:column: severity: message [rule] -- an editor, a terminal and CI
+!!! all already know how to jump to that, so inventing a format here would mean
+!!! teaching each of them something new for no gain. The rule is last and in
+!!! brackets because it is what you act on once you have read the message.
+public describe receives item as Finding returns text begin paragraph
+    give item.path plus ":" plus (Convert.i32-to-text with item.line)
+        plus ":" plus (Convert.i32-to-text with item.column)
+        plus ": " plus (severity-name with item.severity)
+        plus ": " plus item.message
+        plus " [" plus item.rule plus "]"
+end paragraph
+
+!!! Build a finding. Matrix has no default field initialisers, so a
+!!! constructor paragraph is where a default lives.
+public finding-at receives rule-name as text, level as Severity, path as text,
+    line as override integer, column as override integer,
+    message as text returns Finding begin paragraph
+    give build Finding with
+        rule being rule-name,
+        severity being level,
+        path being path,
+        line being line,
+        column being column,
+        offset being 0,
+        message being message
+end paragraph

@@ -110,6 +110,17 @@ struct runtime_context {
     bool writable = false;
   };
   std::map<std::int64_t, file> files;
+  // A directory listing is read once into a snapshot the program indexes by
+  // token. Entries are sorted by name so this route and the interpreted one
+  // agree; the host's own order is arbitrary and differs between them.
+  struct listing {
+    struct entry {
+      std::string name;
+      bool is_directory = false;
+    };
+    std::vector<entry> entries;
+  };
+  std::map<std::int64_t, listing> listings;
   struct allocation {
     void *data;
     std::size_t size;
@@ -146,6 +157,7 @@ struct runtime_context {
 thread_local runtime_context context;
 thread_local const char *parallel_failure = nullptr;
 std::atomic<std::uint64_t> next_file_token{1};
+std::atomic<std::uint64_t> next_listing_token{1};
 std::mutex ordinary_environment_mutex;
 
 [[noreturn]] void invalid_fault_protocol() noexcept {
@@ -2103,6 +2115,87 @@ std::int32_t nyrt_io_v1(const char *operation, std::uint64_t first,
         return output_text(resolved->pw_name);
 #endif
       }
+    }
+
+    // --- Directories --------------------------------------------------------
+    //
+    // dir.list is not reachable from here: it answers with an array of named
+    // structs, which this boundary does not carry (see the note at the top of
+    // ordinary_io_intrinsic.hpp). These operations carry only numbers and text,
+    // so one standard-library API covers both routes.
+    if (name.rfind("dir.", 0) == 0) {
+      std::error_code code;
+      if (name == "dir.exists") {
+        *value = std::filesystem::is_directory(host_path(first), code) && !code;
+        return 1;
+      }
+      if (name == "dir.create_all") {
+        const auto target = host_path(first);
+        const bool made = std::filesystem::create_directories(target, code);
+        if (code) return fail("cannot create the directory");
+        // create_directories answers false when it created nothing, and that
+        // includes the directory already being there. Present is success.
+        *value = made || std::filesystem::is_directory(target, code);
+        return 1;
+      }
+      if (name == "dir.open_listing") {
+        *value = static_cast<std::uint64_t>(-1);
+        const auto target = host_path(first);
+        if (!std::filesystem::is_directory(target, code) || code) return 1;
+        if (context.listings.size() >= 4096) return 1;
+        std::filesystem::directory_iterator cursor(target, code);
+        if (code) return 1;
+        runtime_context::listing snapshot;
+        for (const auto &entry : cursor) {
+          std::error_code kind;
+          snapshot.entries.push_back(
+              {entry.path().filename().string(), entry.is_directory(kind) && !kind});
+        }
+        std::sort(snapshot.entries.begin(), snapshot.entries.end(),
+                  [](const runtime_context::listing::entry &left,
+                     const runtime_context::listing::entry &right) {
+                    return left.name < right.name;
+                  });
+        // Saturate rather than wrap: an old token must not become valid again.
+        auto token = next_listing_token.load(std::memory_order_relaxed);
+        do {
+          if (token > static_cast<std::uint64_t>(INT64_MAX)) return 1;
+        } while (!next_listing_token.compare_exchange_weak(token, token + 1,
+                                                           std::memory_order_relaxed));
+        context.listings.emplace(static_cast<std::int64_t>(token), std::move(snapshot));
+        *value = token;
+        return 1;
+      }
+      auto found = context.listings.find(static_cast<std::int64_t>(first));
+      if (name == "dir.close_listing") {
+        *value = found != context.listings.end() ? 1 : 0;
+        if (found != context.listings.end()) context.listings.erase(found);
+        return 1;
+      }
+      const bool wants_name = name == "dir.listing_name";
+      if (found == context.listings.end()) {
+        if (wants_name) return output_text("");
+        *value = name == "dir.listing_count" ? static_cast<std::uint64_t>(-1) : 0;
+        return 1;
+      }
+      if (name == "dir.listing_count") {
+        *value = found->second.entries.size();
+        return 1;
+      }
+      const auto index = static_cast<std::int64_t>(second);
+      if (index < 0 ||
+          index >= static_cast<std::int64_t>(found->second.entries.size())) {
+        if (wants_name) return output_text("");
+        *value = 0;
+        return 1;
+      }
+      const auto &row = found->second.entries[static_cast<std::size_t>(index)];
+      if (wants_name) return output_text(row.name);
+      if (name == "dir.listing_is_directory") {
+        *value = row.is_directory ? 1 : 0;
+        return 1;
+      }
+      return fail("unknown directory operation");
     }
 
     if (name.rfind("file.handle_", 0) == 0) {

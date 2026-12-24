@@ -4626,6 +4626,96 @@ void VM::executeInstruction(const Instruction &instr) {
         pushStack((int64_t)0);
       return;
     }
+    // --- Directory listing as a snapshot -----------------------------------
+    //
+    // dir.list returns an array of structs, which cannot cross the native
+    // boundary. These five carry only numbers and text, so one stdlib API
+    // works on both routes. See DirectoryListing in vm.hpp for why the
+    // snapshot is taken once and sorted.
+    if (fn_name == "dir.open_listing") {
+      if (args.size() != 1 || !std::holds_alternative<std::string>(args[0])) {
+        pushStack((int64_t)-1);
+        return;
+      }
+      const std::string target = get_str(args[0]);
+      std::error_code ec;
+      if (!fs::exists(target, ec) || ec || !fs::is_directory(target, ec) || ec) {
+        pushStack((int64_t)-1);
+        return;
+      }
+      DirectoryListing listing;
+      fs::directory_iterator cursor(target, ec);
+      if (ec) {
+        pushStack((int64_t)-1);
+        return;
+      }
+      for (const auto &entry : cursor) {
+        DirectoryListing::Entry row;
+        row.name = entry.path().filename().string();
+        std::error_code kind;
+        row.is_directory = entry.is_directory(kind) && !kind;
+        listing.entries.push_back(std::move(row));
+      }
+      std::sort(listing.entries.begin(), listing.entries.end(),
+                [](const DirectoryListing::Entry &left,
+                   const DirectoryListing::Entry &right) {
+                  return left.name < right.name;
+                });
+      if (next_directory_listing_ >= INT64_MAX) {
+        pushStack((int64_t)-1);
+        return;
+      }
+      const int64_t token = next_directory_listing_++;
+      directory_listings_.emplace(token, std::move(listing));
+      pushStack(token);
+      return;
+    }
+    if (fn_name == "dir.listing_count") {
+      if (args.size() != 1 || !std::holds_alternative<int64_t>(args[0])) {
+        pushStack((int64_t)-1);
+        return;
+      }
+      auto found = directory_listings_.find(std::get<int64_t>(args[0]));
+      if (found == directory_listings_.end()) {
+        pushStack((int64_t)-1);
+        return;
+      }
+      pushStack((int64_t)found->second.entries.size());
+      return;
+    }
+    if (fn_name == "dir.listing_name" ||
+        fn_name == "dir.listing_is_directory") {
+      const bool wants_name = fn_name == "dir.listing_name";
+      if (args.size() != 2 || !std::holds_alternative<int64_t>(args[0]) ||
+          !std::holds_alternative<int64_t>(args[1])) {
+        if (wants_name) pushStack(std::string(""));
+        else pushStack((int64_t)0);
+        return;
+      }
+      auto found = directory_listings_.find(std::get<int64_t>(args[0]));
+      const int64_t index = std::get<int64_t>(args[1]);
+      if (found == directory_listings_.end() || index < 0 ||
+          index >= (int64_t)found->second.entries.size()) {
+        if (wants_name) pushStack(std::string(""));
+        else pushStack((int64_t)0);
+        return;
+      }
+      const auto &row = found->second.entries[(size_t)index];
+      if (wants_name) pushStack(row.name);
+      else pushStack((int64_t)(row.is_directory ? 1 : 0));
+      return;
+    }
+    if (fn_name == "dir.close_listing") {
+      if (args.size() != 1 || !std::holds_alternative<int64_t>(args[0])) {
+        pushStack((int64_t)0);
+        return;
+      }
+      pushStack((int64_t)(directory_listings_.erase(
+                              std::get<int64_t>(args[0])) > 0
+                              ? 1
+                              : 0));
+      return;
+    }
     if (fn_name == "dir.list") {
       if (args.size() == 1) {
         std::string p = get_str(args[0]);
