@@ -319,10 +319,26 @@ void parser::prescan_declarations() {
     if (here.is_name() && next.is(kw::inherits))
       record_type(here);
 
-    // '<name> of type T begin ...' -- a generic record, choice or paragraph.
+    // A generic declaration has a parameter clause between the name and
+    // its kind. Skip names, bounds and separators, but don't register a
+    // generic paragraph or an implementation target as a new type.
     if (here.is_name() && next.is(kw::of) && i + 2 < tokens_.size() &&
-        tokens_[i + 2].is(kw::type))
+        tokens_[i + 2].is(kw::type)) {
       record(here);
+      size_t tail = i + 3;
+      while (tail < tokens_.size() &&
+             (tokens_[tail].is_name() || tokens_[tail].is(kw::meeting) ||
+              tokens_[tail].is(kw::and_) || tokens_[tail].is(kw::type) ||
+              tokens_[tail].kind == matrix::token_kind::comma))
+        ++tail;
+      if (tail + 1 < tokens_.size() &&
+          (tokens_[tail].is(kw::inherits) || tokens_[tail].is(kw::means) ||
+           (tokens_[tail].is(kw::begin) &&
+            (tokens_[tail + 1].is(kw::record) || tokens_[tail + 1].is(kw::choice) ||
+             tokens_[tail + 1].is(kw::class_) || tokens_[tail + 1].is(kw::contract)))))
+        // A real type takes precedence over an earlier value in the pre-scan.
+        declared_types_[here.key] = here.lexeme;
+    }
 
     // 'field <name> as', 'value|variable|constant <name>', 'allocate <name> as'
     if ((here.is(kw::field) || here.is(kw::value) || here.is(kw::variable) ||
@@ -1536,7 +1552,7 @@ std::shared_ptr<ny::ast_decl> parser::parse_declaration() {
     skip_terminators();
     if (!target) return nullptr;
     return named(std::make_shared<ny::ast_type_alias_decl>(
-        nil_symbol(name), *target, std::vector<ny::ast_generic_param>{},
+        nil_symbol(name), *target, std::move(generics),
         is_public, line), name_token);
   }
 

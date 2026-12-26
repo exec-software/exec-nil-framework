@@ -303,6 +303,7 @@ See [NIL-0019](../../docs/design/NIL-0019-binding-reference-parameters.md).
 | `enum Option<T>` | `Option of type T begin choice` | executed for concrete instantiations |
 | `struct Envelope<T>` | `Envelope of type T begin record` | executed for supported field layouts |
 | `type Alias = T` | `Alias means <type>` | executed |
+| `type Reading<T: Cursor> = T::Item` | `Reading of type T meeting Cursor means T.Item` | [executed](../../tests/tools/trait_projections.py) |
 
 Every construction initialises every declared field exactly once with a
 compatible type, inherited fields included. Matrix has no field-default

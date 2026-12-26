@@ -706,7 +706,7 @@ struct ast_impl_decl : public ast_decl {
   std::vector<std::shared_ptr<ast_function_decl>> methods;
 
   std::vector<ast_trait_type> associated_types;
-  std::string checked_type_owner; // Canonical receiver base for associated type projections.
+  std::string checked_type_owner; // Canonical receiver base for dispatch and associated types.
 
   ast_impl_decl(std::string target,
                 std::optional<std::string> trait = std::nullopt,

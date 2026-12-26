@@ -1304,6 +1304,18 @@ if(BUILD_TESTING)
                 --interpreter $<TARGET_FILE:nilinterpreter>
                 ${NIL_NATIVE_ROUTE_ARGS})
         set_tests_properties(nil.trait-members PROPERTIES LABELS "matrix;ny;traits;routes;typecheck" TIMEOUT 180)
+        add_test(NAME nil.trait-projections
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/trait_projections.py"
+                --compiler $<TARGET_FILE:nilcompiler>
+                --interpreter $<TARGET_FILE:nilinterpreter>
+                ${NIL_NATIVE_ROUTE_ARGS})
+        set_tests_properties(nil.trait-projections PROPERTIES LABELS "matrix;ny;traits;routes;typecheck" TIMEOUT 180)
+        add_test(NAME nil.trait-module-identity
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/trait_module_identity.py"
+                --compiler $<TARGET_FILE:nilcompiler>
+                --interpreter $<TARGET_FILE:nilinterpreter>
+                ${NIL_NATIVE_ROUTE_ARGS})
+        set_tests_properties(nil.trait-module-identity PROPERTIES LABELS "matrix;ny;traits;routes;modules" TIMEOUT 240)
         add_test(NAME nil.effect-contract
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/effect_contract.py"
                 --compiler $<TARGET_FILE:nilcompiler>

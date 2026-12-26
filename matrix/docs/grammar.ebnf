@@ -208,7 +208,7 @@ extension_decl  = nominal_type [ generic_clause ]
 
 test_decl       = identifier 'begin' 'test' { statement } 'end' 'test' ;
 
-alias_decl      = identifier 'means' type ;
+alias_decl      = identifier [ generic_clause ] 'means' type ;
 
 global_decl     = { modifier } binding_decl ;
 

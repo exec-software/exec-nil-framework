@@ -79,6 +79,112 @@ end paragraph
 """,
 }
 
+# Self here denotes the implementing type, even though no instance exists
+# when the inherited factory calls the required associated method.
+FACTORIES = {
+    'ny': """trait Factory
+    type Item
+    fn create(x: Item) -> Self
+    fn one(x: Item) -> Self
+        return Self.create(x)
+    end fn
+end trait
+struct Widget
+    raw: i64
+end struct
+impl Factory for Widget
+    type Item = i64
+    fn create(x: i64) -> Widget
+        return Widget { raw: x }
+    end fn
+end impl
+fn main() -> i32
+    let data = Widget.one(17)
+    println(data.raw)
+    return 0
+end fn
+""",
+    'matrix': """book checks.factories
+Factory begin contract
+    type Item
+    create receives x as Item without receiver returns Self
+    one receives x as Item without receiver returns Self begin paragraph
+        give Self.create with x
+    end paragraph
+end contract
+Widget begin record
+    field raw as number
+end record
+Widget provides Factory begin implementation
+    type Item is number
+    create receives x as number without receiver returns Widget begin paragraph
+        give build Widget with raw being x
+    end paragraph
+end implementation
+main returns override integer begin paragraph
+    value data is Widget.one with 17
+    say data.raw
+    give 0
+end paragraph
+""",
+}
+
+# The bounded parameter calls an inherited default, which in turn calls a
+# required mutable method. Each call must check its own receiver binding.
+MUTABLE_RECEIVERS = {
+    'ny': """trait Counting
+    fn advance(mut self) -> i64
+    fn next_value(mut self) -> i64
+        return self.advance()
+    end fn
+end trait
+struct Counter
+    raw: i64
+end struct
+impl Counting for Counter
+    fn advance(mut self) -> i64
+        self.raw = self.raw + 1
+        return self.raw
+    end fn
+end impl
+fn read_next<T: Counting>(mut reader: T) -> i64
+    return reader.next_value()
+end fn
+fn main() -> i32
+    let mut data = Counter { raw: 41 }
+    println(read_next<Counter>(data))
+    println(data.raw)
+    return 0
+end fn
+""",
+    'matrix': """book checks.receivers
+Counting begin contract
+    advance on mutable receiver returns number
+    next_value on mutable receiver returns number begin paragraph
+        give my advance with nothing
+    end paragraph
+end contract
+Counter begin record
+    field raw as number
+end record
+Counter provides Counting begin implementation
+    advance on mutable receiver returns number begin paragraph
+        set my raw to my raw plus 1
+        give my raw
+    end paragraph
+end implementation
+read_next of type T meeting Counting receives mutable reader as T returns number begin paragraph
+    give reader.next_value with nothing
+end paragraph
+main returns override integer begin paragraph
+    variable data is build Counter with raw being 41
+    say read_next of Counter with data
+    say data.raw
+    give 0
+end paragraph
+""",
+}
+
 # Specialize a method with its own bounded receiver and an item binding
 # that is itself a parameter of a generic record. Both nested record layouts
 # must be concrete when NIL is lowered to native code.
@@ -323,6 +429,27 @@ def rejected_cases(language):
     falls_through = 'println(5)' if ny else 'say 5'
     yield 'default-no-return', trait.replace(invalid, falls_through) + main, 'without returning a value'
 
+    factory = FACTORIES[language].split('struct Widget' if ny else 'Widget begin record')[0]
+    yield 'unknown-factory', factory.replace('Self.create', 'Self.missing') + main, 'no associated method'
+
+    receivers = MUTABLE_RECEIVERS[language]
+    mutable_self = 'next_value(mut self)' if ny else 'next_value on mutable receiver'
+    ordinary_self = 'next_value(self)' if ny else 'next_value'
+    mutable_param = 'mut reader: T' if ny else 'mutable reader as T'
+    ordinary_param = 'reader: T' if ny else 'reader as T'
+    # Even an unused default is checked without a concrete implementation.
+    abstract = receivers.split('struct Counter' if ny else 'Counter begin record')[0]
+    yield 'immutable-self', abstract.replace(mutable_self, ordinary_self) + main, 'requires a mutable receiver'
+    yield 'immutable-bound', receivers.replace(mutable_param, ordinary_param), 'requires a mutable receiver'
+    # No defaults or associated types here to force checking for --no-typecheck.
+    required = (
+        'trait Counting\nfn advance(mut self) -> i64\nend trait\n'
+        'fn next_one<T: Counting>(reader: T) -> i64\nreturn reader.advance()\nend fn\n' if ny else
+        'book checks.required\nCounting begin contract\nadvance on mutable receiver returns number\nend contract\n'
+        'next_one of type T meeting Counting receives reader as T returns number begin paragraph\n'
+        'give reader.advance with nothing\nend paragraph\n')
+    yield 'immutable-required', required + main, 'requires a mutable receiver'
+
     # An associated type is opaque until specialization. The same member
     # name does not make two independent receiver types interchangeable.
     prefix = PROJECTIONS[language].split('fn first' if ny else 'first of type')[0]
@@ -413,10 +540,26 @@ def main():
             generic = work / f'projection.{language}'
             generic.write_text(PROJECTIONS[language], encoding='utf-8', newline='\n')
             execute(generic, '42\n', '--no-associated-types', '--associated-types', '--no-trait-defaults')
+            factory = work / f'factory.{language}'
+            factory.write_text(FACTORIES[language], encoding='utf-8', newline='\n')
+            execute(factory, '17\n')
+            receivers = work / f'receivers.{language}'
+            receivers.write_text(MUTABLE_RECEIVERS[language], encoding='utf-8', newline='\n')
+            execute(receivers, '42\n42\n')
             nested = work / f'nested.{language}'
             nested.write_text(GENERIC_IMPL[language], encoding='utf-8', newline='\n')
             execute(nested, '42\n')
             if language == 'ny':
+                generic_factory = work / 'generic-factory.ny'
+                program = FACTORIES[language].replace('struct Widget', 'struct Widget<T>')
+                program = program.replace('raw: i64', 'raw: T').replace('impl Factory for Widget',
+                                                                        'impl<T> Factory for Widget<T>')
+                program = program.replace('type Item = i64', 'type Item = T')
+                program = program.replace('create(x: i64) -> Widget', 'create(x: T) -> Widget<T>')
+                program = program.replace('return Widget {', 'return Widget<T> {')
+                program = program.replace('Widget.one', 'Widget<i64>.one')
+                generic_factory.write_text(program, encoding='utf-8', newline='\n')
+                execute(generic_factory, '17\n')
                 renamed = GENERIC_IMPL[language].replace('impl<A> Cursor for Packet<A>',
                                                        'impl<V> Cursor for Packet<V>')
                 renamed = renamed.replace('type Item = A', 'type Item = V').replace('current(self) -> A',

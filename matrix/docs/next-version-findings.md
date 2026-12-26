@@ -2717,3 +2717,24 @@ A separate import test gives the contract's book and the implementation's
 book different paragraphs named `rate`. An inherited body calls the
 paragraph in the contract's book. Calls through `my` still select the
 receiver's implementation, including its overrides.
+
+### F96 — A generic method needs the receiver's module
+
+Two books each declared a generic packet with a default `peek` paragraph.
+Reversing the reads changed both answers because the emitter keyed both
+methods by the short name. The [import-order test](../../tests/tools/trait_module_identity.py)
+keeps the call order fixed and reverses only the reads. It also checks
+the case where the two results have different types.
+
+In the same example, a local called `packet` collided with `Packet`.
+The pre-scan now registers generic record names with the other types, so the
+diagnostic points at the local binding before the call loses its receiver.
+
+### F97 — An associated type belongs to its declaration's parameter
+
+Matrix used to drop the parameter clause in `Output of type T meeting Cursor
+means T.Item`. Even when the parameter survived parsing, a paragraph with
+its own `T` could change the result of `Output of Meter`. The
+[projection tests](../../tests/tools/trait_projections.py) bind the outer
+parameter to a text source and the alias or record to a numeric one.
+They check typed returns, scalar fields and arrays in both languages.

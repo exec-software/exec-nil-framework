@@ -217,6 +217,17 @@ private:
   std::set<const ast_trait_decl *> visited_traits_;
   mutable std::set<std::pair<std::string, std::string>> checking_trait_bounds_;
   std::set<const ast_type_alias_decl *> expanding_type_aliases_;
+  // Signature normalization expands aliases before every impl is registered.
+  // Preserve their bound checks until the implementation table is complete.
+  struct alias_requirement {
+    const ast_type_alias_decl *alias;
+    std::vector<std::string> arguments;
+    std::optional<std::string> module;
+    std::vector<ast_generic_param> caller_parameters;
+  };
+  bool trait_registry_ready_ = false;
+  std::vector<alias_requirement> pending_alias_requirements_;
+  std::vector<ast_generic_param> signature_parameters_;
 
   struct import_entry {
     std::string target_path; // fully-qualified path or '*' for glob

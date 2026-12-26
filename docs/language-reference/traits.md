@@ -79,6 +79,22 @@ the same type. Outside it, `Gauge::Item` denotes that binding and `T::Item`
 uses the bound on `T`. A second parameter `U: Cursor` may have a different
 item type. A value of `T::Item` cannot stand in for `U::Item`.
 
+A generic alias can name the result type. A record can store that result
+directly or in a collection. Given the `Cursor` trait and `Gauge` above,
+`Reading<Gauge>` is `i64` and `Batch<Gauge>` stores numbers.
+
+```ny
+type Reading<T: Cursor> = T::Item
+struct Batch<T: Cursor>
+    first: T::Item
+    samples: array<T::Item>
+end struct
+```
+
+In Matrix the alias is `Reading of type T meeting Cursor means T.Item`.
+The alias and record each bind their own `T`. An enclosing function can use
+the same letter for a different receiver without changing either binding.
+
 Each implementation must bind every associated type exactly once. An
 inherent implementation cannot introduce a binding. A generic implementation
 can use its receiver parameters, as in `impl<A> Cursor for Packet<A>` with
@@ -94,8 +110,16 @@ or switch can reach the end.
 
 The compiler checks the default against the trait even when every implementation
 overrides it. Calls on `self` select the receiver's methods, including overrides.
+A default can call a required associated function through the implementing
+type, as in `Self.create(value)` or Matrix's `Self.create with value`.
+An instance method that calls a mutable requirement through `self` needs
+`mut self` in Ny or `on mutable receiver` in Matrix. Named parameters with
+trait bounds also need a mutable binding to call a mutable requirement.
+
 Free functions keep the module where the trait was declared. Two defaults
-with the same method name on one receiver are ambiguous.
+with the same method name on one receiver are ambiguous. Two different
+modules can each define `Packet<T>` with a `peek` method. The receiver's
+module determines which one is called, regardless of import order.
 
 Matrix writes `type Item` in a contract, `type Item is number` in an
 implementation and `T.Item` for a projected result. See the complete iterator

@@ -198,3 +198,25 @@ switches. Both are enabled by default. They reuse the type and function
 syntax already present in each frontend. A type parameter's item stays
 opaque in generic code. Put an operation that needs a concrete representation
 in the contract and implement it for each receiver.
+
+## Regression checks for new frontends
+
+Keep call order fixed and reverse the imports of two modules that declare
+the same generic type. The [module test](../tests/tools/trait_module_identity.py)
+expects the first receiver to return 17 and the second to return 41 or
+the text `forty-one`. A shared short name must never determine the
+specialization. Check both the call label and the serialized receiver type.
+
+Repeat the check inside a function whose generic parameter has the same
+name as an alias or record parameter. The [projection test](../tests/tools/trait_projections.py)
+uses a text source outside a batch of numbers. The return type, field
+lookups and native layout must agree on the numeric binding. Also try a
+default that calls `Self.create` before any instance exists, and one
+that would mutate an immutable receiver. The former must run and the
+latter must be diagnosed even without a concrete implementation.
+
+Use the same feature switches for `nilcompiler`, `nilbuild` and `niltest`.
+The [project test](../tests/tools/feature_project_options.py) checks
+analysis, dependencies, discovery, compilation and cache reuse. It changes
+the flag order without changing the effective settings, then disables proofs
+and checks that a previously accepted contract cannot slip through.
