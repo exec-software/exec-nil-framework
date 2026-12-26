@@ -22,6 +22,35 @@ counter = counter + 1
 const MAX_SIZE = 100
 ```
 
+### Definite assignment
+
+A local binding may omit its initializer, but every reachable path must assign
+it before a read. This is checked before either backend runs, including in
+Matrix source. Diagnostics identify the read and the declaration line.
+
+```ny
+let mut result: i32
+if ready then
+    result = 1
+else
+    result = 2
+end if
+println(result)
+```
+
+An unknown-condition loop may run zero times. A loop body therefore does not
+by itself initialize a value used afterward. Early returns, breaks, continue,
+short-circuit expressions and typed fault/recover paths participate in the
+analysis. Literal `true`/`false` conditions are recognized; arbitrary computed
+conditions and effects of calls or alias writes are not inferred. Taking an
+address or reading through an array/record receiver requires that binding to
+be initialized. Global initialization follows its separate module contract.
+
+Unguarded arms covering both booleans, every variant of the checked enum type,
+or an irrefutable tuple pattern can establish complete match coverage. Guarded
+and incomplete matches still need a path that initializes the value. Later
+guarded and tuple arms are supported, as well as the first arm.
+
 ## Assignment
 
 ```ny
@@ -67,6 +96,43 @@ while i < 10
     i = i + 1
 end while
 ```
+
+### Loop invariants
+
+In a function with an [input requirement or result guarantee](properties.md),
+place each invariant immediately after the condition of a top-level
+`while` loop. Ny uses `assert property(predicate)` without a result name.
+Matrix uses `always predicate` after `repeat while`.
+
+```ny
+pub fn first_negative(items: array<i64>) -> i64
+    assert property(found, found >= 0 and found <= items.len())
+    assert property(found, found == items.len() or items[found] < 0)
+    let mut index: i64 = 0
+    while index < items.len()
+        assert property(index >= 0)
+        assert property(index <= items.len())
+        if items[index] < 0 then
+            return index
+        end if
+        index = index + 1
+    end while
+    return index
+end fn
+```
+
+The compiler checks both invariants before the first test, even for an
+empty array. It then considers any iteration starting with those facts.
+The condition makes the upper bound strict for the read. Each path back
+to the condition must restore the invariants and move the integer counter
+strictly in the direction implied by the leading comparison. An early
+return must satisfy the function's result claims.
+
+The loop may update mutable integer locals declared at function level.
+The input array stays read-only. See the complete [Ny](../../examples/proofs/scan.ny)
+and [Matrix](../../examples/proofs/scan.matrix) programs. The result claims
+cover the length sentinel and the sign of a matched value. Establishing
+that all earlier elements are nonnegative would require a stronger proof.
 
 ### While a variant matches
 

@@ -1,0 +1,209 @@
+# NIL Framework
+
+NIL is the compiler, runtime and standard library for **Ny** and **Matrix**.
+Write a library in either language and import it from the other. Both use
+the same type system and can run on the NIL virtual machine or compile to
+native code through LLVM.
+
+[Build the SDK](#build-the-sdk) · [Ny reference](ny/README.md) ·
+[Matrix guide](matrix/MATRIX-GUIDE.md) · [Standard library](docs/standard-library/index.md) ·
+[Developer tools](docs/tools/index.md)
+
+## Two languages, one program
+
+These functions calculate the squared distance from the origin. Ny uses
+symbolic operators and positional arguments. Matrix names the inputs at the
+call site and writes the operations as words. Both examples print `25`.
+
+**Ny** · `distance.ny`
+
+```ny
+fn squared_length(x: i64, y: i64) -> i64
+    return x * x + y * y
+end fn
+
+fn main() -> i32
+    println(squared_length(3, 4))
+    return 0
+end fn
+```
+
+**Matrix** · `distance.matrix`
+
+```matrix
+book distance
+
+squared-length receives x as number, y as number returns number begin paragraph
+    give x times x plus y times y
+end paragraph
+
+main returns override integer begin paragraph
+    say squared-length with x being 3, y being 4
+    give 0
+end paragraph
+```
+
+## Build the SDK
+
+The [1.0 release](docs/release/v1-profile.md) is distributed as source.
+For Linux, use a C++17 compiler, CMake 3.21 or later, a build tool such as
+Ninja, Python 3.12 or later and Pandoc. Install LLVM development packages
+for native builds and Z3 for [compile-time property checks](docs/language-reference/properties.md).
+
+The [setup guide](docs/getting-started/index.md) lists packages, optional
+database providers and build settings. Start with a clean checkout.
+
+```sh
+git clone https://github.com/exec-software/exec-nil-framework.git
+cd exec-nil-framework
+CMAKE_BUILD_PARALLEL_LEVEL=4 CTEST_PARALLEL_LEVEL=4 ./scripts/build-sdk.sh
+```
+
+The script builds the tools, runs CTest and installs the SDK under `sdk/`.
+That directory contains the executables, matching library sources and
+compiled modules, an HTML manual and a manifest. For a VM-only build,
+set `NIL_ENABLE_LLVM=OFF` before running the script.
+
+## Compile and run
+
+By default, `nilcompiler` bundles the interpreter and bytecode into one
+executable. Build with the SDK for your destination platform. Users
+can run the result without installing the SDK or a separate NIL file.
+Ship any external native libraries and application assets alongside it.
+
+After building the SDK, run these commands from the repository root.
+
+```sh
+sdk/nilcompiler tests/smoke/hello.ny -o hello-ny
+./hello-ny
+sdk/nilcompiler tests/matrix/execution/hello.matrix -o hello-matrix
+./hello-matrix
+```
+
+You should see `Hello from Ny` and `Hello from Matrix`. On Windows the
+executables have an `.exe` extension.
+
+For native machine code, use an LLVM-enabled SDK and a host C++ linker.
+Save the Matrix example above as `distance.matrix`. This program prints
+`25`.
+
+```sh
+sdk/nilcompiler --native distance.matrix -o distance
+./distance
+```
+
+To inspect a separate NIL file or choose the interpreter at run time,
+request unbundled output.
+
+```sh
+sdk/nilcompiler --no-bundle distance.matrix -o distance.nil
+sdk/nilinterpreter distance.nil
+```
+
+In a project with a manifest, `nilbuild build` produces a bundled executable
+and `nilbuild run` builds and launches it. Use `nilbuild build --target native`
+for machine code or `nilbuild build --no-bundle` for a separate NIL file.
+See [application outputs](docs/tools/projects.md#application-outputs) for
+filenames and deployment requirements.
+
+## Develop an application
+
+| Task | Where to start |
+| --- | --- |
+| Organize a project | [nilbuild](docs/tools/projects.md) reads the entry point, module paths and analysis rules from `nil.project.nildata`. |
+| Work in VS Code | Set `ny.sdkPath` in the [extension](vscode/README.md) for compiler diagnostics, completion, navigation, tests and debugging. |
+| Test both languages | [niltest](docs/tools/testing.md) discovers tests beside the implementation and runs each in an isolated VM or native process. |
+| Process structured data | Use [NILData](docs/standard-library/nildata.md), [queries](docs/standard-library/queries.md), [text patterns](docs/standard-library/text-patterns.md) or the [database APIs](docs/standard-library/database.md). |
+| Create an interface | Use [desktop widgets](docs/standard-library/ui.md) for forms and controls, or [the canvas API](docs/standard-library/game.md) for custom drawing and input. |
+| Investigate allocations | [Aperture](aperture/README.md) records allocation sites, retained storage and peak memory use. |
+
+The [application examples](examples/applications/README.md) include a
+dispatch board, an inventory model and a telemetry processor. For a smaller
+example, compare the [Ny](examples/proofs/reservations.ny) and
+[Matrix](examples/proofs/reservations.matrix) implementations of a seat
+reservation rule checked at compile time.
+
+## Check program behavior
+
+Ny and Matrix share the same checks for ownership, effects and function
+contracts. Each pair of examples shows how to express one rule in both
+languages.
+
+| Rule | Ny | Matrix |
+| --- | --- | --- |
+| [Move an owned audio buffer](docs/advanced/owned-buffers.md#moves-across-branches) on a branch that returns, then use it on the path that continues. | [Downmix](examples/ownership/branches.ny) | [Downmix](examples/ownership/branches.matrix) |
+| [Limit effects](docs/language-reference/effects.md) so a shipping calculation stays free of console output, including in helpers it calls. | [Shipping](examples/effects/shipping.ny) | [Shipping](examples/effects/shipping.matrix) |
+| [Prove a caller meets a function's requirements](docs/language-reference/properties.md#proving-a-caller-meets-a-requirement) before subtracting a packet header. | [Packet length](examples/proofs/calls.ny) | [Packet length](examples/proofs/calls.matrix) |
+| Use [loop invariants](docs/language-reference/statements.md#loop-invariants) to prove a read-only array scan stays in bounds and makes progress. | [Scan](examples/proofs/scan.ny) | [Scan](examples/proofs/scan.matrix) |
+| Define an iterator with [associated types and default methods](docs/language-reference/traits.md#associated-types-and-default-methods) so each implementation can choose its item type. | [Iterator](examples/traits/iterator.ny) | [Iterator](examples/traits/iterator.matrix) |
+
+A compiler built with Z3 checks intermediate arithmetic for overflow and
+can report an input that violates a property. [Record and replay proofs](docs/tools/proof-records.md)
+with a separate cvc5 solver, or compare revisions to see whether a change
+weakens a guarantee.
+
+These features and [pattern loops](docs/language-reference/statements.md#while-a-variant-matches)
+are enabled by default. The [feature switches](docs/tools/index.md#language-feature-switches)
+let you select them independently in `nilcompiler`, `nilbuild` and `niltest`.
+Disabling proofs rejects code with proof contracts.
+
+## Language and library behavior
+
+- The Matrix editor resolves names and completion suggestions in the current
+  lexical scope. [Definite assignment](docs/language-reference/statements.md#definite-assignment)
+  checks for reads before initialization.
+- [Collection storage](docs/standard-library/index.md#collection-storage-and-lookup)
+  includes array reservation, a ring queue and bucketed `HashMap` lookup.
+  Reserving space preserves the array's length and existing aliases.
+- [Native arrays](docs/standard-library/index.md#checked-arrays) support
+  records, enum values, classes, shared references and nested arrays within
+  the documented schema limits. Class elements preserve virtual dispatch.
+  Shared references preserve object identity. Uninitialized reads of these
+  elements fail.
+- [Binary32 arithmetic](docs/language-reference/types.md#arithmetic-and-conversions)
+  rounds `f32` values at typed boundaries and after each operation. Native
+  arrays store four bytes per `f32` element.
+
+The [language and library validation record](notebook/2026-11-26-language-library-hardening.md)
+lists the covered execution modes and remaining gaps.
+
+## Rendering examples
+
+The validation programs render scenes on the CPU. Their test drivers compare
+the output with independent Python calculations and across execution modes.
+
+| [Ny mesh renderer](validation/ny-3d/README.md) | [Matrix ray tracer](validation/matrix-3d/README.md) |
+| --- | --- |
+| ![A triangle mesh with towers on uneven terrain](validation/ny-3d/images/mesh-terrain.png) | ![Five shaded spheres on a checkerboard](validation/matrix-3d/images/matrix-spheres.png) |
+
+The Ny suite also includes a separate [scene playback case](validation/ny-3d/README.md#known-finding-scene-player-disagrees-with-its-oracle)
+with a documented mismatch. The Matrix guide records a
+[native numeric conversion limitation](validation/matrix-3d/README.md#known-limitation-number-to-text-casts-on-native-routes).
+
+## Platform support and contributions
+
+The [platform matrix](docs/platform-support.md) distinguishes Linux, Windows
+and macOS development coverage from the [release profile](docs/release/v1-profile.md).
+Sockets and arbitrary random bytes require the interpreter. Native code
+supports [byte conversions](docs/standard-library/text-spans.md#byte-values),
+but native text cannot contain a zero byte. Keep binary data in `array<u8>`.
+Native aggregate globals remain unsupported.
+
+[Durable writes and advisory locks](docs/standard-library/durable-files.md)
+have platform-specific requirements. On Windows, durable writes and
+directory synchronization require local NTFS. Check the
+[Windows validation record](notebook/2026-11-21-windows-durable-parity.md)
+and [Goetic and Enigma integration notes](notebook/2026-11-21-goetic-enigma-sdk.md)
+for the tested SDK revisions and deployment limits.
+
+Read the [contribution guide](CONTRIBUTING.md) and [design index](docs/design/README.md)
+before proposing a language or runtime change. For a bug report, include the
+source, SDK revision and commands needed to reproduce it.
+
+[Documentation](docs/README.md) · [Contributors](CONTRIBUTORS.md) ·
+[Security](SECURITY.md) · [Support on Ko-fi](https://ko-fi.com/execsoftware) ·
+[Enterprise support](mailto:admin@executesoftware.com)
+
+Execute Software distributes NIL under the [MIT License](LICENSE).
+See the third-party notices for the [toolchain](release/THIRD_PARTY_NOTICES.txt)
+and [editor extension](vscode/THIRD_PARTY_NOTICES.txt).

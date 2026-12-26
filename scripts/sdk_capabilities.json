@@ -5,6 +5,54 @@
   "routes": ["text-interpreter", "binary-interpreter", "bundle-text", "bundle-binary", "llvm-jit", "llvm-aot"],
   "groups": [
     {
+      "id": "local-definite-assignment",
+      "observed": "Ny and Matrix assignment fixtures agree across six routes for initialized locals, branch joins, literal constant branches, early exits and loop/fault cleanup controls.",
+      "tests": ["ny.routes.definite-assignment", "ny.routes.definite-assignment-matrix"],
+      "limitations": ["These positive fixtures do not prove arbitrary control flow; rejection diagnostics and malformed NIL admission have separate focused contracts.", "The analysis is lexical and conservative, without interprocedural effects or general condition solving. Global initialization remains a separate contract."]
+    },
+    {
+      "id": "collection-storage-and-lookup",
+      "observed": "Scalar collection fixtures agree across six routes for real array/vector reservation, alias-preserving growth, FIFO ring wraparound and reuse, bucket collisions, negative hashes, replacement and ordered removal.",
+      "tests": ["ny.routes.array-capacity", "ny.routes.queue-ring", "ny.routes.hashmap-buckets-scalar"],
+      "limitations": ["Native enum, nested-array, class/reference element and recursive record layouts remain outside this proof. Nominal record storage and record collections have a separate observed group.", "Queue slots can retain removed values; initial queue slot materialization is O(capacity). Dense ordered HashMap removal is O(n), and worst-case collision chains remain linear. These fixtures establish results, not throughput or memory bounds."]
+    },
+    {
+      "id": "record-arrays",
+      "observed": "Ny and Matrix nominal record-array fixtures preserve shared object identity through indexed mutation, replacement, growth and generic primitives. The Ny fixture additionally exercises nested record/reference/text/scalar-array fields, concrete generic schemas and checked overlap copies; record-key HashMap and record queue behavior agree across six routes.",
+      "tests": ["ny.routes.record-arrays", "ny.routes.record-arrays-matrix", "ny.routes.hashmap-buckets"],
+      "limitations": ["Only concrete declared acyclic record layouts are included; class/reference elements, enum elements, nested arrays, recursive layouts and aggregate globals remain separate contracts.", "Record reads have no default value: invalid reads fail. Extracted record aliases remain mutable; hash/equality-relevant key fields must remain stable while stored in a map. These fixtures do not prove arbitrary layouts, throughput, memory bounds or platform parity."]
+    },
+    {
+      "id": "enum-arrays",
+      "observed": "Ny and Matrix enum/choice arrays preserve exact concrete type and variant payloads through indexed access, replacement, growth and generic primitives across six routes. Extracted variants retain their values while record and array payloads preserve shared identity.",
+      "tests": ["ny.routes.enum-arrays", "ny.routes.enum-arrays-matrix"],
+      "limitations": ["Only concrete finite native payload schemas are included; recursive schemas, direct class/reference array elements and aggregate globals remain separate contracts.", "Enum reads have no fabricated default: invalid reads fail. These fixtures do not prove all payload combinations, sustained allocation bounds, throughput or platform parity."]
+    },
+    {
+      "id": "nested-arrays",
+      "observed": "Ny and Matrix nested arrays preserve exact rank and element types, jagged lengths, empty children and shared child identity through indexed mutation, replacement, growth and generic primitives across six routes. The Ny fixture includes scalar, tuple, record, enum and anything children.",
+      "tests": ["ny.routes.nested-arrays", "ny.routes.nested-arrays-matrix"],
+      "limitations": ["Container nesting is bounded and element types are invariant; direct class/reference elements, recursive nominal schemas and unsupported scalar widths remain outside this contract.", "Nested reads have no fabricated child: invalid reads fail. Copying an outer array shares children. These fixtures do not establish a deep-copy operation, all combinations, throughput, memory bounds or platform parity."]
+    },
+    {
+      "id": "class-reference-arrays",
+      "observed": "Ny and Matrix class/reference arrays preserve exact element views and shared object identity through indexed access, mutation, replacement, growth and generic primitives. Class elements retain checked ancestor views and virtual dispatch; reference wrappers retain their exact nominal referent.",
+      "tests": ["ny.routes.class-reference-arrays", "ny.routes.class-reference-arrays-matrix"],
+      "limitations": ["Arrays and reference wrappers remain invariant. Fresh class literals can receive checked element upcasts; existing containers cannot be widened. Generic classes, binding-cell elements and a foreign object ABI are outside this contract.", "Invalid reads have no fabricated default. These fixtures do not qualify every collection method, sustained allocation bounds or platform SDK."]
+    },
+    {
+      "id": "recursive-array-schemas",
+      "observed": "Ny and Matrix fixtures construct initialized recursive nominal schemas through empty arrays and terminating enum variants, preserve shared cycles through mutation, and retain reachable objects during collection.",
+      "tests": ["ny.routes.recursive-arrays", "ny.routes.recursive-arrays-matrix"],
+      "limitations": ["Schema graphs remain bounded and every reachable field/payload must have a supported layout. Required fields must be initialized before values escape; recursive declarations do not manufacture default objects.", "This does not expand checkpoint support for direct cyclic aggregates, promise arbitrary value-validation depth, provide deep copies or certify platform SDKs."]
+    },
+    {
+      "id": "binary32-scalars-and-arrays",
+      "observed": "Binary32 scalar and array fixtures agree across six routes for typed boundary conversions, per-operation rounding, mixed promotion, generic calls, globals, aggregate fields/payloads, dynamic boxes, nested arrays, shared storage and typed STL primitives. Ny and Matrix use the same storage contract.",
+      "tests": ["ny.routes.scalar-f32-contract", "ny.routes.array-f32-contract", "ny.routes.array-f32-contract-matrix"],
+      "limitations": ["Native arrays store four-byte IEEE binary32 elements; interpreter arrays and ordinary function/aggregate carriers retain exact widened binary32 values. Conversion rounds to nearest ties to even; NaNs are canonicalized without a payload/sign guarantee.", "This does not add a foreign C float ABI, f32 raw pointers, scalar binding references, parallel-map workers or new query row shapes. These fixtures do not establish every numeric combination, performance bounds or platform SDK qualification."]
+    },
+    {
       "id": "scalar-arithmetic",
       "observed": "Scalar arithmetic and comparisons at live-array handle addresses agree across the six execution routes for the contract and collision fixtures.",
       "tests": ["ny.routes.scalar-arithmetic-contract", "ny.routes.scalar-array-handle-collision"],
@@ -102,6 +150,25 @@
     }
   ],
   "proofs": [
+    {"test": "ny.routes.scalar-f32-contract", "fixture": "scalar-f32-contract", "stdlib": true},
+    {"test": "ny.routes.array-f32-contract", "fixture": "array-f32-contract", "stdlib": true},
+    {"test": "ny.routes.array-f32-contract-matrix", "fixture": "array-f32-contract-matrix", "stdlib": true},
+    {"test": "ny.routes.class-reference-arrays", "fixture": "class-reference-arrays", "stdlib": true},
+    {"test": "ny.routes.class-reference-arrays-matrix", "fixture": "class-reference-arrays-matrix", "stdlib": true},
+    {"test": "ny.routes.recursive-arrays", "fixture": "recursive-arrays", "stdlib": true},
+    {"test": "ny.routes.recursive-arrays-matrix", "fixture": "recursive-arrays-matrix", "stdlib": true},
+    {"test": "ny.routes.enum-arrays", "fixture": "enum-arrays", "stdlib": true},
+    {"test": "ny.routes.enum-arrays-matrix", "fixture": "enum-arrays-matrix", "stdlib": true},
+    {"test": "ny.routes.nested-arrays", "fixture": "nested-arrays", "stdlib": true},
+    {"test": "ny.routes.nested-arrays-matrix", "fixture": "nested-arrays-matrix", "stdlib": true},
+    {"test": "ny.routes.record-arrays", "fixture": "record-arrays", "stdlib": true},
+    {"test": "ny.routes.record-arrays-matrix", "fixture": "record-arrays-matrix", "stdlib": true},
+    {"test": "ny.routes.hashmap-buckets", "fixture": "hashmap-buckets", "stdlib": true},
+    {"test": "ny.routes.definite-assignment", "fixture": "definite-assignment", "stdlib": false},
+    {"test": "ny.routes.definite-assignment-matrix", "fixture": "definite-assignment-matrix", "stdlib": false},
+    {"test": "ny.routes.array-capacity", "fixture": "array-capacity", "stdlib": true},
+    {"test": "ny.routes.queue-ring", "fixture": "queue-ring", "stdlib": true},
+    {"test": "ny.routes.hashmap-buckets-scalar", "fixture": "hashmap-buckets-scalar", "stdlib": true},
     {"test": "ny.routes.scalar-arithmetic-contract", "fixture": "scalar-arithmetic-contract", "stdlib": false},
     {"test": "ny.routes.scalar-array-handle-collision", "fixture": "scalar-array-handle-collision", "stdlib": false},
     {"test": "ny.routes.scalar-array-parity", "fixture": "scalar-array-parity", "stdlib": false},

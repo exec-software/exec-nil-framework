@@ -170,3 +170,11 @@ test("patched matcher retains Windows drive, UNC and POSIX glob semantics", () =
     ["/workspace/.config/a.ny", "**/*.ny", { platform: "darwin", dot: false }, false]
   ]) assert.equal(minimatch(filename, pattern, options), expected, `${pattern}: ${filename}`);
 });
+
+test("bounded optimization-level-2 fixtures enforce the patched expansion limit", () => {
+  // Tiny explicit limits make these regression inputs bounded even on failure.
+  assert.throws(() => new Minimatch("**/../a/b/".repeat(8) + "file.ny",
+    { optimizationLevel: 2, braceExpandMax: 4 }),
+    { name: "RangeError", message: "optimizationLevel 2: too many patterns from '**/..'" });
+  assert.equal(new Minimatch("**/../a/b/file.ny", { optimizationLevel: 2, braceExpandMax: 4 }).match("a/b/file.ny"), true);
+});

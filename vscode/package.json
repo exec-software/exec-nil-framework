@@ -300,7 +300,7 @@
       },
       {
         "command": "ny.buildProject",
-        "title": "NIL Framework: Build Project (VM)"
+        "title": "NIL Framework: Build Project (Bundled Interpreter)"
       },
       {
         "command": "ny.buildNativeProject",
@@ -308,7 +308,7 @@
       },
       {
         "command": "ny.runProject",
-        "title": "NIL Framework: Build and Run Project (VM)"
+        "title": "NIL Framework: Build and Run Project (Bundled Interpreter)"
       },
       {
         "command": "ny.runNativeProject",
@@ -501,6 +501,11 @@
             "type": "boolean",
             "description": "Compile without standard-library lookup."
           },
+          "noBundle": {
+            "type": "boolean",
+            "default": false,
+            "description": "Emit a separate .nil file for an interpreted project-build or project-run task. The default packages the interpreter and program into an executable; not valid for native or project-check tasks."
+          },
           "args": {
             "type": "array",
             "items": {
@@ -530,7 +535,7 @@
               "native"
             ],
             "default": "vm",
-            "description": "Backend used by project tasks."
+            "description": "Project backend. vm uses the preferred bundled interpreter by default; native explicitly selects machine-code compilation."
           }
         }
       }

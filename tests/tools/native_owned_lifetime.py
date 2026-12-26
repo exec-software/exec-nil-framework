@@ -26,11 +26,25 @@ end struct
 fn early(value:i32)->i32
 let mut buffer=owned<i32>(16384)
 *buffer=value
-return *buffer
+if value%2==0 then
+let immediate=owned_move(buffer)
+return *immediate
+end if
+let mut result:i32=*buffer
+while value%3==0
+let drained=owned_move(buffer)
+result=*drained
+break
+end while
+return result
 end fn
 fn fail(value:i32)->i32
 let mut buffer=owned<i32>(16384)
 *buffer=value
+if value%2==0 then
+let failed=owned_move(buffer)
+raise LifetimeProblem { code:*failed }
+end if
 raise LifetimeProblem { code:*buffer }
 return 0
 end fn
@@ -86,7 +100,7 @@ end fn
                                          launcher=args.memory_launcher)
                 if ran.returncode != 0 or ran.stderr or ran.stdout != "35994000\n":
                     raise AssertionError(f"{name} lifetime: {ran}")
-    print("Owned normal/return/continue/fault/recover scopes: >2 GiB cumulative storage fits " +
+    print("Owned moves and normal/return/break/continue/fault/recover scopes: >2 GiB cumulative storage fits " +
           (METRIC if darwin else memory_metric()) + " in both memory modes")
     return 0
 

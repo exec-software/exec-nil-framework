@@ -1,4 +1,6 @@
 #include "analysis.hpp"
+#include "compiler_features.hpp"
+#include "proof_check.hpp"
 #include "default_analyzer.hpp"
 #include "matrix_diagnostics.hpp"
 #include "secure_file_io.hpp"
@@ -308,6 +310,7 @@ void analysis_session::reflect(const ast_program &program, const std::string &pa
     r.is_public = d.is_public(); r.semantic_checked = semantic_checked;
     const std::vector<ast_struct_field> *fields = nullptr;
     const std::vector<std::shared_ptr<ast_function_decl>> *methods = nullptr;
+    const std::vector<ast_trait_type> *type_members = nullptr;
     const ast_function_decl *function = nullptr;
     const ast_enum_decl *enumeration = nullptr;
     switch (d.kind) {
@@ -330,12 +333,14 @@ void analysis_session::reflect(const ast_program &program, const std::string &pa
       r.kind = "enum"; r.name = enumeration->name; break;
     case ast_node_kind::trait_decl_node: {
       const auto &t = static_cast<const ast_trait_decl &>(d);
-      r.kind = "trait"; r.name = t.name; methods = &t.methods; break;
+      r.kind = "trait"; r.name = t.name; methods = &t.methods;
+      type_members = &t.associated_types; break;
     }
     case ast_node_kind::impl_decl_node: {
       const auto &i = static_cast<const ast_impl_decl &>(d);
       r.kind = "implementation"; r.name = i.target_type;
-      r.type_name = i.trait_name.value_or(""); methods = &i.methods; break;
+      r.type_name = i.trait_name.value_or(""); methods = &i.methods;
+      type_members = &i.associated_types; break;
     }
     case ast_node_kind::type_alias_decl_node: {
       const auto &t = static_cast<const ast_type_alias_decl &>(d);
@@ -350,6 +355,42 @@ void analysis_session::reflect(const ast_program &program, const std::string &pa
     r.qualified_name = join(scope, r.name);
     const int id = append(r, &d);
     if (id < 0) return;
+    if (type_members) for (const auto &item : *type_members) {
+      const auto bytes = sizeof(reflected_associated_type) + item.name.size() +
+                         (item.type_name ? item.type_name->size() : 0);
+      if (associated_types.size() >= declaration_limit || !reserve_bytes(bytes)) {
+        truncated = true;
+        return;
+      }
+      associated_types.push_back({id, source_line(item.line), item.name, item.type_name});
+    }
+    if (function && function->declared_effects) {
+      if (effects.size() >= declaration_limit || !reserve_bytes(sizeof(reflected_effect))) {
+        truncated = true;
+        return;
+      }
+      for (const auto &a : function->annotations) if (a.has_name("effects")) {
+        effects.push_back({id, source_line(a.line), *function->declared_effects,
+                           semantic_checked && function->checked_effects});
+        break;
+      }
+    }
+    if (function) for (const auto &condition : function->preconditions) {
+      if (preconditions.size() >= declaration_limit || !reserve_bytes(sizeof(reflected_precondition))) {
+        truncated = true;
+        return;
+      }
+      preconditions.push_back({id, source_line(condition.line),
+                               semantic_checked && function->checked_proofs});
+    }
+    if (function) for (const auto &[loop_line, line] : function->invariant_lines) {
+      if (invariants.size() >= declaration_limit || !reserve_bytes(sizeof(reflected_invariant))) {
+        truncated = true;
+        return;
+      }
+      invariants.push_back({id, source_line(loop_line), source_line(line),
+                            semantic_checked && function->checked_proofs});
+    }
     if (function) for (const auto &claim : function->proof_clauses) {
       if (properties.size() >= declaration_limit || !reserve_bytes(sizeof(reflected_property))) {
         truncated = true;
@@ -367,7 +408,22 @@ void analysis_session::reflect(const ast_program &program, const std::string &pa
     if (enumeration) for (const auto &v : enumeration->variants)
       if (append({"variant", v.name, join(r.qualified_name, v.name), v.associated_type.value_or(""),
               path, v.line, id, r.is_public, semantic_checked}, nullptr) < 0) return;
-    if (methods) for (const auto &m : *methods) if (m) visit(*m, r.qualified_name, id);
+    if (methods) for (const auto &m : *methods) {
+      if (truncated) return;
+      if (!m) continue;
+      if (m->default_origin.has_value() || (d.kind == ast_node_kind::trait_decl_node && m->body)) {
+        if (trait_defaults.size() >= declaration_limit ||
+            !reserve_bytes(sizeof(reflected_trait_default) + m->name.size())) {
+          truncated = true;
+          return;
+        }
+        // A copy has no source method at this site. Anchor the inheritance
+        // to the impl header, even when the trait lives in another module.
+        const int line = m->default_origin.has_value() ? d.line : m->line;
+        trait_defaults.push_back({id, source_line(line), m->name, m->default_origin.has_value()});
+      }
+      if (!m->default_origin.has_value()) visit(*m, r.qualified_name, id);
+    }
   };
   std::string scope;
   for (const auto &d : program.declarations) {
@@ -490,7 +546,8 @@ std::string analysis_session::completion_json() const {
         return "null";
     } else {
       matrix_names.emplace(text);
-      if (matrix_names->resolve_completion_name(text.substr(query.span.start, query.span.length)) != query.name)
+      matrix_names->parse_program();
+      if (matrix_names->resolve_completion_name(text.substr(query.span.start, query.span.length), query.span.start) != query.name)
         return "null";
     }
   } else {
@@ -516,23 +573,33 @@ std::string analysis_session::completion_json() const {
   for (const auto &candidate : query.candidates) {
     const auto key = matrix_language ? matrix::fold_key(candidate.name) : candidate.name;
     if (key.compare(0, folded_prefix.size(), folded_prefix) != 0) continue;
-    const auto source = sources.find(candidate.path);
-    if (source == sources.end() || !candidate.span.length || candidate.span.start > source->second.size() ||
-        candidate.span.length > source->second.size() - candidate.span.start) continue;
-    auto extension = std::filesystem::path(candidate.path).extension().string();
-    std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) {
-      return static_cast<char>(std::tolower(c));
-    });
-    const bool matrix_declaration = extension == ".matrix" || extension == ".mat";
-    if (!matrix_declaration && extension != ".ny") continue;
-    const auto original = source->second.substr(candidate.span.start, candidate.span.length);
-    if ((matrix_declaration ? matrix::nil_symbol(original) : original) != candidate.name) continue;
+    bool matrix_declaration = false;
+    std::string original = candidate.name;
+    if (candidate.origin == completion_origin::source) {
+      const auto source = sources.find(candidate.path);
+      if (source == sources.end() || !candidate.span.length || candidate.span.start > source->second.size() ||
+          candidate.span.length > source->second.size() - candidate.span.start) continue;
+      auto extension = std::filesystem::path(candidate.path).extension().string();
+      std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) {
+        return static_cast<char>(std::tolower(c));
+      });
+      matrix_declaration = extension == ".matrix" || extension == ".mat";
+      if (!matrix_declaration && extension != ".ny") continue;
+      original = source->second.substr(candidate.span.start, candidate.span.length);
+      if ((matrix_declaration ? matrix::nil_symbol(original) : original) != candidate.name) continue;
+    } else if (candidate.origin != completion_origin::builtin || !query.member ||
+               candidate.kind != "method" || !candidate.path.empty() ||
+               candidate.span.start || candidate.span.length) {
+      // Only explicitly checked builtin members can lack a declaration. They
+      // still use the exact query token and complete source snapshot above.
+      continue;
+    }
     const std::string display = matrix_language && matrix_declaration ? original : candidate.name;
     std::string insertion = display;
     if (matrix_language) {
-      // A different declaration anywhere on this page can redirect a folded
-      // name. Omit such a candidate rather than inserting the wrong binding.
-      if (!query.member && matrix_names->resolve_completion_name(display) != candidate.name) continue;
+      // Only declarations visible at this cursor may redirect a folded name.
+      // An unrelated paragraph's local must not hide a valid suggestion.
+      if (!query.member && matrix_names->resolve_completion_name(display, query.span.start) != candidate.name) continue;
       if (escaped || matrix::keyword_for(matrix::fold_key(display)) != matrix::kw::not_a_keyword)
         insertion = '`' + display + '`';
       matrix::lexer scanner(insertion);
@@ -884,6 +951,120 @@ std::string analysis_session::semantic_json() const {
   return result.size() > limit ? "null" : result;
 }
 
+// Record only content identities. The same source tree can move between
+// machines without exposing checkout paths, and changing an include or a
+// binary-only library invalidates replay even if all predicates still hold.
+void analysis_session::capture_proofs(const proof_record &record,
+                                      const std::vector<proof_source_unit> &units) {
+  if (!dependencies_consistent || !dependencies.count(primary_path) || truncated)
+    throw std::runtime_error("proof record needs a complete source and dependency snapshot");
+
+  struct binding {
+    const proof_source_unit *unit;
+    std::string qualified_name;
+  };
+  std::map<const ast_function_decl *, binding> bindings;
+  std::map<std::string, const proof_source_unit *> by_path;
+  std::vector<std::string> digests;
+  for (const auto &[path, digest] : dependencies) digests.push_back(digest);
+  std::map<const proof_source_unit *, std::string> identities;
+  std::size_t contracts = 0;
+  for (const auto &unit : units) {
+    const auto digest = nil::detail::content_digest(sources.at(unit.path));
+    if (unit.path.rfind("nillib://", 0) == 0) {
+      // Keep both the container identity and each decoded source identity.
+      digests.push_back(digest);
+    } else {
+      auto disk = dependencies.find(analysis_source_identity(unit.path));
+      if (disk == dependencies.end() || disk->second != digest)
+        throw std::runtime_error("proof source is missing from the dependency snapshot");
+    }
+    identities.emplace(&unit, digest);
+    by_path.emplace(unit.path, &unit);
+    std::string scope;
+    for (const auto &decl : unit.program.declarations) {
+      if (!decl) continue;
+      if (decl->kind == ast_node_kind::module_decl_node)
+        scope = static_cast<const ast_module_decl &>(*decl).name;
+      if (decl->kind != ast_node_kind::function_decl_node) continue;
+      const auto &fn = static_cast<const ast_function_decl &>(*decl);
+      bindings.emplace(&fn, binding{&unit, join(scope, fn.name)});
+      if (fn.has_contract()) ++contracts;
+    }
+  }
+  std::sort(digests.begin(), digests.end());
+  std::ostringstream out;
+  out << "{\"schema\":\"nil.proof.v1\",\"solver\":\"Z3\",\"solver_version\":"
+      << quoted(record.solver_version.empty() ? "unused" : record.solver_version)
+      << ",\"language\":" << quoted(language) << ",\"entry\":" << quoted(dependencies.at(primary_path))
+      << ",\"dependencies\":[";
+  for (std::size_t i = 0; i < digests.size(); ++i) {
+    if (i) out << ',';
+    out << quoted(digests[i]);
+  }
+  out << "],\"subjects\":[";
+  std::set<std::string> names;
+  for (std::size_t i = 0; i < record.subjects.size(); ++i) {
+    const auto &subject = record.subjects[i];
+    const auto target = bindings.find(subject.declaration);
+    if (target == bindings.end() || subject.queries.empty())
+      throw std::runtime_error("proof record lacks a checked declaration or its obligations");
+    const auto &name = target->second.qualified_name;
+    const auto *source = target->second.unit;
+    if (subject.kind == "call") {
+      const auto caller = bindings.find(subject.owner);
+      const auto location = by_path.find(subject.source_file);
+      if (caller != bindings.end()) source = caller->second.unit;
+      else if (location != by_path.end()) source = location->second;
+      else throw std::runtime_error("proof record cannot identify a closed call site");
+    } else if (!names.insert(name).second) {
+      throw std::runtime_error("ambiguous proof record declaration: " + name);
+    }
+    if (i) out << ',';
+    out << "{\"kind\":" << quoted(subject.kind) << ",\"name\":" << quoted(name)
+        << ",\"source\":" << quoted(identities.at(source))
+        << ",\"line\":" << (source->original_spans ? subject.line : 0)
+        << ",\"parameters\":[";
+    for (std::size_t j = 0; j < subject.parameters.size(); ++j) {
+      if (j) out << ',';
+      out << quoted(subject.parameters[j]);
+    }
+    out << "],\"result\":" << quoted(subject.result) << ",\"nodes\":[";
+    for (std::size_t j = 0; j < subject.nodes.size(); ++j) {
+      const auto &node = subject.nodes[j];
+      if (j) out << ',';
+      out << "{\"op\":" << quoted(node.op) << ",\"value\":" << quoted(node.value) << ",\"args\":[";
+      for (std::size_t k = 0; k < node.args.size(); ++k) {
+        if (k) out << ',';
+        out << node.args[k];
+      }
+      out << "]}";
+    }
+    out << "],\"queries\":[";
+    for (std::size_t j = 0; j < subject.queries.size(); ++j) {
+      const auto &query = subject.queries[j];
+      if (j) out << ',';
+      out << "{\"kind\":" << quoted(query.kind) << ",\"expected\":" << quoted(query.expected)
+          << ",\"line\":" << (source->original_spans ? query.line : 0)
+          << ",\"root\":" << query.root << '}';
+    }
+    out << ']';
+    if (subject.kind == "function") {
+      if (!subject.types || !subject.requires_id || !subject.ensures || !subject.coverage)
+        throw std::runtime_error("proof record lacks a complete function contract");
+      out << ",\"types\":" << *subject.types << ",\"requires\":" << *subject.requires_id
+          << ",\"ensures\":" << *subject.ensures << ",\"coverage\":" << *subject.coverage;
+    }
+    out << '}';
+    if (static_cast<std::size_t>(out.tellp()) > output_limit)
+      throw std::runtime_error("proof record exceeds 8 MiB");
+  }
+  if (names.size() != contracts)
+    throw std::runtime_error("proof record is missing checked functions");
+  out << "]}";
+  proof_snapshot = out.str();
+}
+
 std::string analysis_session::json(bool success) const {
   std::ostringstream out;
   out << "{\"schema\":\"nil.analysis.v1\",\"source\":" << quoted(logical_path)
@@ -978,6 +1159,60 @@ std::string analysis_session::json(bool success) const {
     out << "]}";
   }
   out << ']';
+  if (!associated_types.empty()) {
+    out << ",\"associated_types\":[";
+    for (std::size_t i = 0; i < associated_types.size(); ++i) {
+      if (i) out << ',';
+      const auto &item = associated_types[i];
+      out << "{\"owner_id\":" << item.owner_id << ",\"name\":" << quoted(item.name)
+          << ",\"line\":" << item.line << ",\"type\":"
+          << (item.type ? quoted(*item.type) : "null") << '}';
+    }
+    out << ']';
+  }
+  if (!trait_defaults.empty()) {
+    out << ",\"trait_defaults\":[";
+    for (std::size_t i = 0; i < trait_defaults.size(); ++i) {
+      if (i) out << ',';
+      const auto &method = trait_defaults[i];
+      out << "{\"owner_id\":" << method.owner_id << ",\"name\":" << quoted(method.name)
+          << ",\"line\":" << method.line << ",\"inherited\":"
+          << (method.inherited ? "true" : "false") << '}';
+    }
+    out << ']';
+  }
+  if (!effects.empty()) {
+    out << ",\"effects\":[";
+    for (std::size_t i = 0; i < effects.size(); ++i) {
+      if (i) out << ',';
+      const auto &effect = effects[i];
+      out << "{\"owner_id\":" << effect.owner_id << ",\"line\":" << effect.line
+          << ",\"limit\":\"" << (effect.limit == effect_limit::none ? "none" : "output")
+          << "\",\"verified\":" << (effect.verified ? "true" : "false") << '}';
+    }
+    out << ']';
+  }
+  if (!preconditions.empty()) {
+    out << ",\"preconditions\":[";
+    for (std::size_t i = 0; i < preconditions.size(); ++i) {
+      if (i) out << ',';
+      const auto &p = preconditions[i];
+      out << "{\"owner_id\":" << p.owner_id << ",\"line\":" << p.line
+          << ",\"verified\":" << (p.verified ? "true" : "false") << '}';
+    }
+    out << ']';
+  }
+  if (!invariants.empty()) {
+    out << ",\"invariants\":[";
+    for (std::size_t i = 0; i < invariants.size(); ++i) {
+      if (i) out << ',';
+      const auto &p = invariants[i];
+      out << "{\"owner_id\":" << p.owner_id << ",\"loop_line\":" << p.loop_line
+          << ",\"line\":" << p.line
+          << ",\"verified\":" << (p.verified ? "true" : "false") << '}';
+    }
+    out << ']';
+  }
   if (!properties.empty()) {
     out << ",\"properties\":[";
     for (std::size_t i = 0; i < properties.size(); ++i) {
@@ -990,6 +1225,11 @@ std::string analysis_session::json(bool success) const {
     out << ']';
   }
   out << '}';
+  if (proof_requested && success) {
+    if (!semantic_checked || truncated || proof_snapshot.empty())
+      throw std::runtime_error("cannot issue a proof record from an incomplete analysis");
+    out << ",\"proof_record\":" << proof_snapshot;
+  }
   if (semantic_requested) {
     auto semantic = success ? semantic_json() : "null";
     // Optional navigation must not crowd otherwise valid diagnostics out of
@@ -1071,6 +1311,7 @@ std::string analysis_session::companion_source() const {
 int run_analysis_cli(int argc, char **argv, compilation_entry compile) {
   try {
     analysis_session session;
+    compiler_features features;
     std::string export_path;
     std::vector<std::string> args{argv[0]};
     std::vector<std::string> inputs;
@@ -1080,6 +1321,7 @@ int run_analysis_cli(int argc, char **argv, compilation_entry compile) {
       if (a == "--source-stdin") { session.source_stdin = true; continue; }
       if (a == "--workspace-stdin") { session.workspace_stdin = true; continue; }
       if (a == "--semantic-index") { session.semantic_requested = true; continue; }
+      if (a == "--proof-record") { session.proof_requested = true; continue; }
       if (a == "--signature-at") {
         if (++i >= argc) throw std::runtime_error("missing value after " + a);
         const std::string offset = argv[i];
@@ -1114,13 +1356,18 @@ int run_analysis_cli(int argc, char **argv, compilation_entry compile) {
         if (++i >= argc) throw std::runtime_error("missing value after " + a);
         if (a == "--emit-reflection") export_path = absolute_path(argv[i]);
         else { args.push_back("-I"); args.push_back(argv[i]); }
-      } else if (a == "--no-stdlib") args.push_back(a);
+      } else if (a == "--no-stdlib" || parse_compiler_feature(a, features)) args.push_back(a);
       else if (!a.empty() && a.front() != '-') inputs.push_back(a);
       else throw std::runtime_error("unsupported analysis option: " + a);
     }
     if (inputs.size() != 1) throw std::runtime_error("--analyze requires one source path");
     if (session.source_stdin && session.workspace_stdin)
       throw std::runtime_error("--source-stdin and --workspace-stdin are mutually exclusive");
+    if (session.proof_requested && !features.proofs)
+      throw std::runtime_error("--proof-record cannot be combined with --no-proofs");
+    if (session.proof_requested && (session.source_stdin || session.workspace_stdin ||
+        session.completion_cursor || session.signature_cursor || !export_path.empty()))
+      throw std::runtime_error("--proof-record requires an on-disk analysis without editor recovery or reflection export");
     session.logical_path = std::filesystem::absolute(inputs.front()).lexically_normal().string();
     session.primary_path = absolute_path(inputs.front());
     auto ext = std::filesystem::path(session.logical_path).extension().string();

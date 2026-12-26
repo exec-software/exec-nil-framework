@@ -34,7 +34,7 @@ Universal/fat,
 32-bit and big-endian Mach-O, dynamic libraries, other image kinds and images
 with encryption commands are outside this profile. Unsupported binary formats receive a bounded diagnostic rather than
 being interpreted as textual NIL. See the
-[platform baseline](../platform-support.md#remaining-macos-work) for execution
+[platform baseline](../platform-support.md#native-code-and-tools) for execution
 evidence and qualification boundaries.
 NIL carrying neither functions nor type declarations rejects; NIL bearing
 either can be inspected without a `main` entry point. Inspection checks

@@ -2,11 +2,20 @@ module nil.std.collections
 
 # Runtime-backed array primitives. Intrinsic declarations intentionally have
 # no fallback body; their annotations provide the implementation.
-# Element kinds include i32, i64, u8, bool, f64, text, and supported structural
-# tuples. The f32 declarations are reserved until their ABI is defined.
-# Sizes are nonnegative i32 values. Out-of-bounds scalar reads yield zero;
-# tuple reads fail because there is no default tuple. Writes outside the array
-# are no-ops, matching built-in array indexing.
+# Element kinds include i32, i64, u8, bool, f32, f64, text, and supported structural
+# tuples, exact declared non-class records, enums and nested arrays with finite,
+# supported native schemas, including concrete generics. Record elements share
+# mutable identity. Enum values retain their variant and payload aliases. Nested
+# arrays share child handles and may be jagged; element copies do not clone rows.
+# Class elements preserve checked views/dispatch; exact aggregate references share
+# object identity. Arrays and reference wrappers remain invariant. Finite recursive
+# schemas use initialized handles; GC follows reachable cycles.
+# f32 arrays use four-byte IEEE binary32 storage and nearest/ties-even rounding.
+# Scalar function values retain an exact widened carrier; no foreign float ABI is implied.
+# Sizes are nonnegative i32 values. Out-of-bounds scalar reads retain their defaults;
+# invalid or uninitialized tuple/record/enum/nested-array reads fail because there
+# is no default value. Valid-value writes outside the array are no-ops, matching
+# built-in array indexing.
 
 @intrinsic("array.new_with_value")
 pub fn new_with_value<T>(size: i32, value: T) -> array<T>
