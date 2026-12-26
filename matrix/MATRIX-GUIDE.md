@@ -89,8 +89,24 @@ begin paragraph
 end paragraph
 ```
 
-The guard does not constrain callers. The compiler needs Z3 to check
-these clauses.
+The `provided` guard limits that one guarantee. To require a condition at
+every call, put `requires` before any `giving` clauses. The
+[packet helper](../examples/proofs/calls.matrix) needs two conditions
+to make subtraction safe.
+
+```matrix
+subtract-header receives packet as number, header as number returns number
+    requires header is at least 0
+    requires header is at most packet
+    giving size always size equals packet minus header
+begin paragraph
+    give packet minus header
+end paragraph
+```
+
+The compiler checks them in order, even if the paragraph has no `giving`
+clause. The calling paragraph returns early for invalid lengths, so both
+requirements hold whenever it reaches the helper. These checks need Z3.
 
 ---
 
@@ -350,6 +366,37 @@ repeat for step from 0 to 5 ... end repeat        !!! 0..4, upper exclusive
 repeat for each item in items ... end repeat
 repeat forever ... end repeat
 ```
+
+A [checked scan](../examples/proofs/scan.matrix) can read the length and
+elements of an `array of number`. In a paragraph with a `requires` or
+`giving` clause, put `always` immediately after the condition of a
+top-level `repeat while` to state a [loop invariant](../docs/language-reference/statements.md#loop-invariants).
+
+```matrix
+public first-negative receives items as array of number returns number
+    giving found always found is at least 0 and found is at most (the length of items)
+    giving found always found equals (the length of items) or (items at found) is less than 0
+begin paragraph
+    variable index as number is 0
+    repeat while index is less than (the length of items)
+        always index is at least 0
+        always index is at most (the length of items)
+        when (items at index) is less than 0 then
+            give index
+        end when
+        set index to index plus 1
+    end repeat
+    give index
+end paragraph
+```
+
+The compiler checks each invariant at entry and after every iteration that
+continues. Here the index must strictly increase. The two `giving` clauses
+prove that the result is either the length or a valid index of a negative
+reading. The example tests that the scan picks the first match.
+[Replay or compare its proof](../docs/tools/proof-records.md) with
+`nilproof.py`. Removing the second `giving` clause still leaves a valid
+program, but the comparison reports a weaker guarantee.
 
 The [pattern loop](../docs/language-reference/statements.md#while-a-variant-matches)
 calls `next` once per attempt and stops when the result no longer matches.
@@ -612,6 +659,13 @@ scope exits, including through `give`, loop exits and fault unwinding. Owners
 and views cannot be parameters, results, fields or globals — read a scalar out
 to pass it elsewhere.
 
+A path that moves a buffer and then uses `give` exits the paragraph.
+A different path can still borrow the buffer. A `stop repeating` after a
+move carries the move to the end of the loop. A `continue repeating` must
+leave outer owners live for the next iteration. See the
+[downmix example](../examples/ownership/branches.matrix) and
+[compiler switches](../docs/tools/index.md#language-feature-switches).
+
 ---
 
 ## 12. Parallelism, time, assembly
@@ -680,6 +734,14 @@ any include root and was not named on the command line. The error says so.
 ---
 
 ## 14. Annotations and tests
+
+Use `note effects with none` on a scalar paragraph to keep the calculation
+independent of shared state and output. Use `note effects with output` to
+permit `say` with a scalar. Both limits apply through calls to ordinary
+helpers. The [shipping example](../examples/effects/shipping.matrix) keeps
+the price calculation separate from reporting. See
+[effect limits](../docs/language-reference/effects.md) for the allowed
+operations and the `--no-effects` compiler setting.
 
 Annotations are declaration metadata. Matrix accepts both `@name(...)` and
 prose `note` forms; neither executes a decorator function.

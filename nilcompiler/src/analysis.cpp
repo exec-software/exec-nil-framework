@@ -1,4 +1,6 @@
 #include "analysis.hpp"
+#include "compiler_features.hpp"
+#include "proof_check.hpp"
 #include "default_analyzer.hpp"
 #include "matrix_diagnostics.hpp"
 #include "secure_file_io.hpp"
@@ -350,6 +352,33 @@ void analysis_session::reflect(const ast_program &program, const std::string &pa
     r.qualified_name = join(scope, r.name);
     const int id = append(r, &d);
     if (id < 0) return;
+    if (function && function->declared_effects) {
+      if (effects.size() >= declaration_limit || !reserve_bytes(sizeof(reflected_effect))) {
+        truncated = true;
+        return;
+      }
+      for (const auto &a : function->annotations) if (a.has_name("effects")) {
+        effects.push_back({id, source_line(a.line), *function->declared_effects,
+                           semantic_checked && function->checked_effects});
+        break;
+      }
+    }
+    if (function) for (const auto &condition : function->preconditions) {
+      if (preconditions.size() >= declaration_limit || !reserve_bytes(sizeof(reflected_precondition))) {
+        truncated = true;
+        return;
+      }
+      preconditions.push_back({id, source_line(condition.line),
+                               semantic_checked && function->checked_proofs});
+    }
+    if (function) for (const auto &[loop_line, line] : function->invariant_lines) {
+      if (invariants.size() >= declaration_limit || !reserve_bytes(sizeof(reflected_invariant))) {
+        truncated = true;
+        return;
+      }
+      invariants.push_back({id, source_line(loop_line), source_line(line),
+                            semantic_checked && function->checked_proofs});
+    }
     if (function) for (const auto &claim : function->proof_clauses) {
       if (properties.size() >= declaration_limit || !reserve_bytes(sizeof(reflected_property))) {
         truncated = true;
@@ -884,6 +913,120 @@ std::string analysis_session::semantic_json() const {
   return result.size() > limit ? "null" : result;
 }
 
+// Record only content identities. The same source tree can move between
+// machines without exposing checkout paths, and changing an include or a
+// binary-only library invalidates replay even if all predicates still hold.
+void analysis_session::capture_proofs(const proof_record &record,
+                                      const std::vector<proof_source_unit> &units) {
+  if (!dependencies_consistent || !dependencies.count(primary_path) || truncated)
+    throw std::runtime_error("proof record needs a complete source and dependency snapshot");
+
+  struct binding {
+    const proof_source_unit *unit;
+    std::string qualified_name;
+  };
+  std::map<const ast_function_decl *, binding> bindings;
+  std::map<std::string, const proof_source_unit *> by_path;
+  std::vector<std::string> digests;
+  for (const auto &[path, digest] : dependencies) digests.push_back(digest);
+  std::map<const proof_source_unit *, std::string> identities;
+  std::size_t contracts = 0;
+  for (const auto &unit : units) {
+    const auto digest = nil::detail::content_digest(sources.at(unit.path));
+    if (unit.path.rfind("nillib://", 0) == 0) {
+      // Keep both the container identity and each decoded source identity.
+      digests.push_back(digest);
+    } else {
+      auto disk = dependencies.find(analysis_source_identity(unit.path));
+      if (disk == dependencies.end() || disk->second != digest)
+        throw std::runtime_error("proof source is missing from the dependency snapshot");
+    }
+    identities.emplace(&unit, digest);
+    by_path.emplace(unit.path, &unit);
+    std::string scope;
+    for (const auto &decl : unit.program.declarations) {
+      if (!decl) continue;
+      if (decl->kind == ast_node_kind::module_decl_node)
+        scope = static_cast<const ast_module_decl &>(*decl).name;
+      if (decl->kind != ast_node_kind::function_decl_node) continue;
+      const auto &fn = static_cast<const ast_function_decl &>(*decl);
+      bindings.emplace(&fn, binding{&unit, join(scope, fn.name)});
+      if (fn.has_contract()) ++contracts;
+    }
+  }
+  std::sort(digests.begin(), digests.end());
+  std::ostringstream out;
+  out << "{\"schema\":\"nil.proof.v1\",\"solver\":\"Z3\",\"solver_version\":"
+      << quoted(record.solver_version.empty() ? "unused" : record.solver_version)
+      << ",\"language\":" << quoted(language) << ",\"entry\":" << quoted(dependencies.at(primary_path))
+      << ",\"dependencies\":[";
+  for (std::size_t i = 0; i < digests.size(); ++i) {
+    if (i) out << ',';
+    out << quoted(digests[i]);
+  }
+  out << "],\"subjects\":[";
+  std::set<std::string> names;
+  for (std::size_t i = 0; i < record.subjects.size(); ++i) {
+    const auto &subject = record.subjects[i];
+    const auto target = bindings.find(subject.declaration);
+    if (target == bindings.end() || subject.queries.empty())
+      throw std::runtime_error("proof record lacks a checked declaration or its obligations");
+    const auto &name = target->second.qualified_name;
+    const auto *source = target->second.unit;
+    if (subject.kind == "call") {
+      const auto caller = bindings.find(subject.owner);
+      const auto location = by_path.find(subject.source_file);
+      if (caller != bindings.end()) source = caller->second.unit;
+      else if (location != by_path.end()) source = location->second;
+      else throw std::runtime_error("proof record cannot identify a closed call site");
+    } else if (!names.insert(name).second) {
+      throw std::runtime_error("ambiguous proof record declaration: " + name);
+    }
+    if (i) out << ',';
+    out << "{\"kind\":" << quoted(subject.kind) << ",\"name\":" << quoted(name)
+        << ",\"source\":" << quoted(identities.at(source))
+        << ",\"line\":" << (source->original_spans ? subject.line : 0)
+        << ",\"parameters\":[";
+    for (std::size_t j = 0; j < subject.parameters.size(); ++j) {
+      if (j) out << ',';
+      out << quoted(subject.parameters[j]);
+    }
+    out << "],\"result\":" << quoted(subject.result) << ",\"nodes\":[";
+    for (std::size_t j = 0; j < subject.nodes.size(); ++j) {
+      const auto &node = subject.nodes[j];
+      if (j) out << ',';
+      out << "{\"op\":" << quoted(node.op) << ",\"value\":" << quoted(node.value) << ",\"args\":[";
+      for (std::size_t k = 0; k < node.args.size(); ++k) {
+        if (k) out << ',';
+        out << node.args[k];
+      }
+      out << "]}";
+    }
+    out << "],\"queries\":[";
+    for (std::size_t j = 0; j < subject.queries.size(); ++j) {
+      const auto &query = subject.queries[j];
+      if (j) out << ',';
+      out << "{\"kind\":" << quoted(query.kind) << ",\"expected\":" << quoted(query.expected)
+          << ",\"line\":" << (source->original_spans ? query.line : 0)
+          << ",\"root\":" << query.root << '}';
+    }
+    out << ']';
+    if (subject.kind == "function") {
+      if (!subject.types || !subject.requires_id || !subject.ensures || !subject.coverage)
+        throw std::runtime_error("proof record lacks a complete function contract");
+      out << ",\"types\":" << *subject.types << ",\"requires\":" << *subject.requires_id
+          << ",\"ensures\":" << *subject.ensures << ",\"coverage\":" << *subject.coverage;
+    }
+    out << '}';
+    if (static_cast<std::size_t>(out.tellp()) > output_limit)
+      throw std::runtime_error("proof record exceeds 8 MiB");
+  }
+  if (names.size() != contracts)
+    throw std::runtime_error("proof record is missing checked functions");
+  out << "]}";
+  proof_snapshot = out.str();
+}
+
 std::string analysis_session::json(bool success) const {
   std::ostringstream out;
   out << "{\"schema\":\"nil.analysis.v1\",\"source\":" << quoted(logical_path)
@@ -978,6 +1121,38 @@ std::string analysis_session::json(bool success) const {
     out << "]}";
   }
   out << ']';
+  if (!effects.empty()) {
+    out << ",\"effects\":[";
+    for (std::size_t i = 0; i < effects.size(); ++i) {
+      if (i) out << ',';
+      const auto &effect = effects[i];
+      out << "{\"owner_id\":" << effect.owner_id << ",\"line\":" << effect.line
+          << ",\"limit\":\"" << (effect.limit == effect_limit::none ? "none" : "output")
+          << "\",\"verified\":" << (effect.verified ? "true" : "false") << '}';
+    }
+    out << ']';
+  }
+  if (!preconditions.empty()) {
+    out << ",\"preconditions\":[";
+    for (std::size_t i = 0; i < preconditions.size(); ++i) {
+      if (i) out << ',';
+      const auto &p = preconditions[i];
+      out << "{\"owner_id\":" << p.owner_id << ",\"line\":" << p.line
+          << ",\"verified\":" << (p.verified ? "true" : "false") << '}';
+    }
+    out << ']';
+  }
+  if (!invariants.empty()) {
+    out << ",\"invariants\":[";
+    for (std::size_t i = 0; i < invariants.size(); ++i) {
+      if (i) out << ',';
+      const auto &p = invariants[i];
+      out << "{\"owner_id\":" << p.owner_id << ",\"loop_line\":" << p.loop_line
+          << ",\"line\":" << p.line
+          << ",\"verified\":" << (p.verified ? "true" : "false") << '}';
+    }
+    out << ']';
+  }
   if (!properties.empty()) {
     out << ",\"properties\":[";
     for (std::size_t i = 0; i < properties.size(); ++i) {
@@ -990,6 +1165,11 @@ std::string analysis_session::json(bool success) const {
     out << ']';
   }
   out << '}';
+  if (proof_requested && success) {
+    if (!semantic_checked || truncated || proof_snapshot.empty())
+      throw std::runtime_error("cannot issue a proof record from an incomplete analysis");
+    out << ",\"proof_record\":" << proof_snapshot;
+  }
   if (semantic_requested) {
     auto semantic = success ? semantic_json() : "null";
     // Optional navigation must not crowd otherwise valid diagnostics out of
@@ -1071,6 +1251,7 @@ std::string analysis_session::companion_source() const {
 int run_analysis_cli(int argc, char **argv, compilation_entry compile) {
   try {
     analysis_session session;
+    compiler_features features;
     std::string export_path;
     std::vector<std::string> args{argv[0]};
     std::vector<std::string> inputs;
@@ -1080,6 +1261,7 @@ int run_analysis_cli(int argc, char **argv, compilation_entry compile) {
       if (a == "--source-stdin") { session.source_stdin = true; continue; }
       if (a == "--workspace-stdin") { session.workspace_stdin = true; continue; }
       if (a == "--semantic-index") { session.semantic_requested = true; continue; }
+      if (a == "--proof-record") { session.proof_requested = true; continue; }
       if (a == "--signature-at") {
         if (++i >= argc) throw std::runtime_error("missing value after " + a);
         const std::string offset = argv[i];
@@ -1114,13 +1296,18 @@ int run_analysis_cli(int argc, char **argv, compilation_entry compile) {
         if (++i >= argc) throw std::runtime_error("missing value after " + a);
         if (a == "--emit-reflection") export_path = absolute_path(argv[i]);
         else { args.push_back("-I"); args.push_back(argv[i]); }
-      } else if (a == "--no-stdlib") args.push_back(a);
+      } else if (a == "--no-stdlib" || parse_compiler_feature(a, features)) args.push_back(a);
       else if (!a.empty() && a.front() != '-') inputs.push_back(a);
       else throw std::runtime_error("unsupported analysis option: " + a);
     }
     if (inputs.size() != 1) throw std::runtime_error("--analyze requires one source path");
     if (session.source_stdin && session.workspace_stdin)
       throw std::runtime_error("--source-stdin and --workspace-stdin are mutually exclusive");
+    if (session.proof_requested && !features.proofs)
+      throw std::runtime_error("--proof-record cannot be combined with --no-proofs");
+    if (session.proof_requested && (session.source_stdin || session.workspace_stdin ||
+        session.completion_cursor || session.signature_cursor || !export_path.empty()))
+      throw std::runtime_error("--proof-record requires an on-disk analysis without editor recovery or reflection export");
     session.logical_path = std::filesystem::absolute(inputs.front()).lexically_normal().string();
     session.primary_path = absolute_path(inputs.front());
     auto ext = std::filesystem::path(session.logical_path).extension().string();

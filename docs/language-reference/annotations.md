@@ -107,6 +107,7 @@ The common annotation vocabulary includes:
 | --- | --- |
 | `doc` | Documentation metadata such as `summary`, `description`, and `returns` |
 | `ai_context` | Retained descriptive context for humans and tools |
+| `effects` | [Checked upper bound](effects.md) on a scalar function and its direct call graph, either `none` or `output` |
 | `inline` | Retained function metadata and inline flag; does not guarantee a native optimizer action |
 | `intrinsic` | Existing runtime-provider dispatch declaration |
 | `interop` | Existing foreign-provider metadata; availability depends on the linked provider |

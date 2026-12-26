@@ -27,7 +27,10 @@ inline ast_stmt_ptr make_pattern_loop(ast_pattern pattern, ast_expr_ptr subject,
   std::vector<ast_match_arm> arms;
   arms.emplace_back(std::move(pattern), std::move(body));
   arms.emplace_back(ast_pattern{}, make_break_stmt(line));
-  return make_loop_stmt(make_match_stmt(std::move(subject), std::move(arms), line), line);
+  auto loop = std::make_shared<ast_loop_stmt>(
+      make_match_stmt(std::move(subject), std::move(arms), line), line);
+  loop->pattern_loop = true;
+  return loop;
 }
 
 } // namespace ny

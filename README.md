@@ -71,8 +71,11 @@ language use libraries written in the other.
 The framework includes:
 
 - **Systems programming facilities.** Typed scalar and bitwise operations,
-  raw pointers, managed values, checked local ownership of scalar buffers,
-  typed faults, and bounded parallel execution.
+  raw pointers, managed values, typed faults, and bounded parallel execution.
+  [Owned scalar buffers](docs/advanced/owned-buffers.md#moves-across-branches)
+  can move on a branch that returns while remaining available on the path
+  that continues. Try the downmix examples in [Ny](examples/ownership/branches.ny)
+  and [Matrix](examples/ownership/branches.matrix).
 - **Shared language features.** Structural tuples provide typed multiple
   results and local destructuring. Explicit string interpolation supports
   expressions with consistent scalar formatting across execution routes, including
@@ -84,13 +87,31 @@ The framework includes:
   offer readable declarations, bounded regex matching with named captures,
   splitting and literal replacement.
 - **Checked properties.** In a compiler built with Z3, Ny and Matrix can
-  [prove facts about scalar functions](docs/language-reference/properties.md)
-  for every input in a stated domain. A failed proof can show the exact
-  input that breaks the guarantee. The compiler checks intermediate
-  overflows before generating NIL.
+  [prove function properties](docs/language-reference/properties.md) for
+  every input in a stated domain. The compiler checks intermediate
+  arithmetic for overflow and proves that direct calls satisfy the callee's
+  input requirements. A failed proof can show the exact input that breaks
+  the guarantee. See the packet examples in [Ny](examples/proofs/calls.ny)
+  and [Matrix](examples/proofs/calls.matrix).
+  [Loop invariants](docs/language-reference/statements.md#loop-invariants)
+  let the compiler prove index bounds and progress in read-only array
+  scans. Try the [Ny scan](examples/proofs/scan.ny) or the
+  [Matrix scan](examples/proofs/scan.matrix).
+  [Record and replay](docs/tools/proof-records.md) the checks with a
+  second solver, or compare two revisions to catch a weakened guarantee
+  even when the implementation stays the same.
 - **Pattern loops.** [Loop while a variant matches](docs/language-reference/statements.md#while-a-variant-matches)
   in either language. For example, [checked arithmetic](docs/standard-library/checked-arithmetic.md)
   can double a buffer capacity until the next value would overflow.
+- **[Effect limits](docs/language-reference/effects.md).** Keep a calculation
+  free of console output with `@effects(none)` or allow a reporting function
+  to print scalars with `@effects(output)`. The compiler follows calls through
+  unannotated helpers. Try the shipping examples in [Ny](examples/effects/shipping.ny)
+  and [Matrix](examples/effects/shipping.matrix).
+- **Compiler settings.** Branch-aware ownership, pattern loops, effect limits
+  and proof contracts are on by default. Use the [feature switches](docs/tools/index.md#language-feature-switches)
+  to select them independently for a build or analysis. Disabling proofs
+  rejects code with contracts.
 - **A shared standard library.** `nil.std.*` provides collections, text,
   mathematics, binary I/O, diagnostics, and reflection, alongside SQLite and
   PostgreSQL access. [NILData](docs/standard-library/nildata.md) provides

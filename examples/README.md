@@ -30,12 +30,42 @@ Hello from Ny
 
 The checked-in source is [`tests/smoke/hello.ny`](../tests/smoke/hello.ny).
 
-## Seat reservations with checked properties
+## Shipping costs and effect limits
 
-Compare [Ny](proofs/reservations.ny) with [Matrix](proofs/reservations.matrix).
-Both programs check the same five guarantees, then exercise valid and
-oversized bookings. See [compile-time properties](../docs/language-reference/properties.md)
-for the Z3 build option and the commands to run them.
+The [Ny](effects/shipping.ny) and [Matrix](effects/shipping.matrix)
+examples calculate shipping charges in cents. An extra gram over the first
+kilogram changes the charge from `500` to `625`. A reporting function
+can print the quote. The calculator and its helpers cannot. Add a print
+inside the helper to see the [effect checker](../docs/language-reference/effects.md)
+trace the call from the calculator.
+
+## Owned audio frames
+
+The [Ny](ownership/branches.ny) and [Matrix](ownership/branches.matrix)
+programs downmix a pair of samples. Bypass moves the frame and returns
+the left sample (`20`). Mixing uses an exclusive view, then reads the
+average (`30`) through a shared view. Only the second path reaches that
+last borrow. Try `--no-branch-ownership` to see why the earlier rule
+rejected the final read.
+
+## Checked properties and calls
+
+- **Seat reservations** in [Ny](proofs/reservations.ny) and
+  [Matrix](proofs/reservations.matrix) check the same five guarantees, then
+  exercise valid and oversized bookings.
+- **Packet lengths** in [Ny](proofs/calls.ny) and [Matrix](proofs/calls.matrix)
+  show how a caller proves two input requirements before subtracting a header.
+  A 1,500-byte packet with a 20-byte header yields 1,480 payload bytes.
+  A negative or oversized header yields zero.
+- **Negative readings** in [Ny](proofs/scan.ny) and [Matrix](proofs/scan.matrix)
+  scan for the first negative number. The compiler proves that each read is
+  in bounds and the result is either the array length or the index of a
+  negative number. The example tests which match comes first with two
+  negative readings. That ordering is outside the proof. The three cases
+  print indices `2`, `3` and `0` for a match, no match and an empty array.
+
+See [compile-time properties](../docs/language-reference/properties.md)
+for the Z3 build option and the commands to run the examples.
 
 ## Mixed-language project
 

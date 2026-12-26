@@ -2,6 +2,8 @@
 #define NY_COMPILER_TYPE_CHECKER_HPP
 
 #include "ast.hpp"
+#include "compiler_features.hpp"
+#include "proof_check.hpp"
 #include "semantic_index.hpp"
 #include <map>
 #include <memory>
@@ -34,7 +36,9 @@ public:
   const std::optional<signature_result> &get_signature() const { return signature_; }
 
   // Entry point
-  bool check(ast_program &program);
+  bool check(ast_program &program, proof_record *record = nullptr,
+             compiler_features features = {});
+  bool requires_feature_check() const { return requires_feature_check_; }
   bool requires_proof_check() const { return requires_proof_check_; }
 
   // Diagnostics
@@ -163,6 +167,8 @@ public:
 private:
   bool inline_test_ = false;
   std::vector<bool *> checked_tests_;
+  compiler_features features_;
+  bool requires_feature_check_ = false;
   bool requires_proof_check_ = false;
   void check_test_annotations(const std::vector<ast_annotation> &annotations, int line);
   void check_test_target(const ast_decl &declaration);
@@ -304,7 +310,17 @@ private:
       std::vector<ast_switch_arm> &arms, bool value_switch, bool &checked);
 
   bool checking_class_call_ = false;
-  const ast_expr *direct_call_callee_ = nullptr;
+  const ast_call_expr *direct_call_ = nullptr;
+  // Collect resolved edges only for programs declaring effect limits.
+  bool has_effect_limits_ = false;
+  std::vector<const ast_function_decl *> parallel_roots_;
+  std::map<const ast_function_decl *, std::vector<const ast_function_decl *>> effect_callees_;
+  bool has_preconditions_ = false;
+  bool has_array_contracts_ = false;
+  ast_function_decl *proof_owner_ = nullptr;
+  std::vector<ast_while_stmt *> invariant_loops_;
+  proof_calls proof_calls_;
+  std::vector<ast_call_expr *> partial_calls_;
   std::vector<ast_attempt_stmt *> checked_attempts_;
   std::vector<ast_fault_handler *> checked_fault_handlers_;
   std::vector<ast_raise_stmt *> checked_raises_;

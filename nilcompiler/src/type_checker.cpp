@@ -14,7 +14,7 @@
 #include "numeric_literal.hpp"
 #include "scalar_text.hpp"
 #include "ownership_check.hpp"
-#include "proof_check.hpp"
+#include "effect_check.hpp"
 #include "standard_namespace.hpp"
 #include <algorithm>
 #include <cctype>
@@ -580,15 +580,44 @@ void type_checker::semantic_reference_to(const ast_node &node,
   semantic_bytes_ += bytes;
 }
 
-bool type_checker::check(ast_program &program) {
+bool type_checker::check(ast_program &program, proof_record *record,
+                         compiler_features features) {
   // Every check is a fresh semantic session. In particular, AST addresses
   // must never be remembered process-wide or across reused checker instances.
   *this = type_checker(collect_semantics_, completion_request_, signature_request_);
+  features_ = features;
+  if (record) *record = {};
   program.accept(*this);
   validate_scalar_text_calls();
-  auto ownership = check_ownership(program);
+  auto ownership = check_ownership(program, features_.branch_ownership);
+  if (!features_.branch_ownership && !ownership.diagnostics.empty())
+    requires_feature_check_ = true;
   for (const auto &diagnostic : ownership.diagnostics)
-    add_error(diagnostic.line, diagnostic.message);
+    diagnostics_.push_back({diagnostic.line, diagnostic.message, diagnostic.source_file, {}});
+  auto effects = check_effects(program, function_declaration_names_, features_.effects);
+  if (!effects.subjects.empty() || effects.error) requires_feature_check_ = true;
+  if (effects.error) {
+    const auto &error = *effects.error;
+    diagnostics_.push_back({error.line, error.message, error.source_file, {}});
+  }
+  // A wider declared bound is incompatible with worker isolation, even
+  // when the current implementation happens not to print. Existing workers
+  // still use the full NIL verifier for their instruction-level checks.
+  if (diagnostics_.empty() && !parallel_roots_.empty()) {
+    std::set<const ast_function_decl *> seen;
+    for (std::size_t i = 0; i < parallel_roots_.size(); ++i) {
+      const auto *fn = parallel_roots_[i];
+      if (!seen.insert(fn).second) continue;
+      if (fn->declared_effects == effect_limit::output) {
+        diagnostics_.push_back({fn->line, "Effect limit 'output' on '" + fn->name +
+            "' is incompatible with a parallel worker", fn->source_file, {}});
+        break;
+      }
+      const auto children = effect_callees_.find(fn);
+      if (children != effect_callees_.end())
+        parallel_roots_.insert(parallel_roots_.end(), children->second.begin(), children->second.end());
+    }
+  }
   // Resolve types and ownership first. A property belongs to its original
   // free function and must succeed before any backend can use that body.
   std::vector<ast_function_decl *> subjects;
@@ -596,21 +625,55 @@ bool type_checker::check(ast_program &program) {
     if (!declaration || declaration->kind != ast_node_kind::function_decl_node) continue;
     auto &fn = static_cast<ast_function_decl &>(*declaration);
     fn.checked_proofs = false;
-    if (!fn.proof_clauses.empty()) subjects.push_back(&fn);
+    if (fn.has_contract()) subjects.push_back(&fn);
   }
-  requires_proof_check_ = !subjects.empty();
+  requires_proof_check_ = !subjects.empty() || !invariant_loops_.empty();
+  if (!features_.proofs && requires_proof_check_) {
+    const ast_node &first = subjects.empty()
+        ? static_cast<const ast_node &>(*invariant_loops_.front())
+        : static_cast<const ast_node &>(*subjects.front());
+    diagnostics_.push_back({first.line, "Proof contracts are disabled by --no-proofs",
+                            first.source_file, "Enable --proofs to check these obligations."});
+  }
   if (diagnostics_.empty()) {
     for (const auto *fn : subjects) {
-      if (auto error = check_properties(*fn)) {
+      if (auto error = check_properties(*fn, proof_calls_, record)) {
         diagnostics_.push_back({error->line, "Proof of '" + fn->name + "' failed: " +
             error->message, fn->source_file, {}});
         break;
       }
     }
-    if (diagnostics_.empty())
+    // Only a call actually visited by symbolic execution has a path proof.
+    // An enclosing declaration alone tells us nothing about nested lambdas,
+    // tests, examples or other execution contexts.
+    if (diagnostics_.empty()) {
+      for (auto *call : partial_calls_) {
+        const auto &edge = proof_calls_.at(call);
+        if (edge.discharged) continue;
+        if (auto error = check_closed_call(*call, proof_calls_, record)) {
+          diagnostics_.push_back({error->line, "Call to '" + edge.target->name +
+              "' failed: " + error->message, edge.source_file, {}});
+          break;
+        }
+      }
+    }
+    if (diagnostics_.empty()) {
+      for (const auto *loop : invariant_loops_) {
+        if (!loop->checked_invariants) {
+          add_error(loop->line, "Loop invariant needs a verified function body");
+          break;
+        }
+      }
+    }
+    if (diagnostics_.empty()) {
       for (auto *fn : subjects) fn->checked_proofs = true;
+      for (auto *fn : effects.subjects) fn->checked_effects = true;
+      for (auto *call : partial_calls_) call->checked_preconditions = true;
+    }
   }
   if (!diagnostics_.empty()) {
+    if (record) *record = {};
+    for (auto *loop : invariant_loops_) loop->checked_invariants = false;
     for (auto *expression : ownership.expressions) expression->checked_ownership = false;
     for (auto *function : ownership.functions) function->checked_ownership = false;
     for (auto *call : checked_parallel_calls_) {
@@ -1244,6 +1307,12 @@ bool type_checker::are_types_compatible(const type_info &t1,
                    t2.name + "'");
   }
 
+  // The proof assumes a real, typed array. Preserve its representation
+  // through nested containers, conditional joins, and writes as well as calls.
+  if (has_array_contracts_ && (t1.name.find("array<i64>") != std::string::npos ||
+                               t2.name.find("array<i64>") != std::string::npos))
+    return resolve_type(t1.name).name == resolve_type(t2.name).name;
+
   // Aggregate/function containers holding classes are invariant. In
   // particular a single-letter class name must not become a generic wildcard.
   if (type_contains_class(t1.name) || type_contains_class(t2.name))
@@ -1711,6 +1780,20 @@ bool type_checker::check_assignment_type(const type_info &expected,
   }
   const auto target = resolve_type(expected.name).name;
   const auto source = resolve_type(actual.name).name;
+  // A legacy wildcard cannot establish the representation a checked array
+  // read relies on. A fresh empty array takes its type from its destination.
+  if (has_array_contracts_ && target.rfind("array<", 0) == 0 &&
+      target.find("array<i64>") != std::string::npos && value &&
+      value->kind == ast_node_kind::array_literal_expr_node &&
+      static_cast<const ast_array_literal_expr &>(*value).elements.empty()) {
+    value->inferred_type = target;
+    return true;
+  }
+  if ((has_preconditions_ || has_array_contracts_) && parse_callable_signature(target) &&
+      !parse_callable_signature(source)) {
+    if (value) add_error(value->line, "A callback needs a function value to preserve preconditions");
+    return false;
+  }
   if (value && value->kind == ast_node_kind::call_expr_node &&
       !check_dynamic_enum_payload(static_cast<ast_call_expr &>(*value), target)) return false;
   if (target == "anything") {
@@ -2804,6 +2887,14 @@ void type_checker::visit(ast_program &p) {
     }
     const auto qualified = declaration_module.empty() ? name : declaration_module + "::" + name;
     const auto [previous, inserted] = declaration_owners.emplace(qualified, declaration.get());
+    if (!inserted && declaration->kind == ast_node_kind::function_decl_node &&
+        previous->second->kind == declaration->kind &&
+        (static_cast<const ast_function_decl &>(*declaration).has_contract() ||
+         static_cast<const ast_function_decl &>(*previous->second).has_contract())) {
+      diagnostic_source_scope source_scope(diagnostic_source_file_, declaration->source_file);
+      add_error(declaration->line, "Duplicate declaration of contracted function '" + qualified + "'");
+      declaration_conflict = true;
+    }
     if (!inserted && previous->second->kind != declaration->kind) {
       diagnostic_source_scope source_scope(diagnostic_source_file_, declaration->source_file);
       add_error(declaration->line, "Declaration '" + qualified +
@@ -2827,6 +2918,16 @@ void type_checker::visit(ast_program &p) {
           : global_module + "::" + variable.name, &variable);
     } else if (declaration->kind == ast_node_kind::function_decl_node) {
       const auto &function = static_cast<const ast_function_decl &>(*declaration);
+      has_preconditions_ |= !function.preconditions.empty();
+      has_effect_limits_ |= std::any_of(function.annotations.begin(), function.annotations.end(),
+          [](const auto &a) { return a.has_name("effects"); });
+      if (!function.preconditions.empty() &&
+          ((global_module.empty() &&
+            (function.name == "panic" || function.name.rfind("__ritual_", 0) == 0)) ||
+           function.name.rfind("ny_mimic", 0) == 0)) {
+        diagnostic_source_scope source_scope(diagnostic_source_file_, function.source_file);
+        add_error(function.contract_line(), "Runtime hooks cannot declare input preconditions");
+      }
       function_declaration_names_[&function] = global_module.empty() ? function.name
           : global_module + "::" + function.name;
     } else if (declaration->kind == ast_node_kind::import_decl_node) {
@@ -3048,6 +3149,11 @@ void type_checker::visit(ast_program &p) {
     } else if (decl->kind == ast_node_kind::function_decl_node) {
       auto &function = static_cast<ast_function_decl &>(*decl);
       normalize_signature(function, {});
+      // Check canonical signatures so aliases carry the same obligations.
+      if (function.has_contract()) {
+        for (const auto &param : function.params)
+          if (param.type_name == "array<i64>") has_array_contracts_ = true;
+      }
       refresh_callable(function, function.name, true);
     } else if (decl->kind == ast_node_kind::impl_decl_node) {
       auto &impl = static_cast<ast_impl_decl &>(*decl);
@@ -3415,6 +3521,8 @@ void type_checker::visit(ast_function_decl &p) {
 
   // Bind parameter uses in guards and predicates for the same source index
   // used by the editor. The result has its own scope in each predicate.
+  for (auto &requirement : p.preconditions)
+    if (requirement.predicate) requirement.predicate->accept(*this);
   for (auto &clause : p.proof_clauses) {
     if (clause.guard) clause.guard->accept(*this);
     symbols_.enter_scope();
@@ -3429,8 +3537,12 @@ void type_checker::visit(ast_function_decl &p) {
     if (clause.predicate) clause.predicate->accept(*this);
     symbols_.leave_scope();
   }
+  p.invariant_lines.clear();
   if (p.body) {
+    auto *previous_owner = proof_owner_;
+    proof_owner_ = &p;
     p.body->accept(*this);
+    proof_owner_ = previous_owner;
   }
 
   symbols_.leave_scope();
@@ -3538,6 +3650,9 @@ void type_checker::visit(ast_variable_decl &p) {
     candidate_type = resolved.has_value() ? *resolved : *p.type_name;
     var_type_name = resolve_type(candidate_type).name;
     type_info declared_type = {var_type_name, true};
+    if (!p.initializer && !checking_tuple_binding_ && has_array_contracts_ &&
+        var_type_name.rfind("array<", 0) == 0 && var_type_name.find("array<i64>") != std::string::npos)
+      add_error(p.line, "A checked array requires an initial value, use [] for an empty array");
     if (!p.initializer && !checking_tuple_binding_ && type_requires_dynamic_initialization(var_type_name)) {
       p.rejected_dynamic_initializer = true;
       add_error(p.line, "Binding of type '" + var_type_name +
@@ -4670,6 +4785,16 @@ void type_checker::visit(ast_struct_literal_expr &e) {
 }
 
 void type_checker::visit(ast_while_stmt &s) {
+  s.checked_invariants = false;
+  if (!s.invariants.empty()) {
+    invariant_loops_.push_back(&s);
+    if (!proof_owner_ || !proof_owner_->has_contract())
+      add_error(s.invariants.front().line, "Loop invariants require a function contract");
+    for (const auto &clause : s.invariants) {
+      if (proof_owner_) proof_owner_->invariant_lines.emplace_back(s.line, clause.line);
+      if (clause.predicate) clause.predicate->accept(*this);
+    }
+  }
   if (s.condition) {
     s.condition->accept(*this);
     if (last_expr_type_ && last_expr_type_->name != "bool" &&
@@ -5018,6 +5143,11 @@ void type_checker::visit(ast_for_in_stmt &s) {
 }
 
 void type_checker::visit(ast_loop_stmt &s) {
+  if (s.pattern_loop && !features_.pattern_loops) {
+    requires_feature_check_ = true;
+    add_error(s.line, "Pattern loops are disabled by --no-pattern-loops",
+              "Enable --pattern-loops or use an explicit loop and match.");
+  }
   bool prev_loop = in_loop_;
   in_loop_ = true;
   control_contexts_.push_back({&s, true, false, {}});
@@ -5454,6 +5584,8 @@ bool type_checker::check_runtime_primitive(ast_call_expr &e) {
     return true;
   }
   const auto &function = static_cast<const ast_function_decl &>(*worker->defining_node);
+  if (!function.preconditions.empty())
+    add_error(e.line, "parallel_map requires a worker without preconditions");
   if (!function.generic_params.empty() || function.params.size() != 1 || !function.body)
     add_error(e.line, "parallel_map worker must be a nongeneric source function with one scalar parameter");
   if (!is_symbol_visible(worker, current_module_.value_or("")))
@@ -5476,6 +5608,7 @@ bool type_checker::check_runtime_primitive(ast_call_expr &e) {
   last_expr_type_ = type_info{"array<" + output + ">", true};
   e.inferred_type = last_expr_type_->name;
   if (diagnostics_.size() == start_errors) {
+    if (has_effect_limits_) parallel_roots_.push_back(&function);
     e.parallel_worker = worker->name;
     e.parallel_input_type = input;
     e.parallel_output_type = output;
@@ -5601,6 +5734,7 @@ static callable_parameter_contract callable_parameters(
 }
 
 void type_checker::visit(ast_call_expr &e) {
+  e.checked_preconditions = false;
   // Dotted namespace syntax is the same static call as `module::function`.
   // Normalize only a proven namespace receiver, before any argument or method
   // checking; lexical object receivers retain their ordinary member path.
@@ -5681,9 +5815,9 @@ void type_checker::visit(ast_call_expr &e) {
   e.class_instance_call = false;
   e.class_argument_types.clear();
   const bool saved_class_call = checking_class_call_;
-  const auto *saved_direct_callee = direct_call_callee_;
+  const auto *saved_direct_callee = direct_call_;
   checking_class_call_ = true;
-  direct_call_callee_ = e.callee.get();
+  direct_call_ = &e;
   if (e.callee && !bounded_receiver)
     e.callee->accept(*this);
   if (e.callee && e.callee->inferred_type == std::optional<std::string>("anything")) {
@@ -5692,7 +5826,7 @@ void type_checker::visit(ast_call_expr &e) {
     e.rejected_dynamic_operation = message;
   }
   checking_class_call_ = saved_class_call;
-  direct_call_callee_ = saved_direct_callee;
+  direct_call_ = saved_direct_callee;
   const bool signature_eligible = signature_selected && diagnostics_.size() == signature_errors;
 
   // A direct `ref local` argument can mean an object handle or a caller binding.
@@ -6442,6 +6576,23 @@ void type_checker::visit(ast_call_expr &e) {
       if (s->kind == symbol_kind::function_symbol) {
         if (!order_named_arguments(callable_parameters(s->params))) return;
         validate_call_arity(*s, e.args.size(), id->name);
+        if (s->defining_node && s->defining_node->kind == ast_node_kind::function_decl_node) {
+          const auto *target = static_cast<const ast_function_decl *>(s->defining_node);
+          if (has_effect_limits_ && proof_owner_)
+            effect_callees_[proof_owner_].push_back(target);
+          if (target->has_contract()) {
+            auto exact = function_declaration_names_.find(target);
+            if (exact == function_declaration_names_.end() || id->resolved_function_name != exact->second) {
+              add_error(e.line, "Contracted call needs an exact free function target");
+            } else {
+              const auto [edge, inserted] = proof_calls_.emplace(
+                  &e, proof_call{target, diagnostic_source_file_, false, proof_owner_});
+              if (edge->second.target != target)
+                add_error(e.line, "Contracted call has inconsistent targets");
+              if (inserted && !target->preconditions.empty()) partial_calls_.push_back(&e);
+            }
+          }
+        }
         std::map<std::string, std::string> substitutions;
 
         const auto generic_inference_errors = diagnostics_.size();
@@ -6686,6 +6837,11 @@ void type_checker::visit(ast_call_expr &e) {
           apply_argument_array_context(callable, {});
           last_expr_type_ = resolve_type(signature->second);
         } else {
+          // Legacy indirect NIL calls can resolve a text slot as a function
+          // name. Without a callable signature there is no static target or
+          // opportunity to enforce its input domain.
+          if (has_preconditions_ || has_array_contracts_)
+            add_error(e.line, "Calling a variable without a function type cannot prove preconditions or array types");
           last_expr_type_ = type_any;
         }
       }
@@ -7705,7 +7861,11 @@ void type_checker::visit(ast_identifier_expr &e) {
         if (found != function_declaration_names_.end())
           e.resolved_function_name = found->second;
       }
-      if (direct_call_callee_ != &e && std::any_of(value.params.begin(), value.params.end(),
+      const bool direct = direct_call_ && direct_call_->callee.get() == &e;
+      if (value.defining_node && !direct &&
+          !static_cast<const ast_function_decl *>(value.defining_node)->preconditions.empty())
+        add_error(e.line, "Functions with preconditions must be called directly");
+      if (!direct && std::any_of(value.params.begin(), value.params.end(),
             [](const ast_param &parameter) { return parameter.is_ref; }))
         add_error(e.line, "Functions with reference parameters must be called directly; reference-parameter function values are unavailable");
       e.checked_callable_parameters = callable_parameters(value.params);
@@ -8443,7 +8603,10 @@ void type_checker::visit(ast_array_literal_expr &e) {
   // Recheck every element against the final width: a previously compatible
   // bool/i32 pair does not make bool compatible with a later i64 element.
   for (const auto &type : element_types) {
-    if (!are_types_compatible(*elem_type, type)) {
+    // An untyped element must not acquire i64 storage from a sibling.
+    const bool wildcard = has_array_contracts_ && elem_type->name == "i64" &&
+                          (type.name == "any" || type.name == "<unknown>");
+    if (wildcard || !are_types_compatible(*elem_type, type)) {
       const std::string message = "Array element type mismatch. Expected '" +
           elem_type->name + "', got '" + type.name + "'";
       add_error(e.line, message);

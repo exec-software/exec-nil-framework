@@ -1,0 +1,37 @@
+book examples.shipping
+
+!!! Charge 500 cents for the first kilogram, then 125 per started half kilogram.
+extra-steps receives grams as number returns number begin paragraph
+    when grams is at most 1000 then
+        give 0
+    end when
+    give (grams minus 1000 plus 499) over 500
+end paragraph
+
+!!! Invalid weights get no quote. Express service adds 350 cents.
+note effects with none
+public shipping-cents receives grams as number, express as boolean returns number begin paragraph
+    when grams is at most 0 or grams is greater than 20000 then
+        give minus 1
+    end when
+    value base-fee is 500 plus 125 times (extra-steps with grams)
+    when express then
+        give base-fee plus 350
+    end when
+    give base-fee
+end paragraph
+
+@effects(output)
+show-quote receives grams as number, express as boolean begin paragraph
+    say shipping-cents with grams being grams, express being express
+end paragraph
+
+main returns override integer begin paragraph
+    evaluate show-quote with 1000, no
+    evaluate show-quote with 1001, no
+    evaluate show-quote with 1500, yes
+    evaluate show-quote with 1501, yes
+    evaluate show-quote with 20000, no
+    evaluate show-quote with 20001, yes
+    give 0
+end paragraph

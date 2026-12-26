@@ -969,6 +969,14 @@ std::shared_ptr<ast_decl> parser::parse_text_pattern_declaration(visibility_kind
 
 std::shared_ptr<ast_decl> parser::parse_declaration() {
   const auto collected_annotations = parse_leading_annotations();
+  const auto visibility = parse_visibility_modifier();
+  // Reject misplaced effect promises before any compatibility path can
+  // discard the annotations or synthesize a function for a statement.
+  for (const auto &annotation : collected_annotations) {
+    if (!annotation.has_name("effects")) continue;
+    if (!check(token_kind::fn_kw) && !check(token_kind::function_kw))
+      add_error_at_line(annotation.line, "Effect limits require a free function declaration");
+  }
 
   // Handle `end module` or stray `end` tokens which may appear in some
   // stdlib sources as an explicit module terminator. Historically some
@@ -991,9 +999,6 @@ std::shared_ptr<ast_decl> parser::parse_declaration() {
       return nullptr;
     }
   }
-
-  // stream and maps to the enum values.
-  visibility_kind visibility = parse_visibility_modifier();
 
   if (check(token_kind::identifier) && peek().lexeme == "pattern" &&
       pos_ + 1 < tokens_.size() && tokens_[pos_ + 1].kind == token_kind::identifier) {
@@ -1504,14 +1509,16 @@ parser::parse_function_declaration(visibility_kind vis, bool is_abstract,
     return_type = symbol_table_.canonicalize_type_name(type_str);
   }
 
-  // Parse optional where clause
-  auto where_constraints = parse_where_clause();
-  validate_where_parameters(generic_params, where_constraints);
-  // Merge where constraints into generic params
-  for (auto &gp : generic_params) {
-    if (where_constraints.count(gp.name)) {
-      auto &bounds = where_constraints[gp.name];
-      gp.bounds.insert(gp.bounds.end(), bounds.begin(), bounds.end());
+  // 'where T: Trait' constrains a type. Parse 'where (predicate)' below,
+  // after the function's value parameters have entered scope.
+  if (check(token_kind::where_kw) && !check_ahead(token_kind::left_paren)) {
+    auto where_constraints = parse_where_clause();
+    validate_where_parameters(generic_params, where_constraints);
+    for (auto &gp : generic_params) {
+      if (where_constraints.count(gp.name)) {
+        auto &bounds = where_constraints[gp.name];
+        gp.bounds.insert(gp.bounds.end(), bounds.begin(), bounds.end());
+      }
     }
   }
 
@@ -1565,6 +1572,15 @@ parser::parse_function_declaration(visibility_kind vis, bool is_abstract,
     symbol_table_.insert_symbol(ps);
   }
 
+  while (match(token_kind::where_kw)) {
+    ast_precondition condition;
+    condition.line = previous().line;
+    consume(token_kind::left_paren, "Expected '(' before the input condition");
+    condition.predicate = parse_expression();
+    consume(token_kind::right_paren, "Expected ')' after the input condition");
+    fn->preconditions.push_back(std::move(condition));
+  }
+
   // This pair starts a function contract only here. Ordinary assert.method
   // statements and attached property tests keep their existing grammars.
   while (check(token_kind::assert_kw) && check_ahead(token_kind::property_kw)) {
@@ -1612,8 +1628,8 @@ parser::parse_function_declaration(visibility_kind vis, bool is_abstract,
     }
   }
 
-  if (is_intrinsic && !fn->proof_clauses.empty())
-    add_error_at_line(fn->proof_clauses.front().line,
+  if (is_intrinsic && fn->has_contract())
+    add_error_at_line(fn->contract_line(),
                       "Intrinsic and interop declarations cannot carry proof clauses");
 
   // If intrinsic (or abstract) and no brace, assume no body (bodiless declaration)
@@ -1661,8 +1677,8 @@ parser::parse_function_declaration(visibility_kind vis, bool is_abstract,
         k == token_kind::module_kw || k == token_kind::import_kw ||
         k == token_kind::trait_kw || k == token_kind::annotation) {
       // Bodiless forward declaration
-      if (!fn->proof_clauses.empty())
-        add_error_at_line(fn->proof_clauses.front().line,
+      if (fn->has_contract())
+        add_error_at_line(fn->contract_line(),
                           "A proof requires a function body");
       symbol_table_.leave_scope();
       return fn;
@@ -1698,6 +1714,8 @@ parser::parse_function_declaration(visibility_kind vis, bool is_abstract,
       // Handle annotations inside VB-style function bodies (e.g. @intrinsic("..."))
       // These are not statements — parse them and attach to the function node.
       if (check(token_kind::annotation)) {
+        if (peek().lexeme == "@effects")
+          add_error(peek(), "Effect limits must precede the function declaration");
         std::string ann_str = advance().lexeme; // consume '@name'
         if (match(token_kind::left_paren)) {
           ann_str += "(";
@@ -2217,6 +2235,9 @@ parser::parse_module_declaration(visibility_kind vis) {
 
 std::shared_ptr<ast_stmt> parser::parse_statement() {
   const auto stmt_annotations = parse_leading_annotations();
+  for (const auto &annotation : stmt_annotations)
+    if (annotation.has_name("effects"))
+      add_error_at_line(annotation.line, "Effect limits cannot annotate a statement");
   if (!stmt_annotations.empty() && ny::is_debug_enabled()) {
     // Log for debugging; later phases will pick up annotations from the AST
     // or symbol table when we add those fields.
@@ -2663,6 +2684,22 @@ std::shared_ptr<ast_stmt> parser::parse_while_statement() {
   // Optionally consume 'do' keyword (e.g., "while condition do ... end while")
   match(token_kind::do_kw);
 
+  // The loop form has no result binding. Ordinary assert.method calls
+  // remain executable statements, including at the start of the body.
+  std::vector<ast_precondition> invariants;
+  while (check(token_kind::assert_kw) && check_ahead(token_kind::property_kw)) {
+    const auto start = advance();
+    advance(); // property
+    if (pattern)
+      add_error(start, "Loop invariants require an ordinary while condition");
+    consume(token_kind::left_paren, "Expected '(' before the loop invariant");
+    if (check(token_kind::right_paren) || check(token_kind::end_kw) || is_at_end())
+      add_error(peek(), "Expected a loop invariant expression");
+    else
+      invariants.push_back({parse_expression(), start.line});
+    consume(token_kind::right_paren, "Expected ')' after the loop invariant");
+  }
+
   // Parse body until 'end while'
   auto body_block = std::make_shared<ast_block_stmt>(while_tok.line);
   bool terminated = false;
@@ -2691,7 +2728,9 @@ std::shared_ptr<ast_stmt> parser::parse_while_statement() {
   if (pattern)
     return make_pattern_loop(std::move(*pattern), std::move(cond),
                              std::move(body_block), while_tok.line);
-  return std::make_shared<ast_while_stmt>(cond, body_block, while_tok.line);
+  auto loop = std::make_shared<ast_while_stmt>(cond, body_block, while_tok.line);
+  loop->invariants = std::move(invariants);
+  return loop;
 }
 
 std::shared_ptr<ast_stmt> parser::parse_for_statement() {
@@ -5205,8 +5244,8 @@ std::shared_ptr<ast_decl> parser::parse_impl_declaration() {
     if (decl) {
       if (decl->kind == ast_node_kind::function_decl_node) {
         auto method = std::static_pointer_cast<ast_function_decl>(decl);
-        if (!method->proof_clauses.empty())
-          add_error_at_line(method->proof_clauses.front().line,
+        if (method->has_contract())
+          add_error_at_line(method->contract_line(),
                             "Only free functions can declare proof clauses");
         methods.push_back(method);
       } else {
@@ -5378,8 +5417,8 @@ parser::parse_class_declaration(visibility_kind visibility, bool is_abstract) {
                                              member_annotations);
       if (decl) {
         auto fn = std::static_pointer_cast<ast_function_decl>(decl);
-        if (!fn->proof_clauses.empty())
-          add_error_at_line(fn->proof_clauses.front().line,
+        if (fn->has_contract())
+          add_error_at_line(fn->contract_line(),
                             "Only free functions can declare proof clauses");
         fn->is_virtual = is_virtual;
         fn->is_abstract = is_abstract_method;

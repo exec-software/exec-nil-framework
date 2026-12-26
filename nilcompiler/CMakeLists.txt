@@ -40,6 +40,7 @@ set(NILCOMPILER_CORE_SOURCES
     src/type_checker.cpp
     src/proof_check.cpp
     src/ownership_check.cpp
+    src/effect_check.cpp
     src/owned_contract.cpp
     src/concurrency_contract.cpp
     src/nil_loader.cpp

@@ -22,6 +22,19 @@ struct reflected_declaration {
   int line = 0, parent_id = -1;
   bool is_public = false, semantic_checked = false;
 };
+struct reflected_effect {
+  int owner_id, line;
+  effect_limit limit;
+  bool verified;
+};
+struct reflected_precondition {
+  int owner_id, line;
+  bool verified;
+};
+struct reflected_invariant {
+  int owner_id, loop_line, line;
+  bool verified;
+};
 struct reflected_property {
   int owner_id, line;
   bool conditional, verified;
@@ -32,10 +45,19 @@ struct reflected_annotation {
   int line;
   std::optional<std::vector<annotation_argument>> typed_arguments;
 };
+struct proof_record;
+struct proof_source_unit {
+  const ast_program &program;
+  const std::string &path;
+  bool original_spans;
+};
 struct analysis_session {
   std::string primary_path, logical_path, language, stdin_source;
   bool source_stdin = false, workspace_stdin = false, semantic_checked = false, truncated = false;
   bool semantic_requested = false;
+  bool proof_requested = false;
+  std::string proof_snapshot;
+  void capture_proofs(const proof_record &record, const std::vector<proof_source_unit> &units);
   bool semantic_binary_dependencies = false;
   std::optional<semantic_index> semantics;
   std::optional<std::size_t> completion_cursor;
@@ -68,6 +90,9 @@ struct analysis_session {
   std::size_t diagnostic_bytes = 0;
   std::vector<reflected_declaration> declarations;
   std::vector<reflected_annotation> annotations;
+  std::vector<reflected_precondition> preconditions;
+  std::vector<reflected_effect> effects;
+  std::vector<reflected_invariant> invariants;
   std::vector<reflected_property> properties;
   void add(std::string code, std::string severity, std::string message,
            const std::string &path = {}, int line = 0, int column = 0,

@@ -52,9 +52,11 @@ explicit result exit.
 ## Ownership and tooling
 
 Case-local owners and borrows are cleaned up at case boundaries and transfers
-of control. Movement of an outer owner across switch paths remains
-conservatively rejected. Broader move-state joins require separate ownership
-work rather than assumptions based on a fallthrough path.
+of control. The [ownership checker](../advanced/owned-buffers.md#moves-across-branches)
+now combines direct entry and fallthrough for each statement case, and
+collects exits at the exact loop or switch selected by the type checker.
+Value switches still forbid moving an outer owner because the surrounding
+expression can be skipped or evaluated repeatedly.
 
 Editor indexing visits nested value switches, including switches inside call
 arguments and initializers. Case locals stay confined to their case scopes.
