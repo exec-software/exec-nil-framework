@@ -353,6 +353,15 @@ private:
       unsigned depth = 0);
   const symbol *find_trait(const std::string &name);
   void register_trait_implementation(ast_impl_decl &impl);
+  void prepare_trait_members(ast_program &program);
+  void prepare_trait_impl(ast_impl_decl &impl);
+  bool valid_associated_binding(const std::string &type);
+  bool contains_projection(const std::string &name) const;
+  std::optional<std::string> associated_projection(const std::string &name);
+  std::map<std::string, std::vector<const ast_impl_decl *>> associated_owners_;
+  std::map<std::string, std::string> scoped_items_;
+  std::map<const ast_node *, const ast_impl_decl *> generic_receivers_;
+  void collect_binding_bounds(trait_implementation &impl, const std::string &type);
 
   // Generic type helpers (member resolution is private)
   std::optional<std::string>

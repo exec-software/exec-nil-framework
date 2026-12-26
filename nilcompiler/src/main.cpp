@@ -430,6 +430,8 @@ static void print_usage(std::ostream &out = std::cerr) {
       << "  -h, --help                     Show this help\n"
       << "\nLanguage features for compilation and --analyze (enabled by default, last setting wins):\n"
       << "  --branch-ownership, --no-branch-ownership  Track ownership across branch exits\n"
+      << "  --associated-types, --no-associated-types  Allow trait type declarations and bindings\n"
+      << "  --trait-defaults, --no-trait-defaults      Allow default trait method bodies\n"
       << "  --effects, --no-effects                    Allow checked scalar effect limits\n"
       << "  --proofs, --no-proofs                      Allow checked proof obligations\n"
       << "  --pattern-loops, --no-pattern-loops        Allow pattern matching in loops\n"

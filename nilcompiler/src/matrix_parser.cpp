@@ -1098,15 +1098,12 @@ parser::parse_paragraph(bool is_public, int line, const std::string &name,
     params.insert(params.begin(), receiver);
   }
 
-  const bool body_forbidden = context == paragraph_context::contract_member;
-  const bool body_optional = body_forbidden || is_abstract;
+  const bool body_optional = context == paragraph_context::contract_member || is_abstract;
 
   std::shared_ptr<ny::ast_stmt> body;
   if (check(kw::begin)) {
-    if (body_forbidden)
-      error(peek(), "a contract member is a signature and has no body",
-            "default method bodies are rejected in Ny, so Matrix has no "
-            "spelling for one");
+    if (context == paragraph_context::contract_member && is_abstract)
+      error(peek(), "an abstract contract member cannot have a default body");
     advance(); // 'begin'
     if (!expect(kw::paragraph, "after 'begin'")) return nullptr;
     body = parse_block(kw::paragraph);
@@ -1521,18 +1518,15 @@ std::shared_ptr<ny::ast_decl> parser::parse_declaration() {
     }
     const kw closing = peek(1).is(kw::extension) ? kw::extension
                                                  : kw::implementation;
-    return parse_implementation(line, target_name == name
-                                          ? resolve_name(name) : target_name,
-                                std::move(generics), contract, closing);
+    return parse_implementation(line, target_name, std::move(generics),
+                                contract, closing);
   }
   if (check(kw::begin) &&
       (peek(1).is(kw::implementation) || peek(1).is(kw::extension))) {
     refuse_annotations("an implementation or extension");
     const kw closing = peek(1).is(kw::extension) ? kw::extension
                                                  : kw::implementation;
-    return parse_implementation(line, target_name == name
-                                          ? resolve_name(name) : target_name,
-                                std::move(generics), std::nullopt, closing);
+    return parse_implementation(line, target_name, std::move(generics), std::nullopt, closing);
   }
 
   if (match(kw::means)) {
@@ -1728,14 +1722,15 @@ parser::parse_class(bool is_public, bool is_abstract, int line,
   return decl;
 }
 
-// '<name> begin contract' ... 'end contract'. Members are signatures only:
-// default bodies are rejected in Ny and therefore have no Matrix spelling.
+// A contract can declare an associated type, require a paragraph or
+// provide its default body with the usual 'begin paragraph' spelling.
 std::shared_ptr<ny::ast_decl>
 parser::parse_contract(bool is_public, int line, const std::string &name,
                        std::vector<ny::ast_generic_param> generics) {
   advance(); // 'begin'
   advance(); // 'contract'
 
+  std::vector<ny::ast_trait_type> associated_types;
   std::vector<std::shared_ptr<ny::ast_function_decl>> methods;
   for (;;) {
     skip_terminators();
@@ -1747,15 +1742,28 @@ parser::parse_contract(bool is_public, int line, const std::string &name,
       advance(); advance(); skip_terminators();
       break;
     }
+    if (match(kw::type)) {
+      if (!peek().is_name()) {
+        expected_name("after 'type' in a contract");
+        continue;
+      }
+      const auto &member = advance();
+      associated_types.push_back({nil_symbol(member.lexeme), std::nullopt, member.line});
+      if (match(kw::is)) {
+        error(previous(), "bind the associated type in the implementation");
+        parse_type();
+      }
+      continue;
+    }
     const size_t before = pos_;
     if (auto method = parse_member(paragraph_context::contract_member))
       methods.push_back(method);
     if (pos_ == before) advance();
   }
-  return std::make_shared<ny::ast_trait_decl>(resolve_name(name),
-                                              std::move(generics),
-                                              std::move(methods), is_public,
-                                              line);
+  auto decl = std::make_shared<ny::ast_trait_decl>(
+      resolve_name(name), std::move(generics), std::move(methods), is_public, line);
+  decl->associated_types = std::move(associated_types);
+  return decl;
 }
 
 // 'begin implementation' and 'begin extension' both lower to an impl block.
@@ -1770,6 +1778,7 @@ parser::parse_implementation(int line, const std::string &target,
   advance(); // 'begin'
   advance(); // 'implementation' or 'extension'
 
+  std::vector<ny::ast_trait_type> associated_types;
   std::vector<std::shared_ptr<ny::ast_function_decl>> methods;
   for (;;) {
     skip_terminators();
@@ -1782,6 +1791,18 @@ parser::parse_implementation(int line, const std::string &target,
     if (check(kw::end) && peek(1).is(closing_kind)) {
       advance(); advance(); skip_terminators();
       break;
+    }
+    if (match(kw::type)) {
+      if (!peek().is_name()) {
+        expected_name("after 'type' in an implementation");
+        continue;
+      }
+      const auto &member = advance();
+      if (expect(kw::is, "after an associated type name")) {
+        if (auto type = parse_type())
+          associated_types.push_back({nil_symbol(member.lexeme), std::move(type), member.line});
+      }
+      continue;
     }
     if (check(kw::field)) {
       // An extension may not add a field: that is a storage-layout change,
@@ -1797,9 +1818,21 @@ parser::parse_implementation(int line, const std::string &target,
       methods.push_back(method);
     if (pos_ == before) advance();
   }
-  return std::make_shared<ny::ast_impl_decl>(target, std::move(contract),
-                                             std::move(generics),
-                                             std::move(methods), line);
+  // Both named contracts and inherent methods need the complete receiver
+  // type for specialization, including the native self parameter.
+  auto receiver = target.find('<') == std::string::npos ? resolve_name(target) : target;
+  if (!generics.empty()) {
+    receiver += "<";
+    for (size_t i = 0; i < generics.size(); ++i) {
+      if (i) receiver += ", ";
+      receiver += generics[i].name;
+    }
+    receiver += ">";
+  }
+  auto decl = std::make_shared<ny::ast_impl_decl>(
+      receiver, std::move(contract), std::move(generics), std::move(methods), line);
+  decl->associated_types = std::move(associated_types);
+  return decl;
 }
 
 // ---------------------------------------------------------------------------

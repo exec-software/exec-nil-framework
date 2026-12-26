@@ -30,6 +30,15 @@ Hello from Ny
 
 The checked-in source is [`tests/smoke/hello.ny`](../tests/smoke/hello.ny).
 
+## Iterator items and default methods
+
+The [Ny](traits/iterator.ny) and [Matrix](traits/iterator.matrix) programs
+print the times a flashing beacon is on. The timeline yields milliseconds
+and the beacon yields booleans. Both use the same [trait](../docs/language-reference/traits.md)
+method `take` to read the current item and advance. The timeline overrides
+the default stride of one with a 250 ms interval. Six samples starting at
+125 ms print `125`, `625` and `1125` on separate lines.
+
 ## Shipping costs and effect limits
 
 The [Ny](effects/shipping.ny) and [Matrix](effects/shipping.matrix)

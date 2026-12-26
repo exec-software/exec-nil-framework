@@ -38,6 +38,8 @@ set(NILCOMPILER_CORE_SOURCES
     src/keyring_support.cpp
     src/preprocessor.cpp
     src/type_checker.cpp
+    src/trait_members.cpp
+    src/trait_default.cpp
     src/proof_check.cpp
     src/ownership_check.cpp
     src/effect_check.cpp

@@ -561,6 +561,9 @@ private:
   std::map<std::string, std::vector<const ast_impl_decl *>>
       generic_impl_decls_;
 
+  std::map<std::string, std::vector<const ast_impl_decl *>> associated_owners_;
+  void specialize_associated_types(std::map<std::string, std::string> &substitutions) const;
+
   // Generics support
   struct specialization_request {
     std::string generic_fn_name;

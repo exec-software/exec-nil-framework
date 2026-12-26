@@ -310,6 +310,7 @@ void analysis_session::reflect(const ast_program &program, const std::string &pa
     r.is_public = d.is_public(); r.semantic_checked = semantic_checked;
     const std::vector<ast_struct_field> *fields = nullptr;
     const std::vector<std::shared_ptr<ast_function_decl>> *methods = nullptr;
+    const std::vector<ast_trait_type> *type_members = nullptr;
     const ast_function_decl *function = nullptr;
     const ast_enum_decl *enumeration = nullptr;
     switch (d.kind) {
@@ -332,12 +333,14 @@ void analysis_session::reflect(const ast_program &program, const std::string &pa
       r.kind = "enum"; r.name = enumeration->name; break;
     case ast_node_kind::trait_decl_node: {
       const auto &t = static_cast<const ast_trait_decl &>(d);
-      r.kind = "trait"; r.name = t.name; methods = &t.methods; break;
+      r.kind = "trait"; r.name = t.name; methods = &t.methods;
+      type_members = &t.associated_types; break;
     }
     case ast_node_kind::impl_decl_node: {
       const auto &i = static_cast<const ast_impl_decl &>(d);
       r.kind = "implementation"; r.name = i.target_type;
-      r.type_name = i.trait_name.value_or(""); methods = &i.methods; break;
+      r.type_name = i.trait_name.value_or(""); methods = &i.methods;
+      type_members = &i.associated_types; break;
     }
     case ast_node_kind::type_alias_decl_node: {
       const auto &t = static_cast<const ast_type_alias_decl &>(d);
@@ -352,6 +355,15 @@ void analysis_session::reflect(const ast_program &program, const std::string &pa
     r.qualified_name = join(scope, r.name);
     const int id = append(r, &d);
     if (id < 0) return;
+    if (type_members) for (const auto &item : *type_members) {
+      const auto bytes = sizeof(reflected_associated_type) + item.name.size() +
+                         (item.type_name ? item.type_name->size() : 0);
+      if (associated_types.size() >= declaration_limit || !reserve_bytes(bytes)) {
+        truncated = true;
+        return;
+      }
+      associated_types.push_back({id, source_line(item.line), item.name, item.type_name});
+    }
     if (function && function->declared_effects) {
       if (effects.size() >= declaration_limit || !reserve_bytes(sizeof(reflected_effect))) {
         truncated = true;
@@ -396,7 +408,22 @@ void analysis_session::reflect(const ast_program &program, const std::string &pa
     if (enumeration) for (const auto &v : enumeration->variants)
       if (append({"variant", v.name, join(r.qualified_name, v.name), v.associated_type.value_or(""),
               path, v.line, id, r.is_public, semantic_checked}, nullptr) < 0) return;
-    if (methods) for (const auto &m : *methods) if (m) visit(*m, r.qualified_name, id);
+    if (methods) for (const auto &m : *methods) {
+      if (truncated) return;
+      if (!m) continue;
+      if (m->default_origin.has_value() || (d.kind == ast_node_kind::trait_decl_node && m->body)) {
+        if (trait_defaults.size() >= declaration_limit ||
+            !reserve_bytes(sizeof(reflected_trait_default) + m->name.size())) {
+          truncated = true;
+          return;
+        }
+        // A copy has no source method at this site. Anchor the inheritance
+        // to the impl header, even when the trait lives in another module.
+        const int line = m->default_origin.has_value() ? d.line : m->line;
+        trait_defaults.push_back({id, source_line(line), m->name, m->default_origin.has_value()});
+      }
+      if (!m->default_origin.has_value()) visit(*m, r.qualified_name, id);
+    }
   };
   std::string scope;
   for (const auto &d : program.declarations) {
@@ -1121,6 +1148,28 @@ std::string analysis_session::json(bool success) const {
     out << "]}";
   }
   out << ']';
+  if (!associated_types.empty()) {
+    out << ",\"associated_types\":[";
+    for (std::size_t i = 0; i < associated_types.size(); ++i) {
+      if (i) out << ',';
+      const auto &item = associated_types[i];
+      out << "{\"owner_id\":" << item.owner_id << ",\"name\":" << quoted(item.name)
+          << ",\"line\":" << item.line << ",\"type\":"
+          << (item.type ? quoted(*item.type) : "null") << '}';
+    }
+    out << ']';
+  }
+  if (!trait_defaults.empty()) {
+    out << ",\"trait_defaults\":[";
+    for (std::size_t i = 0; i < trait_defaults.size(); ++i) {
+      if (i) out << ',';
+      const auto &method = trait_defaults[i];
+      out << "{\"owner_id\":" << method.owner_id << ",\"name\":" << quoted(method.name)
+          << ",\"line\":" << method.line << ",\"inherited\":"
+          << (method.inherited ? "true" : "false") << '}';
+    }
+    out << ']';
+  }
   if (!effects.empty()) {
     out << ",\"effects\":[";
     for (std::size_t i = 0; i < effects.size(); ++i) {

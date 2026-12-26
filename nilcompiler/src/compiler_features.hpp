@@ -10,6 +10,8 @@
 
 namespace ny {
 struct compiler_features {
+  bool associated_types = true;
+  bool trait_defaults = true;
   bool branch_ownership = true;
   bool proofs = true;
   bool effects = true;
@@ -18,7 +20,11 @@ struct compiler_features {
 
 // Apply flags in command-line order, leaving unrelated options to each CLI.
 inline bool parse_compiler_feature(std::string_view option, compiler_features &features) {
-  if (option == "--branch-ownership" || option == "--no-branch-ownership")
+  if (option == "--associated-types" || option == "--no-associated-types")
+    features.associated_types = option == "--associated-types";
+  else if (option == "--trait-defaults" || option == "--no-trait-defaults")
+    features.trait_defaults = option == "--trait-defaults";
+  else if (option == "--branch-ownership" || option == "--no-branch-ownership")
     features.branch_ownership = option == "--branch-ownership";
   else if (option == "--effects" || option == "--no-effects")
     features.effects = option == "--effects";

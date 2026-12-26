@@ -6585,6 +6585,7 @@ codegen::assemble_module(const ast_program &program,
   global_var_names_.clear();
   global_storage_names_.clear();
   declaration_modules_.clear();
+  associated_owners_.clear();
   direct_only_symbols_.clear();
   auto mod = std::make_unique<nil_module>();
   mod->module_name = "root";
@@ -6633,6 +6634,9 @@ codegen::assemble_module(const ast_program &program,
     // Implementations: register methods for lookup
     if (decl && decl->kind == ast_node_kind::impl_decl_node) {
       auto &impl_decl = static_cast<const ast_impl_decl &>(*decl);
+
+      if (!impl_decl.checked_type_owner.empty())
+        associated_owners_[impl_decl.checked_type_owner].push_back(&impl_decl);
 
       // Determine prefix (e.g., "math::vector::vec3")
       std::string base_type = impl_decl.target_type;
@@ -6888,7 +6892,7 @@ codegen::assemble_module(const ast_program &program,
           }
         }
 
-        emitter em(fn, *mod, *this, method_substitutions, current_module);
+        emitter em(fn, *mod, *this, method_substitutions, fn_decl->default_origin.value_or(current_module));
         em.register_function_params(*fn_decl);
         // Emit STORE_LOCAL preamble in reverse param order (LIFO) so args
         // pushed by callers are bound into locals.
@@ -7705,6 +7709,28 @@ void codegen::reject_codegen_construct(int line, std::string message,
       {line, std::move(message), std::move(hint), std::move(source_file)});
 }
 
+// The signature and the body must agree on projected types, including nested
+// occurrences in containers. Only use the receiver chosen by the checker.
+void codegen::specialize_associated_types(std::map<std::string, std::string> &subs) const {
+  if (associated_owners_.empty()) return;
+  std::map<std::string, std::string> projected;
+  for (const auto &[parameter, concrete] : subs) {
+    const auto parts = parse_generic_type_name(concrete);
+    const auto found = associated_owners_.find(parts ? parts->base_name : concrete);
+    if (found == associated_owners_.end()) continue;
+    for (const auto *impl : found->second) {
+      if (impl->generic_params.size() != (parts ? parts->type_args.size() : 0)) continue;
+      std::map<std::string, std::string> args;
+      for (size_t i = 0; i < impl->generic_params.size(); ++i)
+        args[impl->generic_params[i].name] = parts->type_args[i];
+      for (const auto &item : impl->associated_types)
+        if (item.type_name)
+          projected[parameter + "::" + item.name] = substitute_nil_type_name(*item.type_name, args);
+    }
+  }
+  subs.insert(projected.begin(), projected.end());
+}
+
 void codegen::generate_specialization(const specialization_request &req,
                                       nil_module &mod,
                                       std::vector<codegen_diagnostic> *diags) {
@@ -7739,6 +7765,8 @@ void codegen::generate_specialization(const specialization_request &req,
       subs[req.decl_node->generic_params[i].name] = req.type_args[i];
     }
   }
+
+  specialize_associated_types(subs);
 
   // Generic parameters may occur at any depth (`array<T>`, `Result<T, E>`,
   // and so on). Keep the specialized NIL signature concrete all the way to
@@ -7844,6 +7872,7 @@ void codegen::generate_impl_method_specialization(
     concrete_type_for_self += ">";
   }
   subs["Self"] = concrete_type_for_self;
+  specialize_associated_types(subs);
 
   fn.return_type = substitute_nil_type_name(
       req.method_decl->return_type.value_or("void"), subs);
@@ -7863,7 +7892,7 @@ void codegen::generate_impl_method_specialization(
   }
 
   // Emit body with substitutions
-  emitter em(fn, mod, *this, subs, declaration_modules_[req.method_decl]);
+  emitter em(fn, mod, *this, subs, req.method_decl->default_origin.value_or(declaration_modules_[req.method_decl]));
   em.register_function_params(*req.method_decl);
 
   // Materialize specialized method parameters exactly like ordinary and

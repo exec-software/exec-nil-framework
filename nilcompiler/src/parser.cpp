@@ -4963,6 +4963,7 @@ std::shared_ptr<ast_decl> parser::parse_trait_declaration(visibility_kind vis) {
   }
 
   // VB-style: trait body terminated by `end trait`
+  std::vector<ast_trait_type> associated_types;
   std::vector<std::shared_ptr<ast_function_decl>> methods;
   bool terminated = false;
   while (!is_at_end()) {
@@ -4979,10 +4980,18 @@ std::shared_ptr<ast_decl> parser::parse_trait_declaration(visibility_kind vis) {
       }
     }
 
-    if (match(token_kind::function_kw) || match(token_kind::fn_kw)) {
-      // Parse function signature (no body for now in traits, though default
-      // impls could be added later)
+    if (match(token_kind::type_kw)) {
+      const auto member = consume(token_kind::identifier, "Expected associated type name");
+      if (match(token_kind::equal)) {
+        add_error(member, "Unsupported trait member: bind the associated type in the impl");
+        parse_type_name();
+      }
+      match(token_kind::semicolon);
+      associated_types.push_back({member.lexeme, std::nullopt, member.line});
+      continue;
+    }
 
+    if (match(token_kind::function_kw) || match(token_kind::fn_kw)) {
       token fn_name_tok =
           consume(token_kind::identifier, "Expected function name");
 
@@ -5054,78 +5063,51 @@ std::shared_ptr<ast_decl> parser::parse_trait_declaration(visibility_kind vis) {
         }
       }
 
-      // Signature only (no body in trait) - look for `end function` or method
-      // is just a signature For trait methods without default impl, we parse
-      // until `end function` For signature-only declarations, check if next
-      // is another function or end trait
-      bool has_body = !is_at_end() &&
-          !check(token_kind::function_kw) && !check(token_kind::fn_kw) &&
-          !check(token_kind::end_kw);
+      auto fn = std::make_shared<ast_function_decl>(fn_name_tok.lexeme);
+      fn->params = std::move(params);
+      fn->return_type = std::move(return_type);
+      fn->generic_params = std::move(fn_gen_params);
+      fn->line = fn_name_tok.line;
+      fn->name_span = span_for_name(fn_name_tok);
+      fn->source_file = options_.filename;
 
-      if (has_body) {
-        add_error(fn_name_tok,
-                  "Default trait methods are not supported; provide a signature "
-                  "in the trait and an explicit method in each impl");
-        // VB-style function body: parse statements until `end function`
-        auto body_block = std::make_shared<ast_block_stmt>(fn_name_tok.line);
-        bool method_terminated = false;
-        while (!is_at_end()) {
-          if (check(token_kind::end_kw)) {
-            size_t save_pos = pos_;
-            advance(); // consume 'end'
-            if (check(token_kind::function_kw) || check(token_kind::fn_kw)) {
-              advance(); // consume 'function' or 'fn'
-              method_terminated = true;
-              break;
-            } else {
-              // Not 'end function', restore position and stop parsing body
-              pos_ = save_pos;
-              break;
-            }
-          }
-          const size_t statement_start = pos_;
-          auto stmt = parse_statement();
-          if (stmt) {
-            body_block->statements.push_back(stmt);
-          }
-          if (pos_ == statement_start)
-            advance();
+      // A new member or the end of the trait closes a signature. Preserve
+      // the historical explicit empty `end fn` form as a requirement.
+      if (check(token_kind::end_kw) &&
+          (check_ahead(token_kind::fn_kw) || check_ahead(token_kind::function_kw))) {
+        advance();
+        advance();
+      } else if (check(token_kind::left_brace)) {
+        fn->body = parse_block_statement(fn->params);
+      } else if (!is_at_end() && !check(token_kind::function_kw) &&
+                 !check(token_kind::fn_kw) && !check(token_kind::type_kw) &&
+                 !check(token_kind::end_kw)) {
+        symbol_table_.enter_scope();
+        for (const auto &param : fn->params)
+          symbol_table_.insert_symbol_with_context(
+              param.name, symbol_kind::variable_symbol, fn.get(), param.type_name,
+              param.is_mut, false, parser_current_module);
+        auto body = std::make_shared<ast_block_stmt>(fn->line);
+        while (!is_at_end() && !check(token_kind::end_kw)) {
+          const auto start = pos_;
+          if (auto statement = parse_statement())
+            body->statements.push_back(std::move(statement));
+          if (pos_ == start) advance();
         }
-        if (!method_terminated)
+        symbol_table_.leave_scope();
+        if (check(token_kind::end_kw) &&
+            (check_ahead(token_kind::fn_kw) || check_ahead(token_kind::function_kw))) {
+          advance();
+          advance();
+        } else {
           add_error(fn_name_tok, "Unterminated trait method; expected 'end fn'");
-        auto fn = std::shared_ptr<ast_function_decl>(
-            new ast_function_decl(fn_name_tok.lexeme));
-        fn->params = params;
-        fn->return_type = return_type;
-        fn->body = body_block;
-        fn->generic_params = fn_gen_params;
-        fn->is_pub = false;
-        fn->line = fn_name_tok.line;
-        fn->name_span = span_for_name(fn_name_tok);
-        methods.push_back(fn);
-      } else {
-        // Signature only
-        auto fn = std::shared_ptr<ast_function_decl>(
-            new ast_function_decl(fn_name_tok.lexeme));
-        fn->params = params;
-        fn->return_type = return_type;
-        fn->body = std::shared_ptr<ast_stmt>(nullptr);
-        fn->generic_params = fn_gen_params;
-        fn->is_pub = false;
-        fn->line = fn_name_tok.line;
-        fn->name_span = span_for_name(fn_name_tok);
-        methods.push_back(fn);
-        // An explicit empty `end fn` is also a signature-only declaration.
-        if (check(token_kind::end_kw) && pos_ + 1 < tokens_.size() &&
-            (tokens_[pos_ + 1].kind == token_kind::function_kw ||
-             tokens_[pos_ + 1].kind == token_kind::fn_kw)) {
-          advance();
-          advance();
         }
+        fn->body = std::move(body);
       }
+      methods.push_back(std::move(fn));
     } else {
-      add_error(peek(), "Unsupported trait member; expected a method signature "
-                        "or 'end trait'");
+      add_error(peek(), "Unsupported trait member; expected a method, "
+                        "an associated type or 'end trait'");
       advance();
     }
   }
@@ -5135,6 +5117,7 @@ std::shared_ptr<ast_decl> parser::parse_trait_declaration(visibility_kind vis) {
   bool is_pub_bool_t = (vis == visibility_kind::visibility_public);
   auto trait_decl = std::make_shared<ast_trait_decl>(
       name, generic_params, methods, is_pub_bool_t, name_tok.line);
+  trait_decl->associated_types = std::move(associated_types);
   trait_decl->name_span = span_for_name(name_tok);
   trait_decl->visibility = vis;
 
@@ -5222,6 +5205,7 @@ std::shared_ptr<ast_decl> parser::parse_impl_declaration() {
   }
 
   // VB-style: impl body terminated by `end impl`
+  std::vector<ast_trait_type> associated_types;
   std::vector<std::shared_ptr<ast_function_decl>> methods;
   bool terminated = false;
   while (!is_at_end()) {
@@ -5238,6 +5222,18 @@ std::shared_ptr<ast_decl> parser::parse_impl_declaration() {
       }
     }
 
+    // Associated bindings belong to this implementation only. Parsing a
+    // normal type alias here would leak its name into the enclosing scope.
+    if (match(token_kind::type_kw)) {
+      const auto member = consume(token_kind::identifier, "Expected associated type name");
+      if (match(token_kind::equal))
+        associated_types.push_back({member.lexeme, parse_type_name(), member.line});
+      else
+        add_error(peek(), "Expected '=' after associated type name");
+      match(token_kind::semicolon);
+      continue;
+    }
+
     // Use standard declaration parser to handle function definitions.
     // This supports annotations, visibility, and intrinsic logic uniformly.
     auto decl = parse_declaration();
@@ -5249,7 +5245,7 @@ std::shared_ptr<ast_decl> parser::parse_impl_declaration() {
                             "Only free functions can declare proof clauses");
         methods.push_back(method);
       } else {
-        add_error(previous(), "Unsupported impl member; only methods are supported");
+        add_error(previous(), "Unsupported impl member; expected a method or an associated type binding");
       }
     } else {
       // Error recovery
@@ -5259,8 +5255,10 @@ std::shared_ptr<ast_decl> parser::parse_impl_declaration() {
   if (!terminated)
     add_error(previous(), "Unterminated impl declaration; expected 'end impl'");
 
-  return std::make_shared<ast_impl_decl>(target_type, trait_name,
-                                         generic_params, methods, line);
+  auto impl = std::make_shared<ast_impl_decl>(target_type, trait_name,
+                                              generic_params, methods, line);
+  impl->associated_types = std::move(associated_types);
+  return impl;
 }
 
 // Parse a class declaration:

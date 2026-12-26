@@ -586,6 +586,36 @@ bool type_checker::check(ast_program &program, proof_record *record,
   // must never be remembered process-wide or across reused checker instances.
   *this = type_checker(collect_semantics_, completion_request_, signature_request_);
   features_ = features;
+  // Check the declarations before any early diagnostic can stop the normal
+  // passes. Diagnostic recovery must never emit an unchecked specialization.
+  for (const auto &decl : program.declarations) {
+    if (!decl) continue;
+    diagnostic_source_file_ = decl->source_file;
+    if (decl->kind == ast_node_kind::trait_decl_node) {
+      const auto &trait = static_cast<const ast_trait_decl &>(*decl);
+      if (!trait.associated_types.empty()) {
+        requires_feature_check_ = true;
+        if (!features.associated_types)
+          add_error(trait.associated_types.front().line, "Associated types are disabled by --no-associated-types");
+      }
+      for (const auto &method : trait.methods) {
+        if (!method->body) continue;
+        requires_feature_check_ = true;
+        if (!features.trait_defaults)
+          add_error(method->line, "Default trait methods are disabled by --no-trait-defaults");
+      }
+    } else if (decl->kind == ast_node_kind::impl_decl_node) {
+      auto &impl = static_cast<ast_impl_decl &>(*decl);
+      impl.methods.erase(std::remove_if(impl.methods.begin(), impl.methods.end(),
+          [](const auto &method) { return method->default_origin.has_value(); }), impl.methods.end());
+      if (!impl.associated_types.empty()) {
+        requires_feature_check_ = true;
+        if (!features.associated_types)
+          add_error(impl.associated_types.front().line, "Associated types are disabled by --no-associated-types");
+      }
+    }
+  }
+  diagnostic_source_file_.clear();
   if (record) *record = {};
   program.accept(*this);
   validate_scalar_text_calls();
@@ -839,6 +869,9 @@ type_info type_checker::resolve_type(const std::string &name) {
   // if (current_module_)
   //   std::cerr << " current_module='" << *current_module_ << "'";
   // std::cerr << std::endl;
+
+  if (const auto item = scoped_items_.find(name); item != scoped_items_.end()) return {item->second, false};
+  if (auto projected = associated_projection(name)) return {*projected, false};
 
   // Special handling for Self alias - expand to actual type
   if (name == "Self") {
@@ -1294,6 +1327,11 @@ std::optional<std::string> type_checker::resolve_type_name_with_imports(
 
 bool type_checker::are_types_compatible(const type_info &t1,
                                         const type_info &t2) {
+  // A projection is opaque until its receiver is specialized. In particular
+  // the old short-name fallback would conflate T::Item with U::Item.
+  if (contains_projection(t1.name) || contains_projection(t2.name))
+    return resolve_type(t1.name).name == resolve_type(t2.name).name;
+
   // Dynamic values have their own representation. Only an explicit checked
   // boundary can box a concrete source; `any` must not erase that distinction.
   if (t1.name == "anything" || t2.name == "anything")
@@ -1979,7 +2017,7 @@ type_checker::resolve_member_type(const type_info &struct_type,
   auto parts = parse_generic_type_string(struct_type.name);
 
   // Handle 'Self' type alias in method context
-  if (parts.base_name == "Self" && current_class_name_.has_value()) {
+  if (parts.base_name == "Self" && current_class_name_ && *current_class_name_ != "Self") {
     type_info replacement{*current_class_name_, false};
     return resolve_member_type(replacement, member_name, line);
   }
@@ -2012,31 +2050,24 @@ type_checker::resolve_member_type(const type_info &struct_type,
     return resolve_member_type(inner_info, member_name, line);
   }
 
-  // Impl-level generic parameters are declared on the surrounding impl rather
-  // than on each method. Resolve their members directly from those bounds so
-  // method bodies retain the contract promised by `impl<T: Trait> ...`.
-  auto active_bounds = active_impl_generic_bounds_.find(parts.base_name);
-  if (active_bounds != active_impl_generic_bounds_.end()) {
-    for (const auto &bound_name : active_bounds->second) {
-      type_info trait_info = resolve_type(bound_name);
-      const symbol *trait_sym = symbols_.lookup(trait_info.name);
-      if (!trait_sym || !trait_sym->defining_node ||
-          trait_sym->defining_node->kind != ast_node_kind::trait_decl_node) {
-        continue;
-      }
-      const auto &trait_decl =
-          static_cast<const ast_trait_decl &>(*trait_sym->defining_node);
-      for (const auto &method : trait_decl.methods) {
-        if (method->name == member_name && method->return_type) {
-          if (*method->return_type == "Self")
-            return struct_type.name;
-          return *method->return_type;
-        }
+  // The receiver can be a function parameter, an impl parameter or the
+  // abstract Self in a default body. All three use the same bound lookup.
+  const auto *parameter = symbols_.lookup(parts.base_name);
+  if (parameter && parameter->kind == symbol_kind::type_symbol && !parameter->bounds.empty()) {
+    for (const auto &bound : parameter->bounds) {
+      const auto *owner = find_trait(bound);
+      if (!owner) continue;
+      const auto &trait = static_cast<const ast_trait_decl &>(*owner->defining_node);
+      for (const auto &method : trait.methods) {
+        if (method->name != member_name) continue;
+        const auto args = parse_generic_type_string(normalize_trait_type(bound)).type_args;
+        std::map<std::string, std::string> types{{"Self", struct_type.name}};
+        for (size_t i = 0; i < args.size(); ++i) types[trait.generic_params[i].name] = args[i];
+        for (const auto &item : trait.associated_types)
+          types[item.name] = types["Self::" + item.name] = struct_type.name + "::" + item.name;
+        return normalize_trait_type(method->return_type.value_or("void"), types);
       }
     }
-    // A bounded generic must not gain arbitrary members merely because it has
-    // at least one bound. Fall through so the normal unknown-member diagnostic
-    // remains intact for methods absent from every declared trait.
   }
 
   // Look up the struct declaration in the symbol table
@@ -2097,49 +2128,6 @@ type_checker::resolve_member_type(const type_info &struct_type,
     // std::cerr << "[resolve_member_type] Found symbol '" << struct_sym->name
     // << "' bounds=" << struct_sym->bounds.size() << "\n";
   }
-  // Check for generic type parameters with trait bounds
-  if (struct_sym && struct_sym->kind == symbol_kind::type_symbol &&
-      !struct_sym->bounds.empty()) {
-    /* std::cerr << "[resolve_member_type] Checking bounds for '" <<
-     * struct_sym->name << "'. Bounds count: " << struct_sym->bounds.size() <<
-     * "\n"; */
-    for (const auto &bound_name : struct_sym->bounds) {
-      type_info trait_info = resolve_type(bound_name);
-      /* std::cerr << "  Scanning bound: " << bound_name << " resolved='" <<
-       * trait_info.name << "'\n"; */
-      const symbol *trait_sym = symbols_.lookup(trait_info.name);
-      if (trait_sym && trait_sym->defining_node &&
-          trait_sym->defining_node->kind == ast_node_kind::trait_decl_node) {
-        const auto &trait_decl =
-            static_cast<const ast_trait_decl &>(*trait_sym->defining_node);
-        // Dump methods
-        /* std::cerr << "    Trait found. Methods: "; */
-        /* for (const auto& m : trait_decl.methods) std::cerr << m->name << " ";
-         */
-        /* std::cerr << "\n"; */
-        for (const auto &method : trait_decl.methods) {
-          if (method->name == member_name && method->return_type) {
-            std::string ret = *method->return_type;
-            if (ret == "Self")
-              return struct_type.name;
-            return ret;
-          }
-        }
-      } else {
-        /* std::cerr << "    Bound trait '" << trait_info.name << "' not found
-         * or invalid.\n"; */
-      }
-    }
-  } else if (struct_sym && struct_sym->kind == symbol_kind::type_symbol) {
-    // Debug for why we skipped bounds check
-    // Only log if it's a generic parameter (defining node is null or
-    // generic_param_node)
-    if (!struct_sym->defining_node) {
-      /* std::cerr << "[resolve_member_type] Generic '" << struct_sym->name <<
-       * "' has NO bounds.\n"; */
-    }
-  }
-
   if (!struct_sym || struct_sym->kind != symbol_kind::type_symbol) {
     /* std::cerr << "[resolve_member_type] struct symbol '" << base_info.name */
     /* << "' not found or not a type. Sym=" << (struct_sym ? "found" : "null")
@@ -3104,6 +3092,8 @@ void type_checker::visit(ast_program &p) {
     }
   }
 
+  prepare_trait_members(p);
+
   // Resolve callable signatures in their declaration module before any body
   // or forward call consumes copied symbol metadata. Parser-preserved aliases
   // must never be reinterpreted in the caller's module.
@@ -3158,10 +3148,23 @@ void type_checker::visit(ast_program &p) {
     } else if (decl->kind == ast_node_kind::impl_decl_node) {
       auto &impl = static_cast<ast_impl_decl &>(*decl);
       const auto target = parse_generic_type_string(impl.target_type);
+      for (const auto &slot : impl.associated_types)
+        if (slot.type_name) scoped_items_[slot.name] = scoped_items_["Self::" + slot.name] = *slot.type_name;
       for (auto &method : impl.methods) {
+        if (method->default_origin) {
+          const auto local_name = target.base_name + "__" + method->name;
+          const auto full_name = current_module_ ? *current_module_ + "::" + local_name : local_name;
+          symbols_.insert_symbol_with_context(full_name, symbol_kind::function_symbol, method.get(),
+              method->return_type, false, method->get_visibility(), current_module_,
+              method->generic_params, method->params);
+        }
+        const auto module = current_module_;
+        if (method->default_origin) current_module_ = module_context(*method->default_origin);
         normalize_signature(*method, impl.generic_params);
+        current_module_ = module;
         refresh_callable(*method, target.base_name + "__" + method->name, false);
       }
+      scoped_items_.clear();
     } else if (decl->kind == ast_node_kind::class_decl_node) {
       auto &class_decl = static_cast<ast_class_decl &>(*decl);
       const std::string owner = current_module_ ? *current_module_ + "::" + class_decl.name
@@ -3198,6 +3201,10 @@ void type_checker::visit(ast_program &p) {
 
     auto &impl = static_cast<ast_impl_decl &>(*decl);
     auto parts = parse_generic_type_string(impl.target_type);
+    if (!impl.generic_params.empty() && parts.type_args.size() == impl.generic_params.size() &&
+        std::equal(parts.type_args.begin(), parts.type_args.end(), impl.generic_params.begin(),
+                   [](const auto &arg, const auto &param) { return arg == param.name; }))
+      for (const auto &method : impl.methods) generic_receivers_[method.get()] = &impl;
     symbol *type_sym = symbols_.lookup_mut(parts.base_name);
     if ((!type_sym || type_sym->kind != symbol_kind::type_symbol) &&
         module_ctx) {
@@ -3212,6 +3219,14 @@ void type_checker::visit(ast_program &p) {
       continue;
 
     for (auto &method : impl.methods) {
+      auto prior = type_sym->members.find(method->name);
+      if (prior != type_sym->members.end() && prior->second.defining_node &&
+          prior->second.defining_node->kind == ast_node_kind::function_decl_node) {
+        const auto &other = static_cast<const ast_function_decl &>(*prior->second.defining_node);
+        if (other.default_origin || method->default_origin)
+          add_error(impl.line, "Ambiguous default method '" + method->name +
+                    "' on '" + impl.target_type + "' across implementation blocks");
+      }
       symbol method_sym(method->name, symbol_kind::function_symbol,
                         method.get(), method->return_type, false,
                         method->get_visibility(), module_ctx,
@@ -5239,6 +5254,16 @@ static bool switch_body_can_fall_through(const ast_stmt *statement) {
     return switch_body_can_fall_through(value.then_branch.get()) ||
            switch_body_can_fall_through(value.else_branch.get());
   }
+  case ast_node_kind::match_stmt_node: {
+    const auto &match = static_cast<const ast_match_stmt &>(*statement);
+    for (const auto &arm : match.arms) {
+      if (switch_body_can_fall_through(arm.body.get())) return true;
+      if (!arm.guard && (arm.pattern.kind == ast_pattern_kind::wildcard_pattern ||
+                         arm.pattern.kind == ast_pattern_kind::variable_pattern))
+        return false;
+    }
+    return true;
+  }
   case ast_node_kind::attempt_stmt_node: {
     const auto &value = static_cast<const ast_attempt_stmt &>(*statement);
     if (!switch_body_can_fall_through(value.recover.get())) return false;
@@ -6223,6 +6248,17 @@ void type_checker::visit(ast_call_expr &e) {
     }
   }
 
+  const bool static_bound_call = bounded_receiver != nullptr;
+  if (!static_bound_call && e.callee && e.callee->kind == ast_node_kind::member_access_expr_node) {
+    auto &member = static_cast<ast_member_access_expr &>(*e.callee);
+    if (member.object && member.object->inferred_type) {
+      const auto *type = symbols_.lookup(*member.object->inferred_type);
+      if (type && type->kind == symbol_kind::type_symbol && !type->bounds.empty()) {
+        bounded_receiver = type;
+        bounded_member = &member;
+      }
+    }
+  }
   if (bounded_receiver) {
     const ast_function_decl *selected = nullptr;
     std::map<std::string, std::string> selected_substitutions;
@@ -6251,6 +6287,9 @@ void type_checker::visit(ast_call_expr &e) {
         selected = method.get();
         selected_module = trait_symbol->module;
         selected_substitutions["Self"] = bounded_receiver->name;
+        for (const auto &item : trait.associated_types)
+          selected_substitutions[item.name] = selected_substitutions["Self::" + item.name] =
+              bounded_receiver->name + "::" + item.name;
         for (size_t i = 0; i < trait.generic_params.size(); ++i)
           selected_substitutions[trait.generic_params[i].name] = parts.type_args[i];
       }
@@ -6261,8 +6300,13 @@ void type_checker::visit(ast_call_expr &e) {
       last_expr_type_ = type_unknown;
       return;
     }
-    if (std::any_of(selected->params.begin(), selected->params.end(),
-                    [](const ast_param &parameter) { return parameter.name == "self"; })) {
+    const bool instance = !selected->params.empty() && selected->params.front().name == "self";
+    if (!instance && !static_bound_call) {
+      add_error(e.line, "Associated method '" + selected->name + "' requires a type receiver");
+      last_expr_type_ = type_unknown;
+      return;
+    }
+    if (instance && static_bound_call) {
       add_error(e.line, "Instance trait method '" + selected->name +
                             "' requires a value receiver, not a type parameter");
       last_expr_type_ = type_unknown;
@@ -6279,15 +6323,16 @@ void type_checker::visit(ast_call_expr &e) {
                          const_cast<ast_function_decl *>(selected), selected->return_type,
                          false, selected->get_visibility(), selected_module,
                          selected->generic_params, selected->params);
-    capture_signature(e, method_symbol, 0, signature_eligible);
-    if (!order_named_arguments(callable_parameters(selected->params))) return;
-    validate_call_arity(method_symbol, e.args.size(), bounded_receiver->name + "." + selected->name);
-    apply_argument_array_context(method_symbol, selected_substitutions);
+    const size_t offset = instance ? 1 : 0;
+    capture_signature(e, method_symbol, offset, signature_eligible);
+    if (!order_named_arguments(callable_parameters(selected->params, offset))) return;
+    validate_call_arity(method_symbol, e.args.size() + offset, bounded_receiver->name + "." + selected->name);
+    apply_argument_array_context(method_symbol, selected_substitutions, offset);
     const auto caller_module = current_module_;
     current_module_ = selected_module;
-    for (size_t i = 0; i < e.args.size() && i < selected->params.size(); ++i) {
-      if (!selected->params[i].type_name) continue;
-      const std::string expected = normalize_trait_type(*selected->params[i].type_name, selected_substitutions);
+    for (size_t i = 0; i < e.args.size() && i + offset < selected->params.size(); ++i) {
+      if (!selected->params[i + offset].type_name) continue;
+      const std::string expected = normalize_trait_type(*selected->params[i + offset].type_name, selected_substitutions);
       if (!check_assignment_type(type_info{expected, false}, arg_types[i], e.args[i].get()))
         add_error(e.line, "Associated method '" + selected->name + "' argument " +
                               std::to_string(i + 1) + " has incompatible type");
@@ -6297,7 +6342,7 @@ void type_checker::visit(ast_call_expr &e) {
     bounded_member->object->inferred_type = bounded_receiver->name;
     bounded_member->inferred_type = result;
     e.inferred_type = result;
-    e.static_receiver_type = bounded_receiver->name;
+    if (static_bound_call) e.static_receiver_type = bounded_receiver->name;
     last_expr_type_ = type_info{result, false};
     return;
   }
@@ -7115,6 +7160,18 @@ void type_checker::visit(ast_call_expr &e) {
           }
         }
 
+        // An inherent call must meet the same impl bounds as generic
+        // dispatch, even if the method body came from a trait default.
+        if (const auto receiver = generic_receivers_.find(s->defining_node);
+            receiver != generic_receivers_.end() && has_receiver_parameter) {
+          const auto &params = receiver->second->generic_params;
+          if (params.size() == obj_type_parts.type_args.size()) {
+            validate_generic_args(params, obj_type_parts.type_args, e.line);
+            for (size_t i = 0; i < params.size(); ++i)
+              substitutions[params[i].name] = obj_type_parts.type_args[i];
+          }
+        }
+
         // Receiver parameters and method parameters are separate contracts:
         // Option<T>.map<U>(fn(T) -> U) infers U from the callback result after
         // T has been supplied by the concrete receiver.
@@ -7212,6 +7269,14 @@ void type_checker::visit(ast_binary_expr &e) {
   if (e.right)
     e.right->accept(*this);
   type_info right_type = last_expr_type_.value_or(type_unknown);
+
+  if (contains_projection(left_type.name) || contains_projection(right_type.name)) {
+    add_error(e.line, "An operator needs a concrete associated type",
+              "Declare an operation on the trait and implement it for each receiver.");
+    last_expr_type_ = type_unknown;
+    e.inferred_type = last_expr_type_->name;
+    return;
+  }
 
   if (left_type.name == "anything" || right_type.name == "anything") {
     const std::string message = "Extract anything with a checked cast or try_as before applying an operator";
@@ -7486,6 +7551,13 @@ void type_checker::visit(ast_unary_expr &e) {
   if (e.operand)
     e.operand->accept(*this);
 
+  if (last_expr_type_ && contains_projection(last_expr_type_->name) &&
+      (e.op == token_kind::minus || e.op == token_kind::plus || e.op == token_kind::tilde)) {
+    add_error(e.line, "An operator needs a concrete associated type");
+    last_expr_type_ = type_unknown;
+    e.inferred_type = last_expr_type_->name;
+    return;
+  }
   if (last_expr_type_ && last_expr_type_->name == "anything") {
     const std::string message = "Extract anything with a checked cast or try_as before applying an operator";
     add_error(e.line, message);
@@ -8944,6 +9016,8 @@ std::string type_checker::normalize_trait_type(
   auto substituted = substitutions.find(name);
   if (substituted != substitutions.end())
     return substituted->second;
+  if (const auto slot = scoped_items_.find(name); slot != scoped_items_.end())
+    return slot->second;
   if (!name.empty() && name.front() == '*')
     return "ptr<" + normalize_trait_type(name.substr(1), substitutions, depth + 1) + ">";
   // Function-valued parameters are structural too, including generic types
@@ -9021,6 +9095,19 @@ const symbol *type_checker::find_trait(const std::string &name) {
   return trait.generic_params.size() == parts.type_args.size() ? candidate : nullptr;
 }
 
+void type_checker::prepare_trait_members(ast_program &program) {
+  current_module_.reset();
+  for (const auto &decl : program.declarations) {
+    if (!decl) continue;
+    if (decl->kind == ast_node_kind::module_decl_node)
+      current_module_ = module_context(static_cast<ast_module_decl &>(*decl).name);
+    if (decl->kind != ast_node_kind::impl_decl_node) continue;
+    diagnostic_source_scope scope(diagnostic_source_file_, decl->source_file);
+    prepare_trait_impl(static_cast<ast_impl_decl &>(*decl));
+  }
+  current_module_.reset();
+}
+
 void type_checker::register_trait_implementation(ast_impl_decl &p) {
   if (!p.trait_name)
     return;
@@ -9068,6 +9155,12 @@ void type_checker::register_trait_implementation(ast_impl_decl &p) {
   impl_substitutions["Self"] = target;
   for (size_t i = 0; i < trait.generic_params.size(); ++i)
     trait_substitutions[trait.generic_params[i].name] = trait_parts.type_args[i];
+
+  for (const auto &slot : p.associated_types) {
+    if (!slot.type_name) continue;
+    trait_substitutions[slot.name] = trait_substitutions["Self::" + slot.name] = *slot.type_name;
+    impl_substitutions[slot.name] = impl_substitutions["Self::" + slot.name] = *slot.type_name;
+  }
 
   std::map<std::string, const ast_function_decl *> methods;
   for (const auto &method : p.methods) {
@@ -9133,6 +9226,8 @@ void type_checker::register_trait_implementation(ast_impl_decl &p) {
     }
   }
   trait_implementation implementation{trait_name, target, {}, {}, impl_module, p.line};
+  for (const auto &slot : p.associated_types)
+    if (slot.type_name) collect_binding_bounds(implementation, *slot.type_name);
   current_module_ = trait_module;
   for (size_t i = 0; i < trait.generic_params.size(); ++i)
     for (const auto &bound : trait.generic_params[i].bounds)
@@ -9210,6 +9305,35 @@ void type_checker::visit(ast_trait_decl &p) {
         add_error(p.line, "Unknown trait '" + bound + "' in generic bound");
   }
 
+  // Check the original body once against the abstract contract, even when
+  // every implementation overrides it. An implementation's private helpers
+  // and fields are never requirements of the trait.
+  std::string bound = name;
+  if (!p.generic_params.empty()) {
+    bound += "<";
+    for (size_t i = 0; i < p.generic_params.size(); ++i) {
+      if (i) bound += ", ";
+      bound += p.generic_params[i].name;
+    }
+    bound += ">";
+  }
+  symbols_.insert_symbol_with_context("Self", symbol_kind::type_symbol, nullptr, std::nullopt,
+      false, visibility_kind::visibility_private, std::nullopt, {}, {}, {bound});
+  for (const auto &slot : p.associated_types) {
+    if (is_primitive_name(slot.name) || slot.name == "void" || slot.name == "text" ||
+        slot.name == "array" || slot.name == "tuple" || slot.name == "ptr" || slot.name == "ref")
+      add_error(slot.line, "Associated type '" + slot.name + "' conflicts with a built-in type");
+    if (slot.name == "Self" || std::any_of(p.generic_params.begin(), p.generic_params.end(),
+          [&](const auto &gp) { return gp.name == slot.name; }))
+      add_error(slot.line, "Associated type '" + slot.name + "' conflicts with a type parameter");
+    if (scoped_items_.count(slot.name))
+      add_error(slot.line, "Duplicate associated type '" + slot.name + "'");
+    const auto qualified = "Self::" + slot.name;
+    scoped_items_[slot.name] = scoped_items_[qualified] = qualified;
+    symbols_.insert_symbol_with_context(qualified, symbol_kind::type_symbol, nullptr,
+        std::nullopt, false, visibility_kind::visibility_private, std::nullopt);
+  }
+
   // Trait methods are contracts, not free functions. Keep their validation
   // inside the trait's generic/Self scope and do not register global names.
   const auto old_class = current_class_name_;
@@ -9245,7 +9369,14 @@ void type_checker::visit(ast_trait_decl &p) {
   for (auto &method : p.methods) {
     if (!method_names.insert(method->name).second)
       add_error(method->line, "Duplicate trait method '" + method->name + "'");
+    if (method->body && method->return_type.value_or("void") != "void" &&
+        switch_body_can_fall_through(method->body.get()))
+      add_error(method->line, "Default trait method '" + method->name +
+                "' can reach the end without returning a value");
     symbols_.enter_scope();
+    for (const auto &parameter : method->generic_params)
+      if (scoped_items_.count(parameter.name))
+        add_error(method->line, "Method parameter shadows associated type '" + parameter.name + "'");
     for (const auto &parameter : method->generic_params)
       symbols_.insert_symbol_with_context(parameter.name, symbol_kind::type_symbol,
           nullptr, std::nullopt, false, visibility_kind::visibility_private,
@@ -9259,6 +9390,7 @@ void type_checker::visit(ast_trait_decl &p) {
     method->accept(*this);
   }
   current_class_name_ = old_class;
+  scoped_items_.clear();
 
   symbols_.leave_scope();
 }
@@ -9317,12 +9449,20 @@ void type_checker::visit(ast_impl_decl &p) {
           target.name), // type_name = the actual target type
       false, visibility_kind::visibility_private, std::nullopt);
 
+  for (const auto &slot : p.associated_types)
+    if (slot.type_name) scoped_items_[slot.name] = scoped_items_["Self::" + slot.name] = *slot.type_name;
+
   // Visit methods and register them with mangled names
   for (auto &method : p.methods) {
     const auto trait_access = trait_method_visibility_.find(method.get());
     const auto access = trait_access == trait_method_visibility_.end()
         ? method->get_visibility() : trait_access->second;
+    // Free names in the body belong to the trait's lexical module. The
+    // receiver and the emitted method symbol still belong to the impl.
+    const auto module = current_module_;
+    if (method->default_origin) current_module_ = module_context(*method->default_origin);
     method->accept(*this);
+    current_module_ = module;
     // Register method as TypeName__methodName for global lookup if needed
     // Use resolved target name (qualified) but strip generics
     auto type_parts = parse_generic_type_string(target.name);
@@ -9368,6 +9508,7 @@ void type_checker::visit(ast_impl_decl &p) {
   current_class_name_ = old_class_name;
 
   symbols_.leave_scope();
+  scoped_items_.clear();
   active_impl_generic_bounds_ = std::move(previous_impl_generic_bounds);
 }
 
@@ -9607,6 +9748,28 @@ std::string type_checker::instantiate_generic_type(
     auto it = substitutions.find(parts.base_name);
     if (it != substitutions.end()) {
       return it->second;
+    }
+    const auto split = parts.base_name.find("::");
+    if (split != std::string::npos) {
+      const auto receiver = substitutions.find(parts.base_name.substr(0, split));
+      if (receiver != substitutions.end()) {
+        const auto concrete = parse_generic_type_string(receiver->second);
+        const auto owners = associated_owners_.find(concrete.base_name);
+        const auto item = parts.base_name.substr(split + 2);
+        if (owners != associated_owners_.end()) {
+          for (const auto *impl : owners->second) {
+            if (impl->generic_params.size() != concrete.type_args.size()) continue;
+            for (const auto &slot : impl->associated_types) {
+              if (slot.name != item || !slot.type_name) continue;
+              std::map<std::string, std::string> bindings;
+              for (size_t i = 0; i < concrete.type_args.size(); ++i)
+                bindings[impl->generic_params[i].name] = concrete.type_args[i];
+              return instantiate_generic_type(*slot.type_name, bindings);
+            }
+          }
+        }
+        return receiver->second + "::" + item;
+      }
     }
     return generic_type_name;
   }

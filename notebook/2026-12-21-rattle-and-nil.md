@@ -15,7 +15,7 @@ same guarantee needs the same meaning from either surface.
 | Arithmetic | The [operator rules](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/REFERENCE.md) include safety obligations in the verified dialect. The [integer library](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/library/third_party/rust/core/src/num/signed/arithmetic.rt) also exposes checked operations. | Signed integer arithmetic wraps at the inferred width. Invalid division and remainder stop execution. | Preserve ordinary operators. Check intermediate widths in proofs. Offer optional results for [checked signed arithmetic](../nilstd/src/math/checked_integer.matrix) from either language. |
 | Pattern loops | [Loop patterns](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/REFERENCE.md) bind payloads on successful matches. | A loop around an explicit match needs a manual exit arm. | Implemented [pattern loops](../docs/language-reference/statements.md#while-a-variant-matches) through the existing match and loop nodes. The first mismatch consumes its value and exits. |
 | Ownership and effects | A [borrow checker](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/compiler/borrowck/README.md) assists with loans and moves. Logical specifications can restrict effects. | [Owned buffers](../docs/advanced/owned-buffers.md) have lexical loans. The parallel worker check restricts a transitive set of calls. | Both surfaces now track ownership across branch exits and check [scalar effect limits](../docs/language-reference/effects.md). Keep Matrix's [authority design](../matrix/docs/authority-and-sandboxing.md) separate from logical effect proofs. |
-| Generic interfaces | The [language reference](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/REFERENCE.md) includes associated types and trait method bodies. | [Traits](../docs/language-reference/traits.md) support bounded static dispatch with a narrower method contract. | Investigate associated types for iterator items and default implementations once both front ends agree on method resolution. |
+| Generic interfaces | The [language reference](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/REFERENCE.md) includes associated types and trait method bodies. | [Traits](../docs/language-reference/traits.md) support bounded static dispatch with a narrower method contract. | Both languages now bind associated types on implementations and check inherited method bodies before static dispatch. |
 | Program translation | Rattle relates its MIR to executable code under a model of x86 and Linux. The source frontend and correspondence with the real environment still carry assumptions. | NIL has multiple interpreters and native paths tested against common fixtures. | Keep route tests. An independent NIL instruction semantics and translation validation would be separate projects. |
 
 ## How the syntax stays small
@@ -165,7 +165,36 @@ The source profile requires an initializer. The NIL check intersects stored
 names at each branch destination. This also keeps hand-written NIL and
 ordinary source subject to the same effect restriction.
 
-## Next milestones
+## Iterator items and default methods
 
-1. Study associated types for iterator items and exact resolution of trait methods.
-2. Add default trait bodies with positive and negative fixtures on both surfaces.
+The [Ny](../examples/traits/iterator.ny) and [Matrix](../examples/traits/iterator.matrix)
+examples read two kinds of data. A timeline supplies timestamps in milliseconds.
+A beacon supplies boolean states. Both inherit the same operation to read a
+value and advance. The timeline overrides the stride. Resolving the call
+inside the inherited body to the default stride by mistake gives different
+timestamps on the very first run.
+
+Each implementation needs a private copy of the default body. The checker
+writes inferred types and resolved callees into the tree. A shallow copy
+would allow the second receiver to change the first receiver's result
+type. Check the original default in the trait's scope too, so a missing
+member or invalid return cannot hide behind an explicit override.
+
+Two kinds of names matter here. A call on the receiver must find the
+concrete implementation. A call to a free helper must keep the declaring
+module, even when the importing program has a helper of the same name.
+The [route tests](../tests/tools/trait_members.py) exercise this collision
+with source and binary imports in both directions. A second case nests
+a generic packet inside a reader. The complete receiver type must reach
+the native signature even if the interpreter can run with a shorter name.
+
+For an agent working from [analysis](../docs/language-reference/traits.md#compiler-and-analysis),
+use the implementation entry in `reflection.trait_defaults` to see which
+defaults apply. Follow the source declaration to edit the body. Never
+treat an inherited entry as another paragraph written by the user.
+
+The compiler has independent `--associated-types` and `--trait-defaults`
+switches. Both are enabled by default. They reuse the type and function
+syntax already present in each frontend. A type parameter's item stays
+opaque in generic code. Put an operation that needs a concrete representation
+in the contract and implement it for each receiver.

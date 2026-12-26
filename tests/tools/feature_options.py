@@ -9,7 +9,7 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[2]
-FEATURES = ('branch-ownership', 'pattern-loops', 'proofs', 'effects')
+FEATURES = ('branch-ownership', 'pattern-loops', 'proofs', 'effects', 'associated-types', 'trait-defaults')
 ALL_OFF = ['--no-' + name for name in FEATURES]
 
 
@@ -110,6 +110,13 @@ def main():
 enum Status
 Idle
 end enum
+pub trait Input
+    type Item
+    fn read(self) -> Item
+    fn peek(self) -> Item
+        return self.read()
+    end fn
+end trait
 @effects(none)
 pub fn square(x: i64) -> i64
     return x * x

@@ -564,17 +564,26 @@ value viewed as reader is concrete
 say viewed.read-level with nothing      !!! the override runs
 ```
 
-Contracts are signature-only. Receiver clauses: `on receiver`,
-`on mutable receiver`, `on reference`, `without receiver` (an associated
-function, called on the type).
+A contract can mix required signatures, associated types and paragraphs
+with default bodies. Receiver clauses include `on receiver`,
+`on mutable receiver`, `on reference` and `without receiver`. The last form
+declares an associated function called on the type.
 
 ```matrix
 reading begin contract
-    current returns number
-    replace receives amount as number on mutable receiver returns nothing
+    type Item
+    current returns Item
+    peek returns Item begin paragraph
+        give my current with nothing
+    end paragraph
 end contract
 
+meter begin record
+    field value-held as number
+end record
+
 meter provides reading begin implementation
+    type Item is number
     current returns number begin paragraph
         give my value-held
     end paragraph
@@ -586,6 +595,19 @@ meter begin implementation          !!! inherent, no contract named
     end paragraph
 end implementation
 ```
+
+Here `meter` inherits `peek`. A paragraph named `peek` with the same signature
+in its implementation would override that default. A generic reader can
+return the type chosen by the implementation.
+
+```matrix
+first of type T meeting reading receives source as T returns T.Item begin paragraph
+    give source.peek with nothing
+end paragraph
+```
+
+See the [paired iterator](../examples/traits/iterator.matrix) and the
+[shared trait rules](../docs/language-reference/traits.md#associated-types-and-default-methods).
 
 An **extension** adds paragraphs to a type the book does not declare, including
 a tier-one primitive:
@@ -865,8 +887,7 @@ per type. An extension on a primitive is global to the program.
 
 Deliberately unspelled, because the runtime cannot execute them: field
 defaults, overload sets, capturing closures, dynamic contract objects, generic
-class execution, downcasts, automatic destructors, postfix `?`, default
-contract method bodies, supertraits, associated types, `i16`/`u16`/`u32`/`u64`/
+class execution, downcasts, automatic destructors, postfix `?`, supertraits, `i16`/`u16`/`u32`/`u64`/
 `f32` arithmetic, async, channels and task handles.
 
 Reserved but unimplemented: `chapter` (a third namespace level), `forever` as a

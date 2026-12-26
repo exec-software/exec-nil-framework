@@ -495,6 +495,8 @@ enum class effect_limit { none, output };
 struct ast_function_decl : public ast_decl {
   std::optional<effect_limit> declared_effects;
   bool checked_effects = false;
+  // Set only on an inherited method. An empty string denotes the root module.
+  std::optional<std::string> default_origin;
   bool checked_ownership = false;
   std::vector<ast_precondition> preconditions;
   // Filled by the semantic pass for source reflection, in encounter order.
@@ -672,11 +674,19 @@ struct ast_enum_decl : public ast_decl {
   void accept(ast_node::ast_visitor &v) override { v.visit(*this); }
 };
 
+// The trait introduces a name. Each implementation supplies its type.
+struct ast_trait_type {
+  std::string name;
+  std::optional<std::string> type_name;
+  int line;
+};
+
 // Trait declaration
 struct ast_trait_decl : public ast_decl {
   std::string name;
   std::vector<ast_generic_param> generic_params;
-  std::vector<std::shared_ptr<ast_function_decl>> methods; // Signatures only
+  std::vector<std::shared_ptr<ast_function_decl>> methods;
+  std::vector<ast_trait_type> associated_types;
 
   ast_trait_decl(std::string n, std::vector<ast_generic_param> gp = {},
                  std::vector<std::shared_ptr<ast_function_decl>> m = {},
@@ -694,6 +704,9 @@ struct ast_impl_decl : public ast_decl {
   std::string target_type;
   std::vector<ast_generic_param> generic_params;
   std::vector<std::shared_ptr<ast_function_decl>> methods;
+
+  std::vector<ast_trait_type> associated_types;
+  std::string checked_type_owner; // Canonical receiver base for associated type projections.
 
   ast_impl_decl(std::string target,
                 std::optional<std::string> trait = std::nullopt,

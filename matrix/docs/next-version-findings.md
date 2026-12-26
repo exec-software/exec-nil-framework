@@ -2702,3 +2702,18 @@ first request arrived. The native backend already rejects enum operands.
 and enum operands. Matrix advises `consider` and Ny advises `match`. Variant
 matching and scalar payload comparisons use the same existing operations.
 Unchecked and previously built NIL still receive the original runtime rejection.
+
+### F95 — A generic implementation needs its complete receiver type
+
+The [iterator tests](../../tests/tools/trait_members.py) put a packet of
+numbers in a generic reader and call a paragraph returning `T.Item`.
+Matrix originally emitted a bare reader as the receiver. The interpreted
+routes could run it, but native compilation needed the exact packet layout.
+Both named and inherent implementations now retain their declared type
+parameters in the receiver. The checker validates their bounds and the
+emitter substitutes the projected result into the concrete NIL signature.
+
+A separate import test gives the contract's book and the implementation's
+book different paragraphs named `rate`. An inherited body calls the
+paragraph in the contract's book. Calls through `my` still select the
+receiver's implementation, including its overrides.

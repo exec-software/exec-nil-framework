@@ -22,6 +22,16 @@ struct reflected_declaration {
   int line = 0, parent_id = -1;
   bool is_public = false, semantic_checked = false;
 };
+struct reflected_associated_type {
+  int owner_id, line;
+  std::string name;
+  std::optional<std::string> type;
+};
+struct reflected_trait_default {
+  int owner_id, line;
+  std::string name;
+  bool inherited;
+};
 struct reflected_effect {
   int owner_id, line;
   effect_limit limit;
@@ -92,6 +102,8 @@ struct analysis_session {
   std::vector<reflected_annotation> annotations;
   std::vector<reflected_precondition> preconditions;
   std::vector<reflected_effect> effects;
+  std::vector<reflected_associated_type> associated_types;
+  std::vector<reflected_trait_default> trait_defaults;
   std::vector<reflected_invariant> invariants;
   std::vector<reflected_property> properties;
   void add(std::string code, std::string severity, std::string message,

@@ -108,8 +108,12 @@ The framework includes:
   to print scalars with `@effects(output)`. The compiler follows calls through
   unannotated helpers. Try the shipping examples in [Ny](examples/effects/shipping.ny)
   and [Matrix](examples/effects/shipping.matrix).
-- **Compiler settings.** Branch-aware ownership, pattern loops, effect limits
-  and proof contracts are on by default. Use the [feature switches](docs/tools/index.md#language-feature-switches)
+- **[Associated types and default methods](docs/language-reference/traits.md#associated-types-and-default-methods).**
+  Define an iterator once and let each implementation choose its item type.
+  The [Ny](examples/traits/iterator.ny) and [Matrix](examples/traits/iterator.matrix)
+  examples use the same operation to read a timestamp and a beacon state.
+- **Compiler settings.** Branch-aware ownership, pattern loops, effect limits,
+  proof contracts, associated types and default methods are on by default. Use the [feature switches](docs/tools/index.md#language-feature-switches)
   to select them independently for a build or analysis. Disabling proofs
   rejects code with contracts.
 - **A shared standard library.** `nil.std.*` provides collections, text,
