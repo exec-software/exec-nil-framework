@@ -1895,6 +1895,28 @@ std::int32_t nyrt_io_v1(const char *operation, std::uint64_t first,
       return output_text(std::string_view(&octet, 1));
     }
 
+    if (name == "text.from_bytes") {
+      const auto *array = checked_array(
+          reinterpret_cast<const void *>(static_cast<std::uintptr_t>(first)), NYRT_ARRAY_U8);
+      if (!array) return fail("expected a live byte array");
+      if (array->length > maximum_file_bytes) return fail("input exceeds size limit");
+      if (!array->length) return output_text("");
+      const std::string_view bytes(static_cast<const char *>(array->data),
+                                   static_cast<std::size_t>(array->length));
+      if (bytes.find('\0') != std::string_view::npos)
+        return fail("native text cannot contain NUL");
+      return output_text(bytes);
+    }
+    if (name == "text.to_bytes") {
+      const std::string_view bytes(text(first));
+      if (bytes.size() > maximum_file_bytes) return fail("input exceeds size limit");
+      auto *array = make_array(NYRT_ARRAY_U8, bytes.size());
+      if (!array) return fail("allocation failed");
+      if (!bytes.empty()) std::memcpy(array->data, bytes.data(), bytes.size());
+      *value = reinterpret_cast<std::uintptr_t>(array);
+      return 1;
+    }
+
     if (name == "file.file_lock_is_held") {
       // Negative i64 tokens arrive in the unsigned ABI word's high half.
       // They are a false ownership verdict, not a filesystem operation.

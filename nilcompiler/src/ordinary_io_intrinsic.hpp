@@ -19,6 +19,8 @@ struct Contract {
 inline std::optional<Contract> intrinsic(const std::string &name) {
   if (name == "text.byte_at") return Contract{{"text", "i64"}, "i64"};
   if (name == "text.from_byte") return Contract{{"i64"}, "text"};
+  if (name == "text.from_bytes") return Contract{{"array<u8>"}, "text"};
+  if (name == "text.to_bytes") return Contract{{"text"}, "array<u8>"};
   if (name == "path.separator" || name == "environment.current_directory" ||
       name == "environment.newline" || name == "environment.machine_name" ||
       name == "environment.user_name")
