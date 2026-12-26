@@ -1289,6 +1289,37 @@ void check_ordinary_io_contract(bool &ok) {
                  "native byte construction changed byte or range semantics");
     ok &= expect(call("text.from_byte", 0) == 0 && value == 0 && error,
                  "native byte construction silently truncated a NUL byte");
+    {
+      void *source = make_bytes({65, 128, 255});
+      ok &= expect(call("text.from_bytes", word(source)) == 1 && !error,
+                   "native text copy rejected non-UTF-8 bytes");
+      const auto *copy = reinterpret_cast<const char *>(value);
+      ok &= expect(nyrt_array_set(source, NYRT_ARRAY_U8, 1, 0) == 1 &&
+                       expect_text(copy, "A\x80\xff", "native text aliased the byte array"),
+                   "native text changed after source mutation");
+      ok &= expect(call("text.from_bytes", word(source)) == 0 && value == 0 &&
+                       error && std::string(error) == "text.from_bytes: native text cannot contain NUL",
+                   "native text silently truncated embedded NUL");
+      ok &= expect(call("text.to_bytes", word(copy)) == 1 && !error &&
+                       expect_bytes(reinterpret_cast<void *>(value), {65, 128, 255},
+                                    "native text byte copy changed octets"),
+                   "native text byte copy failed");
+      auto *first_copy = reinterpret_cast<void *>(value);
+      ok &= expect(nyrt_array_set(first_copy, NYRT_ARRAY_U8, 0, 42) == 1 &&
+                       call("text.to_bytes", word(copy)) == 1 && value != word(first_copy) &&
+                       expect_bytes(reinterpret_cast<void *>(value), {65, 128, 255},
+                                    "text.to_bytes shared storage"),
+                   "text.to_bytes did not create an independent array");
+      ok &= expect(call("text.to_bytes", word("")) == 1 &&
+                       expect_bytes(reinterpret_cast<void *>(value), {}, "expected an empty array") &&
+                       call("text.from_bytes", value) == 1 &&
+                       expect_text(reinterpret_cast<const char *>(value), "", "expected empty text"),
+                   "empty text round trip failed");
+      ok &= expect(call("text.from_bytes", 0) == 0 && !value && error &&
+                       call("text.from_bytes", word(nyrt_array_new(NYRT_ARRAY_I32, 0))) == 0 &&
+                       !value && error && call("text.to_bytes", 0) == 0 && !value && error,
+                   "native byte conversion accepted missing or wrong-kind input");
+    }
     for (const auto &item : std::initializer_list<std::pair<const char *, const char *>>{
              {"path.basename", "file.ny"}, {"path.dirname", "alpha/beta"},
              {"path.stem", "file"}, {"path.extension", ".ny"}, {"path.extension_no_dot", "ny"},
