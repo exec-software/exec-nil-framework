@@ -1,0 +1,136 @@
+# NIL Framework
+
+NIL is the compiler, runtime and standard library for **Ny** and **Matrix**.
+Write a library in either language and import it from the other. Both use
+the same type system and can run on the NIL virtual machine or compile to
+native code through LLVM.
+
+[Build the SDK](#build-the-sdk) · [Ny reference](ny/README.md) ·
+[Matrix guide](matrix/MATRIX-GUIDE.md) · [Standard library](docs/standard-library/index.md) ·
+[Developer tools](docs/tools/index.md)
+
+## Two languages, one program
+
+These functions calculate the squared distance from the origin. Ny uses
+symbolic operators and positional arguments. Matrix names the inputs at the
+call site and writes the operations as words. Both examples print `25`.
+
+**Ny** · `distance.ny`
+
+```ny
+fn squared_length(x: i64, y: i64) -> i64
+    return x * x + y * y
+end fn
+
+fn main() -> i32
+    println(squared_length(3, 4))
+    return 0
+end fn
+```
+
+**Matrix** · `distance.matrix`
+
+```matrix
+book distance
+
+squared-length receives x as number, y as number returns number begin paragraph
+    give x times x plus y times y
+end paragraph
+
+main returns override integer begin paragraph
+    say squared-length with x being 3, y being 4
+    give 0
+end paragraph
+```
+
+## Build the SDK
+
+The [1.0 release](docs/release/v1-profile.md) is distributed as source.
+For Linux, use a C++17 compiler, CMake 3.21 or later, a build tool such as
+Ninja, Python 3.12 or later and Pandoc. Install LLVM development packages
+for native builds and Z3 for [compile-time property checks](docs/language-reference/properties.md).
+
+The [setup guide](docs/getting-started/index.md) lists packages, optional
+database providers and build settings. Start with a clean checkout.
+
+```sh
+git clone https://github.com/exec-software/exec-nil-framework.git
+cd exec-nil-framework
+CMAKE_BUILD_PARALLEL_LEVEL=4 CTEST_PARALLEL_LEVEL=4 ./scripts/build-sdk.sh
+```
+
+The script builds the tools, runs CTest and installs the SDK under `sdk/`.
+That directory contains the executables, matching library sources and
+compiled modules, an HTML manual and a manifest. For a VM-only build,
+set `NIL_ENABLE_LLVM=OFF` before running the script.
+
+## Compile and run
+
+Try the two programs included in the checkout. Run these commands from
+the repository root after building the SDK.
+
+```sh
+sdk/nilcompiler --no-bundle tests/smoke/hello.ny -o hello-ny.nil
+sdk/nilinterpreter hello-ny.nil
+sdk/nilcompiler --no-bundle tests/matrix/execution/hello.matrix -o hello-matrix.nil
+sdk/nilinterpreter hello-matrix.nil
+```
+
+You should see `Hello from Ny` and `Hello from Matrix`. To try the distance
+calculation above, save either example and substitute its filename for the
+corresponding input. With LLVM and a host C++ linker, you can also produce
+a standalone executable.
+
+```sh
+sdk/nilcompiler --native distance.matrix -o distance
+./distance
+```
+
+## Develop an application
+
+| Task | Where to start |
+| --- | --- |
+| Organize a project | [nilbuild](docs/tools/projects.md) reads the entry point, module paths and analysis rules from `nil.project.nildata`. |
+| Work in VS Code | Set `ny.sdkPath` in the [extension](vscode/README.md) for compiler diagnostics, completion, navigation, tests and debugging. |
+| Test both languages | [niltest](docs/tools/testing.md) discovers tests beside the implementation and runs each in an isolated VM or native process. |
+| Process structured data | Use [NILData](docs/standard-library/nildata.md), [queries](docs/standard-library/queries.md), [text patterns](docs/standard-library/text-patterns.md) or the [database APIs](docs/standard-library/database.md). |
+| Create an interface | Use [desktop widgets](docs/standard-library/ui.md) for forms and controls, or [the canvas API](docs/standard-library/game.md) for custom drawing and input. |
+| Investigate allocations | [Aperture](aperture/README.md) records allocation sites, retained storage and peak memory use. |
+
+The [application examples](examples/applications/README.md) include a
+dispatch board, an inventory model and a telemetry processor. For a smaller
+example, compare the [Ny](examples/proofs/reservations.ny) and
+[Matrix](examples/proofs/reservations.matrix) implementations of a seat
+reservation rule checked at compile time.
+
+## Rendering examples
+
+The validation programs render scenes on the CPU. Their test drivers compare
+the output with independent Python calculations and across execution modes.
+
+| [Ny mesh renderer](validation/ny-3d/README.md) | [Matrix ray tracer](validation/matrix-3d/README.md) |
+| --- | --- |
+| ![A triangle mesh with towers on uneven terrain](validation/ny-3d/images/mesh-terrain.png) | ![Five shaded spheres on a checkerboard](validation/matrix-3d/images/matrix-spheres.png) |
+
+The Ny suite also includes a separate [scene playback case](validation/ny-3d/README.md#known-finding-scene-player-disagrees-with-its-oracle)
+with a documented mismatch. The Matrix guide records a
+[native numeric conversion limitation](validation/matrix-3d/README.md#known-limitation-number-to-text-casts-on-native-routes).
+
+## Platform support and contributions
+
+The [platform matrix](docs/platform-support.md) distinguishes Linux, Windows
+and macOS development coverage from the [release profile](docs/release/v1-profile.md).
+Some standard library calls require the interpreter. Check the profile before
+choosing a backend for deployment.
+
+Read the [contribution guide](CONTRIBUTING.md) and [design index](docs/design/README.md)
+before proposing a language or runtime change. For a bug report, include the
+source, SDK revision and commands needed to reproduce it.
+
+[Documentation](docs/README.md) · [Contributors](CONTRIBUTORS.md) ·
+[Security](SECURITY.md) · [Support on Ko-fi](https://ko-fi.com/execsoftware) ·
+[Enterprise support](mailto:admin@executesoftware.com)
+
+Execute Software distributes NIL under the [MIT License](LICENSE).
+See the third-party notices for the [toolchain](release/THIRD_PARTY_NOTICES.txt)
+and [editor extension](vscode/THIRD_PARTY_NOTICES.txt).

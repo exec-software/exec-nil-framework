@@ -6,7 +6,7 @@ changes to surface syntax belong in the corresponding frontend.
 
 ## Local workflow
 
-1. Build and run the checks described in [README.md](README.md#build-the-sdk).
+1. Build and run the checks described in [the SDK build instructions](readme.md#build-the-sdk).
 2. Add a focused reproducer for a language/runtime change. Exercise both
    frontends when the shared behavior is affected, and the relevant interpreter,
    bundle, JIT, AOT, assembler/linker, or debugger routes.
