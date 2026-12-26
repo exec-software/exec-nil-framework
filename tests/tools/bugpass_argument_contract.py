@@ -198,12 +198,16 @@ say items at 0''', matrix_declarations, 'matrix')
             result = run([compiler, '--no-stdlib', '--sdk-path', args.stdlib.resolve(), '--no-bundle', *flags, '-o', output, mapped])
             assert result.returncode == 0, result
             if suffix == 'text':
-                signatures = [line for line in output.read_text().splitlines()
-                              if line.startswith('function Option__map__')]
-                assert len(signatures) == 2, signatures
-                assert any('fn(i32) -> i32' in line and 'Option<i32>' in line for line in signatures), signatures
-                assert any('fn(i32) -> text' in line and 'Option<text>' in line for line in signatures), signatures
-                assert all('-> U' not in line and '<U>' not in line for line in signatures), signatures
+                # The receiver owns the label. Each method type argument must
+                # agree with both the callback result and the returned Option.
+                prefix = 'function nil__std__core__Option__map__'
+                signatures = sorted(line for line in output.read_text().splitlines()
+                                    if line.startswith(prefix))
+                assert signatures == [
+                    f'{prefix}i32__{result_type}(self: nil::std::core::Option<i32>, '
+                    f'f: fn(i32) -> {result_type}) -> nil::std::core::Option<{result_type}>:'
+                    for result_type in ('i32', 'text')
+                ], signatures
                 main = output.read_text().split('function main ->', 1)[1].split('end function', 1)[0]
                 unit_values = [line for line in main.splitlines() if 'NEW_VARIANT  Option::None 0' in line]
                 assert len(unit_values) == 3 and all('Option<text> void' in line for line in unit_values), unit_values
