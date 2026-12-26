@@ -173,6 +173,7 @@ semantics. This tracing system is separate from explicit [owned buffers](../adva
 
 | Option | Current behavior |
 | --- | --- |
+| `--analyze --reflection-primary` | [Reflect the input unit](../analysis-api.md#primary-source-reflection) while checking all imports. |
 | `--no-stdlib` | Do not try to add first-party library sources automatically. |
 | `-I`, `--sdk`, `--sdk-path <path>` | Add a source or SDK search root for imports and library discovery. An SDK root selects its `nilstd` tree. Repeat as needed. |
 | `--no-typecheck` | Continue after type-check diagnostics. Intended for compiler development, not normal builds. |

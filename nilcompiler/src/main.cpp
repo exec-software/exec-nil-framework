@@ -381,6 +381,7 @@ static void print_usage(std::ostream &out = std::cerr) {
       << "              [--proof-record]    Include replayable obligations for checked disk sources (requires proofs)\n"
       << "              [--completion-at <byte-offset>]  Query visible values at an identifier\n"
       << "              [--signature-at <byte-offset>]   Query a resolved call signature\n"
+      << "              [--reflection-primary]  Reflect only the input source unit, checking all imports\n"
       << "              [--emit-reflection <analysis_snapshot.ny>]\n"
       << "              [--disable-rule <code>] [--warnings-as-errors]\n"
       << "  nilcompiler --list-analysis-rules  List built-in analyzer rules as JSON\n"

@@ -64,6 +64,7 @@ struct proof_source_unit {
 struct analysis_session {
   std::string primary_path, logical_path, language, stdin_source;
   bool source_stdin = false, workspace_stdin = false, semantic_checked = false, truncated = false;
+  bool primary_reflection = false;
   bool semantic_requested = false;
   bool proof_requested = false;
   std::string proof_snapshot;
