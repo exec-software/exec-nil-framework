@@ -1,6 +1,7 @@
 const assert = require("node:assert/strict");
 const { before, after, test } = require("node:test");
 const { createRequire } = require("node:module");
+const { readFileSync } = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const esbuild = require("esbuild");
@@ -58,12 +59,29 @@ test("every language-client and packaging matcher resolves the patched version",
   const lock = require("../package-lock.json");
   const matchers = Object.entries(lock.packages).filter(([name]) => name.endsWith("/minimatch"));
   assert.equal(matchers.length, 1);
-  assert.equal(matchers[0][1].version, "11.0.9");
+  assert.equal(matchers[0][1].version, "11.0.10");
   for (const parent of ["vscode-languageclient/node", "@vscode/vsce"]) {
     const fromParent = createRequire(require.resolve(parent));
-    assert.equal(fromParent("minimatch/package.json").version, "11.0.9");
+    assert.equal(fromParent("minimatch/package.json").version, "11.0.10");
   }
   assert.equal(Minimatch.prototype.makeRe, undefined, "no legacy RegExp shim is installed");
+});
+
+test("the extension lists every bundled dependency in its third-party notices", async () => {
+  const root = path.resolve(__dirname, "..");
+  const bundle = await esbuild.build({ ...buildOptions, absWorkingDir: root,
+    entryPoints: ["src/extension.ts"], metafile: true, plugins: [languageClientGlobCompatibility()] });
+  const packages = new Set();
+  for (const input of Object.keys(bundle.metafile.inputs)) {
+    const dependency = /^(.*node_modules\/((?:@[^/]+\/)?[^/]+))\//.exec(input);
+    if (dependency) packages.add(dependency[1]);
+  }
+  assert.ok(packages.has("node_modules/@isaacs/nonrecursive-glob-match"));
+  const notices = readFileSync(path.join(root, "THIRD_PARTY_NOTICES.txt"), "utf8").split(/\r?\n/);
+  for (const dependency of packages) {
+    const { name, version } = require(path.join(root, dependency, "package.json"));
+    assert.ok(notices.includes(`${name} ${version}`), `Missing notice for ${name} ${version}`);
+  }
 });
 
 test("unadapted upstream consumers expose the removed API regression", async () => {
