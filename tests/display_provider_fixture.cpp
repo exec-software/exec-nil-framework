@@ -28,7 +28,16 @@ int nd_output_field(H h, const char *key, H *out) {
 }
 int nd_set_role(H, I, I, I, I, I) { return -5; }
 int nd_begin_frame(H h, H *out) { *out = frame; return h == session + 3 ? 0 : -2; }
-int nd_submit_frame(H h) { return h == frame ? 0 : -2; }
+#if defined(NIL_DISPLAY_LAYERS) || defined(NIL_DISPLAY_SAVE_ONLY)
+int nd_save_layer(H h, H *out) { *out = session + 4; return h == frame ? 0 : -2; }
+#endif
+#ifdef NIL_DISPLAY_LAYERS
+int nd_begin_layer(H output, H layer, H *out) {
+  *out = session + 5;
+  return output == session + 3 && layer == session + 4 ? 0 : -2;
+}
+#endif
+int nd_submit_frame(H h) { return h == frame || h == session + 5 ? 0 : -2; }
 int nd_push_fill(H, I, I, I, I, I) { return -5; }
 int nd_push_line(H, I, I, I, I, I, I) { return -5; }
 int nd_push_corner_marks(H, I, I, I, I, I, I) { return -5; }
