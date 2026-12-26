@@ -4091,7 +4091,7 @@ if(BUILD_TESTING)
             --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/datetime-runtime.ny"
             --expected-stdout "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/datetime-runtime.stdout"
             --expected-exit 0
-            --routes text-interpreter,binary-interpreter
+            --routes all
             --with-stdlib
             --compiler-arg=--sdk-path
             --compiler-arg=${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src
