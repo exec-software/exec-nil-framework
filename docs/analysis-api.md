@@ -8,6 +8,7 @@ semantic and ownership checks. It does not generate or execute a program.
 sdk/nilcompiler --analyze -I sdk/nilstd application.matrix
 sdk/nilcompiler --analyze --source-stdin -I sdk/nilstd application.matrix < buffer.txt
 sdk/nilcompiler --analyze --semantic-index -I sdk/nilstd application.matrix
+sdk/nilcompiler --analyze --reflection-primary -I sdk/nilstd application.matrix
 sdk/nilcompiler --analyze -I sdk/nilstd application.matrix \
   --emit-reflection analysis_snapshot.ny
 ```
@@ -168,6 +169,26 @@ at 512 with a 256 KiB message budget. Reflection retains at most 8,192
 declarations/annotations and 1 MiB of metadata, and marks truncation explicitly.
 The full JSON response is limited to 8 MiB. These are representation limits,
 not a compiler execution sandbox or time budget.
+
+## Primary-source reflection
+
+By default, the reflection report includes all loaded source units. For a
+per-file documentation generator or API inventory, use
+`nilcompiler --analyze --reflection-primary`. The compiler checks all imports
+and retains their diagnostics and dependency records. Only the primary unit
+consumes the reflection budget. Text expanded by `@include` belongs to that
+unit and retains the usual zero line numbers for expanded source.
+
+A scoped report has `reflection.scope` set to `"primary"`. The default report
+omits this key. Declaration, parent and annotation owner IDs refer to the
+selected snapshot. A client that requires a complete primary report should
+check `success`, `reflection.semantic_checked`, the scope marker and
+`reflection.truncated == false`. Check `dependenciesComplete` separately
+when using the dependency list for caching.
+
+The same selection applies to `--emit-reflection`. A primary unit that
+exceeds the limits still reports truncation and cannot be exported.
+`--proof-record` requires whole-program analysis and rejects this option.
 
 ## Checked properties
 
