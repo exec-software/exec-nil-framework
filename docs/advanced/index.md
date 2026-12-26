@@ -112,6 +112,38 @@ tested with the backend that will ship them. `nillinker` currently accepts host
 objects and the version-matched Ny runtime, but it does not yet implement
 library search flags or a frozen general-purpose Ny ABI.
 
+The hosted Linux runtime also implements the opt-in `display.v1.*` provider
+contract. An application supplies the absolute path of a trusted native library
+to `display.v1.open_session`. Loading a library executes native code with the
+application's privileges. The ABI version and required symbols are checked
+before opening a session. One execution selects one provider and may reopen
+it after closing its session.
+
+A display call returns `Result<i64,text>`. The integer carries a handle,
+a requested field or zero for a successful action. Both the VM and LLVM
+validate each declaration against the same list in
+`nilcompiler/src/display_runtime.hpp`. Handles retain all 64 bits. Narrower
+fields are checked before conversion. The external provider owns display
+lists, submitted frames and input snapshots. Other hosts report an
+unsupported provider through `Result.Error`.
+
+Linux providers may export the following pair of optional ABI v1 functions.
+All parameters and results marked as handles use signed 64-bit integers.
+
+| Intrinsic | Provider function |
+| --- | --- |
+| `display.v1.save_layer(frame)` | `int nd_save_layer(nd_handle frame, nd_handle *out_layer)` |
+| `display.v1.begin_layer(output, layer)` | `int nd_begin_layer(nd_handle output, nd_handle layer, nd_handle *out_frame)` |
+
+Saving a layer snapshots the current drawing and leaves the frame open for
+more drawing and submission. Beginning a frame from that layer returns a new
+frame handle. Submit it through `display.v1.submit_frame` as usual. The provider
+owns the saved drawing and validates its lifetime. If either symbol is absent,
+both calls return `Result.Error("display: status -5: layer extension unsupported")`.
+Ordinary frame drawing remains available, so a caller can redraw the scene.
+The Linux test `nil.display-intrinsic-contract` checks base, partial, extended
+and incompatible providers without a desktop.
+
 ## Debug and automation surfaces
 
 - NIL includes source-line/debug metadata used by `nildebugger`.

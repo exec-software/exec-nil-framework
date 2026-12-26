@@ -19,6 +19,7 @@
 #include "ui_runtime.hpp"
 #include "game_runtime.hpp"
 #include "webview_runtime.hpp"
+#include "display_runtime.hpp"
 #include "memory_profile.hpp"
 #include "secure_file_io.hpp"
 
@@ -575,6 +576,7 @@ private:
   game::Context game_;
   std::unordered_set<std::string> game_schemas_;
   webview::Context webview_;
+  display::Context display_;
   struct HeapBlock {
     std::string type_name;
     // Logical element metadata for type_name == "array". Textual and binary

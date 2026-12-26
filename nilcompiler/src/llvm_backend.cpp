@@ -10,6 +10,7 @@
 #include "ui_intrinsic.hpp"
 #include "game_intrinsic.hpp"
 #include "webview_intrinsic.hpp"
+#include "display_intrinsic.hpp"
 #include "executable_context.hpp"
 #include "native_runtime.hpp"
 #include "ordinary_io_intrinsic.hpp"
@@ -3273,10 +3274,13 @@ bool NativeCodegen::generateModule(const nil_module &mod) {
         }
         annotation_handled = true;
       } else if (dispatch_name == "@intrinsic" &&
-                 (dispatch_provider.rfind("ui.v1.", 0) == 0 || dispatch_provider.rfind("webview.v1.", 0) == 0)) {
+                 (dispatch_provider.rfind("ui.v1.", 0) == 0 || dispatch_provider.rfind("webview.v1.", 0) == 0 ||
+                  dispatch_provider.rfind("display.v1.", 0) == 0)) {
+        const bool is_display = dispatch_provider.rfind("display.v1.", 0) == 0;
         const bool is_webview = dispatch_provider.rfind("webview.v1.", 0) == 0;
-        const auto contract = is_webview ? webview::intrinsic(dispatch_provider) : ui::intrinsic(dispatch_provider);
-        const std::string family = is_webview ? "WebView" : "UI";
+        const auto contract = is_display ? display::intrinsic(dispatch_provider) :
+            is_webview ? webview::intrinsic(dispatch_provider) : ui::intrinsic(dispatch_provider);
+        const std::string family = is_display ? "display" : is_webview ? "WebView" : "UI";
         if (!contract) {
           std::cerr << "[NativeCodegen] unknown " << family << " intrinsic '" << dispatch_provider << "'\n";
           return false;
@@ -3308,7 +3312,21 @@ bool NativeCodegen::generateModule(const nil_module &mod) {
         auto *pointer_type = llvm::PointerType::getUnqual(ctx);
         llvm::Type *payload_type = text_result ? static_cast<llvm::Type *>(pointer_type) : word_type;
         std::vector<llvm::Value *> arguments;
-        for (auto &argument : impl_->current_function->args()) arguments.push_back(&argument);
+        if (is_display) {
+          auto *zero = llvm::ConstantInt::get(word_type, 0);
+          arguments = {impl_->builder->CreateGlobalString(contract->operation), impl_->builder->CreateGlobalString("")};
+          for (auto &argument : impl_->current_function->args()) {
+            if (argument.getType()->isPointerTy()) {
+              arguments[1] = &argument;
+              arguments.push_back(zero);
+            } else {
+              arguments.push_back(&argument);
+            }
+          }
+          arguments.resize(2 + std::tuple_size<display::Arguments>::value, zero);
+        } else {
+          for (auto &argument : impl_->current_function->args()) arguments.push_back(&argument);
+        }
         llvm::AllocaInst *value_out = nullptr, *error_out = nullptr;
         if (!capability) {
           // Entry allocas and loaded payloads are published by native root
@@ -3320,7 +3338,9 @@ bool NativeCodegen::generateModule(const nil_module &mod) {
         std::vector<llvm::Type *> types;
         for (auto *argument : arguments) types.push_back(argument->getType());
         auto *runtime_type = llvm::FunctionType::get(capability ? word_type : llvm::Type::getInt32Ty(ctx), types, false);
-        auto runtime = impl_->module->getOrInsertFunction(std::string(is_webview ? "nyrt_webview_v1_" : "nyrt_ui_v1_") + contract->operation, runtime_type);
+        const std::string symbol = is_display ? "nyrt_display_v1" :
+            std::string(is_webview ? "nyrt_webview_v1_" : "nyrt_ui_v1_") + contract->operation;
+        auto runtime = impl_->module->getOrInsertFunction(symbol, runtime_type);
         auto *status = impl_->builder->CreateCall(runtime_type, runtime.getCallee(), arguments);
         if (capability) {
           impl_->builder->CreateRet(impl_->builder->CreateIntCast(status, impl_->current_function->getReturnType(), false));
@@ -9918,6 +9938,7 @@ int NativeCodegen::executeJIT(const std::vector<std::string> &program_args) {
         llvm::orc::ExecutorSymbolDef(llvm::orc::ExecutorAddr::fromPtr(address),
                                      llvm::JITSymbolFlags::Exported);
   };
+  expose_runtime_symbol("nyrt_display_v1", &nyrt_display_v1);
   expose_runtime_symbol("nyrt_webview_v1_configure", &nyrt_webview_v1_configure);
   expose_runtime_symbol("nyrt_webview_v1_window", &nyrt_webview_v1_window);
   expose_runtime_symbol("nyrt_webview_v1_mount", &nyrt_webview_v1_mount);

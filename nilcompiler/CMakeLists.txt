@@ -80,6 +80,7 @@ add_library(nilruntime_objects OBJECT
     src/secure_file_io.cpp
     src/database_runtime.cpp
     src/webview_runtime.cpp
+    src/display_runtime.cpp
     ${NIL_UI_PROVIDER_SOURCE}
     src/game_runtime.cpp
     src/game_vorbis.cpp

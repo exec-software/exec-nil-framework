@@ -15,6 +15,7 @@
 #include "game_intrinsic.hpp"
 #include "ordinary_io_intrinsic.hpp"
 #include "webview_intrinsic.hpp"
+#include "display_intrinsic.hpp"
 #include "numeric_literal.hpp"
 #include "scalar_text.hpp"
 #include "integer_conversion.hpp"
@@ -777,6 +778,7 @@ bool VM::finishMemoryProfile(const char *status, bool completed) noexcept {
   game_.reset();
   file_locks_.clear();
   webview_.clear();
+  display_.clear();
   cancelKeyringOperations();
   closeOpenSockets();
   resolutions_.clear();
@@ -7055,22 +7057,25 @@ void VM::executeInstruction(const Instruction &instr) {
       return;
     }
 
-    if (lib_name == "intrinsic" && fn_name.rfind("webview.v1.", 0) == 0) {
-      const auto contract = webview::intrinsic(fn_name);
-      if (!contract) throw std::runtime_error("webview: unknown intrinsic '" + fn_name + "'");
+    if (lib_name == "intrinsic" &&
+        (fn_name.rfind("webview.v1.", 0) == 0 || fn_name.rfind("display.v1.", 0) == 0)) {
+      const bool is_display = fn_name.rfind("display.v1.", 0) == 0;
+      const auto contract = is_display ? display::intrinsic(fn_name) : webview::intrinsic(fn_name);
+      const std::string family = is_display ? "display" : "WebView";
+      if (!contract) throw std::runtime_error(family + ": unknown intrinsic '" + fn_name + "'");
       const auto declared = call_stack_.empty() ? functions_.end()
           : functions_.find(call_stack_.back().fn_name);
       if (declared == functions_.end() ||
-          !webview::signature_matches(*contract, declared->second.parameter_types,
+          !ui::signature_matches(*contract, declared->second.parameter_types,
                                  declared->second.return_type) ||
-          instr.args.size() != 4 || webview::abi_type(instr.args[3]) != contract->return_type() ||
+          instr.args.size() != 4 || ui::abi_type(instr.args[3]) != contract->return_type() ||
           args.size() != contract->parameters.size())
-        throw std::runtime_error(fn_name + " requires the exact WebView ABI " + webview::signature(*contract));
-      if (contract->output != webview::Output::capability) {
+        throw std::runtime_error(fn_name + " requires the exact " + family + " ABI " + ui::signature(*contract));
+      if (contract->output != ui::Output::capability) {
         std::size_t schemas = 0;
         if (class_metadata_)
           for (const auto &definition : class_metadata_->enums)
-            if (webview::result_schema_matches(*contract, definition)) ++schemas;
+            if (ui::result_schema_matches(*contract, definition)) ++schemas;
         if (schemas != 1)
           throw std::runtime_error(fn_name + " requires the standard Result schema with exact Ok and Error payloads");
       }
@@ -7085,6 +7090,21 @@ void VM::executeInstruction(const Instruction &instr) {
         return std::get<std::string>(args[index]);
       };
       auto word_arg = [&](std::size_t index) { return std::get<int64_t>(args[index]); };
+      if (is_display) {
+        display::Arguments words{};
+        std::string text;
+        for (std::size_t i = 0; i < args.size(); ++i) {
+          if (contract->parameters[i] == "text") text = text_arg(i);
+          else words.at(i) = word_arg(i);
+        }
+        auto result = display_.invoke(contract->operation, words, text);
+        EnumValue value;
+        value.variant_name = result.error.empty() ? "Result::Ok" : "Result::Error";
+        if (result.error.empty()) value.payloads.push_back(result.number);
+        else value.payloads.push_back(std::move(result.error));
+        pushStack(std::move(value));
+        return;
+      }
       webview::Result result;
       const auto &op = contract->operation;
       if (op == "configure") result = webview_.configure(text_arg(0));

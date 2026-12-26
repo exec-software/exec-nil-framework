@@ -7357,6 +7357,7 @@ codegen::assemble_module(const ast_program &program,
                 intrinsic_name.rfind("nildata.", 0) == 0 ||
                 intrinsic_name.rfind("ui.v1.", 0) == 0 ||
                 intrinsic_name.rfind("game.v1.", 0) == 0 ||
+                intrinsic_name.rfind("display.v1.", 0) == 0 ||
                 intrinsic_name.rfind("webview.v1.", 0) == 0) {
               ret_type_str = canonical_nil_type_name(fn.return_type);
             } else if (is_declared_enum_type(*this, fn.return_type)) {
