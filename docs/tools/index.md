@@ -8,6 +8,10 @@ Commands below use the installed SDK path from `./scripts/build-sdk.sh`. Add
 `sdk` to `PATH`, or prefix each command with that directory. SDK commands
 live directly at the SDK root.
 
+For contract review, the [proof record guide](proof-records.md) covers the
+compiler's `--analyze --proof-record` option and the source checkout's
+`nilproof.py` helper for comparison and independent solver replay.
+
 ## SDK contract
 
 A complete SDK has the following top-level shape:
@@ -83,7 +87,7 @@ selection, limits and supported routes.
 
 ## `nilcompiler`
 
-`nilcompiler` parses and type-checks one or more `.ny` inputs. It can generate
+`nilcompiler` parses and type-checks Ny and Matrix inputs. It can generate
 NIL or use the optional LLVM backend.
 
 ```text
@@ -93,6 +97,36 @@ nilcompiler <input.ny> [more-inputs.ny ...] <output.nil>
 
 The explicit `--output` form is recommended because the positional output rule
 depends on the selected backend.
+
+### Language feature switches
+
+The features below are **on by default** in both Ny and Matrix.
+The last setting for each feature wins. The same options work with
+`--analyze` and apply to the whole compilation, including imported source
+and the checked interfaces embedded in NIL libraries.
+[Project commands](projects.md#language-features) and the
+[test runner](testing.md) accept the same switches. Settings are local to
+each invocation. Project builds also track them in the cache key.
+
+| Enable | Disable | Behavior when disabled |
+| --- | --- | --- |
+| `--branch-ownership` | `--no-branch-ownership` | Use conservative joins for [owned buffers](../advanced/owned-buffers.md#moves-across-branches). A move on a returning branch still counts against the source after the branch. Outer moves in loops and switches are rejected. |
+| `--pattern-loops` | `--no-pattern-loops` | Reject Ny `while let` and Matrix `repeat while value`. Ordinary loops and explicit matches still work. |
+| `--effects` | `--no-effects` | Reject [effect limits](../language-reference/effects.md) on functions and their imported interfaces. Ordinary code and parallel worker isolation keep their existing behavior. |
+| `--associated-types` | `--no-associated-types` | Reject [associated type declarations and bindings](../language-reference/traits.md#associated-types-and-default-methods). Ordinary generic parameters remain available. |
+| `--trait-defaults` | `--no-trait-defaults` | Reject [trait or contract method bodies](../language-reference/traits.md#associated-types-and-default-methods). Required signatures and explicit implementations still work. |
+| `--proofs` | `--no-proofs` | Reject [proof contracts](../language-reference/properties.md), including caller requirements and loop invariants. Ordinary executable assertions still work. |
+
+```bash
+nilcompiler --no-pattern-loops --output mixer examples/ownership/branches.ny
+nilcompiler --analyze --no-proofs examples/ownership/branches.matrix
+```
+
+The diagnostic recovery option `--no-typecheck` cannot override these
+restrictions. Proof checking needs a build with Z3. Passing `--proofs`
+cannot add a missing solver. [Recording proof evidence](proof-records.md)
+requires an explicit `--analyze --proof-record` and is incompatible with
+`--no-proofs`. Neither normal compilation nor analysis writes a proof file.
 
 ### Output paths
 

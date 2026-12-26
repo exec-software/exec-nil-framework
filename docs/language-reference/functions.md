@@ -25,11 +25,40 @@ end of a non-void function without returning fails; it does not supply an
 implicit result. Void calls and assignments produce no placeholder value.
 The arrow-body shorthand `fn square(x) -> i32 => x * x` is not implemented.
 
+## Effect limits
+
+Use [`@effects(none)` or `@effects(output)`](effects.md) above a scalar
+function to restrict operations in its body and direct callees. An unannotated
+helper is checked under the limit of the caller that uses it. A declaration
+can also carry a property when the body fits both checks.
+
 ## Compile-time properties
 
-Use [checked properties](properties.md) to prove a condition about a scalar
-function's result. Ny places `assert property` after the signature. Matrix
-uses `giving … always …` before `begin paragraph`.
+Use [checked properties](properties.md) to prove facts about pure functions
+with scalar results. Place input requirements after the signature and before
+any result claims. Each kind of clause can stand alone.
+
+| Clause | Ny | Matrix |
+| --- | --- | --- |
+| Input required at every call | `where (condition)` | `requires condition` |
+| Result guarantee | `assert property(r, claim)` | `giving r always claim` |
+| Guard on one guarantee | `when condition` | `provided condition` |
+
+The compiler checks requirements in order. A later requirement can rely on
+an earlier one. A guard limits one result claim and imposes no caller duty.
+
+Checked functions can call other checked functions directly. The compiler
+uses the callee's body to prove the caller's result. Outside a checked
+function, a call to a helper with input requirements needs arguments the
+compiler can prove from literals alone. For runtime inputs, use a checked
+wrapper that handles every value, as in the packet examples in
+[Ny](../../examples/proofs/calls.ny) and [Matrix](../../examples/proofs/calls.matrix).
+
+A checked function can also take a read-only `array<i64>` parameter
+(`array of number` in Matrix). The compiler reasons about its length and
+indexed reads. To verify a scan, put [loop invariants](statements.md#loop-invariants)
+inside a top-level `while` in a function with at least one input requirement
+or result claim.
 
 ## Parameters
 

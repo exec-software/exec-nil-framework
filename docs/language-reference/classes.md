@@ -66,6 +66,26 @@ type can insert checked upcasts for its derived elements; otherwise establish
 an explicit ancestor-typed value first. Existing containers, pointers and
 references remain invariant.
 
+### Class handles in enum payloads
+
+A typed destination supplies the concrete enum when constructing a fresh
+variant. For example, a function returning `Result<Store, text>` can return
+`Result.Ok(store)` or `Result.Error("closed")`. In Matrix the corresponding
+expressions are `Result.Ok holding store` and `Result.Error holding "closed"`.
+Both arms are checked, including payload count and the error type.
+
+Unwrapping the same success twice gives two handles to the same object.
+This also works through `Option<Store>` and `Result<Option<Store>, text>`.
+A fresh constructor can take a subclass handle through the usual checked
+ancestor conversion. An existing `Result<Child, text>` cannot be assigned
+to `Result<Parent, text>`.
+
+NIL readers check the concrete enum schema and active variant before
+recovering a class handle. The [paired programs](../../tests/tools/class_result.py)
+exercise both frontends, including absent values and error returns.
+
+### References and construction
+
 An explicitly reference-shaped receiver (`self: ref<Self>`) requires the
 corresponding reference receiver. Calling an inherited method adapts self only
 at that checked call boundary; this does not permit assigning `ref<Derived>`

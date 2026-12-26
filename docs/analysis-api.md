@@ -171,18 +171,68 @@ not a compiler execution sandbox or time budget.
 
 ## Checked properties
 
-When a function has [compile-time properties](language-reference/properties.md),
-`reflection.properties` contains one entry per clause. Its `owner_id` identifies
-the declaring function in `reflection.declarations`. The `line` field is the
-one-based clause line or zero when unavailable. A `conditional` value of true
-means the guarantee has a guard. Read the guard at that source location
-before relying on the guarantee.
+The [compile-time property checker](language-reference/properties.md) reports
+three optional arrays. Each entry has an `owner_id` identifying the declaring
+function in `reflection.declarations`, a one-based `line` (zero when
+unavailable) and a `verified` flag.
+
+- `reflection.preconditions` lists mandatory input conditions in declaration
+  order. Each entry describes one requirement on the function. The array
+  does not enumerate its call sites.
+- `reflection.properties` lists result guarantees. Only these entries have
+  a `conditional` field. When true, read the guard at the source location
+  to determine which inputs the guarantee covers.
+- `reflection.invariants` lists [loop invariants](language-reference/statements.md#loop-invariants).
+  Each entry has the clause's `line` and the enclosing loop's `loop_line`.
+  Both use one-based source lines or zero when unavailable. Multiple
+  invariants can share a loop and an owner.
 
 `verified` is true only after a successful semantic check of the whole
 compilation. A false value can also mean that checking stopped at an earlier
 error. Check `success`, `semantic_checked` and `truncated` before using a report.
-Older programs omit the properties array. These records describe the analyzed
+Empty arrays are omitted independently. These records describe the analyzed
 source and provide no certificate for a compiled artifact.
+
+## Proof records
+
+`nilcompiler --analyze --proof-record --no-stdlib examples/proofs/scan.matrix`
+adds `proof_record` to a successful `nil.analysis.v1` response. The flag
+requires saved sources. It can accompany `--semantic-index`. Editor overlays,
+completion, signature recovery and reflection file output are excluded.
+No partial record is returned after a failed proof, incomplete dependency
+collection or truncated reflection. Without the flag the field is absent.
+
+The [review tool](tools/proof-records.md) extracts this object into a
+standalone UTF-8 JSON document. `nil.proof.v1` has the following fields.
+
+| Field | Meaning |
+| --- | --- |
+| `schema`, `solver`, `solver_version` | Record version, `Z3` and its four-part version. The version is `unused` for an empty record. |
+| `language`, `entry` | Entry language and lowercase SHA-256 of the primary file's exact bytes. |
+| `dependencies` | Sorted content digests of all consumed disk inputs, including the entry, includes and binary libraries, plus decoded library sources. Equal digests may repeat. |
+| `subjects` | One entry per checked function and per separately checked closed call. |
+
+Each subject has `kind` (`function` or `call`), a qualified target `name`,
+the `source` digest and `line` of the declaration or call, positional
+`parameters` and a `result` type. Line numbers start at one. Zero indicates
+unavailable source positions. Each `nodes` entry has an `op`, string `value`
+and `args` containing zero-based references to earlier nodes of that subject.
+Leaf values name generated variables or encode Boolean and nonnegative
+integer literals. Other nodes apply a typed operator to child terms.
+Negation represents negative integers. The graph carries no free-form
+solver commands.
+
+Each `queries` entry contains a Boolean `root` index, `line`, `kind` and
+`expected` result. A `requirement` or `guard` requires `sat` to exclude
+vacuous domains. A `definedness`, `safety`, `property`, `loop-entry`,
+`loop-step` or `call` query requires `unsat` to exclude a counterexample.
+Only function subjects have the four Boolean comparison roots `types`,
+`requires`, `ensures` and `coverage`. See [the comparison rules](design/NIL-0033-checked-properties.md#verification-records).
+
+The record budget is 256 subjects, 4,096 queries, 65,536 nodes and 262,144
+operand references across the analysis. The existing 8 MiB limit applies
+to the whole response. An empty subject list allows comparison against a
+revision with all clauses removed. It cannot establish a successful replay.
 
 ## Build input dependencies
 

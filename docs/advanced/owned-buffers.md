@@ -50,10 +50,51 @@ Ny fault unwinding. A move does not free storage. Native cleanup uses the same
 buffer allocator as raw pointers but has separate thread-local ownership
 bookkeeping; interpreter cleanup removes the exact corresponding heap block.
 
-Control-flow checking is conservative. If either conditional branch moves an
-owner, later use is rejected. A loop or fault region may allocate and move its
-own local owners, but cannot consume an owner declared outside that region.
-This prevents repeated moves and fault paths from reviving a moved owner.
+## Moves across branches
+
+A read, borrow or move needs a live owner on **every path that can reach
+it**. In the [Ny](../../examples/ownership/branches.ny) and
+[Matrix](../../examples/ownership/branches.matrix) downmix examples, the
+bypass path transfers the frame and returns the left sample. Only the
+mixing path reaches the final borrow.
+
+```ny
+if bypass then
+    let original = owned_move(frame)
+    return original[0]
+end if
+let mixed = owned_borrow(frame)
+return mixed[0]
+```
+
+Remove the first `return` and the borrow fails. The bypass path would
+reach it with an invalid `frame`. The compiler follows control transfers
+without assuming a condition is constant or correlating repeated predicates.
+
+- A return or escaping fault ends that path. A statement match has a
+  possible unmatched path until an unguarded wildcard or binding covers it.
+- A statement switch joins direct entry with fallthrough at each case.
+  A switch exit carries any move to the code following that switch.
+- A loop may move an outer owner before returning or breaking. A break
+  carries the move to the loop exit, so a later read still fails. A path
+  that repeats, including an explicit `continue`, must preserve every
+  outer owner. A `while` or `for` can run zero times.
+- A branch-local loan ends when control leaves its scope. An enclosing
+  loan still prevents moving the owner.
+
+Value switches, expression matches, repeated query rows, inline tests and
+fault regions retain a stricter rule. They can move their own local buffers
+but cannot consume an owner declared outside the region. For example,
+`recover` can still read an outer owner after a pending return. If cleanup
+always returns, it [replaces a pending loop exit](../language-reference/faults.md#cleanup-and-replacement-exits).
+When cleanup can finish normally, the original `break` or `continue`
+still counts. Loops inside the attempt keep their own exit rules.
+
+[`--no-branch-ownership`](../tools/index.md#language-feature-switches)
+keeps the conservative joins for compatibility. It never disables move,
+loan or escape checks.
+
+## Storage and lifetime limits
 
 The initial feature is deliberately local-only: ownership operations must be
 direct local declaration initializers. Owners and views cannot be parameters,

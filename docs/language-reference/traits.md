@@ -1,7 +1,7 @@
 # Traits
 
-Traits declare method contracts. Implementations use static dispatch; this is
-not a dynamic trait-object or virtual-table ABI.
+A trait describes the methods a type provides. The compiler selects the
+implementation at compile time using the receiver type and its bounds.
 
 ## Declaring and implementing a contract
 
@@ -41,6 +41,107 @@ After an implementation passes these checks, required methods that omit `pub`
 inherit the trait's visibility. Required methods of an exported trait therefore
 remain callable by consumers. Extra helper methods retain their declared access;
 implementing an exported trait does not make private helpers public.
+
+## Associated types and default methods
+
+An associated type names a type chosen by the implementation. Use one when a
+receiver determines the result. A generic argument such as `Reading<T>` is a
+better fit when callers choose `T` as part of the contract.
+
+```ny
+trait Cursor
+    type Item
+    fn current(self) -> Self::Item
+
+    fn peek(self) -> Item
+        return self.current()
+    end fn
+end trait
+
+struct Gauge
+    level: i64
+end struct
+
+impl Cursor for Gauge
+    type Item = i64
+    fn current(self) -> i64
+        return self.level
+    end fn
+end impl
+
+fn first<T: Cursor>(source: T) -> T::Item
+    return source.peek()
+end fn
+```
+
+`Gauge` binds `Item` to `i64`. Inside the trait, `Item` and `Self::Item` refer to
+the same type. Outside it, `Gauge::Item` denotes that binding and `T::Item`
+uses the bound on `T`. A second parameter `U: Cursor` may have a different
+item type. A value of `T::Item` cannot stand in for `U::Item`.
+
+A generic alias can name the result type. A record can store that result
+directly or in a collection. Given the `Cursor` trait and `Gauge` above,
+`Reading<Gauge>` is `i64` and `Batch<Gauge>` stores numbers.
+
+```ny
+type Reading<T: Cursor> = T::Item
+struct Batch<T: Cursor>
+    first: T::Item
+    samples: array<T::Item>
+end struct
+```
+
+In Matrix the alias is `Reading of type T meeting Cursor means T.Item`.
+The alias and record each bind their own `T`. An enclosing function can use
+the same letter for a different receiver without changing either binding.
+
+Each implementation must bind every associated type exactly once. An
+inherent implementation cannot introduce a binding. A generic implementation
+can use its receiver parameters, as in `impl<A> Cursor for Packet<A>` with
+`type Item = A`. List the receiver's parameters in declaration order.
+The compiler rejects ambiguous bindings for one receiver, unknown types,
+and signatures that disagree after substitution.
+
+A method with a body supplies a default. A matching method in the implementation
+overrides it. A signature without a body remains required. Ny also treats an
+immediately following `end fn` as a signature without a body. A default that
+returns a value must cover every path. Include a final return when a loop
+or switch can reach the end.
+
+The compiler checks the default against the trait even when every implementation
+overrides it. Calls on `self` select the receiver's methods, including overrides.
+A default can call a required associated function through the implementing
+type, as in `Self.create(value)` or Matrix's `Self.create with value`.
+An instance method that calls a mutable requirement through `self` needs
+`mut self` in Ny or `on mutable receiver` in Matrix. Named parameters with
+trait bounds also need a mutable binding to call a mutable requirement.
+
+Free functions keep the module where the trait was declared. Two defaults
+with the same method name on one receiver are ambiguous. Two different
+modules can each define `Packet<T>` with a `peek` method. The receiver's
+module determines which one is called, regardless of import order.
+
+Matrix writes `type Item` in a contract, `type Item is number` in an
+implementation and `T.Item` for a projected result. See the complete iterator
+examples in [Ny](../../examples/traits/iterator.ny) and
+[Matrix](../../examples/traits/iterator.matrix). They sample a clock and a
+flashing beacon. Both inherit `take`, while only the clock overrides `stride`.
+The beacon is on at 125, 625 and 1125 milliseconds.
+
+### Compiler and analysis
+
+Both [compiler switches](../tools/index.md#language-feature-switches) default
+to enabled. `--no-associated-types` rejects associated types.
+`--no-trait-defaults` rejects method bodies in traits and contracts. The
+settings apply independently to source and imported library interfaces.
+
+`nilcompiler --analyze` lists type declarations and bindings in
+`reflection.associated_types`. The `type` value is null on the declaration.
+`reflection.trait_defaults` identifies each authored default and every
+implementation that inherits it. Both arrays use `owner_id` to index
+`reflection.declarations`. An inherited entry points to the implementation
+header and carries `inherited: true`. The original method appears once
+in the source declarations.
 
 ## Generic bounds
 
@@ -92,13 +193,9 @@ implicitly satisfy a bound naming another.
 
 ## Not implemented
 
-Default method bodies, supertrait inheritance (`: Parent` or `where Self:`),
-associated type declarations, and unknown trait-body constructs are rejected
-rather than silently ignored. Put shared behavior in explicit implementation
-methods or helper functions for now.
-
-Dynamic trait objects, automatic operator-trait dispatch, generic default
-arguments, and extension blocks are not part of the evidenced trait contract.
+Supertrait inheritance (`: Parent` or `where Self:`), default associated
+type bindings on the trait, dynamic trait objects, automatic operator-trait
+dispatch and generic default arguments remain unsupported.
 The existence of a similarly named method does not establish any of these
 features. See the [release profile](../release/v1-profile.md)
 for the current release limitations and route evidence.

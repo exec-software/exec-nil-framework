@@ -216,10 +216,9 @@ private:
   std::vector<std::shared_ptr<ny::ast_decl>> synthesized_;
   std::unordered_map<std::string, bool> synthesized_names_;
   std::shared_ptr<ny::ast_decl> parse_declaration();
-  // Where a paragraph sits decides whether it takes a receiver and whether a
-  // body is required. A class, implementation or extension member gets a
-  // synthesised first 'self' parameter; a contract member gets one too but has
-  // no body; a free paragraph has neither.
+  // Members get a synthesised first 'self' parameter unless they specify
+  // 'without receiver'. A contract member may omit its body to require one
+  // from each implementation.
   enum class paragraph_context { free, member, contract_member };
 
   std::shared_ptr<ny::ast_function_decl>

@@ -10,6 +10,10 @@
 
 namespace ny {
 
+// Serialized in the existing function annotation table. A checked call may
+// enter this body directly. A text value must never select it as a callback.
+inline constexpr char nil_direct_only_annotation[] = "@nil_direct_only";
+
 // Executable v3 preserves schemas and function metadata omitted by v1.
 // Library v2 retains its distinct embedded-source bootstrap contract.
 inline constexpr std::uint32_t legacy_executable_binary_nil_version = 1;

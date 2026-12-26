@@ -2,6 +2,8 @@
 #define NY_COMPILER_TYPE_CHECKER_HPP
 
 #include "ast.hpp"
+#include "compiler_features.hpp"
+#include "proof_check.hpp"
 #include "semantic_index.hpp"
 #include <map>
 #include <memory>
@@ -34,7 +36,9 @@ public:
   const std::optional<signature_result> &get_signature() const { return signature_; }
 
   // Entry point
-  bool check(ast_program &program);
+  bool check(ast_program &program, proof_record *record = nullptr,
+             compiler_features features = {});
+  bool requires_feature_check() const { return requires_feature_check_; }
   bool requires_proof_check() const { return requires_proof_check_; }
 
   // Diagnostics
@@ -167,6 +171,8 @@ private:
   std::vector<bool *> checked_matches_;
   bool inline_test_ = false;
   std::vector<bool *> checked_tests_;
+  compiler_features features_;
+  bool requires_feature_check_ = false;
   bool requires_proof_check_ = false;
   void check_test_annotations(const std::vector<ast_annotation> &annotations, int line);
   void check_test_target(const ast_decl &declaration);
@@ -215,6 +221,17 @@ private:
   std::set<const ast_trait_decl *> visited_traits_;
   mutable std::set<std::pair<std::string, std::string>> checking_trait_bounds_;
   std::set<const ast_type_alias_decl *> expanding_type_aliases_;
+  // Signature normalization expands aliases before every impl is registered.
+  // Preserve their bound checks until the implementation table is complete.
+  struct alias_requirement {
+    const ast_type_alias_decl *alias;
+    std::vector<std::string> arguments;
+    std::optional<std::string> module;
+    std::vector<ast_generic_param> caller_parameters;
+  };
+  bool trait_registry_ready_ = false;
+  std::vector<alias_requirement> pending_alias_requirements_;
+  std::vector<ast_generic_param> signature_parameters_;
 
   struct import_entry {
     std::string target_path; // fully-qualified path or '*' for glob
@@ -247,7 +264,7 @@ private:
   bool type_contains_tuple(const std::string &type);
   bool valid_dynamic_type(const std::string &type, bool allow_anything = false);
   bool type_requires_dynamic_initialization(const std::string &type);
-  bool check_dynamic_enum_payload(ast_call_expr &call, const std::string &type);
+  std::optional<bool> check_enum_constructor(ast_expr &value, const std::string &type);
   bool check_assignment_type(const type_info &expected, const type_info &actual,
                              ast_expr *value);
   bool class_method_is_virtual(const symbol &receiver, const std::string &name);
@@ -309,7 +326,17 @@ private:
       std::vector<ast_switch_arm> &arms, bool value_switch, bool &checked);
 
   bool checking_class_call_ = false;
-  const ast_expr *direct_call_callee_ = nullptr;
+  const ast_call_expr *direct_call_ = nullptr;
+  // Collect resolved edges only for programs declaring effect limits.
+  bool has_effect_limits_ = false;
+  std::vector<const ast_function_decl *> parallel_roots_;
+  std::map<const ast_function_decl *, std::vector<const ast_function_decl *>> effect_callees_;
+  bool has_preconditions_ = false;
+  bool has_array_contracts_ = false;
+  ast_function_decl *proof_owner_ = nullptr;
+  std::vector<ast_while_stmt *> invariant_loops_;
+  proof_calls proof_calls_;
+  std::vector<ast_call_expr *> partial_calls_;
   std::vector<ast_attempt_stmt *> checked_attempts_;
   std::vector<ast_fault_handler *> checked_fault_handlers_;
   std::vector<ast_raise_stmt *> checked_raises_;
@@ -342,6 +369,15 @@ private:
       unsigned depth = 0);
   const symbol *find_trait(const std::string &name);
   void register_trait_implementation(ast_impl_decl &impl);
+  void prepare_trait_members(ast_program &program);
+  void prepare_trait_impl(ast_impl_decl &impl);
+  bool valid_associated_binding(const std::string &type);
+  bool contains_projection(const std::string &name) const;
+  std::optional<std::string> associated_projection(const std::string &name);
+  std::map<std::string, std::vector<const ast_impl_decl *>> associated_owners_;
+  std::map<std::string, std::string> scoped_items_;
+  std::map<const ast_node *, const ast_impl_decl *> generic_receivers_;
+  void collect_binding_bounds(trait_implementation &impl, const std::string &type);
 
   // Generic type helpers (member resolution is private)
   std::optional<std::string>

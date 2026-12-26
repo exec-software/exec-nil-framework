@@ -2264,7 +2264,9 @@ expression. Matrix makes the target explicit with `stop switching` and
 remain loop-specific. `give` in a switch body returns from the paragraph.
 Each case has its own lexical scope, including across fallthrough, and local
 owners/borrows are cleaned up at case boundaries and transfers of control.
-Outer-owner movement across switch paths remains conservatively rejected.
+The original implementation rejected all outer-owner moves. The
+[branch ownership update](../../docs/advanced/owned-buffers.md#moves-across-branches)
+now tracks these moves in statement switches. Value switches retain the restriction.
 
 **Control-flow boundary found during review:** A loop exit from a switch
 expression could abandon pending operands in the containing expression, such
@@ -2781,3 +2783,52 @@ first request arrived. The native backend already rejects enum operands.
 and enum operands. Matrix advises `consider` and Ny advises `match`. Variant
 matching and scalar payload comparisons use the same existing operations.
 Unchecked and previously built NIL still receive the original runtime rejection.
+
+### F95 — A generic implementation needs its complete receiver type
+
+The [iterator tests](../../tests/tools/trait_members.py) put a packet of
+numbers in a generic reader and call a paragraph returning `T.Item`.
+Matrix originally emitted a bare reader as the receiver. The interpreted
+routes could run it, but native compilation needed the exact packet layout.
+Both named and inherent implementations now retain their declared type
+parameters in the receiver. The checker validates their bounds and the
+emitter substitutes the projected result into the concrete NIL signature.
+
+A separate import test gives the contract's book and the implementation's
+book different paragraphs named `rate`. An inherited body calls the
+paragraph in the contract's book. Calls through `my` still select the
+receiver's implementation, including its overrides.
+
+### F96 — A generic method needs the receiver's module
+
+Two books each declared a generic packet with a default `peek` paragraph.
+Reversing the reads changed both answers because the emitter keyed both
+methods by the short name. The [import-order test](../../tests/tools/trait_module_identity.py)
+keeps the call order fixed and reverses only the reads. It also checks
+the case where the two results have different types.
+
+In the same example, a local called `packet` collided with `Packet`.
+The pre-scan now registers generic record names with the other types, so the
+diagnostic points at the local binding before the call loses its receiver.
+
+### F97 — An associated type belongs to its declaration's parameter
+
+Matrix used to drop the parameter clause in `Output of type T meeting Cursor
+means T.Item`. Even when the parameter survived parsing, a paragraph with
+its own `T` could change the result of `Output of Meter`. The
+[projection tests](../../tests/tools/trait_projections.py) bind the outer
+parameter to a text source and the alias or record to a numeric one.
+They check typed returns, scalar fields and arrays in both languages.
+
+### F98 — A fresh choice can carry a checked class handle
+
+The Anomalous settings reader returned a class on success and text on
+failure. Checking either arm as `any` rejected the entire paragraph, even
+for the text case. The shared checker now verifies the choice owner, arm,
+arity and payload against the destination. This applies only to construction.
+An existing choice retains its exact static type.
+
+The [paired regression](../../tests/tools/class_result.py) observes the
+same handle after two unwraps and after a nested optional round trip.
+The [loader checks](../../tests/class_vm_tests.cpp) cover both text and
+binary NIL, including a derived object's virtual method through a base view.

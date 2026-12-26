@@ -972,11 +972,38 @@ if(BUILD_TESTING)
         elseif(NIL_ENABLE_LLVM)
             list(APPEND NIL_PROOF_TEST_ARGS --native)
         endif()
+        add_test(NAME nil.feature-options
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/feature_options.py"
+                --compiler $<TARGET_FILE:nilcompiler> ${NIL_PROOF_TEST_ARGS})
+        set_tests_properties(nil.feature-options PROPERTIES LABELS "matrix;ny;tools;typecheck" TIMEOUT 120)
         add_test(NAME nil.proof-contract
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/proof_contract.py"
                 --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
                 ${NIL_PROOF_TEST_ARGS})
         set_tests_properties(nil.proof-contract PROPERTIES LABELS "matrix;ny;routes;typecheck" TIMEOUT 180)
+        set(NIL_PROOF_RECORD_ARGS)
+        if(NIL_HAS_PROOFS)
+            find_program(NIL_CVC5_EXECUTABLE NAMES cvc5 DOC "Independent SMT solver for proof record tests")
+            if(NIL_CVC5_EXECUTABLE)
+                list(APPEND NIL_PROOF_RECORD_ARGS --solver "${NIL_CVC5_EXECUTABLE}")
+            endif()
+        else()
+            list(APPEND NIL_PROOF_RECORD_ARGS --unavailable)
+        endif()
+        add_test(NAME nil.proof-record-contract
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/proof_record_contract.py"
+                --compiler $<TARGET_FILE:nilcompiler> ${NIL_PROOF_RECORD_ARGS})
+        set_tests_properties(nil.proof-record-contract PROPERTIES LABELS "matrix;ny;tools;typecheck" TIMEOUT 180)
+        add_test(NAME nil.caller-contract
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/caller_contract.py"
+                --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
+                ${NIL_PROOF_TEST_ARGS})
+        set_tests_properties(nil.caller-contract PROPERTIES LABELS "matrix;ny;routes;typecheck" TIMEOUT 180)
+        add_test(NAME nil.scan-contract
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/scan_contract.py"
+                --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
+                ${NIL_PROOF_TEST_ARGS})
+        set_tests_properties(nil.scan-contract PROPERTIES LABELS "matrix;ny;routes;typecheck" TIMEOUT 180)
         add_test(NAME nil.checked-conversion-intrinsic-contract
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/checked_conversion_intrinsic_contract.py"
                 --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
@@ -1077,6 +1104,13 @@ if(BUILD_TESTING)
             # fingerprinted VM/native builds; each retains its own deadline.
             set(NIL_PROJECT_CONTRACT_TIMEOUT 900)
         endif()
+        add_test(NAME nilbuild.feature-project-options
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/feature_project_options.py"
+                --builder $<TARGET_FILE:nilbuild> --tester $<TARGET_FILE:niltest>
+                --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
+                --llvm "${NIL_ENABLE_LLVM}" --cxx "${CMAKE_C_COMPILER}")
+        set_tests_properties(nilbuild.feature-project-options PROPERTIES
+            LABELS "tools;project;matrix;ny;typecheck" TIMEOUT "${NIL_PROJECT_CONTRACT_TIMEOUT}")
         set_tests_properties(nilbuild.project-contract PROPERTIES
             LABELS "tools;project;analysis;rc" TIMEOUT "${NIL_PROJECT_CONTRACT_TIMEOUT}")
         if(UNIX)
@@ -1220,9 +1254,9 @@ if(BUILD_TESTING)
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/sdk_capabilities_tests.py"
         )
         set_tests_properties(ny.sdk-capabilities PROPERTIES LABELS "sdk;rc" TIMEOUT 30)
-        set(NY_MATRIX_SDK_TEST_ARGUMENTS)
+        set(NIL_NATIVE_ROUTE_ARGS)
         if(NIL_ENABLE_LLVM)
-            list(APPEND NY_MATRIX_SDK_TEST_ARGUMENTS --native)
+            list(APPEND NIL_NATIVE_ROUTE_ARGS --native)
         endif()
         add_test(
             NAME ny.sdk-matrix-sources
@@ -1230,7 +1264,7 @@ if(BUILD_TESTING)
                     --compiler $<TARGET_FILE:nilcompiler>
                     --interpreter $<TARGET_FILE:nilinterpreter>
                     --runtime $<TARGET_FILE:nilruntime>
-                    ${NY_MATRIX_SDK_TEST_ARGUMENTS}
+                    ${NIL_NATIVE_ROUTE_ARGS}
         )
         set_tests_properties(ny.sdk-matrix-sources PROPERTIES LABELS "sdk;matrix;routes;rc" TIMEOUT 180)
         add_test(
@@ -1285,6 +1319,40 @@ if(BUILD_TESTING)
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/ownership_contract.py"
                 --compiler $<TARGET_FILE:nilcompiler>)
         set_tests_properties(ny.ownership-contract PROPERTIES LABELS "typecheck;ownership;rc" TIMEOUT 120)
+        add_test(NAME nil.trait-reflection
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/trait_reflection.py"
+                --compiler $<TARGET_FILE:nilcompiler>)
+        set_tests_properties(nil.trait-reflection PROPERTIES LABELS "matrix;ny;traits;analysis" TIMEOUT 60)
+        add_test(NAME nil.trait-members
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/trait_members.py"
+                --compiler $<TARGET_FILE:nilcompiler>
+                --interpreter $<TARGET_FILE:nilinterpreter>
+                ${NIL_NATIVE_ROUTE_ARGS})
+        set_tests_properties(nil.trait-members PROPERTIES LABELS "matrix;ny;traits;routes;typecheck" TIMEOUT 180)
+        add_test(NAME nil.trait-projections
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/trait_projections.py"
+                --compiler $<TARGET_FILE:nilcompiler>
+                --interpreter $<TARGET_FILE:nilinterpreter>
+                ${NIL_NATIVE_ROUTE_ARGS})
+        set_tests_properties(nil.trait-projections PROPERTIES LABELS "matrix;ny;traits;routes;typecheck" TIMEOUT 180)
+        add_test(NAME nil.trait-module-identity
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/trait_module_identity.py"
+                --compiler $<TARGET_FILE:nilcompiler>
+                --interpreter $<TARGET_FILE:nilinterpreter>
+                ${NIL_NATIVE_ROUTE_ARGS})
+        set_tests_properties(nil.trait-module-identity PROPERTIES LABELS "matrix;ny;traits;routes;modules" TIMEOUT 240)
+        add_test(NAME nil.effect-contract
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/effect_contract.py"
+                --compiler $<TARGET_FILE:nilcompiler>
+                --interpreter $<TARGET_FILE:nilinterpreter>
+                ${NIL_NATIVE_ROUTE_ARGS})
+        set_tests_properties(nil.effect-contract PROPERTIES LABELS "matrix;ny;effects;routes;typecheck" TIMEOUT 180)
+        add_test(NAME nil.ownership-branches
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/ownership_branches.py"
+                --compiler $<TARGET_FILE:nilcompiler>
+                --interpreter $<TARGET_FILE:nilinterpreter>
+                ${NIL_NATIVE_ROUTE_ARGS})
+        set_tests_properties(nil.ownership-branches PROPERTIES LABELS "matrix;ny;ownership;routes;typecheck" TIMEOUT 180)
         add_test(NAME ny.native-owned-lifetime
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/native_owned_lifetime.py"
                 --compiler $<TARGET_FILE:nilcompiler> --llvm "${NIL_ENABLE_LLVM}"
@@ -1513,6 +1581,11 @@ if(BUILD_TESTING)
                     --llvm "${NIL_ENABLE_LLVM}"
         )
         set_tests_properties(ny.cast-contract PROPERTIES LABELS "routes;rc" TIMEOUT 240)
+        add_test(NAME nil.class-result
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/class_result.py"
+                --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
+                --stdlib "${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src" ${NIL_NATIVE_ROUTE_ARGS})
+        set_tests_properties(nil.class-result PROPERTIES LABELS "matrix;ny;classes;routes;typecheck" TIMEOUT 240)
         add_test(
             NAME ny.class-contract
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/class_contract.py"

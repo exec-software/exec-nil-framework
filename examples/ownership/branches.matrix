@@ -1,0 +1,25 @@
+book examples.branches
+
+!!! Return the left channel directly or downmix the two channels to mono.
+downmix receives left as number, right as number, bypass as boolean returns number begin paragraph
+    own variable frame as array of number sized 2
+    set frame at 0 to left
+    set frame at 1 to right
+    when bypass then
+        move frame into original
+        give original at 0
+    otherwise
+        borrow writer from frame exclusively
+        set writer at 0 to ((writer at 0) plus (writer at 1)) over 2
+    end when
+
+    !!! The exclusive view has expired on the only path that reaches here.
+    borrow mixed from frame
+    give mixed at 0
+end paragraph
+
+main returns override integer begin paragraph
+    say downmix with left being 20, right being 40, bypass being true
+    say downmix with left being 20, right being 40, bypass being false
+    give 0
+end paragraph

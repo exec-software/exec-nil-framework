@@ -2244,16 +2244,24 @@ void VM::executeInstruction(const Instruction &instr) {
     std::string fn_name = instr.args[0];
     int arg_count = std::stoi(instr.args[1]);
 
-    // Lexical function values and parsed declarations are authoritative. A
-    // legacy builtin spelling (or a substring used by an old adapter) must
-    // never replace a real Ny function body or impose its builtin arity.
+    // Source callbacks use a dedicated scratch slot. An unrelated local
+    // whose spelling matches a mangled direct target cannot redirect it.
     std::string actual_fn_name = fn_name;
-    if (hasLocal(fn_name)) {
+    auto function = functions_.find(fn_name);
+    if (function == functions_.end() && hasLocal(fn_name)) {
       const Value fn_value = getLocal(fn_name);
-      if (std::holds_alternative<std::string>(fn_value))
-        actual_fn_name = std::get<std::string>(fn_value);
+      if (const auto *name = std::get_if<std::string>(&fn_value)) {
+        actual_fn_name = *name;
+        function = functions_.find(actual_fn_name);
+        if (function != functions_.end()) {
+          const auto &annotations = program_[function->second.entry_pc].function_annotations;
+          if (std::find(annotations.begin(), annotations.end(), nil_direct_only_annotation) !=
+              annotations.end())
+            throw std::runtime_error("CALL: function '" + actual_fn_name +
+                                     "' requires a checked direct call");
+        }
+      }
     }
-    const auto function = functions_.find(actual_fn_name);
     if (function != functions_.end()) {
       if (arg_count < 0 ||
           static_cast<size_t>(arg_count) != function->second.param_count) {

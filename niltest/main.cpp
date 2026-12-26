@@ -1,4 +1,5 @@
 #include "../common/standard_streams.hpp"
+#include "../common/compiler_feature_options.hpp"
 #include "../nilbuild/process.hpp"
 #include "../common/strict_json.hpp"
 #include "../nilcompiler/src/nildata.hpp"
@@ -19,6 +20,7 @@ namespace fs = std::filesystem;
 using nil::detail::json;
 namespace {
 struct options {
+  nil::detail::compiler_feature_options features;
   std::string command, target = "vm", format = "human", filter;
   std::optional<std::string> compiler, interpreter;
   std::vector<std::string> sources, sdk_paths, includes, ids;
@@ -55,6 +57,8 @@ void usage() {
       "  --timeout SECONDS           Per-case deadline, 0.001..3600 (default 30)\n"
       "  --format human|json|nildata  Complete discovery/result document\n"
       "  --help, --version\n\n"
+      "Language features for discovery and test compilation:\n"
+      << nil::detail::compiler_feature_help << '\n' <<
       "Tests run in separate processes; successful completion exits 77.\n"
       "Capture is bounded to 16 MiB per child and 64 MiB per run; compilation allows 300 seconds.\n"
       "NILData reports use the 1 MiB document limit; use JSON for larger reports.\n"
@@ -70,6 +74,7 @@ options parse(int argc, char **argv) {
     std::string key = argv[i];
     if (key == "--") { while (++i < argc) result.sources.push_back(argv[i]); break; }
     if (key.empty() || key.front() != '-') { result.sources.push_back(key); continue; }
+    if (result.features.parse(key)) continue;
     if (key == "-j") key = "--jobs";
     const bool repeat = key == "--sdk-path" || key == "-I" || key == "--test-id";
     if (!repeat && !seen.insert(key).second) throw std::runtime_error("duplicate option: " + key);
@@ -169,6 +174,7 @@ void validate_test_line(const json &value) {
 }
 std::vector<std::string> compiler_arguments(const options &opts, const fs::path &compiler) {
   std::vector<std::string> result{compiler.string(), "--quiet"};
+  opts.features.append_to(result);
   if (opts.no_stdlib) result.push_back("--no-stdlib");
   for (const auto &path : opts.sdk_paths) { result.push_back("--sdk-path"); result.push_back(fs::absolute(path).string()); }
   for (const auto &path : opts.includes) { result.push_back("-I"); result.push_back(fs::absolute(path).string()); }

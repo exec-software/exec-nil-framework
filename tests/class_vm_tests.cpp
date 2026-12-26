@@ -110,15 +110,21 @@ ny::nil_module class_enum_fixture() {
       {"LOAD_GLOBAL", {"stored", "Container"}}, {"CALL", {"enum_identity", "1"}},
       {"STORE_LOCAL", {"choice"}}, {"LOAD_LOCAL", {"choice"}},
       {"IS_VARIANT", {"Container::Item", "Container", "Base"}}, {"CONSOLE_WRITELN", {}},
-      {"LOAD_LOCAL", {"choice"}}, {"UNWRAP_VARIANT", {"1", "Container", "Base"}},
+      {"LOAD_LOCAL", {"choice"}}, {"IS_VARIANT", {"Container::Item", "Container", "Base"}},
+      {"JMP_IF_NOT", {"done"}}, {"LOAD_LOCAL", {"choice"}},
+      {"UNWRAP_VARIANT", {"1", "Container", "Base"}},
       {"CALL_METHOD", {"Base", "read", "1"}}, {"CONSOLE_WRITELN", {}},
       {"NEW_STRUCT", {"ChoiceBox"}}, {"LOAD_LOCAL", {"choice"}}, {"SET_FIELD", {"item"}},
       {"STORE_GLOBAL", {"boxed", "ChoiceBox"}}, {"LOAD_GLOBAL", {"boxed", "ChoiceBox"}},
-      {"GET_FIELD", {"item"}}, {"UNWRAP_VARIANT", {"1", "Container", "Base"}},
+      {"GET_FIELD", {"item"}}, {"STORE_LOCAL", {"field_choice"}},
+      {"LOAD_LOCAL", {"field_choice"}}, {"IS_VARIANT", {"Container::Item", "Container", "Base"}},
+      {"JMP_IF_NOT", {"done"}}, {"LOAD_LOCAL", {"field_choice"}},
+      {"UNWRAP_VARIANT", {"1", "Container", "Base"}},
       {"CALL_METHOD", {"Base", "read", "1"}}, {"CONSOLE_WRITELN", {}},
       {"NEW_VARIANT", {"Container::None", "0", "Container", "void"}},
       {"STORE_GLOBAL", {"stored", "Container"}}, {"LOAD_GLOBAL", {"stored", "Container"}},
-      {"IS_VARIANT", {"Container::None", "Container", "void"}}, {"CONSOLE_WRITELN", {}}, {"RET", {}}};
+      {"IS_VARIANT", {"Container::None", "Container", "void"}}, {"CONSOLE_WRITELN", {}},
+      {"LABEL", {"done"}}, {"RET", {}}};
   body.insert(body.end(), rest.begin(), rest.end());
   enum_main(module).body = std::move(body);
   module.functions.push_back(function("enum_identity", {"value:Container"}, "Container",
@@ -167,11 +173,16 @@ void class_enum_contract() {
     // Both payload layouts are declared, so this must reach the VM's actual
     // tag/count check rather than being accepted on metadata alone.
     for (bool empty : {false, true}) {
-      auto wrong = class_enum_fixture();
+      // Direct unwrap is the operation exposed by Option and Result.
+      // User-defined patterns additionally require a checked local guard.
+      auto wrong = fixture();
+      const std::string type = empty ? "Option<Base>" : "Result<Base,i64>";
+      if (empty) wrong.enums.push_back({type, {{"Some", "Base"}, {"None", ""}}});
+      else wrong.enums.push_back({type, {{"Ok", "Base"}, {"Error", "i64"}}});
       auto &body = enum_main(wrong).body;
-      body = empty ? std::vector<ny::nil_instruction>{{"NEW_VARIANT", {"Container::None", "0", "Container", "void"}}}
-                   : std::vector<ny::nil_instruction>{{"PUSH_CONST", {"7"}}, {"NEW_VARIANT", {"Container::Other", "1", "Container", "i64"}}};
-      body.insert(body.end(), {{"UNWRAP_VARIANT", {"1", "Container", "Base"}}, {"POP", {}}, {"RET", {}}});
+      body = empty ? std::vector<ny::nil_instruction>{{"NEW_VARIANT", {"Option::None", "0", type, "void"}}}
+                   : std::vector<ny::nil_instruction>{{"PUSH_CONST", {"7"}}, {"NEW_VARIANT", {"Result::Error", "1", type, "i64"}}};
+      body.insert(body.end(), {{"UNWRAP_VARIANT", {"1", type, "Base"}}, {"POP", {}}, {"RET", {}}});
       auto wrong_program = parse(wrong, binary, constants);
       vm.loadProgram(wrong_program, constants); bool caught = false;
       try { vm.execute(); } catch (const std::runtime_error &error) {
@@ -356,6 +367,60 @@ void provenance_admission_lifetime_contract() {
         "a rejected graph does not poison a later valid admission");
 }
 
+void enum_contracts() {
+  // Class metadata belongs to the whole enum. The tag guard selects which
+  // of the declared payloads can be read from this particular local.
+  auto module = fixture();
+  module.enums.push_back({"Envelope<Base>", {{"Ready", "Base"}, {"Empty", ""}}});
+  auto &body = module.functions.back().body;
+  body = {{"NEW_STRUCT", {"Leaf"}}, {"PUSH_CONST", {"9"}}, {"SET_FIELD", {"padding"}},
+          {"PUSH_CONST", {"40"}}, {"SET_FIELD", {"x"}}, {"CLASS_UPCAST", {"Base"}},
+          {"NEW_VARIANT", {"Envelope::Ready", "1", "Envelope<Base>", "Base"}},
+          {"STORE_LOCAL", {"selected"}}, {"LOAD_LOCAL", {"selected"}},
+          {"IS_VARIANT", {"Envelope::Ready", "Envelope<Base>", "Base"}},
+          {"JMP_IF_NOT", {"done"}}, {"LOAD_LOCAL", {"selected"}},
+          {"UNWRAP_VARIANT", {"1", "Envelope<Base>", "Base"}},
+          {"CALL_METHOD", {"Base", "read", "1"}}, {"CONSOLE_WRITELN", {}},
+          {"LABEL", {"done"}}, {"RET", {}}};
+  for (bool binary : {false, true}) {
+    std::unordered_map<std::string, ny::Value> constants;
+    const auto program = parse(module, binary, constants);
+    ny::VM vm;
+    std::ostringstream output;
+    vm.setOutputStream(output);
+    vm.loadProgram(program, constants);
+    vm.execute();
+    check(output.str() == "42\n", "enum preserves checked ancestor view and virtual dispatch");
+  }
+  auto invalid = module;
+  invalid.functions.back().body[6].args[0] = "Other::Ready";
+  rejected(invalid, "constructor belongs to the declared enum");
+  invalid = module;
+  invalid.functions.back().body[6].args[3] = "Leaf";
+  rejected(invalid, "constructor payload agrees with its declared static view");
+  invalid = module;
+  invalid.enums.back().variants.push_back({"Failed", "text"});
+  invalid.functions.back().body = {{"PUSH_CONST", {"4"}},
+      {"NEW_VARIANT", {"Envelope::Failed", "1", "Envelope<Base>", "text"}},
+      {"POP", {}}, {"RET", {}}};
+  rejected(invalid, "non-class arm of a class-bearing enum still requires its declared type");
+  invalid = module;
+  invalid.functions.back().body[9].args[0] = "Envelope::Empty";
+  rejected(invalid, "match guard agrees with declared arm");
+  invalid = module;
+  invalid.functions.back().body[12].args[2] = "Leaf";
+  rejected(invalid, "enum unwrap preserves the checked static view");
+  invalid = module;
+  auto &unmatched = invalid.functions.back().body;
+  unmatched.erase(unmatched.begin() + 8, unmatched.begin() + 11);
+  rejected(invalid, "class-bearing enum unwrap requires an active arm check");
+  invalid = module;
+  auto &changed = invalid.functions.back().body;
+  changed.insert(changed.begin() + 8, {{"LOAD_LOCAL", {"selected"}}, {"STORE_LOCAL", {"other"}}});
+  changed[13].args[0] = "other";
+  rejected(invalid, "class-bearing enum unwrap must use the matched local");
+}
+
 void positives() {
   for (bool binary : {false, true}) {
     auto module = fixture(); std::unordered_map<std::string, ny::Value> constants;
@@ -495,7 +560,7 @@ void negatives() {
 }
 } // namespace
 int main() {
-  try { positives(); negatives(); class_enum_contract(); nominal_global_alias_contract();
+  try { positives(); enum_contracts(); negatives(); class_enum_contract(); nominal_global_alias_contract();
         provenance_admission_lifetime_contract(); }
   catch (const std::exception &error) { std::cerr << "Unexpected exception: " << error.what() << '\n'; return 1; }
   if (failures) return 1;

@@ -593,6 +593,7 @@ struct provenance_type_index {
   std::unordered_map<std::string, std::vector<const nil_function *>> functions;
   std::unordered_set<std::string> classes;
   std::unordered_map<std::string, bool> sensitive;
+  std::unordered_map<std::string, bool> contains_class;
   std::unordered_set<std::string> dynamic_types;
   std::unordered_set<const nil_enum_def *> checked_enums;
   static constexpr std::size_t memo_limit = 4096;
@@ -665,13 +666,17 @@ std::optional<std::string> provenance_array_element(const std::string &raw) {
 }
 
 bool class_sensitive_type(const std::string &raw, const nil_module &module,
-                          provenance_type_index *types = nullptr) {
+                          provenance_type_index *types = nullptr,
+                          bool classes_only = false) {
   if (!types) {
     provenance_type_index local(module);
-    return class_sensitive_type(raw, module, &local);
+    return class_sensitive_type(raw, module, &local, classes_only);
   }
-  const auto cached = types->sensitive.find(raw);
-  if (cached != types->sensitive.end()) return cached->second;
+  // Dynamic boxes and exact record references also need provenance, but
+  // only a reachable class requires the extra pattern-match guard below.
+  auto &cache = classes_only ? types->contains_class : types->sensitive;
+  const auto cached = cache.find(raw);
+  if (cached != cache.end()) return cached->second;
   const auto compute = [&]() {
     std::unordered_set<std::string> visited;
     std::vector<std::string> pending{compact_binding_type(raw)};
@@ -682,19 +687,19 @@ bool class_sensitive_type(const std::string &raw, const nil_module &module,
         // Object references retain their checked wrapper identity even when
         // the referent has no class or dynamic fields. Arrays cannot erase a
         // ref<Record> into Record (or fabricate it from the same pointer ABI).
-        if (types->records.count(type)) return true;
+        if (!classes_only && types->records.count(type)) return true;
       }
       if (!visited.insert(type).second) continue;
       if (visited.size() > 4096)
         throw std::runtime_error("NIL provenance type graph exceeds its bound");
-      if (type == "anything") return true;
+      if (!classes_only && type == "anything") return true;
       if (const auto element = provenance_array_element(type))
         pending.push_back(*element);
       // Compiler-owned binding cells carry stack storage in native code. Use
       // the existing exact-provenance CFG analysis for these handles too, so
       // casts, unknown calls, globals, arrays and raw pointers cannot erase the
       // bounded lifetime proven by their reference-parameter contract.
-      if (contains_binding_cell_type(type)) return true;
+      if (!classes_only && contains_binding_cell_type(type)) return true;
       if (types->classes.count(type)) return true;
       if (const auto signature = fault_callable_signature(type)) {
         pending.push_back(signature->second);
@@ -719,9 +724,9 @@ bool class_sensitive_type(const std::string &raw, const nil_module &module,
   const bool result = compute();
   // Cache only this complete root query. Reusing a false subtree would change
   // cycle handling and could skip the per-query 4096-node validation bound.
-  if (types->sensitive.size() < provenance_type_index::memo_limit &&
+  if (cache.size() < provenance_type_index::memo_limit &&
       raw.size() <= provenance_type_index::memo_key_limit)
-    types->sensitive.emplace(raw, result);
+    cache.emplace(raw, result);
   return result;
 }
 
@@ -1053,8 +1058,10 @@ nil_fault_analysis analyze_fault_body(const nil_function &function,
       if (class_type(actual) && expected != actual)
         fail("array storage requires exact checked element provenance", pc);
     };
-    const auto opaque_stack_type = [&](const std::string &raw) {
+    const auto opaque_stack_type = [&](const std::string &raw, bool declared_storage = false) {
       const auto type = stack_type(raw, module);
+      if (!declared_storage && type.rfind("#enum:", 0) == 0 && class_type(type))
+        fail("opaque result metadata cannot establish a class-bearing enum", pc);
       if (type.rfind("#callable:", 0) == 0)
         fail("opaque result metadata cannot establish a checked callable signature", pc);
       return type;
@@ -1182,7 +1189,7 @@ nil_fault_analysis analyze_fault_body(const nil_function &function,
       break;
     }
     case Opcode::LOAD_GLOBAL: {
-      const auto type = args.size() == 2 ? opaque_stack_type(args[1]) : "?";
+      const auto type = args.size() == 2 ? opaque_stack_type(args[1], true) : "?";
       state.stack.push_back(type); break;
     }
     case Opcode::STORE_GLOBAL:
@@ -1219,7 +1226,7 @@ nil_fault_analysis analyze_fault_body(const nil_function &function,
         for (const auto &schema : module.structs)
           if (schema.name == owner.substr(1))
             for (const auto &field : schema.fields)
-              if (field.first == args[0]) { field_type = opaque_stack_type(field.second); known_field = true; }
+              if (field.first == args[0]) { field_type = opaque_stack_type(field.second, true); known_field = true; }
       if (class_type(owner) && !known_field) fail("class field read requires a declared field", pc);
       state.stack.push_back(field_type); break;
     }
@@ -1312,7 +1319,7 @@ nil_fault_analysis analyze_fault_body(const nil_function &function,
         for (std::size_t index = 0; index < count; ++index) {
           const auto &actual = state.stack[state.stack.size() - count + index];
           check_class_argument(payloads[index], actual);
-          if (actual != stack_type(payloads[index], module))
+          if (actual == "?" || actual != stack_type(payloads[index], module))
             fail("enum payload requires its exact checked value category", pc);
         }
         pop(count); state.stack.push_back("#enum:" + canonical_dynamic_type(schema.name)); break;
@@ -1347,8 +1354,27 @@ nil_fault_analysis analyze_fault_body(const nil_function &function,
               const auto declared = enum_payload_types(variant.associated_type);
               return declared && *declared == *written;
             })) fail("enum unwrap payload metadata disagrees with its schema", pc);
+        // A user-defined pattern binds a payload only on the successful
+        // edge of a tag check on this same local. The built-in unwrap()
+        // methods emit a direct extraction instead. Their live tag and
+        // payload are validated by the runtime before exposing any handle.
+        const auto owner = schema.name.substr(0, schema.name.find('<'));
+        const bool builtin = owner == "Option" || owner == "Result" ||
+            owner == "nil::std::core::Option" || owner == "nil::std::core::Result";
+        if (!builtin && !module.classes.empty() &&
+            class_sensitive_type(schema.name, module, provenance_types, true)) {
+          if (pc < 4 || ops[pc - 4] != Opcode::LOAD_LOCAL ||
+              ops[pc - 3] != Opcode::IS_VARIANT || ops[pc - 2] != Opcode::JMP_IF_NOT ||
+              ops[pc - 1] != Opcode::LOAD_LOCAL ||
+              function.body[pc - 4].args != function.body[pc - 1].args)
+            fail("class-bearing enum unwrap requires a checked match on the same local", pc);
+          const auto &guard = function.body[pc - 3].args;
+          if (guard.size() != 3 || canonical_dynamic_type(guard[1]) != canonical_dynamic_type(args[1]) ||
+              enum_payload_types(guard[2]) != written)
+            fail("enum unwrap disagrees with its checked variant", pc);
+        }
         pop(1);
-        for (const auto &payload : *written) state.stack.push_back(opaque_stack_type(payload));
+        for (const auto &payload : *written) state.stack.push_back(opaque_stack_type(payload, true));
         break;
       }
       reject_class_operands(1);
@@ -2100,10 +2126,13 @@ void validate_nil_class_provenance(const nil_module &module) {
     for (const auto &enumeration : module.enums)
       if (!related.count(enumeration.name) && std::any_of(enumeration.variants.begin(), enumeration.variants.end(),
           [&](const auto &variant) {
-            return related.count(compact_binding_type(variant.associated_type)) != 0 ||
-                contains_binary32_type(variant.associated_type) ||
-                class_sensitive_type(variant.associated_type, module, &types) ||
-                (dynamic_operations && variant.associated_type.find("anything") != std::string::npos);
+            const auto fields = enum_payload_types(variant.associated_type);
+            if (!fields) throw std::runtime_error("NIL enum has malformed payload metadata");
+            return std::any_of(fields->begin(), fields->end(), [&](const auto &field) {
+              return related.count(compact_binding_type(field)) != 0 ||
+                  contains_binary32_type(field) || class_sensitive_type(field, module, &types) ||
+                  (dynamic_operations && field.find("anything") != std::string::npos);
+            });
           }))
         changed = related.insert(enumeration.name).second || changed;
     for (const auto &schema : module.structs)

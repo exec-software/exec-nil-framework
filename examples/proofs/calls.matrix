@@ -1,0 +1,32 @@
+!!! Invalid packet lengths have no usable payload.
+book examples.calls
+
+public payload-size receives packet as number, header as number returns number
+    giving size always size is at least 0
+    giving size always size equals packet minus header provided header is at least 0 and header is at most packet
+    giving size always size equals 0 provided header is less than 0 or header is greater than packet
+begin paragraph
+    when header is less than 0 or header is greater than packet then
+        give 0
+    end when
+    give subtract-header with header being header, packet being packet
+end paragraph
+
+!!! The caller proves both requirements before subtracting.
+subtract-header receives packet as number, header as number returns number
+    requires header is at least 0
+    requires header is at most packet
+    giving size always size equals packet minus header
+begin paragraph
+    give packet minus header
+end paragraph
+
+main returns override integer begin paragraph
+    say "Payload bytes in a 1500-byte packet"
+    say payload-size with packet being 1500, header being 20
+    say "Packet shorter than its header"
+    say payload-size with packet being 8, header being 20
+    say "Negative header length"
+    say payload-size with packet being 100, header being (minus 1)
+    give 0
+end paragraph

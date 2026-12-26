@@ -1188,6 +1188,70 @@ void test_vm_set_index_rejects_embedded_value_arrays() {
   }
 }
 
+void test_loaded_effect_contracts() {
+  for (const bool binary : {false, true}) {
+    ny::nil_module module;
+    module.module_name = "checked_effects";
+    module.functions.push_back(make_function("main", "i32", {
+        {"CALL", {"report", "0"}}, {"PUSH_CONST", {"0"}}, {"RET", {}}}));
+    module.functions[0].annotations = {"@effects(output)"};
+    module.functions.push_back(make_function("report", "void", {
+        {"PUSH_CONST", {"3"}}, {"CALL", {"println", "1"}}, {"RET", {}}}));
+    std::unordered_map<std::string, ny::Value> constants;
+    auto flat = parse_module(module, binary, constants);
+    check(flat.at(1).function_annotations == module.functions[0].annotations,
+          "the loader must preserve the declared output limit");
+    const auto rejects = [&](const auto &load) {
+      try { load(); }
+      catch (const std::runtime_error &error) {
+        return std::string(error.what()).find("NIL effect contract") != std::string::npos;
+      }
+      return false;
+    };
+    module.functions[0].annotations = {"@effects(none)"};
+    check(rejects([&] { parse_module(module, binary, constants); }),
+          "a loaded no-effect root must reject output through an unannotated helper");
+    flat.at(1).function_annotations = module.functions[0].annotations;
+    check(rejects([&] { ny::VM vm; vm.loadProgram(flat, constants); }),
+          "flat VM entry must verify the caller's updated effect limit");
+    module.functions[0].annotations = {"@effects(output)"};
+    module.functions[1].body[0] = {"LOAD_LOCAL", {"may_be_global"}};
+    check(rejects([&] { parse_module(module, binary, constants); }),
+          "a loaded helper must not implicitly read a global through LOAD_LOCAL");
+  }
+}
+
+void test_vm_checked_direct_dispatch() {
+  for (const bool binary : {false, true}) {
+    for (const bool indirect : {false, true}) {
+      ny::nil_module module;
+      module.functions.push_back(make_function(
+          "helper__partial", "i64", {{"PUSH_CONST", {"77"}, 1}, {"RET", {}, 1}}));
+      module.functions.back().annotations.emplace_back(ny::nil_direct_only_annotation);
+      module.functions.push_back(make_function(
+          "helper__total", "i64", {{"PUSH_CONST", {"33"}, 1}, {"RET", {}, 1}}));
+      module.string_constants.emplace_back("S0", "helper__partial");
+      module.functions.push_back(make_function("main", "i64", {
+          {"PUSH_CONST_STR", {"S0"}, 1},
+          {"STORE_LOCAL", {indirect ? "slot" : "helper__total"}, 2},
+          {"CALL", {indirect ? "slot" : "helper__total", "0"}, 3}, {"RET", {}, 4}}));
+      std::unordered_map<std::string, ny::Value> constants;
+      const auto program = parse_module(module, binary, constants);
+      ny::VM vm;
+      vm.loadProgram(program, constants);
+      try {
+        vm.execute();
+        check(!indirect && vm.getProgramExitCode() == 33,
+              "a text slot cannot redirect a direct call or invoke a partial function");
+      } catch (const std::runtime_error &error) {
+        check(indirect && std::string(error.what()).find("requires a checked direct call") !=
+                              std::string::npos,
+              std::string("unexpected dispatch failure: ") + error.what());
+      }
+    }
+  }
+}
+
 void test_vm_declared_functions_precede_legacy_builtins() {
   for (const std::string &name :
        {std::string("String__len"), std::string("array__push"),
@@ -2027,6 +2091,8 @@ int main() {
   test_vm_trapped_process_exit_is_not_a_return();
   test_vm_set_index_consumes_all_operands();
   test_vm_set_index_rejects_embedded_value_arrays();
+  test_loaded_effect_contracts();
+  test_vm_checked_direct_dispatch();
   test_vm_declared_functions_precede_legacy_builtins();
   test_vm_scalar_cast_boundaries();
   test_typed_global_storage_contract();
