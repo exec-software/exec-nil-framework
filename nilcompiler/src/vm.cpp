@@ -19,6 +19,7 @@
 #include "scalar_text.hpp"
 #include "integer_conversion.hpp"
 #include "entropy_support.hpp"
+#include "terminal_support.hpp"
 #include "keyring_support.hpp"
 #include "net_resolve.hpp"
 #include "net_support.hpp"
@@ -315,6 +316,7 @@ static Value scalar_arithmetic(const Instruction &instruction,
     type = std::holds_alternative<double>(left) ||
                (!unary && std::holds_alternative<double>(right)) ? "f64" : "i64";
   if (type != "i32" && type != "i64" && type != "u8" &&
+      type != "u16" && type != "u32" && type != "u64" &&
       !((type == "f64" || type == "f32") && !bitwise))
     throw std::runtime_error("Unsupported scalar arithmetic type '" + type + "'");
   if (type == "f64" || type == "f32") {
@@ -350,8 +352,10 @@ static Value scalar_arithmetic(const Instruction &instruction,
   if (!std::holds_alternative<int64_t>(left) ||
       (!unary && !std::holds_alternative<int64_t>(right)))
     throw std::runtime_error("Integer arithmetic operands must be integers");
-  const unsigned width = type == "i32" ? 32 : type == "u8" ? 8 : 64;
-  const bool is_unsigned = type == "u8";
+  const unsigned width = type == "i32" ? 32 : type == "u8" ? 8 :
+                         type == "u16" ? 16 : type == "u32" ? 32 : 64;
+  const bool is_unsigned = type == "u8" || type == "u16" ||
+                           type == "u32" || type == "u64";
   const auto a = scalar_integer_bits(std::uint64_t(std::get<int64_t>(left)),
                                      width, is_unsigned);
   const auto raw_b = unary ? int64_t(0) : std::get<int64_t>(right);
@@ -5325,6 +5329,86 @@ void VM::executeInstruction(const Instruction &instr) {
       throw std::runtime_error("unsupported network intrinsic: " + fn_name);
     }
 
+    // --- Terminal intrinsics ---
+    //
+    // nil.std.io's console is line-oriented: it cannot read a key until
+    // Return is pressed and cannot measure the window it writes into, so
+    // nothing that draws is expressible through it. These five ask the
+    // operating system the questions only it can answer -- is a terminal
+    // there, how big is it, take it out of line mode, read what was typed,
+    // give it back -- and everything above them is escape sequences a caller
+    // writes as ordinary text.
+    if (fn_name.rfind("terminal.", 0) == 0) {
+      auto push_ok_number = [&](std::int64_t number) {
+        EnumValue ok; ok.variant_name = "Result::Ok"; ok.payloads.push_back(number);
+        pushStack(ok);
+      };
+      auto push_ok_text = [&](std::string text) {
+        EnumValue ok; ok.variant_name = "Result::Ok"; ok.payloads.push_back(std::move(text));
+        pushStack(ok);
+      };
+      auto push_error = [&](const std::string &message) {
+        EnumValue bad; bad.variant_name = "Result::Error"; bad.payloads.push_back(message);
+        pushStack(bad);
+      };
+      auto number_at = [&](std::size_t index, std::int64_t &into) -> bool {
+        if (index >= args.size()) return false;
+        if (const auto *wide = std::get_if<int64_t>(&args[index])) { into = *wide; return true; }
+        return false;
+      };
+
+      if (fn_name == "terminal.is_input_terminal") {
+        push_ok_number(terminal_support::is_input_terminal() ? 1 : 0);
+        return;
+      }
+      if (fn_name == "terminal.is_output_terminal") {
+        push_ok_number(terminal_support::is_output_terminal() ? 1 : 0);
+        return;
+      }
+      if (fn_name == "terminal.columns" || fn_name == "terminal.rows") {
+        const auto measured = fn_name == "terminal.columns" ? terminal_support::columns()
+                                                            : terminal_support::rows();
+        if (!measured.ok()) { push_error(measured.error); return; }
+        push_ok_number(measured.value);
+        return;
+      }
+      if (fn_name == "terminal.begin_raw") {
+        std::int64_t mode = 0;
+        if (!number_at(0, mode)) { push_error("terminal.begin_raw: expected an interrupt mode"); return; }
+        // Pending output is published first. A caller that has written a
+        // prompt expects it on screen before the terminal stops echoing.
+        outputStream() << std::flush;
+        const auto taken = terminal_support::begin_raw(mode);
+        if (!taken.ok()) { push_error(taken.error); return; }
+        push_ok_number(1);
+        return;
+      }
+      if (fn_name == "terminal.end_raw") {
+        outputStream() << std::flush;
+        const auto given_back = terminal_support::end_raw();
+        if (!given_back.ok()) { push_error(given_back.error); return; }
+        push_ok_number(1);
+        return;
+      }
+      if (fn_name == "terminal.read_available") {
+        std::int64_t timeout_ms = 0;
+        if (!number_at(0, timeout_ms)) { push_error("terminal.read_available: expected a timeout"); return; }
+        // Anything drawn for this frame reaches the screen before the wait,
+        // not after it: a frame published late is a frame the person sees
+        // late, however quickly it was composed.
+        outputStream() << std::flush;
+        auto taken = terminal_support::read_available(timeout_ms);
+        if (!taken.ok()) { push_error(taken.error); return; }
+        // Bytes as text, which is what crosses into Matrix. An escape
+        // sequence is not valid UTF-8 as a whole: read it with
+        // nil.std.text's byte_at, never as characters.
+        push_ok_text(std::move(taken.bytes));
+        return;
+      }
+
+      throw std::runtime_error("unsupported terminal intrinsic: " + fn_name);
+    }
+
     // --- Entropy intrinsics ---
     //
     // The only unpredictable source in the standard library. nil.std.math is
@@ -9074,11 +9158,22 @@ void VM::executeInstruction(const Instruction &instr) {
     const auto type = instr.args.empty() ? "" : scalar_text_type(instr.args[0]);
     if (const auto *integer = std::get_if<int64_t>(&a);
         integer && (type.empty() || type == "bool" || type == "i32" ||
-                    type == "i64" || type == "u8")) {
+                    type == "i64" || type == "u8" || type == "u16" ||
+                    type == "u32" || type == "u64")) {
       if (type == "bool" && *integer != 0 && *integer != 1)
         throw std::runtime_error("TO_STRING: boolean values must be exactly 0 or 1");
-      pushStack(type == "bool" ? std::string(*integer ? "true" : "false")
-                               : scalar_text(*integer));
+      if (type == "bool")
+        pushStack(std::string(*integer ? "true" : "false"));
+      else if (type == "u8")
+        pushStack(scalar_text_unsigned(*integer, 8));
+      else if (type == "u16")
+        pushStack(scalar_text_unsigned(*integer, 16));
+      else if (type == "u32")
+        pushStack(scalar_text_unsigned(*integer, 32));
+      else if (type == "u64")
+        pushStack(scalar_text_unsigned(*integer, 64));
+      else
+        pushStack(scalar_text(*integer));
     } else if (const auto *floating = std::get_if<double>(&a);
                floating && (type.empty() || type == "f64" || type == "f32")) {
       if (type == "f32" && !binary32_is_canonical(*floating))
@@ -9103,13 +9198,11 @@ void VM::executeInstruction(const Instruction &instr) {
       throw std::runtime_error("CAST cannot fabricate or erase class provenance");
 
     if (target_type == "i8" || target_type == "i16" ||
-        target_type == "u16" || target_type == "u32" ||
-        target_type == "u64" || target_type == "isize" ||
-        target_type == "usize" || target_type == "char" ||
-        target_type == "float" ||
-        target_type == "double") {
+        target_type == "isize" || target_type == "usize" ||
+        target_type == "char" ||
+        target_type == "float" || target_type == "double") {
       throw std::runtime_error("CAST: unsupported scalar target '" + target_type +
-                               "'; supported targets are bool, i32, i64, u8, f32, f64");
+                               "'; supported targets are bool, i32, i64, u8, u16, u32, u64, f32, f64");
     }
     const auto floating_integer_word = [](double value) -> int64_t {
       // INT64_MAX rounds up to 2^63 as a double, so the upper comparison must
@@ -9143,11 +9236,22 @@ void VM::executeInstruction(const Instruction &instr) {
                                target_type + "'");
     };
 
-    // u8 is a value conversion, not a range assertion: retain the low eight
-    // bits on every route before the value reaches an array, pointer, or file
-    // boundary.
+    // The unsigned widths are value conversions, not range assertions: retain
+    // the low N bits on every route before the value reaches an array, pointer,
+    // or file boundary.  This is what makes a u32 word wrap at 2^32 instead of
+    // trapping or sign-extending, which is the behaviour fixed-width crypto
+    // arithmetic depends on (ADR 0180).
     if (target_type == "u8") {
       pushStack(static_cast<int64_t>(static_cast<std::uint8_t>(integer_word())));
+    }
+    else if (target_type == "u16") {
+      pushStack(static_cast<int64_t>(static_cast<std::uint16_t>(integer_word())));
+    }
+    else if (target_type == "u32") {
+      pushStack(static_cast<int64_t>(static_cast<std::uint32_t>(integer_word())));
+    }
+    else if (target_type == "u64") {
+      pushStack(static_cast<int64_t>(static_cast<std::uint64_t>(integer_word())));
     }
     // Explicit integer narrowing retains low bits, matching scalar storage.
     // Floating inputs first use the checked signed-i64 intermediate above.

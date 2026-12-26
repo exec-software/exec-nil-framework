@@ -143,9 +143,10 @@ set a to 1; set b to 2; say a plus b.
 value path as text is "C:\dir\file.txt"      !!! means exactly that
 value said as text is "he said " plus quote plus "hi" plus quote
 say "one" plus newline plus "two"
+say escape plus "[2J"                  !!! the one a terminal needs
 ```
 
-`quote`, `newline` and `tab` are predefined text values, and `plus` is text
+`quote`, `newline`, `tab` and `escape` are predefined text values, and `plus` is text
 concatenation. For anything multi-line, use a raw block — nothing inside it is
 escaped, because the terminator is a line-anchored keyword:
 

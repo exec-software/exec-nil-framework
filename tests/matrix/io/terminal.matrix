@@ -1,0 +1,115 @@
+!!! The terminal below the line: size, raw mode, unbuffered reads.
+!!!
+!!! nil.std.io's console is line-oriented, so before these intrinsics nothing
+!!! that draws was expressible: a program could not read a key until Return was
+!!! pressed and could not measure the window it was writing into.
+!!!
+!!! This page is driven twice by tests/tools/terminal_contract.py. Once on a
+!!! pseudo-terminal of a known size with known keys typed into it, where every
+!!! line below is a measurement. Once with standard output on a pipe, where
+!!! every line is a refusal -- and the refusals are the point. A window that
+!!! cannot be measured must say so rather than answer 80 by 24, because a
+!!! layout built on an invented measurement is wrong in a way that looks
+!!! deliberate.
+
+book matrix.terminal
+
+read nil.std.core
+read nil.std.io.terminal
+read nil.std.text.string_utils
+
+!!! A measurement, or the word that says there was none. The reason is not
+!!! printed: it names the host's errno text, which differs between a pipe and
+!!! a closed descriptor and would make the fixture's expected output a
+!!! property of the C library.
+report-measurement receives label as text, measured as Result of number, text begin paragraph
+    consider measured
+        when Result.Ok holding size then say formatted "{label}: {size}"
+        otherwise say formatted "{label}: refused"
+    end consider
+end paragraph
+
+!!! Every byte of what was typed, as numbers.
+!!!
+!!! A key press is not a character. A letter is one byte, an arrow is three,
+!!! and one read can answer with several keys at once -- so the bytes are
+!!! gathered across reads and reported together, which is also how a real
+!!! decoder has to see them.
+report-bytes receives gathered as text begin paragraph
+    value width is nil.std.text::length with s being gathered
+    variable listed as text is ""
+    variable index as number is 0
+    repeat while index is less than width
+        value byte-value is nil.std.text::byte_at with s being gathered, index being index
+        when index is greater than 0 then
+            set listed to listed plus " "
+        end when
+        set listed to listed plus (formatted "{byte-value}")
+        set index to index plus 1
+    end repeat
+    say formatted "bytes: {listed}"
+end paragraph
+
+main returns number begin paragraph
+    evaluate report-measurement with label being "columns",
+        measured being (nil.std.io::terminal-columns with nothing)
+    evaluate report-measurement with label being "rows",
+        measured being (nil.std.io::terminal-rows with nothing)
+
+    !!! Ctrl-C arrives as a key here so the fixture can prove the byte crosses.
+    !!! An interactive program that chooses this owes the person another way
+    !!! out; this one exits on its own.
+    value taken is nil.std.io::begin_raw with
+        interrupt_mode being nil.std.io::TERMINAL-INTERRUPT-ARRIVES-AS-A-KEY
+    consider taken
+        when Result.Error holding ignored then begin block
+            say "raw: refused"
+            !!! In line mode a read must be refused too, rather than taking
+            !!! bytes out from under console.read_line.
+            consider nil.std.io::read_available with timeout_ms being 0
+                when Result.Error holding also-ignored then say "read in line mode: refused"
+                otherwise say "read in line mode: answered"
+            end consider
+            give 0
+        end block
+        otherwise say "raw: taken"
+    end consider
+
+    !!! Two owners in one process would each restore the other's idea of
+    !!! normal, so the second take is refused rather than nested.
+    consider nil.std.io::begin_raw with
+        interrupt_mode being nil.std.io::TERMINAL-INTERRUPT-SIGNALS-THE-PROCESS
+        when Result.Error holding ignored then say "second take: refused"
+        otherwise say "second take: allowed"
+    end consider
+
+    variable gathered as text is ""
+    variable rounds as number is 0
+    repeat while rounds is less than 20
+        consider nil.std.io::read_available with timeout_ms being 100
+            when Result.Ok holding typed then set gathered to gathered plus typed
+            when Result.Error holding ignored then set rounds to 20
+            otherwise say "unreachable"
+        end consider
+        value have is nil.std.text::length with s being gathered
+        when have is at least 4 then
+            set rounds to 20
+        otherwise
+            set rounds to rounds plus 1
+        end when
+    end repeat
+    evaluate report-bytes with gathered being gathered
+
+    consider nil.std.io::end_raw with nothing
+        when Result.Ok holding ignored then say "raw: given back"
+        otherwise say "raw: not given back"
+    end consider
+
+    !!! And refused again once the terminal is back in line mode.
+    consider nil.std.io::read_available with timeout_ms being 0
+        when Result.Error holding ignored then say "read in line mode: refused"
+        otherwise say "read in line mode: answered"
+    end consider
+
+    give 0
+end paragraph

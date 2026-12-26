@@ -64,14 +64,31 @@ static std::optional<std::string> module_context(const std::string &name) {
 static std::optional<std::string> promoted_scalar_join(const std::string &left,
                                                        const std::string &right) {
   const auto numeric = [](const std::string &type) {
-    return type == "i32" || type == "i64" || type == "u8" || type == "f32" || type == "f64";
+    return type == "i32" || type == "i64" || type == "u8" ||
+           type == "u16" || type == "u32" || type == "u64" ||
+           type == "f32" || type == "f64";
   };
   if (!numeric(left) || !numeric(right))
     return std::nullopt;
-  return left == "f64" || right == "f64" ? "f64" :
-         left == "f32" || right == "f32" ? "f32" :
-         left == "i64" || right == "i64" ? "i64" :
-         left == "i32" || right == "i32" ? "i32" : "u8";
+  // Promotion follows the ADR 0180 ladder: f64, then f32, then the widest
+  // signed type that can represent both operands; then the widest unsigned
+  // type.  u64 has no wider signed type, so a u64 operand forces u64 (or a
+  // refusal elsewhere) rather than silently narrowing to i64.
+  if (left == "f64" || right == "f64")
+    return "f64";
+  if (left == "f32" || right == "f32")
+    return "f32";
+  if (left == "u64" || right == "u64")
+    return "u64";
+  if (left == "i64" || right == "i64")
+    return "i64";
+  if (left == "u32" || right == "u32")
+    return "u32";
+  if (left == "i32" || right == "i32")
+    return "i32";
+  if (left == "u16" || right == "u16")
+    return "u16";
+  return "u8";
 }
 
 // Function values carry structural signatures, including nested tuple/generic
@@ -1314,6 +1331,35 @@ std::optional<std::string> type_checker::resolve_type_name_with_imports(
         const symbol *s = symbols_.lookup(candidate);
         if (s) {
           return std::optional<std::string>(candidate);
+        }
+        // An import names a FILE; the declarations in it belong to the module
+        // that file declares, which may be a prefix of the import path. In
+        // Matrix a book is routinely written across several pages --
+        // `read nilshell.types` brings in a page of book `nilshell`, where the
+        // record is `nilshell::Frame` and never `nilshell::types::Frame`. Ny
+        // has the same shape wherever a module spans files. Without this, the
+        // type still resolved by name, so a parameter could be DECLARED of an
+        // imported record type and then had no fields: every member access on
+        // it failed with "has no member", while the identical value returned
+        // from a call worked, because that carried its qualified type with it.
+        std::string prefix = module_or_local;
+        for (;;) {
+          const std::size_t last = prefix.rfind("::");
+          if (last == std::string::npos) break;
+          prefix.resize(last);
+          const std::string shortened = prefix + "::" + type_name;
+          if (const symbol *outer = symbols_.lookup(shortened)) {
+            // Only a real declaration answers here. A module whose own name
+            // ends in the word being resolved -- `nil::std::text` for the
+            // primitive `text` -- is registered too, and accepting it would
+            // rename a builtin to a module path.
+            if (outer->kind == symbol_kind::type_symbol && outer->defining_node &&
+                (outer->defining_node->kind == ast_node_kind::struct_decl_node ||
+                 outer->defining_node->kind == ast_node_kind::class_decl_node ||
+                 outer->defining_node->kind == ast_node_kind::enum_decl_node)) {
+              return std::optional<std::string>(shortened);
+            }
+          }
         }
       }
     }
@@ -5992,6 +6038,27 @@ void type_checker::visit(ast_call_expr &e) {
       e.callee = std::move(reference);
   }
   e.checked_any_type_test.reset();
+  // A constant is not a paragraph. `book::CONSTANT with nothing` used to type
+  // check, reach code generation, and fail at run time with "unknown function
+  // 'caller__book__CONSTANT'" -- a name nobody wrote, because the call was
+  // mangled against the calling module. Rejected here, where the spelling is
+  // still on screen. Only qualified names are checked: an unqualified callee
+  // reaches this visitor through several other forms, and a value holding a
+  // function is a legitimate callee, so a callable type is left alone.
+  if (e.callee && e.callee->kind == ast_node_kind::identifier_expr_node) {
+    const auto &named = static_cast<const ast_identifier_expr &>(*e.callee);
+    if (named.name.find("::") != std::string::npos) {
+      const symbol *held = symbols_.lookup(named.name);
+      if (held && held->kind == symbol_kind::variable_symbol &&
+          held->type_name && held->type_name->rfind("fn(", 0) != 0) {
+        add_error(e.line, "'" + named.name + "' is a value of type '" + *held->type_name +
+                          "', not a paragraph; use it without 'with'");
+        last_expr_type_ = type_unknown;
+        e.inferred_type = type_unknown.name;
+        return;
+      }
+    }
+  }
   if (e.callee && e.callee->kind == ast_node_kind::identifier_expr_node &&
       static_cast<ast_identifier_expr &>(*e.callee).name == "anything_is") {
     const auto before = diagnostics_.size();
@@ -7808,11 +7875,11 @@ void type_checker::visit(ast_cast_expr &e) {
       add_error(e.line, "Boolean numeric values must be exactly 0 or 1");
   const auto scalar = [](const std::string &name) {
     return name == "bool" || name == "i32" || name == "i64" ||
-           name == "u8" || name == "f32" || name == "f64";
+           name == "u8" || name == "u16" || name == "u32" ||
+           name == "u64" || name == "f32" || name == "f64";
   };
   const auto unavailable_scalar = [](const std::string &name) {
-    return name == "i8" || name == "i16" || name == "u16" ||
-           name == "u32" || name == "u64" || name == "isize" ||
+    return name == "i8" || name == "i16" || name == "isize" ||
            name == "usize" || name == "char" ||
            name == "float" || name == "double";
   };
@@ -7833,7 +7900,7 @@ void type_checker::visit(ast_cast_expr &e) {
   if (unavailable_scalar(target.name) || unavailable_scalar(source.name)) {
     add_error(e.line, "Unsupported scalar cast from '" + source.name +
                           "' to '" + target.name +
-                          "'; supported scalar types are bool, i32, i64, u8, f32, f64");
+                          "'; supported scalar types are bool, i32, i64, u8, u16, u32, u64, f32, f64");
   } else if (source.name.rfind("fn(", 0) == 0 && scalar(target.name)) {
     add_error(e.line, "Cannot cast a function value to scalar type '" +
                           target.name + "'");

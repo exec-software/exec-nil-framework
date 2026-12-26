@@ -1499,6 +1499,9 @@ void test_vm_scalar_arithmetic_widths() {
   for (const auto &test : std::vector<arithmetic_case>{
            {"2147483647", "1", {"i32"}, -2147483647LL - 1},
            {"255", "1", {"u8"}, 0},
+           {"65535", "1", {"u16"}, 0},
+           {"4294967295", "1", {"u32"}, 0},
+           {"4000000000", "1000000000", {"u32"}, 705032704LL},
            {"2147483647", "1", {}, 2147483648LL},
            {"9223372036854775807", "1", {"i64"}, INT64_MIN}}) {
     ny::nil_module module;
@@ -1579,7 +1582,7 @@ void test_scalar_text_contract() {
       check(rejected, "Boolean text conversion rejects values other than zero and one");
     }
   }
-  for (const auto *type : {"array<i32>", "ptr<i32>", "i16", "u64"}) {
+  for (const auto *type : {"array<i32>", "ptr<i32>", "i16"}) {
     ny::nil_module module;
     module.functions.push_back(make_function("main", "text",
         {{"PUSH_CONST", {"1"}, 1}, {"TO_STRING", {type}, 2}, {"RET", {}, 3}}));
@@ -1633,8 +1636,7 @@ void test_vm_scalar_cast_boundaries() {
     }
   }
   for (const std::string &target :
-       {std::string("i8"), std::string("i16"), std::string("u16"),
-        std::string("u32"), std::string("u64"), std::string("isize"),
+       {std::string("i8"), std::string("i16"), std::string("isize"),
         std::string("usize"), std::string("char")}) {
     ny::nil_module module;
     module.functions.push_back(make_function(
@@ -1656,6 +1658,39 @@ void test_vm_scalar_cast_boundaries() {
                           target + " does not silently preserve a scalar word");
     }
   }
+  // ADR 0180: the unsigned widths are now supported targets.  A cast retains
+  // the low N bits, so a value at or above the width wraps instead of being
+  // rejected or sign-extended.
+  struct unsigned_cast_case {
+    const char *target;
+    const char *value;
+    int64_t expected;
+  };
+  for (const auto &test : std::vector<unsigned_cast_case>{
+           {"u16", "65535", 65535},
+           {"u16", "65536", 0},
+           {"u32", "4294967295", 4294967295LL},
+           {"u32", "4294967296", 0},
+           {"u64", "4611686018427387904", 4611686018427387904LL}}) {
+    ny::nil_module module;
+    module.functions.push_back(make_function(
+        "main", test.target,
+        {{"PUSH_CONST", {test.value}, 1}, {"CAST", {test.target}, 2},
+         {"RET", {}, 3}}));
+    for (const bool binary : {false, true}) {
+      std::unordered_map<std::string, ny::Value> constants;
+      const auto program = parse_module(module, binary, constants);
+      ny::VM vm;
+      vm.loadProgram(program, constants);
+      vm.execute();
+      check(vm.getStack().size() == 1 &&
+                std::holds_alternative<int64_t>(vm.getStack().back()) &&
+                std::get<int64_t>(vm.getStack().back()) == test.expected,
+            std::string(binary ? "binary" : "text") + ": CAST to " +
+                test.target + " retains the low bits and wraps");
+    }
+  }
+
   for (const bool binary : {false, true}) {
     ny::nil_module module;
     module.functions.push_back(make_function("main", "f64",

@@ -108,7 +108,27 @@ def main() -> None:
                 success(run([*base, "--native", "--output", executable, path]))
                 rejection(run([executable]), diagnostic)
 
-        for width in ("i16", "u64"):
+        # ADR 0180 enables unsigned casts in the interpreter. The LLVM
+        # backend must still refuse these widths without replacing its output.
+        for width, value, expected in (("u16", "65537", "1"),
+                                       ("u32", "4294967297", "1"),
+                                       ("u64", "4294967297", "4294967297")):
+            path = source("unsigned_" + width, value + " as " + width)
+            for binary in (False, True):
+                flags = ["--emit-binary-nil"] if binary else []
+                nil = root / ("unsigned_" + width + ".nil")
+                success(run([*base, "--no-bundle", *flags, "--output", nil, path]))
+                result = run([args.interpreter.resolve(), "--no-ai", nil])
+                assert (result.returncode, result.stdout, result.stderr) == (0, expected + "\n", ""), (
+                    width, binary, result.returncode, result.stdout, result.stderr)
+            if native:
+                protected = root / "protected-native"
+                protected.write_bytes(b"previous artifact")
+                rejection(run([*base, "--no-typecheck", "--native", "--output", protected, path]),
+                          "CAST: unsupported scalar target '" + width + "'")
+                assert protected.read_bytes() == b"previous artifact"
+
+        for width in ("i8", "i16"):
             path = source("unsupported_" + width, "1 as " + width)
             diagnostic = "CAST: unsupported scalar target '" + width + "'"
             source_diagnostic = "Unsupported scalar cast from"
@@ -131,7 +151,7 @@ def main() -> None:
                                "--output", protected, path]), diagnostic)
                 assert protected.read_bytes() == b"previous artifact"
 
-    print("scalar contracts passed: 8 source rejections, 14 runtime traps, 2 unsupported casts" +
+    print("scalar contracts passed: 8 source rejections, 14 runtime traps, 3 unsigned casts, 2 unsupported casts" +
           ("; native routes tested" if native else "; native routes unavailable"))
 
 

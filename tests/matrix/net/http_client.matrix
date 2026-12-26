@@ -1,0 +1,160 @@
+book httpclienttest
+
+read nil.std.core
+read nil.std.core.option
+read nil.std.text.string_utils
+read nil.std.system.environment
+read nil.std.net.http_client
+
+!!! nil.std.net.http_client, against a server that answers in every shape.
+!!!
+!!! The shapes are the point. A client that handles a declared length and not a
+!!! chunked body works against one server and fails against the next, and the
+!!! failure looks like a truncated answer rather than like a bug. The harness
+!!! beside this fixture serves all four and tells this program where.
+
+port-from-environment returns number begin paragraph
+    consider nil.std.system::get_environment_variable with name being "NIL_HTTP_TEST_PORT"
+        when Option.Some holding stated then begin block
+            variable measured as number is 0
+            variable scan as number is 0
+            value total is nil.std.text::length with s being stated
+            repeat while scan is less than total
+                value byte-value is nil.std.text::byte_at with s being stated, index being scan
+                when byte-value is at least 0x30 and byte-value is at most 0x39 then
+                    set measured to (measured times 10) plus (byte-value minus 0x30)
+                end when
+                set scan to scan plus 1
+            end repeat
+            give measured
+        end block
+        otherwise give 0
+    end consider
+end paragraph
+
+main returns number begin paragraph
+    value port is port-from-environment with nothing
+    when port equals 0 then
+        say "no port was given"
+        give 1
+    end when
+
+    !!! A body whose length is declared.
+    consider nil.std.net::request with host being "127.0.0.1", port being port,
+            method being "GET", path being "/declared", headers being "", body being "",
+            timeout-ms being 10000
+        when Result.Ok holding answered then
+            say formatted "declared: {answered.status} [{answered.body}]"
+        when Result.Error holding why then say formatted "declared failed: {why}"
+        otherwise say "declared neither answered nor failed"
+    end consider
+
+    !!! A body sent in chunks. The pieces must be joined and the sizes must not
+    !!! appear in the answer.
+    consider nil.std.net::request with host being "127.0.0.1", port being port,
+            method being "GET", path being "/chunked", headers being "", body being "",
+            timeout-ms being 10000
+        when Result.Ok holding answered then
+            say formatted "chunked: {answered.status} [{answered.body}]"
+        when Result.Error holding why then say formatted "chunked failed: {why}"
+        otherwise say "chunked neither answered nor failed"
+    end consider
+
+    !!! A body with no length and no chunking, ended by the close.
+    consider nil.std.net::request with host being "127.0.0.1", port being port,
+            method being "GET", path being "/until-close", headers being "", body being "",
+            timeout-ms being 10000
+        when Result.Ok holding answered then
+            say formatted "until close: {answered.status} [{answered.body}]"
+        when Result.Error holding why then say formatted "until close failed: {why}"
+        otherwise say "until close neither answered nor failed"
+    end consider
+
+    !!! A request with a body, echoed back, so the request side is checked too.
+    value sent is "a body with " plus quote plus "quotes" plus quote plus " in it"
+    consider nil.std.net::request with host being "127.0.0.1", port being port,
+            method being "POST", path being "/echo",
+            headers being ("Content-Type: text/plain" plus (nil.std.net::carriage-return with nothing)),
+            body being sent, timeout-ms being 10000
+        when Result.Ok holding answered then
+            say formatted "echo: {answered.status} [{answered.body}]"
+        when Result.Error holding why then say formatted "echo failed: {why}"
+        otherwise say "echo neither answered nor failed"
+    end consider
+
+    !!! A status that is not 200 is an answer, not an error. A client that
+    !!! turned a 404 into a failure would hide the body that explains it.
+    consider nil.std.net::request with host being "127.0.0.1", port being port,
+            method being "GET", path being "/missing", headers being "", body being "",
+            timeout-ms being 10000
+        when Result.Ok holding answered then
+            say formatted "missing: {answered.status} [{answered.body}]"
+        when Result.Error holding why then say formatted "missing failed: {why}"
+        otherwise say "missing neither answered nor failed"
+    end consider
+
+    !!! A stream, read a line at a time without waiting. This is the shape a
+    !!! model server sends tokens in, and the reason `poll-line` exists: a
+    !!! caller must be able to come back later rather than block.
+    consider nil.std.net::connect-http with host being "127.0.0.1", port being port
+        when Result.Error holding why then say formatted "stream failed to open: {why}"
+        when Result.Ok holding link then begin block
+            evaluate nil.std.net::set-read-timeout with link being link, milliseconds being 50
+            evaluate nil.std.net::send-request with link being link, method being "GET",
+                path being "/stream", host-header being ("127.0.0.1:" plus (formatted "{port}")),
+                headers being "", body being ""
+            consider nil.std.net::read-head with link being link
+                when Result.Ok holding answered then say formatted "stream: {answered.status}"
+                when Result.Error holding why then say formatted "stream head failed: {why}"
+                otherwise say "stream head neither arrived nor failed"
+            end consider
+
+            variable collected as text is ""
+            variable quiet as number is 0
+            variable rounds as number is 0
+            repeat while (link.at-end) equals false and rounds is less than 2000
+                consider nil.std.net::poll-line with link being link
+                    when Option.Some holding line then begin block
+                        !!! Not trimmed. A frame's content may begin or end with
+                        !!! a space -- a model sends " the" as one token -- and a
+                        !!! client that tidied it would lose the word boundary.
+                        !!! Only the carriage return, which is framing.
+                        variable said as text is line
+                        value measured is nil.std.text::length with s being said
+                        when measured is greater than 0 then
+                            value last is nil.std.text::byte_at with s being said, index being (measured minus 1)
+                            when last equals 13 then
+                                set said to nil.std.text::substring with s being said, start being 0,
+                                    length being (measured minus 1)
+                            end when
+                        end when
+                        when (nil.std.text::starts_with with s being said, prefix being "data: ") then
+                            set collected to collected plus (nil.std.text::substring with s being said,
+                                start being 6, length being ((nil.std.text::length with s being said) minus 6))
+                        end when
+                    end block
+                    otherwise set quiet to quiet plus 1
+                end consider
+                set rounds to rounds plus 1
+            end repeat
+            evaluate nil.std.net::close-http with link being link
+            say formatted "streamed [{collected}]"
+            !!! The server waits between frames, so the client must have come
+            !!! back empty-handed at least once. If it never did, it blocked,
+            !!! and a blocking read is the thing poll-line exists to avoid.
+            say formatted "came back empty at least once: {quiet is greater than 0}"
+        end block
+        otherwise say "the stream neither opened nor failed"
+    end consider
+
+    !!! Nothing listening. The failure must be a failure, not an empty answer.
+    consider nil.std.net::request with host being "127.0.0.1", port being 1,
+            method being "GET", path being "/", headers being "", body being "",
+            timeout-ms being 2000
+        when Result.Ok holding answered then say "a closed port answered, which it should not"
+        when Result.Error holding why then say "a closed port failed, as it should"
+        otherwise say "a closed port neither answered nor failed"
+    end consider
+
+    give 0
+end paragraph

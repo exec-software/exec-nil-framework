@@ -124,6 +124,7 @@ The active tree includes these deliberately scoped families:
 - stable numeric and text index ordering for parallel attribute arrays
 - independent deterministic random generators with cloning and finite floating ranges
 - console/file/path/stream I/O and diagnostics
+- the terminal below the console: window size, raw mode, and reads that do not wait for a line (POSIX)
 - checked hexadecimal decoding and bounded fixed-width binary reads/writes
 - canonical base-128 integers and bounded, incremental CRC-32
 - environment, program-argument, and configuration helpers plus safe-mode GC
@@ -144,6 +145,25 @@ uses a NUL-terminated ABI and rejects embedded NUL input; the interpreter can
 retain that byte. Input publishes pending console output before reading, and
 `flush` publishes standard output explicitly. Native input text is managed by
 the runtime and included in Aperture's text allocation measurements.
+
+Below the line-oriented console, [`nil.std.io.terminal`](terminal.md) adds the
+five operations the console cannot express: whether a terminal is there, how
+big it is, taking it out of line mode, reading what was typed without waiting
+for a newline, and giving it back. Drawing is not there and will not be -- the
+escape sequences are ordinary text and belong to a framework. A window that
+cannot be measured answers with an error rather than 80 by 24. POSIX only;
+every call refuses on Windows and names the limit. See
+[NIL-0038](../design/NIL-0038-the-terminal-below-the-console.md).
+
+Above the sockets, [`nil.std.net.http_client`](http-client.md) is the HTTP/1.1
+provider `nil.std.net.http` said it was waiting for: a request and its answer,
+with a body whose length is declared, chunked, or ended only by the close, and a
+`poll-line` for a body that arrives over time. Deliberately a client and not a
+library -- no pool, no redirects, no cookies, no retry, each of which is a policy
+that hides something when it sits inside a transport. A status that is not 200 is
+an answer rather than an error, so the body explaining it is not thrown away. No
+TLS: the intrinsics exist, and using them needs the certificate-verification
+question answered first.
 
 For untrusted file/container input, `nil.std.io.read_regular_bytes` accepts an
 explicit byte ceiling and rejects the final-component symlink, special file,

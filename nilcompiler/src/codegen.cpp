@@ -1790,6 +1790,7 @@ public:
     const bool integer_only = opcode == "BIT_AND" || opcode == "BIT_OR" ||
         opcode == "BIT_XOR" || opcode == "SHL" || opcode == "SHR";
     if (type != "i32" && type != "i64" && type != "u8" &&
+        type != "u16" && type != "u32" && type != "u64" &&
         !((type == "f32" || type == "f64") && !integer_only)) {
       static const std::set<std::string> scalar_names = {
           "bool", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64",
@@ -1800,7 +1801,7 @@ public:
                                         : " operands must be numeric scalars");
       cg_.reject_codegen_construct(expression.line,
           diagnostic,
-          "use i32, i64, u8, f32, or f64 arithmetic; cast booleans explicitly");
+          "use i32, i64, u8, u16, u32, u64, f32, or f64 arithmetic; cast booleans explicitly");
       return;
     }
     push_instr(opcode, {type}, expression.line);

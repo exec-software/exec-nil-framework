@@ -18,7 +18,8 @@ inline std::string scalar_text_type(std::string_view type) {
 
 inline bool supports_scalar_text(std::string_view type) {
   return type == "bool" || type == "i32" || type == "int" ||
-         type == "i64" || type == "u8" || type == "f32" || type == "f64" ||
+         type == "i64" || type == "u8" || type == "u16" ||
+         type == "u32" || type == "u64" || type == "f32" || type == "f64" ||
          type == "text" || type == "String" || type == "string";
 }
 
@@ -27,6 +28,20 @@ inline bool supports_scalar_text(std::string_view type) {
 inline std::string scalar_text(std::int64_t value) {
   char buffer[32];
   const auto result = std::to_chars(buffer, buffer + sizeof(buffer), value);
+  if (result.ec != std::errc{}) throw std::runtime_error("integer formatting failed");
+  return std::string(buffer, result.ptr);
+}
+
+// Unsigned formatting.  The value is carried in an int64_t word, so a u64 at
+// or above 2^63 arrives as a negative signed number; masking to the width and
+// reinterpreting as uint64 recovers the intended magnitude.  width is 8, 16,
+// 32 or 64.
+inline std::string scalar_text_unsigned(std::int64_t value, unsigned width) {
+  std::uint64_t bits = static_cast<std::uint64_t>(value);
+  if (width < 64)
+    bits &= (std::uint64_t(1) << width) - 1;
+  char buffer[32];
+  const auto result = std::to_chars(buffer, buffer + sizeof(buffer), bits);
   if (result.ec != std::errc{}) throw std::runtime_error("integer formatting failed");
   return std::string(buffer, result.ptr);
 }

@@ -463,12 +463,13 @@ number_literal  = digit { digit } [ '.' digit { digit } ]
 (* Text has NO escape sequences.  A quoted literal is raw and single-line, so
  * "C:\dir\file" means what it says.  A literal quote, newline or tab is a
  * predefined text constant concatenated with 'plus', which is already text
- * concatenation -- so no escaping syntax exists to get wrong.  Character
+ * concatenation -- so no escaping syntax exists to get wrong.  'escape' is
+ * the same construct for the one byte a terminal cannot do without.  Character
  * literals do not exist: there is no 'letter' scalar, and removing the form
  * removes an escaping surface. *)
 text_literal    = '"' { character_except_quote_or_newline } '"'
                 | text_block ;
-named_character = 'quote' | 'newline' | 'tab' ;
+named_character = 'quote' | 'newline' | 'tab' | 'escape' ;
 formatted_text  = 'formatted' '"' { formatted_segment | '{{' | '}}'
                 | '{' expression '}' } '"'
                 | 'formatted' formatted_block ;

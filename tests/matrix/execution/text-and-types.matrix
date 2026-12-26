@@ -54,6 +54,13 @@ main returns number begin paragraph
     say "one" plus newline plus "two"
     say "name" plus tab plus "value"
 
+    !!! And 'escape', which exists because a terminal framework needs it and
+    !!! cannot write it any other way: every cursor movement, colour and
+    !!! screen operation in a terminal begins with this byte. The expected
+    !!! output for the next line therefore carries one control character
+    !!! between the brackets -- that is the assertion, not an accident.
+    say "[" plus escape plus "[0m]"
+
     !!! A raw block for anything awkward. Nothing inside is escaped, because
     !!! the terminator is a line-anchored keyword rather than a character.
     value banner as text is begin text

@@ -25,7 +25,7 @@
 //
 //  3. Text literals have NO escape sequences.  A quoted literal is raw up to
 //     its closing quote, so 'C:\dir\file' needs no doubling.  A literal
-//     quote, newline or tab is the predefined text constant 'quote',
+//     quote, newline, tab or escape is the predefined text constant 'quote',
 //     'newline' or 'tab', concatenated with 'plus' -- which is already text
 //     concatenation.  Awkward or multi-line content uses a raw block:
 //
@@ -102,7 +102,7 @@ enum class kw {
   and_, or_, not_, plus, minus, negative, times, over, remainder, at, bitwise, shifted,
   equals, does, becomes, xor_,
   // literals and named characters (no backslash escapes exist)
-  true_, false_, quote, newline, tab,
+  true_, false_, quote, newline, tab, escape,
   // type constructors
   pointer, array, tuple, owned, shared, exclusive, view,
   // ergonomic types: what a program says unless it has a reason not to
