@@ -1,0 +1,63 @@
+!!! A test harness small enough to trust: a counter, a comparison, and a
+!!! non-zero exit when anything failed.  Each check prints its own line, so a
+!!! failure names itself instead of only moving a total.
+!!!
+!!! Copyright MMVIII - MMXXVI Execute Software.  All rights reserved.
+
+book goblin.tests.harness
+
+read nil.std.core
+
+public variable checks-run as number is 0
+public variable checks-failed as number is 0
+
+
+public as-text receives amount as number returns text begin paragraph
+    give amount becomes text
+end paragraph
+
+
+public same-text receives label as text, actual as text, expected as text returns nothing begin paragraph
+    set goblin.tests.harness::checks-run to goblin.tests.harness::checks-run plus 1
+    when actual equals expected then
+        say "  ok   " plus label
+    otherwise
+        set goblin.tests.harness::checks-failed to goblin.tests.harness::checks-failed plus 1
+        say "  FAIL " plus label
+        say "         expected: " plus quote plus expected plus quote
+        say "         actual:   " plus quote plus actual plus quote
+    end when
+    give nothing
+end paragraph
+
+
+public same-number receives label as text, actual as number, expected as number returns nothing begin paragraph
+    set goblin.tests.harness::checks-run to goblin.tests.harness::checks-run plus 1
+    when actual equals expected then
+        say "  ok   " plus label
+    otherwise
+        set goblin.tests.harness::checks-failed to goblin.tests.harness::checks-failed plus 1
+        say "  FAIL " plus label
+        say "         expected: " plus (goblin.tests.harness::as-text with amount being expected)
+        say "         actual:   " plus (goblin.tests.harness::as-text with amount being actual)
+    end when
+    give nothing
+end paragraph
+
+
+public is-true receives label as text, actual as boolean returns nothing begin paragraph
+    set goblin.tests.harness::checks-run to goblin.tests.harness::checks-run plus 1
+    when actual then
+        say "  ok   " plus label
+    otherwise
+        set goblin.tests.harness::checks-failed to goblin.tests.harness::checks-failed plus 1
+        say "  FAIL " plus label plus " (expected true)"
+    end when
+    give nothing
+end paragraph
+
+
+public is-false receives label as text, actual as boolean returns nothing begin paragraph
+    evaluate goblin.tests.harness::is-true with label being label, actual being (not actual)
+    give nothing
+end paragraph

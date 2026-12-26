@@ -1,0 +1,800 @@
+!!! goblin.parser — tokens to a tagged AST.
+!!!
+!!! Recursive descent over the minimum slice of ADR 0010's grammar, carried
+!!! over unchanged by ADR 0002 except for the version keyword.
+!!!
+!!! The parser state is held in book variables rather than threaded through
+!!! every paragraph.  Matrix passes records by value, so an arena threaded
+!!! through a recursive descent is copied at every call and every paragraph
+!!! grows a return record to hand it back.  One parse runs at a time; if that
+!!! ever stops being true, this is the thing that has to change.  nilweb's
+!!! request settings are held the same way for the same reason.
+!!!
+!!! The first error wins and parsing stops.  That is deliberate and differs
+!!! from the lexer, which reports every bad byte: a lexical fault is local, so
+!!! the scan can resume honestly, while a syntax fault means the parser no
+!!! longer knows where it is, and the second message from a lost parser is
+!!! usually a lie about a line that is perfectly fine.
+!!!
+!!! Copyright MMVIII - MMXXVI Execute Software.  All rights reserved.
+
+book goblin.parser
+
+read nil.std.core
+read nil.std.text
+read everything from goblin.lexer
+read everything from goblin.ast
+
+
+variable arena as array of node is []
+variable held as array of token is []
+variable cursor as number is 0
+variable failed as boolean is false
+variable complaint as text is ""
+variable fault-line as number is 0
+variable fault-column as number is 0
+
+
+public parse-result begin record
+    field ok as boolean
+    field nodes as array of node
+    field root as number
+    field complaint as text
+    field line as number
+    field column as number
+end record
+
+
+!!! --- Arena.
+
+add-node receives kind as text, content as text, children as array of number,
+    line as number, column as number returns number begin paragraph
+    append (build node with kind being kind, content being content,
+        children being children, line being line, column being column)
+        to goblin.parser::arena
+    give (the length of goblin.parser::arena) minus 1
+end paragraph
+
+
+!!! --- Token access.  Past the end always reads the eof token, so no
+!!! paragraph here has to guard its own index.
+
+peek returns token begin paragraph
+    value total is the length of goblin.parser::held
+    when goblin.parser::cursor is greater than (total minus 1) then
+        give goblin.parser::held at (total minus 1)
+    end when
+    give goblin.parser::held at goblin.parser::cursor
+end paragraph
+
+
+advance returns nothing begin paragraph
+    set goblin.parser::cursor to goblin.parser::cursor plus 1
+    give nothing
+end paragraph
+
+
+peek-next returns token begin paragraph
+    value total is the length of goblin.parser::held
+    when (goblin.parser::cursor plus 1) is greater than (total minus 1) then
+        give goblin.parser::held at (total minus 1)
+    end when
+    give goblin.parser::held at (goblin.parser::cursor plus 1)
+end paragraph
+
+
+at-label returns boolean begin paragraph
+    value here is peek with nothing
+    value following is peek-next with nothing
+    give here.kind equals "ident" and following.kind equals "op" and following.content equals ":"
+end paragraph
+
+
+at-kind receives kind as text returns boolean begin paragraph
+    give (peek with nothing).kind equals kind
+end paragraph
+
+
+at-op receives spelling as text returns boolean begin paragraph
+    value here is peek with nothing
+    give here.kind equals "op" and here.content equals spelling
+end paragraph
+
+
+at-keyword receives word as text returns boolean begin paragraph
+    value here is peek with nothing
+    give here.kind equals "keyword" and here.content equals word
+end paragraph
+
+
+fail receives said as text returns nothing begin paragraph
+    !!! Only the first complaint is kept.  Later ones come from a parser that
+    !!! has already lost its place.
+    when not goblin.parser::failed then
+        value here is peek with nothing
+        set goblin.parser::failed to true
+        set goblin.parser::complaint to said
+        set goblin.parser::fault-line to here.line
+        set goblin.parser::fault-column to here.column
+    end when
+    give nothing
+end paragraph
+
+
+!!! --- Consume an operator, or complain naming what was wanted.
+
+expect-op receives spelling as text, inside as text returns nothing begin paragraph
+    when at-op with spelling being spelling then
+        evaluate advance with nothing
+        give nothing
+    end when
+    evaluate fail with said being ("expected " plus quote plus spelling plus quote
+        plus " " plus inside plus ", found " plus (describe with one-token being (peek with nothing)))
+    give nothing
+end paragraph
+
+
+!!! --- Name a token in a complaint, without echoing anything unprintable.
+
+public describe receives one-token as token returns text begin paragraph
+    when one-token.kind equals "eof" then
+        give "the end of the program"
+    end when
+    when one-token.kind equals "newline" then
+        give "the end of the line"
+    end when
+    when one-token.kind equals "error" then
+        give "a lexical fault (" plus one-token.content plus ")"
+    end when
+    when one-token.kind equals "text" or one-token.kind equals "bytes" then
+        give "a string"
+    end when
+    give quote plus one-token.content plus quote
+end paragraph
+
+
+!!! --- Skip terminators.  Blank lines are not statements.
+
+skip-terminators returns nothing begin paragraph
+    repeat while at-kind with kind being "newline"
+        evaluate advance with nothing
+    end repeat
+    give nothing
+end paragraph
+
+
+!!! --- A qualified name: one or more identifiers joined with ".".
+
+qualified-name returns text begin paragraph
+    when not (at-kind with kind being "ident") then
+        evaluate fail with said being ("expected a name, found "
+            plus (describe with one-token being (peek with nothing)))
+        give ""
+    end when
+    variable spelled as text is (peek with nothing).content
+    evaluate advance with nothing
+    repeat while at-op with spelling being "."
+        evaluate advance with nothing
+        when not (at-kind with kind being "ident") then
+            evaluate fail with said being ("a qualified name needs a part after the dot, found "
+                plus (describe with one-token being (peek with nothing)))
+            give spelled
+        end when
+        set spelled to spelled plus "." plus (peek with nothing).content
+        evaluate advance with nothing
+    end repeat
+    give spelled
+end paragraph
+
+
+!!! --- An argument list, already past the "(".
+!!!
+!!! Arguments are named: fs.list(at: root, include_hidden: false) is a sentence
+!!! with brackets, and that is the rule that most makes goblin read like
+!!! Matrix.
+!!!
+!!! **One exception, and it resolves a conflict in the specification rather
+!!! than relaxing it.**  ADR 0010's EBNF says `argument = identifier, ":",
+!!! expression`, with no positional form, while the same document's prose
+!!! writes `path("./src")`, `duration("250ms")` and `byte_size("8 MiB")`.  Both
+!!! cannot be right, and the examples are the part people copy.
+!!!
+!!! The rule here: **a call may take one positional argument, and only when it
+!!! is the only argument.**  A validating constructor's name already says what
+!!! its one value means, so `path(of: "./src")` adds a label that carries no
+!!! information.  The moment there are two arguments the reader cannot tell
+!!! them apart by position, and every argument must be named again.  That is
+!!! one statable rule, it accepts every example in the specification, and it
+!!! leaves multi-argument calls exactly as strict as they were.
+!!!
+!!! Recorded in `docs/grammar.ebnf` and in the Djinn roadmap as a correction
+!!! owed back to `exec-anomalous` ADR 0010.
+
+argument-list receives inside as text returns number begin paragraph
+    value opened is peek with nothing
+    variable kids as array of number is []
+    variable seen as array of text is []
+
+    !!! A newline inside brackets is layout, not a terminator.  Skipped here
+    !!! rather than at each call site so every caller behaves the same: the
+    !!! multi-line call is the shape a formatter emits and the shape the
+    !!! specification's own example is written in.
+    evaluate skip-inner-newlines with nothing
+
+    repeat while not (at-op with spelling being ")")
+        when goblin.parser::failed then
+            give add-node with kind being "args", content being "", children being kids,
+                line being opened.line, column being opened.column
+        end when
+        when at-kind with kind being "eof" then
+            evaluate fail with said being ("the argument list of " plus inside plus " is never closed")
+            give add-node with kind being "args", content being "", children being kids,
+                line being opened.line, column being opened.column
+        end when
+
+        value label-token is peek with nothing
+
+        !!! The sole-positional form.  Taken only when nothing has been
+        !!! collected yet and the list does not open with a label, and the
+        !!! bracket must close straight after it.
+        when (not (at-label with nothing)) and ((the length of kids) equals 0) then
+            value lone is expression with nothing
+            variable lone-kid as array of number is []
+            append lone to lone-kid
+            append (add-node with kind being "arg", content being "", children being lone-kid,
+                line being label-token.line, column being label-token.column) to kids
+            evaluate skip-inner-newlines with nothing
+            when at-op with spelling being "," then
+                evaluate fail with said being ("a call takes one positional argument at most; name the arguments of "
+                    plus inside)
+                give add-node with kind being "args", content being "", children being kids,
+                    line being opened.line, column being opened.column
+            end when
+            when not (at-op with spelling being ")") then
+                evaluate fail with said being ("expected a closing bracket after the value in "
+                    plus inside plus ", found " plus (describe with one-token being (peek with nothing)))
+                give add-node with kind being "args", content being "", children being kids,
+                    line being opened.line, column being opened.column
+            end when
+            evaluate advance with nothing
+            give add-node with kind being "args", content being "", children being kids,
+                line being opened.line, column being opened.column
+        end when
+
+        when not (at-label with nothing) then
+            evaluate fail with said being ("once a call has more than one argument every argument is named; found "
+                plus (describe with one-token being label-token))
+            give add-node with kind being "args", content being "", children being kids,
+                line being opened.line, column being opened.column
+        end when
+        value label is label-token.content
+        evaluate advance with nothing
+        evaluate advance with nothing
+
+        !!! A duplicate label is rejected here rather than resolved later.
+        !!! Last-one-wins is how a careless edit silently changes a call.
+        repeat for each already in seen
+            when already equals label then
+                evaluate fail with said being ("the argument " plus quote plus label plus quote
+                    plus " is given twice")
+            end when
+        end repeat
+        append label to seen
+
+        value argument-value is expression with nothing
+        variable one-kid as array of number is []
+        append argument-value to one-kid
+        append (add-node with kind being "arg", content being label, children being one-kid,
+            line being label-token.line, column being label-token.column) to kids
+
+        when at-op with spelling being "," then
+            evaluate advance with nothing
+            evaluate skip-inner-newlines with nothing
+        otherwise when not (at-op with spelling being ")") then
+            evaluate fail with said being ("expected a comma or a closing bracket in "
+                plus inside plus ", found " plus (describe with one-token being (peek with nothing)))
+        end when
+    end repeat
+    evaluate advance with nothing
+    give add-node with kind being "args", content being "", children being kids,
+        line being opened.line, column being opened.column
+end paragraph
+
+
+!!! --- Inside brackets a newline is layout, not a terminator.
+!!! A trailing comma then a newline then ")" is the shape a formatter emits.
+
+skip-inner-newlines returns nothing begin paragraph
+    repeat while at-kind with kind being "newline"
+        evaluate advance with nothing
+    end repeat
+    give nothing
+end paragraph
+
+
+!!! --- "with [ a, b ]": the authority clause.
+!!!
+!!! Required on invoke and preview and commit, and never optional, because
+!!! "this operation presents no authority" and "somebody forgot the clause"
+!!! must not look the same in source.
+
+authority-clause receives inside as text returns number begin paragraph
+    value opened is peek with nothing
+    when not (at-keyword with word being "with") then
+        evaluate fail with said being (inside plus " must name the bindings it presents, with a "
+            plus quote plus "with" plus quote plus " clause")
+        give add-node with kind being "authority", content being "",
+            children being (no-children with nothing),
+            line being opened.line, column being opened.column
+    end when
+    evaluate advance with nothing
+    evaluate expect-op with spelling being "[", inside being "after with"
+    variable kids as array of number is []
+    evaluate skip-inner-newlines with nothing
+
+    repeat while not (at-op with spelling being "]")
+        when goblin.parser::failed or (at-kind with kind being "eof") then
+            when not goblin.parser::failed then
+                evaluate fail with said being "the authority clause is never closed"
+            end when
+            give add-node with kind being "authority", content being "", children being kids,
+                line being opened.line, column being opened.column
+        end when
+        value named is peek with nothing
+        when not (at-kind with kind being "ident") then
+            evaluate fail with said being ("an authority clause holds binding names, found "
+                plus (describe with one-token being named))
+            give add-node with kind being "authority", content being "", children being kids,
+                line being opened.line, column being opened.column
+        end when
+        evaluate advance with nothing
+        append (add-node with kind being "binding", content being named.content,
+            children being (no-children with nothing),
+            line being named.line, column being named.column) to kids
+        when at-op with spelling being "," then
+            evaluate advance with nothing
+            evaluate skip-inner-newlines with nothing
+        end when
+    end repeat
+    evaluate advance with nothing
+    give add-node with kind being "authority", content being "", children being kids,
+        line being opened.line, column being opened.column
+end paragraph
+
+
+!!! --- A primary expression.
+
+primary returns number begin paragraph
+    value here is peek with nothing
+
+    when here.kind equals "error" then
+        evaluate fail with said being here.content
+        give 0
+    end when
+
+    when here.kind equals "int" then
+        evaluate advance with nothing
+        give add-node with kind being "int", content being here.content,
+            children being (no-children with nothing), line being here.line, column being here.column
+    end when
+
+    when here.kind equals "text" then
+        evaluate advance with nothing
+        give add-node with kind being "text", content being here.content,
+            children being (no-children with nothing), line being here.line, column being here.column
+    end when
+
+    when here.kind equals "bytes" then
+        evaluate advance with nothing
+        give add-node with kind being "bytes", content being here.content,
+            children being (no-children with nothing), line being here.line, column being here.column
+    end when
+
+    when (at-keyword with word being "true") or (at-keyword with word being "false") then
+        evaluate advance with nothing
+        give add-node with kind being "bool", content being here.content,
+            children being (no-children with nothing), line being here.line, column being here.column
+    end when
+
+    !!! invoke and preview read the same; only the tag differs, and the tag is
+    !!! what the effect checker and the audit record key on.
+    when (at-keyword with word being "invoke") or (at-keyword with word being "preview") then
+        value form is here.content
+        evaluate advance with nothing
+        value rite is qualified-name with nothing
+        evaluate expect-op with spelling being "(", inside being ("after the rite name in " plus form)
+        value args is argument-list with inside being form
+        value granted is authority-clause with inside being form
+        variable kids as array of number is []
+        append args to kids
+        append granted to kids
+        give add-node with kind being form, content being rite, children being kids,
+            line being here.line, column being here.column
+    end when
+
+    when at-keyword with word being "commit" then
+        evaluate advance with nothing
+        evaluate expect-op with spelling being "(", inside being "after commit"
+        value planned is expression with nothing
+        evaluate expect-op with spelling being ")", inside being "to close commit"
+        value granted is authority-clause with inside being "commit"
+        variable kids as array of number is []
+        append planned to kids
+        append granted to kids
+        give add-node with kind being "commit", content being "", children being kids,
+            line being here.line, column being here.column
+    end when
+
+    when at-op with spelling being "(" then
+        evaluate advance with nothing
+        evaluate skip-inner-newlines with nothing
+        value grouped is expression with nothing
+        evaluate skip-inner-newlines with nothing
+        evaluate expect-op with spelling being ")", inside being "to close a group"
+        give grouped
+    end when
+
+    when at-op with spelling being "[" then
+        evaluate advance with nothing
+        evaluate skip-inner-newlines with nothing
+        variable kids as array of number is []
+        repeat while not (at-op with spelling being "]")
+            when goblin.parser::failed or (at-kind with kind being "eof") then
+                when not goblin.parser::failed then
+                    evaluate fail with said being "a list is never closed"
+                end when
+                give add-node with kind being "list", content being "", children being kids,
+                    line being here.line, column being here.column
+            end when
+            append (expression with nothing) to kids
+            when at-op with spelling being "," then
+                evaluate advance with nothing
+                evaluate skip-inner-newlines with nothing
+            otherwise when not (at-op with spelling being "]") then
+                evaluate fail with said being ("expected a comma or a closing bracket in a list, found "
+                    plus (describe with one-token being (peek with nothing)))
+            end when
+        end repeat
+        evaluate advance with nothing
+        give add-node with kind being "list", content being "", children being kids,
+            line being here.line, column being here.column
+    end when
+
+    when at-op with spelling being "{" then
+        evaluate advance with nothing
+        evaluate skip-inner-newlines with nothing
+        variable kids as array of number is []
+        variable seen as array of text is []
+        repeat while not (at-op with spelling being "}")
+            when goblin.parser::failed or (at-kind with kind being "eof") then
+                when not goblin.parser::failed then
+                    evaluate fail with said being "a record is never closed"
+                end when
+                give add-node with kind being "record", content being "", children being kids,
+                    line being here.line, column being here.column
+            end when
+            value label-token is peek with nothing
+            when not (at-kind with kind being "ident") then
+                evaluate fail with said being ("a record field needs a name, found "
+                    plus (describe with one-token being label-token))
+                give add-node with kind being "record", content being "", children being kids,
+                    line being here.line, column being here.column
+            end when
+            evaluate advance with nothing
+            evaluate expect-op with spelling being ":", inside being "after a field name"
+            repeat for each already in seen
+                when already equals label-token.content then
+                    evaluate fail with said being ("the field " plus quote plus label-token.content
+                        plus quote plus " is given twice")
+                end when
+            end repeat
+            append label-token.content to seen
+            variable one-kid as array of number is []
+            append (expression with nothing) to one-kid
+            append (add-node with kind being "field", content being label-token.content,
+                children being one-kid, line being label-token.line,
+                column being label-token.column) to kids
+            when at-op with spelling being "," then
+                evaluate advance with nothing
+                evaluate skip-inner-newlines with nothing
+            otherwise when not (at-op with spelling being "}") then
+                evaluate fail with said being ("expected a comma or a closing brace in a record, found "
+                    plus (describe with one-token being (peek with nothing)))
+            end when
+        end repeat
+        evaluate advance with nothing
+        give add-node with kind being "record", content being "", children being kids,
+            line being here.line, column being here.column
+    end when
+
+    when at-kind with kind being "ident" then
+        value named is qualified-name with nothing
+        when at-op with spelling being "(" then
+            evaluate advance with nothing
+            evaluate skip-inner-newlines with nothing
+            value args is argument-list with inside being ("the call to " plus named)
+            variable kids as array of number is []
+            append args to kids
+            give add-node with kind being "call", content being named, children being kids,
+                line being here.line, column being here.column
+        end when
+        give add-node with kind being "name", content being named,
+            children being (no-children with nothing), line being here.line, column being here.column
+    end when
+
+    evaluate fail with said being ("expected a value, found "
+        plus (describe with one-token being here))
+    give 0
+end paragraph
+
+
+!!! --- Does a pipeline continue on a later line?
+!!!
+!!! ADR 0010: a newline terminates a statement "except directly before or
+!!! after an infix operator that still requires an operand".  A pipeline
+!!! written down the page is the normal way to write one, so the terminator
+!!! has to yield to a "|>" that follows it.  Looked ahead rather than guessed:
+!!! the scan steps over newlines only, and stops at the first token that is
+!!! anything else, so nothing else can be mistaken for a continuation.
+
+continues-pipeline returns boolean begin paragraph
+    value total is the length of goblin.parser::held
+    variable ahead as number is goblin.parser::cursor
+    repeat while ahead is less than total
+        value here is goblin.parser::held at ahead
+        when not (here.kind equals "newline") then
+            give here.kind equals "op" and here.content equals ("|" plus ">")
+        end when
+        set ahead to ahead plus 1
+    end repeat
+    give false
+end paragraph
+
+
+!!! --- A pipeline: a primary, then zero or more "|> call" stages.
+!!!
+!!! A stage must be a call.  Piping into a bare name looks like it should mean
+!!! "call it with one argument", and that is exactly the implicit conversion
+!!! ADR 0010 refuses: the stage says which parameter it is receiving or it is
+!!! not a stage.
+
+pipeline returns number begin paragraph
+    value head-token is peek with nothing
+    variable kids as array of number is []
+    append (primary with nothing) to kids
+    variable stages as number is 0
+
+    repeat while continues-pipeline with nothing
+        evaluate skip-inner-newlines with nothing
+        evaluate advance with nothing
+        evaluate skip-inner-newlines with nothing
+        when goblin.parser::failed then
+            stop repeating
+        end when
+        value stage-token is peek with nothing
+        when not (at-kind with kind being "ident") then
+            evaluate fail with said being ("a pipeline stage is a call, found "
+                plus (describe with one-token being stage-token))
+            stop repeating
+        end when
+        value named is qualified-name with nothing
+        when not (at-op with spelling being "(") then
+            evaluate fail with said being ("a pipeline stage is a call, so "
+                plus quote plus named plus quote plus " needs its arguments")
+            stop repeating
+        end when
+        evaluate advance with nothing
+        evaluate skip-inner-newlines with nothing
+        value args is argument-list with inside being ("the stage " plus named)
+        variable stage-kids as array of number is []
+        append args to stage-kids
+        append (add-node with kind being "call", content being named, children being stage-kids,
+            line being stage-token.line, column being stage-token.column) to kids
+        set stages to stages plus 1
+    end repeat
+
+    when stages equals 0 then
+        give kids at 0
+    end when
+    give add-node with kind being "pipeline", content being "", children being kids,
+        line being head-token.line, column being head-token.column
+end paragraph
+
+
+!!! --- An expression: a pipeline with an optional "?".
+
+public expression returns number begin paragraph
+    value here is peek with nothing
+    value built is pipeline with nothing
+    when at-op with spelling being "?" then
+        evaluate advance with nothing
+        variable kids as array of number is []
+        append built to kids
+        give add-node with kind being "try", content being "", children being kids,
+            line being here.line, column being here.column
+    end when
+    give built
+end paragraph
+
+
+!!! --- "requires { name: [rite, ...] }".
+!!!
+!!! A static declaration of the bindings a program expects and the rites it
+!!! may present them to.  It does not request, acquire, broaden or embed a
+!!! sigil, and the parser is where that stays true: there is nowhere in this
+!!! shape for a value to appear.
+
+requires-block returns number begin paragraph
+    value here is peek with nothing
+    evaluate advance with nothing
+    evaluate expect-op with spelling being "{", inside being "after requires"
+    evaluate skip-inner-newlines with nothing
+    variable kids as array of number is []
+
+    repeat while not (at-op with spelling being "}")
+        when goblin.parser::failed or (at-kind with kind being "eof") then
+            when not goblin.parser::failed then
+                evaluate fail with said being "the requires block is never closed"
+            end when
+            give add-node with kind being "requires", content being "", children being kids,
+                line being here.line, column being here.column
+        end when
+        value named is peek with nothing
+        when not (at-kind with kind being "ident") then
+            evaluate fail with said being ("a requires block names bindings, found "
+                plus (describe with one-token being named))
+            give add-node with kind being "requires", content being "", children being kids,
+                line being here.line, column being here.column
+        end when
+        evaluate advance with nothing
+        evaluate expect-op with spelling being ":", inside being "after a binding name"
+        evaluate expect-op with spelling being "[", inside being "to open the rite list"
+        evaluate skip-inner-newlines with nothing
+        variable rites as array of number is []
+        repeat while not (at-op with spelling being "]")
+            when goblin.parser::failed or (at-kind with kind being "eof") then
+                when not goblin.parser::failed then
+                    evaluate fail with said being "a rite list is never closed"
+                end when
+                give add-node with kind being "requires", content being "", children being kids,
+                    line being here.line, column being here.column
+            end when
+            value rite-token is peek with nothing
+            value rite is qualified-name with nothing
+            append (add-node with kind being "name", content being rite,
+                children being (no-children with nothing),
+                line being rite-token.line, column being rite-token.column) to rites
+            when at-op with spelling being "," then
+                evaluate advance with nothing
+                evaluate skip-inner-newlines with nothing
+            end when
+        end repeat
+        evaluate advance with nothing
+        append (add-node with kind being "requirement", content being named.content,
+            children being rites, line being named.line, column being named.column) to kids
+        when at-op with spelling being "," then
+            evaluate advance with nothing
+        end when
+        evaluate skip-inner-newlines with nothing
+    end repeat
+    evaluate advance with nothing
+    give add-node with kind being "requires", content being "", children being kids,
+        line being here.line, column being here.column
+end paragraph
+
+
+!!! --- One statement.
+
+statement returns number begin paragraph
+    value here is peek with nothing
+
+    when at-keyword with word being "let" then
+        evaluate advance with nothing
+        value named is peek with nothing
+        when not (at-kind with kind being "ident") then
+            evaluate fail with said being ("let needs a name, found "
+                plus (describe with one-token being named))
+            give 0
+        end when
+        evaluate advance with nothing
+        evaluate expect-op with spelling being "=", inside being "after the name in a let"
+        variable kids as array of number is []
+        append (expression with nothing) to kids
+        give add-node with kind being "let", content being named.content, children being kids,
+            line being here.line, column being here.column
+    end when
+
+    when at-keyword with word being "requires" then
+        give requires-block with nothing
+    end when
+
+    variable kids as array of number is []
+    append (expression with nothing) to kids
+    give add-node with kind being "express", content being "", children being kids,
+        line being here.line, column being here.column
+end paragraph
+
+
+!!! --- The version declaration, when there is one.
+!!!
+!!! A stored script carries it; an interactive submission omits it because the
+!!! session already selected a version.  A session must never reinterpret old
+!!! input under a newer grammar, which is why the declaration is recorded in
+!!! the tree rather than checked and discarded.
+
+version-declaration returns number begin paragraph
+    value here is peek with nothing
+    evaluate advance with nothing
+    when not (at-kind with kind being "int") then
+        evaluate fail with said being ("the goblin declaration needs a version, found "
+            plus (describe with one-token being (peek with nothing)))
+        give 0
+    end when
+    value major is (peek with nothing).content
+    evaluate advance with nothing
+    evaluate expect-op with spelling being ".", inside being "in the version"
+    when not (at-kind with kind being "int") then
+        evaluate fail with said being ("the goblin version needs a minor part, found "
+            plus (describe with one-token being (peek with nothing)))
+        give 0
+    end when
+    value minor is (peek with nothing).content
+    evaluate advance with nothing
+    give add-node with kind being "version", content being (major plus "." plus minor),
+        children being (no-children with nothing), line being here.line, column being here.column
+end paragraph
+
+
+!!! --- Parse a whole program.
+
+public parse receives source as text returns parse-result begin paragraph
+    variable fresh-arena as array of node is []
+    set goblin.parser::arena to fresh-arena
+    set goblin.parser::held to scan with source being source
+    set goblin.parser::cursor to 0
+    set goblin.parser::failed to false
+    set goblin.parser::complaint to ""
+    set goblin.parser::fault-line to 0
+    set goblin.parser::fault-column to 0
+
+    variable kids as array of number is []
+    evaluate skip-terminators with nothing
+
+    when at-keyword with word being "goblin" then
+        append (version-declaration with nothing) to kids
+        evaluate skip-terminators with nothing
+    end when
+
+    repeat while not (at-kind with kind being "eof")
+        when goblin.parser::failed then
+            stop repeating
+        end when
+        append (statement with nothing) to kids
+        when goblin.parser::failed then
+            stop repeating
+        end when
+        !!! A statement ends at a terminator or at the end of the program.
+        !!! Anything else means the previous statement did not consume what it
+        !!! should have, and saying so here beats a cascade from the next one.
+        when at-kind with kind being "eof" then
+            stop repeating
+        end when
+        when not (at-kind with kind being "newline") then
+            evaluate fail with said being ("a statement ends at a newline or a semicolon, found "
+                plus (describe with one-token being (peek with nothing)))
+            stop repeating
+        end when
+        evaluate skip-terminators with nothing
+    end repeat
+
+    value root is add-node with kind being "program", content being "", children being kids,
+        line being 1, column being 1
+
+    give build parse-result with
+        ok being (not goblin.parser::failed),
+        nodes being goblin.parser::arena,
+        root being root,
+        complaint being goblin.parser::complaint,
+        line being goblin.parser::fault-line,
+        column being goblin.parser::fault-column
+end paragraph

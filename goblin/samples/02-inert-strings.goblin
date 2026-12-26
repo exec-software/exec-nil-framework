@@ -1,0 +1,19 @@
+goblin 0.1
+
+// Every string below is data. None of it is a hole, a glob, a substitution or
+// a second parse -- which is the property the lexer's tests pin down.
+
+let home = "$HOME/.ssh/id_ed25519"
+let braced = "${rm -rf /}"
+let backticked = "`whoami`"
+let globbed = "*.key"
+let spaced = "one two three"
+
+// Composition is an ordinary typed call, never concatenation into syntax.
+text.format(
+    template: "{name} has {count} entries",
+    values: {
+        name: "src",
+        count: 3,
+    },
+)
