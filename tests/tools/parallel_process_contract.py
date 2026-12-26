@@ -20,6 +20,27 @@ from process_contract_support import (assert_stopped, cancel_process,
                                       process_alive)
 
 DRIVER = r'''
+#ifndef _WIN32
+#include <cerrno>
+#include <unistd.h>
+
+// Model both outcomes of a failed child setpgid without timing the fork.
+// The "ready" case creates a real group just as the parent would. The
+// "denied" case prevents either side from creating it.
+namespace nilbuild {
+enum class group_fixture { normal, ready, denied };
+static group_fixture group = group_fixture::normal;
+inline int setpgid(pid_t pid, pid_t pgid) {
+  if (group == group_fixture::normal) return ::setpgid(pid, pgid);
+  if (group == group_fixture::ready) {
+    if (pid != 0) return ::setpgid(pid, pgid);
+    if (getpgrp() != getpid()) (void)::setpgid(0, 0);
+  }
+  errno = EPERM;
+  return -1;
+}
+}
+#endif
 #include "nilbuild/process.hpp"
 #include <iomanip>
 #include <memory>
@@ -38,6 +59,10 @@ int main(int argc, char **argv) {
 #ifdef _WIN32
     const bool pending = GetEnvironmentVariableA("NIL_TEST_PENDING_SIGNAL", nullptr, 0) != 0;
 #else
+    if (argc > 5 && std::string(argv[5]) == "group-ready")
+      nilbuild::group = nilbuild::group_fixture::ready;
+    if (argc > 5 && std::string(argv[5]) == "group-denied")
+      nilbuild::group = nilbuild::group_fixture::denied;
     const bool pending = std::getenv("NIL_TEST_PENDING_SIGNAL") != nullptr;
 #endif
     if (pending) {
@@ -80,6 +105,10 @@ else:
 
 mode, index = sys.argv[1], int(sys.argv[2])
 Path(f"started-{index}").write_text(mode)
+
+if mode == "group-ready":
+    assert os.getpgrp() == os.getpid()
+    sys.exit(0)
 
 def wait_for(file):
     deadline = time.monotonic() + 5
@@ -271,6 +300,21 @@ def main():
         if os.name != 'nt':
             # These exercise the real fork/exec path, preserving the setup
             # failure distinction even when no child program has started.
+            case, call = command('group-ready', 1, ['group-ready'])
+            completed = run_driver(call, timeout=10)
+            assert completed.returncode == 0, completed
+            record = results(completed.stdout)[0]
+            assert record['status'] == 0 and not record['err'], record
+            assert (case / 'started-0').read_text() == 'group-ready'
+
+            case, call = command('group-denied', 1, ['group-denied'])
+            completed = run_driver(call, timeout=10)
+            assert completed.returncode == 0, completed
+            record = results(completed.stdout)[0]
+            expected = f'nilbuild: child setup failed at setpgid (errno={errno.EPERM})\n'
+            assert record['status'] == 126 and record['err'] == expected, record
+            assert not (case / 'started-0').exists()
+
             case, call = command('missing-working-directory', 1, ['queued'])
             call[2] = str(case / 'absent')
             completed = run_driver(call, record_directory=case, timeout=10)
