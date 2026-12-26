@@ -4232,7 +4232,7 @@ public:
           const auto &obj_id =
               static_cast<const ast_identifier_expr &>(*ma.object);
           // Check if this is a known enum
-          if (const auto *enum_decl = cg_.lookup_enum_decl(obj_id.name);
+          if (const auto *enum_decl = constructor_enum(obj_id.name);
               enum_decl && std::any_of(enum_decl->variants.begin(),
                                        enum_decl->variants.end(),
                                        [&](const ast_enum_variant &variant) {
@@ -5722,7 +5722,7 @@ public:
         const auto &obj_id =
             static_cast<const ast_identifier_expr &>(*ma.object);
         // Check if this is a known enum
-        if (const auto *enum_decl = cg_.lookup_enum_decl(obj_id.name);
+        if (const auto *enum_decl = constructor_enum(obj_id.name);
             enum_decl &&
             std::any_of(enum_decl->variants.begin(), enum_decl->variants.end(),
                         [&](const ast_enum_variant &variant) {
@@ -6185,6 +6185,16 @@ private:
           line, "local binding '" + name + "' is outside its lexical scope",
           "declare the value in an enclosing scope before using it");
     }
+  }
+
+  // Check a member-style constructor against its own book first. A later
+  // import may have registered a different enum with the same short name
+  // (e.g. nil.std.ui.EventKind and nilwebview.EventKind).
+  const ast_enum_decl *constructor_enum(const std::string &owner) const {
+    if (!current_module_.empty() && owner.find("::") == std::string::npos)
+      if (auto *local = cg_.lookup_enum_decl(current_module_ + "::" + owner))
+        return local;
+    return cg_.lookup_enum_decl(owner);
   }
 
   std::optional<std::string> enum_type_for_expression(

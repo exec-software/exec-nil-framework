@@ -242,6 +242,23 @@ Closing a window invalidates its children and queued provider events. Calling
 close again is an error. Runtime teardown closes any remaining windows, but
 applications should close windows explicitly when they are finished.
 
+### Embedding a WebView on Linux
+
+The external Matrix book `nilwebview.mount` adds `mount-view` for a
+dedicated, empty row or column. Create it below the window root and use
+`set-expansion`, margins and visibility on the container as usual. Configure
+a trusted GTK4 provider before mounting. The provider must export the
+[optional GTK4 entry point](../../common/webview_gtk4_v1.h). Other providers
+can still create their own windows. An unsupported mount returns an error.
+
+The checked intrinsic `webview.v1.mount(i64) -> Result<i64,text>` resolves
+a widget handle in the calling execution on the UI thread. The runtime
+passes the box privately to the provider. The application receives an
+ordinary WebView handle and polls for readiness before showing it. Poll UI
+events for the enclosing window separately. Closing the child makes its
+slot reusable. Destroying a parent retires the mounted view and invalidates
+pending operations and retained browser events.
+
 ## Events
 
 `poll-event(surface)` returns `Result<Option<Event>,text>`. The public

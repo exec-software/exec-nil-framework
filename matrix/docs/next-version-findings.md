@@ -2832,3 +2832,16 @@ The [paired regression](../../tests/tools/class_result.py) observes the
 same handle after two unwraps and after a nested optional round trip.
 The [loader checks](../../tests/class_vm_tests.cpp) cover both text and
 binary NIL, including a derived object's virtual method through a base view.
+
+### F99 — Imports can hide another book's choice constructors
+
+While compiling a consumer of both `nil.std.ui` and `nilwebview`, the
+compiler reported unresolved storage for `EventKind` inside the provider
+books. Both declare that choice. One has `Clicked` and the other has
+`Ready`. The early member-constructor check looked only at the most recently
+registered short name, before lowering could resolve the qualified owner.
+
+The emitter now checks the current book first for unqualified unit and
+payload constructors. The paired books in
+[the enum contract](../../tests/tools/qualified_enum_contract.py) exercise
+shared and distinct alternatives with Ny and Matrix callers.

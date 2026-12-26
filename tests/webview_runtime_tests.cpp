@@ -1,5 +1,6 @@
 /* Checked provider ownership/ABI controls, no desktop. SPDX-License-Identifier: MIT */
 #include "webview_runtime.hpp"
+#include "ui_runtime.hpp"
 #include <cstdlib>
 #include <iostream>
 #include <string>
@@ -18,11 +19,14 @@ int main(int argc, char **argv) {
   using ny::webview::Context;
   {
     Context a, b;
+    ny::ui::Context ui;
+    require(!a.mount(ui, 1), "unconfigured mount rejected");
     require(!a.window("unset", 640, 480), "unconfigured context");
     require(!a.configure("relative-provider"), "relative provider refused");
     require(!a.configure(argv[2]), "incompatible ABI refused");
     auto configured = a.configure(argv[1]);
     require(configured && configured.number == 0, "zero capabilities is successful configuration");
+    require(!a.mount(ui, 1), "base v1 provider without a mount entry still usable");
     require(bool(a.configure(argv[1])), "same provider configuration is idempotent");
     require(!a.configure(argv[2]), "cannot switch an active provider");
     require(bool(b.configure(argv[1])), "independent context");
