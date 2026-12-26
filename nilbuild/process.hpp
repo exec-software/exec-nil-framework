@@ -642,7 +642,14 @@ inline std::vector<process_result> execute_many(const std::vector<process_comman
           if (dup2(input, STDIN_FILENO) < 0) detail::child_setup_failed(pipes[3], "dup2(stdin)", errno);
           if (input != STDIN_FILENO) close(input);
         }
-        if (setpgid(0, 0) != 0) detail::child_setup_failed(pipes[3], "setpgid", errno);
+        if (setpgid(0, 0) != 0) {
+          const int error = errno;
+          // The parent may already have established our group. Darwin can
+          // report EPERM for the redundant request. Confirm ownership before
+          // exec so cancellation still targets this child and its descendants.
+          if (error != EPERM || getpgrp() != getpid())
+            detail::child_setup_failed(pipes[3], "setpgid", error);
+        }
         if (dup2(pipes[1], STDOUT_FILENO) == -1) detail::child_setup_failed(pipes[3], "dup2(stdout)", errno);
         if (dup2(pipes[3], STDERR_FILENO) == -1) detail::child_setup_failed(pipes[3], "dup2(stderr)", errno);
         if (chdir(command.directory.c_str()) != 0) detail::child_setup_failed(pipes[3], "chdir", errno);

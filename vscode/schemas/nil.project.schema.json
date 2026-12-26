@@ -13,6 +13,12 @@
     "schema": {
       "const": "nil.project.v1"
     },
+    "edition": {
+      "type": "string",
+      "enum": ["original", "2026"],
+      "default": "original",
+      "description": "Language semantics for this project. Omitted means original; edition 2026 enables strict array bounds. Unknown editions are rejected."
+    },
     "name": {
       "type": "string",
       "maxLength": 128,

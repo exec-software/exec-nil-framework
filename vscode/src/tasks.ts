@@ -10,7 +10,7 @@ import {
   sdkBuildInvocation
 } from "./taskModel";
 import { projectForResource } from "./projectContext";
-import { projectInvocation, ProjectTarget } from "./projectModel";
+import { projectInvocation, projectNeedsInterpreter, ProjectTarget } from "./projectModel";
 import { expandConfiguredPath, resolveCommandOnPath } from "./toolchain";
 import { compilerProblemMatchers, savedSourcePath, sourceLabel, taskSourcePath } from "./languages";
 import {
@@ -30,6 +30,7 @@ export interface NyTaskDefinition extends vscode.TaskDefinition {
   readonly output?: string;
   readonly sdkPath?: string;
   readonly noStdlib?: boolean;
+  readonly noBundle?: boolean;
   readonly args?: readonly string[];
   readonly programArgs?: readonly string[];
   readonly buildDirectory?: string;
@@ -236,13 +237,17 @@ export class NyTaskProvider implements vscode.TaskProvider {
     const interpreter = resolveConfiguredTool("nilinterpreter", resource, sdk);
     const target = definition.target ?? "vm";
     if (target !== "vm" && target !== "native") return undefined;
-    if (!builder.executable || !compiler.executable || (target === "vm" && definition.task === "project-run" && !interpreter.executable)) return undefined;
     const action = definition.task === "project-check" ? "check" : definition.task === "project-build" ? "build" : "run";
+    if (definition.noBundle !== undefined && typeof definition.noBundle !== "boolean") return undefined;
+    if (definition.noBundle && (target !== "vm" || action === "check")) return undefined;
+    if (!builder.executable || !compiler.executable ||
+        (projectNeedsInterpreter(action, target, definition.noBundle) && !interpreter.executable)) return undefined;
     const invocation = projectInvocation({ builder: builder.executable, compiler: compiler.executable,
       interpreter: interpreter.executable, sdkPath: sdk, projectFile: project.projectFile,
-      action, target, programArgs: definition.programArgs });
+      action, target, noBundle: definition.noBundle, programArgs: definition.programArgs });
+    const route = target === "native" ? "native" : definition.noBundle ? "loose NIL" : "bundled interpreter";
     const task = new vscode.Task({ ...definition, project: project.projectFile, target }, taskScope(resource),
-      `${action.charAt(0).toUpperCase()}${action.slice(1)} ${project.name} (${target})`, "NIL Framework",
+      `${action.charAt(0).toUpperCase()}${action.slice(1)} ${project.name} (${route})`, "NIL Framework",
       new vscode.ProcessExecution(invocation.command, [...invocation.args], { cwd: project.directory }),
       ["$nilproject", ...compilerProblemMatchers]);
     if (action === "build") task.group = vscode.TaskGroup.Build;

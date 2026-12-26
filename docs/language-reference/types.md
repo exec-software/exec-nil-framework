@@ -12,14 +12,15 @@ scalar contract; the release profile remains a separate qualification decision.
 | `i32` / `int` | Signed 32-bit integer |
 | `i64` | Signed 64-bit integer |
 | `u8` | Unsigned byte |
+| `f32` | IEEE binary32 floating point, rounded at typed boundaries and after each operation |
 | `f64` | Double-precision floating point |
 | `bool` / `boolean` / `flag` | `true` / `yes` or `false` / `no`; not an arithmetic operand |
 | `anything` | Initialized dynamic value with a checked concrete type |
 | `text` / `String` | Text value; not an integer or pointer |
 | `void` | No result from a function |
 
-Other recognized spellings, including `i8`, `i16`, `u16`, `u32`, `u64`, and
-`f32`, do **not** yet have a consistent cross-route scalar implementation.
+Other recognized spellings, including `i8`, `i16`, `u16`, `u32`, and `u64`,
+do **not** yet have a consistent cross-route scalar implementation.
 Scalar casts to these targets fail explicitly. Do not use their acceptance in
 a declaration as evidence of supported arithmetic or layout. `char`, general
 references, and arbitrary foreign types also need independent qualification.
@@ -50,7 +51,7 @@ inference and contextual typing.
 ### Arithmetic and conversions
 
 Integer addition, subtraction, multiplication, and unary negation wrap at the
-resolved width. Mixed arithmetic promotes in the order `f64`, `i64`, `i32`,
+resolved width. Mixed arithmetic promotes in the order `f64`, `f32`, `i64`, `i32`,
 `u8`. Shifts use the left operand's width and reject negative counts or counts
 greater than or equal to that width. Signed right shifts preserve the sign;
 `u8` right shifts insert zeroes. Bitwise operators require integer operands.
@@ -59,7 +60,7 @@ Integer division truncates toward zero. Division and remainder reject zero
 divisors and signed minimum divided by minus one. These checks prevent host
 undefined behavior; they are not recoverable Ny exceptions.
 
-`as` supports scalar targets `bool`, `i32`, `i64`, `u8`, and `f64`:
+`as` supports scalar targets `bool`, `i32`, `i64`, `u8`, `f32`, and `f64`:
 
 - Numeric-to-boolean conversion accepts only `0` and `1` (including `0.0`,
   `-0.0`, and `1.0`). Other numbers, NaN, and infinity are errors.
@@ -67,6 +68,25 @@ undefined behavior; they are not recoverable Ny exceptions.
 - Floating-to-integer conversion first requires a finite value in
   `[-2^63, 2^63)`, truncates toward zero to `i64`, then narrows if requested.
   Out-of-range values and NaN fail; they are not silently clamped.
+
+`f32` conversion rounds to nearest, ties to even. Widening to `f64` is exact;
+narrowing overflow produces signed infinity, and underflow preserves signed zero.
+NaNs are canonicalized without preserving payload or sign. Integer-to-`f32`
+conversion rounds directly, avoiding an intermediate `f64` rounding. Typed
+initializers, assignments, arguments, returns and array/aggregate stores apply
+the destination conversion. Arithmetic first converts operands to the promoted
+type, then rounds each `f32` result; an outer `f64` destination cannot recover
+precision already lost in an inner `f32` expression. Division and remainder by
+zero retain the existing runtime error contract.
+
+Native arrays physically store four bytes per `f32` element. Interpreter arrays,
+ordinary calls and aggregate fields use a widened carrier containing the exact
+binary32 value; this is not a foreign C `float` ABI. Raw `ptr<f32>`, scalar
+binding references, parallel-map workers and expanded query profiles remain
+separate unsupported boundaries.
+Matrix spells this width `override single`; its default `floating` remains `f64`.
+The paired scalar/array `f32` fixtures specify these behaviors across execution
+routes, including generic calls, dynamic boxes and signed-zero preservation.
 
 See the executable `scalar-arithmetic-contract.ny` and
 `scalar-cast-contract.ny` fixtures in `tests/language/` for boundary examples.
@@ -76,11 +96,13 @@ The interpreted routes also support explicit text conversions:
 - Text to integer requires a complete signed decimal `i64`, then applies the
   same narrowing rules for `i32` or `u8`.
 - Text to `f64` requires a complete finite number. Whitespace, trailing junk,
-  overflow, and nonfinite values are rejected.
+  overflow, and nonfinite values are rejected. Text to `f32` uses that finite
+  binary64 parser, then applies binary32 rounding; it may overflow to infinity
+  at the narrower width.
 - Text to `bool` accepts case-insensitive `true`, `1`, `yes`, `on`, `false`,
   `0`, `no`, or `off`; other text is an error, not truthiness.
 - Scalar to text retains decimal integer formatting, `0`/`1` for booleans,
-  and six fractional digits for `f64`.
+  and six fractional digits for `f32` and `f64`.
 
 Native ordinary `as` supports the same text-to-boolean spellings and rejects
 unrecognized text. Other text/scalar casts remain unavailable on the native
@@ -135,6 +157,15 @@ regardless of element order. For example, `[1, 2147483648]` and
 elements. Array types remain invariant: an `array<i64>` cannot be passed as
 `array<i32>` through an implicit element conversion.
 
+`values.capacity()` returns the number of reserved element slots as `i32`.
+`values.reserve(minimum)` accepts an `i32`, `i64` or `u8` minimum from zero
+through 2,147,483,647. Reservation does not construct elements, change `len()`
+or replace the shared array handle; aliases observe the same capacity. The
+runtime may reserve more than requested. A smaller request does not shrink
+storage. Invalid ranges and allocation failures fail without changing existing
+contents. These methods are available on interpreted arrays and on the native
+array element layouts listed below.
+
 Typed pointers use `ptr<T>`. Allocation and deallocation are explicit:
 
 ```ny
@@ -150,19 +181,28 @@ array, tuple, and native-call layouts have narrower contracts than a general
 C-compatible ABI. Standard-library collections are separate APIs, not an
 implied built-in map literal or interchangeable `vec<T>` syntax.
 
-Native array elements include `i32`, `i64`, `u8`, `bool`, `f64`, NUL-free text,
-supported structural tuples, and records. Scalar out-of-range reads return the
-element's zero value; tuple and record reads fail because neither has a default
-zero value.
-Out-of-range writes do nothing. `push` requires a compatible element and
-preserves aliases when the descriptor grows. Use an explicit cast before
-pushing an integer into `array<f64>`; storage does not reinterpret its bits.
-Tuple arrays retain one exact ordered schema and permit whole-element
-replacement while tuple slots stay immutable. See the [tuple reference](tuples.md).
-An array of records holds references: changing a field through an element
-changes the record itself. Native arrays of class instances, enums and nested
-arrays, and raw
-`ptr<f64>`/`ptr<text>`, remain outside this subset.
+Native array elements include `i32`, `i64`, `u8`, `bool`, `f32`, `f64`, NUL-free text,
+`anything`, supported structural tuples, concrete non-class records, enum values
+and finite nested arrays, classes and exact `ref<Record>` / `ref<Class>`
+handles. Element types remain exact and invariant, including nominal generic
+arguments and nested array rank. Scalar out-of-range reads keep their defaults;
+tuple, record, class, reference, enum, nested-array and `anything` reads fail
+when out of bounds or uninitialized. Valid-value out-of-range writes do nothing.
+`push` requires a compatible element and preserves aliases when the descriptor
+grows. Use an explicit cast before pushing an integer into `array<f64>`;
+storage does not reinterpret its bits.
+
+Tuple slots remain immutable, while record elements retain shared mutable
+identity. Enum values retain their variant when a slot is replaced; contained
+record/array handles remain shared. Nested arrays may be jagged and share child
+handles, including after an outer slot is replaced. Empty nested literals take
+their type from a checked destination. See the [tuple reference](tuples.md) and
+[checked arrays](../standard-library/index.md#checked-arrays). Fresh class-array
+literals can insert checked element upcasts to their declared ancestor type;
+existing `array<Derived>` values cannot become `array<Base>`, and
+`ref<Derived>` cannot become `ref<Base>`. Reference elements alias objects, not
+variable binding cells. Raw `ptr<f32>`/`ptr<f64>`/`ptr<text>` remain
+outside this native subset.
 
 ## Structs and generic enums
 
@@ -189,8 +229,12 @@ default.
 Native nested structs and `ref<Struct>` use the same shared object-handle
 behavior as the interpreter. Updating an object through a field or reference
 is visible through its other aliases. This is not by-value C struct layout,
-automatic ownership, or Rust-style borrowing. Recursive layouts remain
-unsupported. Outside an explicit binding-reference call argument, source
+automatic ownership, or Rust-style borrowing. Finite recursive nominal schemas
+use these same handles. Construct valid values through empty arrays or terminating
+enum variants before adding back-references; a required field cannot be read or
+escape construction while uninitialized. Native collection follows reachable
+cycles. This does not expand the checkpoint contract for direct cyclic aggregates.
+Outside an explicit binding-reference call argument, source
 `ref value` accepts only a local or
 parameter with a nominal struct/class type (including a concrete generic
 struct). It creates an alias to that object, not to the variable's storage:
@@ -279,7 +323,13 @@ declaring owner; abstract method declarations have no executable body.
 Abstract-typed values may be passed and stored, and their virtual calls require
 an actual concrete implementation. Abstract construction remains rejected.
 
-Enums can carry a typed payload. Construction uses a dot; match arms use `->`:
+Enums can carry typed payloads. Construction uses a dot; match arms use `->`.
+A flat pattern such as `Message.Tagged(value, tag)` binds each payload in order;
+use `_` to discard a field. Pattern arity must match the variant. One tuple
+payload is distinct from several payload fields. Nested constructor and literal
+payload patterns are not yet lowered.
+
+For example:
 
 ```ny
 enum Option<T>

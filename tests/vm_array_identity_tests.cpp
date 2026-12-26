@@ -79,10 +79,9 @@ void propagation() {
       {Opcode::NEW_ARRAY_LITERAL, {"1", "array<i64>"}},
       {Opcode::PUSH_CONST, {"0"}}, {Opcode::GET_INDEX, {}}})),
       "nested heap arrays preserve array identity");
-  check(std::holds_alternative<ny::ArrayHandle>(execute({
-      {Opcode::NEW_ARRAY_LITERAL, {"0", "array<i64>"}},
-      {Opcode::PUSH_CONST, {"0"}}, {Opcode::GET_INDEX, {}}})),
-      "out-of-bounds nested-array default retains array kind");
+  reject({{Opcode::NEW_ARRAY_LITERAL, {"0", "array<i64>"}},
+      {Opcode::PUSH_CONST, {"0"}}, {Opcode::GET_INDEX, {}}},
+      "nested array read is out of bounds or uninitialized");
   check(std::holds_alternative<ny::ArrayHandle>(execute({
       {Opcode::NEW_STRUCT, {"Box"}}, {Opcode::NEW_ARRAY_LITERAL, {"0", "i64"}},
       {Opcode::SET_FIELD, {"item"}}, {Opcode::GET_FIELD, {"item"}}})),
@@ -149,6 +148,14 @@ void propagation() {
 }
 
 void malformed_operations() {
+  reject({{Opcode::PUSH_CONST, {"1"}}, {Opcode::CALL, {"array__capacity", "1"}}},
+      "array capacity operation requires a typed array handle");
+  reject({{Opcode::NEW_ARRAY_LITERAL, {"0", "i32"}}, {Opcode::PUSH_CONST, {"-1"}},
+      {Opcode::CALL, {"array__reserve", "2"}}},
+      "array.reserve capacity must be between 0 and 2147483647");
+  reject({{Opcode::NEW_ARRAY_LITERAL, {"0", "i32"}}, {Opcode::PUSH_CONST, {"2147483648"}},
+      {Opcode::CALL, {"array__reserve", "2"}}},
+      "array.reserve capacity must be between 0 and 2147483647");
   reject({{Opcode::NEW_ARRAY_LITERAL, {"0", "i64"}}, {Opcode::CAST, {"i64"}}},
          "CAST: value cannot be converted to 'i64'");
   integer(execute({{Opcode::NEW_ARRAY_LITERAL, {"0", "i64"}},

@@ -8,6 +8,10 @@ Commands below use the installed SDK path from `./scripts/build-sdk.sh`. Add
 `sdk` to `PATH`, or prefix each command with that directory. SDK commands
 live directly at the SDK root.
 
+For contract review, the [proof record guide](proof-records.md) covers the
+compiler's `--analyze --proof-record` option and the source checkout's
+`nilproof.py` helper for comparison and independent solver replay.
+
 ## SDK contract
 
 A complete SDK has the following top-level shape:
@@ -60,8 +64,11 @@ CPU tracing, code exploration and debugger integration remain planned. See the
 
 The [project driver](projects.md) provides `init`, `convert`, `describe`, `check`,
 `build`, `run` and `test` over a `nil.project.nildata` file. It shares compiler
-analysis and project settings with the VS Code extension. VM/native targets
-share bounded parallel project scheduling. Incremental reuse requires complete
+analysis and project settings with the VS Code extension. The default `vm`
+target produces a bundled interpreted executable; `--target native` selects
+machine-code compilation, and `--no-bundle` explicitly requests loose NIL for
+the interpreted target. VM/native targets share bounded parallel project
+scheduling. Incremental reuse requires complete
 source and toolchain identities. Both Mac architectures now pass real VM/native
 reuse and invalidation, including loaded images and shared-cache backing files;
 unsupported dependency profiles rebuild. See the
@@ -80,7 +87,7 @@ selection, limits and supported routes.
 
 ## `nilcompiler`
 
-`nilcompiler` parses and type-checks one or more `.ny` inputs. It can generate
+`nilcompiler` parses and type-checks Ny and Matrix inputs. It can generate
 NIL or use the optional LLVM backend.
 
 ```text
@@ -91,6 +98,36 @@ nilcompiler <input.ny> [more-inputs.ny ...] <output.nil>
 The explicit `--output` form is recommended because the positional output rule
 depends on the selected backend.
 
+### Language feature switches
+
+The features below are **on by default** in both Ny and Matrix.
+The last setting for each feature wins. The same options work with
+`--analyze` and apply to the whole compilation, including imported source
+and the checked interfaces embedded in NIL libraries.
+[Project commands](projects.md#language-features) and the
+[test runner](testing.md) accept the same switches. Settings are local to
+each invocation. Project builds also track them in the cache key.
+
+| Enable | Disable | Behavior when disabled |
+| --- | --- | --- |
+| `--branch-ownership` | `--no-branch-ownership` | Use conservative joins for [owned buffers](../advanced/owned-buffers.md#moves-across-branches). A move on a returning branch still counts against the source after the branch. Outer moves in loops and switches are rejected. |
+| `--pattern-loops` | `--no-pattern-loops` | Reject Ny `while let` and Matrix `repeat while value`. Ordinary loops and explicit matches still work. |
+| `--effects` | `--no-effects` | Reject [effect limits](../language-reference/effects.md) on functions and their imported interfaces. Ordinary code and parallel worker isolation keep their existing behavior. |
+| `--associated-types` | `--no-associated-types` | Reject [associated type declarations and bindings](../language-reference/traits.md#associated-types-and-default-methods). Ordinary generic parameters remain available. |
+| `--trait-defaults` | `--no-trait-defaults` | Reject [trait or contract method bodies](../language-reference/traits.md#associated-types-and-default-methods). Required signatures and explicit implementations still work. |
+| `--proofs` | `--no-proofs` | Reject [proof contracts](../language-reference/properties.md), including caller requirements and loop invariants. Ordinary executable assertions still work. |
+
+```bash
+nilcompiler --no-pattern-loops --output mixer examples/ownership/branches.ny
+nilcompiler --analyze --no-proofs examples/ownership/branches.matrix
+```
+
+The diagnostic recovery option `--no-typecheck` cannot override these
+restrictions. Proof checking needs a build with Z3. Passing `--proofs`
+cannot add a missing solver. [Recording proof evidence](proof-records.md)
+requires an explicit `--analyze --proof-record` and is incompatible with
+`--no-proofs`. Neither normal compilation nor analysis writes a proof file.
+
 ### Output paths
 
 | Option | Current behavior |
@@ -98,6 +135,8 @@ depends on the selected backend.
 | `-o`, `--out`, `--output <path>` | Set the output path. |
 | `--no-bundle`, `--bundle=false` | Leave generated NIL as a separate file. |
 | `--bundle`, `--bundle=true` | Append NIL to `nilinterpreter`, found beside `nilcompiler` first and then on `PATH`. This is the default for the NIL path. |
+| `--interpreter <path>` | Select a compatible interpreter executable to embed in a bundle. Requires bundled output; use matching SDK tools. |
+| `--bundle-strict-bounds` | Retain strict array bounds in a bundled executable. Requires bundled output; `nilbuild` sets this for projects using edition `2026`. |
 | `--emit-binary-nil` | Emit the binary form of NIL. The old `--emit-binary-mil` spelling remains accepted for compatibility. |
 | `--emit-library` | Emit a NIL library capsule (v2, or v4 when carrying classes). Requires `--emit-binary-nil --no-bundle`, cannot be combined with `--native`, and expects all explicit inputs to declare one logical module. |
 | `--embed-context` | Opt native file output into retaining annotated declaration context. Requires `--native`, not JIT. x86_64 ELF/PE or thin x86_64/arm64 Mach-O; see the container profile and platform evidence below. |
@@ -134,6 +173,7 @@ semantics. This tracing system is separate from explicit [owned buffers](../adva
 
 | Option | Current behavior |
 | --- | --- |
+| `--analyze --reflection-primary` | [Reflect the input unit](../analysis-api.md#primary-source-reflection) while checking all imports. |
 | `--no-stdlib` | Do not try to add first-party library sources automatically. |
 | `-I`, `--sdk`, `--sdk-path <path>` | Add a source or SDK search root for imports and library discovery. An SDK root selects its `nilstd` tree. Repeat as needed. |
 | `--no-typecheck` | Continue after type-check diagnostics. Intended for compiler development, not normal builds. |

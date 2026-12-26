@@ -19,6 +19,16 @@ enum nyrt_array_kind : std::uint32_t {
   // traces the handles; exact tuple schema identity remains in typed NIL.
   NYRT_ARRAY_TUPLE = 7,
   NYRT_ARRAY_ANYTHING = 8,
+  // Nominal records retain shared object identity and an exact, concrete
+  // element descriptor. Construct/check these through the record-array API.
+  NYRT_ARRAY_RECORD = 9,
+  NYRT_ARRAY_ENUM = 10,
+  NYRT_ARRAY_NESTED = 11,
+  NYRT_ARRAY_CLASS = 12,
+  NYRT_ARRAY_REFERENCE = 13,
+  // IEEE binary32 bits in four-byte storage. Array words carry zero-extended
+  // binary32 bits; ordinary scalar function/box words retain widened f64 bits.
+  NYRT_ARRAY_F32 = 14,
 };
 
 // Versioned games ABI, with the same conventions as the UI's.
@@ -105,6 +115,7 @@ std::int32_t nyrt_display_v1(const char *operation, const char *text,
 // Checked WebView provider bridge. All text is copied into managed storage.
 std::int32_t nyrt_webview_v1_configure(const char *path, std::int64_t *value, const char **error) noexcept;
 std::int32_t nyrt_webview_v1_window(const char *title, std::int64_t width, std::int64_t height, std::int64_t *value, const char **error) noexcept;
+std::int32_t nyrt_webview_v1_mount(std::int64_t parent, std::int64_t *value, const char **error) noexcept;
 std::int32_t nyrt_webview_v1_show(std::int64_t handle, std::int64_t *value, const char **error) noexcept;
 std::int32_t nyrt_webview_v1_poll(std::int64_t handle, std::int64_t *value, const char **error) noexcept;
 std::int32_t nyrt_webview_v1_release_event(std::int64_t handle, std::int64_t *value, const char **error) noexcept;
@@ -156,6 +167,14 @@ const char *nyrt_text_substr(const char *text, std::int64_t start,
 // Compiler formatting helpers return context-owned, locale-independent text.
 const char *nyrt_text_i64(std::int64_t value) noexcept;
 const char *nyrt_text_f64(double value) noexcept;
+// Internal binary32 adapters, independent of the host floating rounding mode.
+// Computation carriers are exact widened binary32 values. Array packing rounds
+// to nearest/ties-even; unpacking rejects words with nonzero high 32 bits.
+// NaNs become one quiet NaN. These functions do not define a foreign float ABI.
+double nyrt_f32_v1_from_f64(double value) noexcept;
+double nyrt_f32_v1_from_i64(std::int64_t value) noexcept;
+std::uint64_t nyrt_f32_v1_pack(double value) noexcept;
+double nyrt_f32_v1_unpack(std::uint64_t word) noexcept;
 const char *nyrt_text_bool(std::int64_t value) noexcept;
 std::int64_t nyrt_bool_i64(std::int64_t value) noexcept;
 std::int64_t nyrt_bool_f64(double value) noexcept;
@@ -245,8 +264,48 @@ std::int64_t nyrt_regex_group_index(const char *pattern, const char *name) noexc
 void *nyrt_array_new(std::uint32_t kind, std::int64_t length) noexcept;
 void *nyrt_array_new_with_value(std::uint32_t kind, std::int64_t length,
                                 std::uint64_t value) noexcept;
+// Compiler-internal record-array ABI. The descriptor is an exact canonical
+// schema name (including concrete generic arguments), copied into the array.
+// The compiler must prove that each stored word is a fully initialized object
+// of that schema; this ABI never infers a schema from an arbitrary pointer.
+// Nonempty creation requires an initializer. Empty creation may pass zero.
+// Check the descriptor before every generic array operation; mismatch faults.
+// Managed records are traced, while unmanaged callers retain their existing
+// manual object-lifetime obligations. Repeated initialization aliases the same
+// object; neither array growth nor element replacement copies/frees a record.
+void *nyrt_record_array_v1_new(const char *type, std::uint64_t type_length,
+                               std::int64_t length,
+                               std::uint64_t initial) noexcept;
+void *nyrt_record_array_v1_require(const void *array, const char *type,
+                                   std::uint64_t type_length) noexcept;
+// Additive typed-handle array ABI for RECORD, ENUM, NESTED, CLASS and REFERENCE.
+// The descriptor identifies the canonical element type: a concrete nominal
+// schema for records/enums/classes, ref<Nominal> for reference wrappers, or
+// array<T> for nested elements. Reference wrappers are invariant and do not
+// describe scalar binding cells or other container handles. As with the record
+// wrappers, compiler proof establishes initialized nominal/tuple schemas; this
+// runtime does not infer them from payload bits. Nested words additionally must
+// name live arrays in this context, with matching scalar kind or owned element
+// descriptor. Legacy tuple children retain their compiler-proven shape.
+// No nominal/reference/nested default exists. Empty creation may pass zero; nonempty
+// creation requires an initializer. Enum variants are immutable objects whose
+// contained record/array handles retain identity; nested arrays share children.
+void *nyrt_typed_array_v1_new(std::uint32_t kind, const char *type,
+                              std::uint64_t type_length, std::int64_t length,
+                              std::uint64_t initial) noexcept;
+void *nyrt_typed_array_v1_require(const void *array, std::uint32_t kind,
+                                  const char *type,
+                                  std::uint64_t type_length) noexcept;
 std::int64_t nyrt_array_length(const void *array,
                                std::uint32_t expected_kind) noexcept;
+// Additive capacity operations preserve the descriptor, length and elements.
+// Reserve accepts an absolute minimum capacity in the language's i32 range;
+// failure leaves the original allocation intact. Capacity returns -1 for an
+// invalid context-owned descriptor or kind.
+std::int64_t nyrt_array_capacity(const void *array,
+                                 std::uint32_t expected_kind) noexcept;
+std::int32_t nyrt_array_reserve(void *array, std::uint32_t expected_kind,
+                                std::int64_t minimum_capacity) noexcept;
 std::uint64_t nyrt_array_get(const void *array, std::uint32_t expected_kind,
                              std::int64_t index) noexcept;
 std::int32_t nyrt_array_set(void *array, std::uint32_t expected_kind,

@@ -63,7 +63,7 @@ def title_for(source: Path) -> str:
 
 
 def output_for(source: Path, repo_root: Path, docs_root: Path, output: Path) -> Path:
-    if source == repo_root / "README.md":
+    if source == repo_root / "readme.md":
         return output / "project-overview.html"
     relative = source.relative_to(docs_root)
     if relative.name == "README.md":
@@ -92,7 +92,7 @@ def rewrite_links(
 
         target = (source.parent / unquote(split.path)).resolve()
         mapped: Path | None = None
-        if target == repo_root / "README.md":
+        if target == repo_root / "readme.md":
             mapped = output_root / "project-overview.html"
         else:
             try:
@@ -158,7 +158,7 @@ def main() -> int:
         shutil.rmtree(output_root)
     output_root.mkdir(parents=True)
 
-    sources = [repo_root / "README.md", *sorted(docs_root.rglob("*.md"))]
+    sources = [repo_root / "readme.md", *sorted(docs_root.rglob("*.md"))]
     for source in sources:
         destination = output_for(source, repo_root, docs_root, output_root)
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -166,6 +166,10 @@ def main() -> int:
             [
                 pandoc,
                 "--from=gfm",
+                # The project overview includes the two renderer outputs.
+                # Keep those images available when the manual is read offline.
+                *(["--self-contained", "--resource-path", str(repo_root)]
+                  if source == repo_root / "readme.md" else []),
                 "--to=html5",
                 "--standalone",
                 "--toc",

@@ -15,6 +15,7 @@
 #include "pattern_engine.hpp"
 #include "nildata.hpp"
 #include "scalar_text.hpp"
+#include "binary32.hpp"
 
 #include "entropy_support.hpp"
 #include "secure_file_io.hpp"
@@ -35,6 +36,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <iostream>
 #include <limits>
 #include <map>
@@ -67,6 +69,8 @@ struct nyrt_array {
   std::uint64_t capacity = 0;
   std::size_t allocated_bytes = 0;
   void *data = nullptr;
+  std::unique_ptr<char[]> element_type;
+  std::size_t element_type_size = 0;
 
   ~nyrt_array() noexcept {
     std::free(data);
@@ -192,12 +196,18 @@ void account_managed_bytes(std::size_t bytes) noexcept {
 std::uint64_t stride_for_kind(std::uint32_t kind) noexcept {
   switch (kind) {
   case NYRT_ARRAY_I32:
+  case NYRT_ARRAY_F32:
     return sizeof(std::int32_t);
   case NYRT_ARRAY_I64:
   case NYRT_ARRAY_F64:
   case NYRT_ARRAY_TEXT:
   case NYRT_ARRAY_TUPLE:
   case NYRT_ARRAY_ANYTHING:
+  case NYRT_ARRAY_RECORD:
+  case NYRT_ARRAY_ENUM:
+  case NYRT_ARRAY_NESTED:
+  case NYRT_ARRAY_CLASS:
+  case NYRT_ARRAY_REFERENCE:
     return sizeof(std::int64_t);
   case NYRT_ARRAY_BOOL:
   case NYRT_ARRAY_U8:
@@ -256,6 +266,72 @@ std::uint64_t maximum_array_capacity(std::uint64_t stride) noexcept {
   return std::min(abi_limit, size_limit / stride);
 }
 
+bool typed_array_kind(std::uint32_t kind) noexcept {
+  return kind == NYRT_ARRAY_RECORD || kind == NYRT_ARRAY_ENUM ||
+         kind == NYRT_ARRAY_NESTED || kind == NYRT_ARRAY_CLASS ||
+         kind == NYRT_ARRAY_REFERENCE;
+}
+
+// New class/reference descriptors name nominal objects only. This is a shape
+// check, not schema registration: the compiler still proves the declaration,
+// initialized object, inheritance view and absence of scalar binding cells.
+bool nominal_array_identity(std::string_view type) noexcept {
+  const auto open = type.find('<');
+  const auto base = type.substr(0, open);
+  for (const auto reserved : {"i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64",
+       "isize", "usize", "f32", "f64", "float", "double", "int", "bool", "boolean", "flag",
+       "char", "text", "string", "String", "str", "void", "any", "anything", "array", "tuple",
+       "ptr", "ref", "mut_ref", "slice", "owned", "borrow", "borrow_mut", "fn", "__local"})
+    if (base == reserved) return false;
+  std::size_t cursor = 0;
+  const auto parse = [&](const auto &self, unsigned depth) -> bool {
+    if (depth >= 64) return false;
+    const auto begin = cursor;
+    while (cursor < type.size() && type[cursor] != '<' && type[cursor] != '>' && type[cursor] != ',') {
+      const auto ch = static_cast<unsigned char>(type[cursor++]);
+      if (!std::isalnum(ch) && ch != '_' && ch != ':' && ch != '.' && ch != '-') return false;
+    }
+    if (cursor == begin) return false;
+    if (cursor == type.size() || type[cursor] != '<') return true;
+    ++cursor;
+    if (!self(self, depth + 1)) return false;
+    while (cursor < type.size() && type[cursor] == ',') {
+      ++cursor;
+      if (!self(self, depth + 1)) return false;
+    }
+    if (cursor == type.size() || type[cursor] != '>') return false;
+    ++cursor;
+    return true;
+  };
+  return parse(parse, 0) && cursor == type.size();
+}
+
+bool reference_array_identity(std::string_view type) noexcept {
+  return type.size() > 5 && type.substr(0, 4) == "ref<" && type.back() == '>' &&
+         nominal_array_identity(type.substr(4, type.size() - 5));
+}
+
+// The compiler supplies canonical types. Bound the nested container spelling
+// before retaining it; no parser recursion or allocations are needed here.
+bool nested_array_identity(std::string_view type) noexcept {
+  if (type.size() <= 7 || type.substr(0, 6) != "array<" || type.back() != '>')
+    return false;
+  unsigned depth = 0;
+  for (std::size_t index = 0; index < type.size(); ++index) {
+    const unsigned char ch = static_cast<unsigned char>(type[index]);
+    if (ch == '<') {
+      if (++depth >= 64) return false;
+    } else if (ch == '>') {
+      if (!depth || (--depth == 0 && index + 1 != type.size())) return false;
+    } else if (ch == ',') {
+      if (depth < 2) return false; // array itself has exactly one argument.
+    } else if (!std::isalnum(ch) && ch != '_' && ch != ':' && ch != '.' && ch != '-') {
+      return false;
+    }
+  }
+  return depth == 0;
+}
+
 nyrt_array *checked_array(void *value, std::uint32_t kind) noexcept {
   if (value == nullptr)
     return nullptr;
@@ -281,6 +357,8 @@ nyrt_array *checked_array(void *value, std::uint32_t kind) noexcept {
       array->kind != kind || array->stride != expected_stride ||
       array->length > array->capacity ||
       array->allocated_bytes != expected_bytes ||
+      (typed_array_kind(kind) !=
+       (array->element_type != nullptr && array->element_type_size != 0)) ||
       ((expected_bytes == 0) != (array->data == nullptr))) {
     return nullptr;
   }
@@ -379,7 +457,10 @@ bool move_buffer_offset(std::uint64_t current, std::uint64_t length,
   return true;
 }
 
-nyrt_array *make_array(std::uint32_t kind, std::uint64_t length) noexcept {
+nyrt_array *make_array(std::uint32_t kind, std::uint64_t length,
+                       std::string_view element_type = {}) noexcept {
+  if (typed_array_kind(kind) != !element_type.empty())
+    return nullptr;
   const std::uint64_t stride = stride_for_kind(kind);
   std::size_t byte_count = 0;
   if (!allocation_size(length, stride, byte_count))
@@ -393,6 +474,12 @@ nyrt_array *make_array(std::uint32_t kind, std::uint64_t length) noexcept {
   array->length = length;
   array->capacity = length;
   array->allocated_bytes = byte_count;
+  if (!element_type.empty()) {
+    array->element_type.reset(new (std::nothrow) char[element_type.size()]);
+    if (!array->element_type) return nullptr;
+    std::memcpy(array->element_type.get(), element_type.data(), element_type.size());
+    array->element_type_size = element_type.size();
+  }
   if (byte_count != 0) {
     array->data = std::calloc(1, byte_count);
     if (array->data == nullptr)
@@ -404,7 +491,8 @@ nyrt_array *make_array(std::uint32_t kind, std::uint64_t length) noexcept {
     context.arrays.push_back(std::move(array));
     account_managed_bytes(byte_count);
     account_managed_bytes(sizeof(nyrt_array));
-    context.profile.allocate(result, sizeof(nyrt_array) + byte_count, "array");
+    account_managed_bytes(element_type.size());
+    context.profile.allocate(result, sizeof(nyrt_array) + byte_count + element_type.size(), "array");
   } catch (...) {
     return nullptr;
   }
@@ -505,10 +593,69 @@ const nyrt_any_box &checked_dynamic_box(const void *box) noexcept {
 }
 
 void validate_array_value(std::uint32_t kind, std::uint64_t value) noexcept {
+  if (kind == NYRT_ARRAY_F32 && value > std::numeric_limits<std::uint32_t>::max())
+    nyrt_fail("NIL native runtime error: f32 array word has nonzero high bits\n");
   if (kind == NYRT_ARRAY_BOOL && value > 1)
     nyrt_fail("NIL native runtime error: boolean requires 0 or 1\n");
   if (kind == NYRT_ARRAY_ANYTHING)
     (void)checked_dynamic_box(reinterpret_cast<const void *>(static_cast<std::uintptr_t>(value)));
+  if (kind == NYRT_ARRAY_RECORD && value == 0)
+    nyrt_fail("NIL native runtime error: record array requires a fully initialized object\n");
+  if (kind == NYRT_ARRAY_ENUM && value == 0)
+    nyrt_fail("NIL native runtime error: enum array requires a fully initialized variant\n");
+  if (kind == NYRT_ARRAY_NESTED && value == 0)
+    nyrt_fail("NIL native runtime error: nested array requires a live child array\n");
+  if (kind == NYRT_ARRAY_CLASS && value == 0)
+    nyrt_fail("NIL native runtime error: class array requires a fully initialized object\n");
+  if (kind == NYRT_ARRAY_REFERENCE && value == 0)
+    nyrt_fail("NIL native runtime error: reference array requires a fully initialized nominal referent\n");
+}
+
+void validate_nested_array_value(std::string_view type, std::uint64_t value) noexcept {
+  const auto *pointer = reinterpret_cast<const void *>(static_cast<std::uintptr_t>(value));
+  const nyrt_array *child = nullptr;
+  // Validate membership before reading even the kind from an opaque word.
+  for (const auto &candidate : context.arrays)
+    if (candidate.get() == pointer) {
+      child = checked_array(pointer, candidate->kind);
+      break;
+    }
+  if (!child || !nested_array_identity(type))
+    nyrt_fail("NIL native runtime error: nested array requires a live typed child array\n");
+  const auto expected = type.substr(6, type.size() - 7);
+  bool matches = false;
+  switch (child->kind) {
+  case NYRT_ARRAY_I32: matches = expected == "i32"; break;
+  case NYRT_ARRAY_I64: matches = expected == "i64"; break;
+  case NYRT_ARRAY_U8: matches = expected == "u8"; break;
+  case NYRT_ARRAY_BOOL: matches = expected == "bool"; break;
+  case NYRT_ARRAY_F64: matches = expected == "f64"; break;
+  case NYRT_ARRAY_F32: matches = expected == "f32"; break;
+  case NYRT_ARRAY_TEXT: matches = expected == "text"; break;
+  case NYRT_ARRAY_ANYTHING: matches = expected == "anything"; break;
+  case NYRT_ARRAY_TUPLE:
+    // The historical tuple-array ABI has no runtime schema descriptor. Its
+    // exact shape is a mandatory compiler admission proof, never inferred here.
+    matches = expected.size() > 7 && expected.substr(0, 6) == "tuple<" && expected.back() == '>';
+    break;
+  case NYRT_ARRAY_RECORD:
+  case NYRT_ARRAY_ENUM:
+  case NYRT_ARRAY_NESTED:
+  case NYRT_ARRAY_CLASS:
+  case NYRT_ARRAY_REFERENCE:
+    matches = expected == std::string_view(child->element_type.get(), child->element_type_size);
+    break;
+  default: break;
+  }
+  if (!matches)
+    nyrt_fail("NIL native runtime error: nested array requires its exact child element type\n");
+}
+
+void validate_array_item(const nyrt_array &array, std::uint64_t value) noexcept {
+  validate_array_value(array.kind, value);
+  if (array.kind == NYRT_ARRAY_NESTED)
+    validate_nested_array_value(
+        std::string_view(array.element_type.get(), array.element_type_size), value);
 }
 
 void set_error(const char **error_out, std::string_view message) noexcept {
@@ -553,10 +700,17 @@ std::uint64_t load_value(const nyrt_array &array,
   case NYRT_ARRAY_I64:
     return static_cast<std::uint64_t>(
         static_cast<const std::int64_t *>(array.data)[index]);
+  case NYRT_ARRAY_F32:
+    return static_cast<const std::uint32_t *>(array.data)[index];
   case NYRT_ARRAY_F64:
   case NYRT_ARRAY_TEXT:
   case NYRT_ARRAY_TUPLE:
   case NYRT_ARRAY_ANYTHING:
+  case NYRT_ARRAY_RECORD:
+  case NYRT_ARRAY_ENUM:
+  case NYRT_ARRAY_NESTED:
+  case NYRT_ARRAY_CLASS:
+  case NYRT_ARRAY_REFERENCE:
     return static_cast<const std::uint64_t *>(array.data)[index];
   case NYRT_ARRAY_BOOL:
   case NYRT_ARRAY_U8:
@@ -588,10 +742,19 @@ void store_value(nyrt_array &array, std::uint64_t index,
     validate_array_value(array.kind, value);
     static_cast<std::uint8_t *>(array.data)[index] = static_cast<std::uint8_t>(value);
     break;
+  case NYRT_ARRAY_F32:
+    validate_array_value(array.kind, value);
+    static_cast<std::uint32_t *>(array.data)[index] = static_cast<std::uint32_t>(value);
+    break;
   case NYRT_ARRAY_F64:
   case NYRT_ARRAY_TEXT:
   case NYRT_ARRAY_TUPLE:
   case NYRT_ARRAY_ANYTHING:
+  case NYRT_ARRAY_RECORD:
+  case NYRT_ARRAY_ENUM:
+  case NYRT_ARRAY_NESTED:
+  case NYRT_ARRAY_CLASS:
+  case NYRT_ARRAY_REFERENCE:
     // f64 is an IEEE bit pattern; text is a context/static-lifetime address.
     // Neither is an integer conversion, nor does array growth own/free text.
     static_cast<std::uint64_t *>(array.data)[index] = value;
@@ -618,7 +781,7 @@ bool reserve(nyrt_array &array, std::uint64_t capacity) noexcept {
   array.capacity = capacity;
   account_managed_bytes(byte_count - array.allocated_bytes);
   array.allocated_bytes = byte_count;
-  context.profile.resize(&array, sizeof(nyrt_array) + byte_count);
+  context.profile.resize(&array, sizeof(nyrt_array) + byte_count + array.element_type_size);
   return true;
 }
 
@@ -752,6 +915,9 @@ std::int32_t nyrt_webview_v1_configure(const char *path, std::int64_t *value, co
 }
 std::int32_t nyrt_webview_v1_window(const char *title, std::int64_t width, std::int64_t height, std::int64_t *value, const char **error) noexcept {
   return webview_number_result(value, error, [&] { return context.webview.window(webview_text_argument(title), width, height); });
+}
+std::int32_t nyrt_webview_v1_mount(std::int64_t parent, std::int64_t *value, const char **error) noexcept {
+  return webview_number_result(value, error, [&] { return context.webview.mount(context.ui, parent); });
 }
 std::int32_t nyrt_webview_v1_show(std::int64_t handle, std::int64_t *value, const char **error) noexcept {
   return webview_number_result(value, error, [&] { return context.webview.show(handle); });
@@ -1169,6 +1335,24 @@ const char *nyrt_text_f64(double value) noexcept {
   nyrt_fail("NIL native runtime error: floating-point formatting failed\n");
 }
 
+double nyrt_f32_v1_from_f64(double value) noexcept {
+  return ny::binary32_round(value);
+}
+
+double nyrt_f32_v1_from_i64(std::int64_t value) noexcept {
+  return ny::binary32_round_i64(value);
+}
+
+std::uint64_t nyrt_f32_v1_pack(double value) noexcept {
+  return ny::binary32_from_f64(value);
+}
+
+double nyrt_f32_v1_unpack(std::uint64_t word) noexcept {
+  if (word > std::numeric_limits<std::uint32_t>::max())
+    nyrt_fail("NIL native runtime error: f32 array word has nonzero high bits\n");
+  return ny::binary32_to_f64(static_cast<std::uint32_t>(word));
+}
+
 const char *nyrt_text_bool(std::int64_t value) noexcept {
   return nyrt_bool_i64(value) == 0 ? "false" : "true";
 }
@@ -1208,13 +1392,16 @@ void *nyrt_any_v1_box(const char *type, std::uint64_t length,
   try {
     const auto descriptor = checked_dynamic_descriptor(type, length);
     if (descriptor == "bool") (void)nyrt_bool_i64(static_cast<std::int64_t>(payload));
+    if (descriptor == "f32" &&
+        !ny::binary32_is_canonical(ny::binary32_detail::carrier_from_bits(payload)))
+      nyrt_fail("NIL native runtime error: anything f32 payload is not a canonical widened binary32 value\n");
     if ((descriptor == "u8" && payload > 255) ||
         (descriptor == "i32" &&
          (static_cast<std::int64_t>(payload) < std::numeric_limits<std::int32_t>::min() ||
           static_cast<std::int64_t>(payload) > std::numeric_limits<std::int32_t>::max())))
       nyrt_fail("NIL native runtime error: anything scalar payload does not match its declared type\n");
     const bool scalar = descriptor == "bool" || descriptor == "i32" ||
-        descriptor == "i64" || descriptor == "u8" || descriptor == "f64";
+        descriptor == "i64" || descriptor == "u8" || descriptor == "f64" || descriptor == "f32";
     if (!scalar && descriptor.rfind("ptr<", 0) != 0 && payload == 0)
       nyrt_fail("NIL native runtime error: anything requires an initialized value; absent handles cannot be boxed\n");
     if (descriptor.rfind("fn(", 0) == 0)
@@ -1462,7 +1649,7 @@ std::uint64_t nyrt_managed_bytes() noexcept {
   std::uint64_t total = 0;
   for (const auto &item : context.allocations) total += item.size;
   for (const auto &item : context.arrays)
-    total += sizeof(nyrt_array) + item->allocated_bytes;
+    total += sizeof(nyrt_array) + item->allocated_bytes + item->element_type_size;
   return total;
 }
 
@@ -1535,6 +1722,11 @@ void nyrt_collect() noexcept {
       if (item.array) {
         if (item.array->kind == NYRT_ARRAY_TEXT ||
             item.array->kind == NYRT_ARRAY_TUPLE ||
+            item.array->kind == NYRT_ARRAY_RECORD ||
+            item.array->kind == NYRT_ARRAY_ENUM ||
+            item.array->kind == NYRT_ARRAY_NESTED ||
+            item.array->kind == NYRT_ARRAY_CLASS ||
+            item.array->kind == NYRT_ARRAY_REFERENCE ||
             item.array->kind == NYRT_ARRAY_ANYTHING)
           scan(item.array->data, item.array->length * item.array->stride);
       } else {
@@ -1712,6 +1904,69 @@ void *nyrt_array_new_with_value(std::uint32_t kind, std::int64_t length,
   return array;
 }
 
+void *nyrt_record_array_v1_new(const char *type, std::uint64_t type_length,
+                               std::int64_t length,
+                               std::uint64_t initial) noexcept {
+  if (!type || type_length == 0 || type_length > 1024ULL * 1024ULL ||
+      length < 0 || std::memchr(type, '\0', static_cast<std::size_t>(type_length)))
+    return nullptr;
+  if (length > 0 || initial != 0)
+    validate_array_value(NYRT_ARRAY_RECORD, initial);
+  auto *array = make_array(NYRT_ARRAY_RECORD, static_cast<std::uint64_t>(length),
+      std::string_view(type, static_cast<std::size_t>(type_length)));
+  if (!array) return nullptr;
+  for (std::uint64_t index = 0; index < array->length; ++index)
+    store_value(*array, index, initial);
+  return array;
+}
+
+void *nyrt_record_array_v1_require(const void *value, const char *type,
+                                   std::uint64_t type_length) noexcept {
+  const auto *array = checked_array(value, NYRT_ARRAY_RECORD);
+  if (!array || !type || type_length == 0 ||
+      type_length != array->element_type_size ||
+      std::memcmp(array->element_type.get(), type, array->element_type_size) != 0)
+    nyrt_fail("NIL native runtime error: record array requires its exact declared element type\n");
+  return const_cast<nyrt_array *>(array);
+}
+
+void *nyrt_typed_array_v1_new(std::uint32_t kind, const char *type,
+                              std::uint64_t type_length, std::int64_t length,
+                              std::uint64_t initial) noexcept {
+  if (!typed_array_kind(kind) || !type || type_length == 0 ||
+      type_length > 1024ULL * 1024ULL || length < 0 ||
+      std::memchr(type, '\0', static_cast<std::size_t>(type_length)))
+    return nullptr;
+  const auto descriptor = std::string_view(type, static_cast<std::size_t>(type_length));
+  if (kind == NYRT_ARRAY_NESTED && !nested_array_identity(descriptor))
+    return nullptr;
+  if (kind == NYRT_ARRAY_CLASS && !nominal_array_identity(descriptor))
+    return nullptr;
+  if (kind == NYRT_ARRAY_REFERENCE && !reference_array_identity(descriptor))
+    return nullptr;
+  if (length > 0 || initial != 0) {
+    validate_array_value(kind, initial);
+    if (kind == NYRT_ARRAY_NESTED)
+      validate_nested_array_value(descriptor, initial);
+  }
+  auto *array = make_array(kind, static_cast<std::uint64_t>(length), descriptor);
+  if (!array) return nullptr;
+  for (std::uint64_t index = 0; index < array->length; ++index)
+    store_value(*array, index, initial);
+  return array;
+}
+
+void *nyrt_typed_array_v1_require(const void *value, std::uint32_t kind,
+                                  const char *type,
+                                  std::uint64_t type_length) noexcept {
+  const auto *array = typed_array_kind(kind) ? checked_array(value, kind) : nullptr;
+  if (!array || !type || type_length == 0 ||
+      type_length != array->element_type_size ||
+      std::memcmp(array->element_type.get(), type, array->element_type_size) != 0)
+    nyrt_fail("NIL native runtime error: typed array requires its exact declared element type\n");
+  return const_cast<nyrt_array *>(array);
+}
+
 std::int64_t nyrt_array_length(const void *value,
                                std::uint32_t expected_kind) noexcept {
   const auto *array = checked_array(value, expected_kind);
@@ -1730,14 +1985,42 @@ std::uint64_t nyrt_array_get(const void *value, std::uint32_t expected_kind,
     if (expected_kind == NYRT_ARRAY_ANYTHING)
       nyrt_fail("NIL native runtime error: anything array read is out of bounds or has an invalid handle\n");
     if (expected_kind == NYRT_ARRAY_TUPLE)
-      nyrt_fail("NIL native runtime error: record or tuple array read is out of bounds or has an invalid handle\n");
+      nyrt_fail("NIL native runtime error: tuple array read is out of bounds or has an invalid handle\n");
+    if (expected_kind == NYRT_ARRAY_RECORD)
+      nyrt_fail("NIL native runtime error: record array read is out of bounds or has an invalid handle\n");
+    if (expected_kind == NYRT_ARRAY_ENUM)
+      nyrt_fail("NIL native runtime error: enum array read is out of bounds or has an invalid handle\n");
+    if (expected_kind == NYRT_ARRAY_NESTED)
+      nyrt_fail("NIL native runtime error: nested array read is out of bounds or has an invalid handle\n");
+    if (expected_kind == NYRT_ARRAY_CLASS)
+      nyrt_fail("NIL native runtime error: class array read is out of bounds or has an invalid handle\n");
+    if (expected_kind == NYRT_ARRAY_REFERENCE)
+      nyrt_fail("NIL native runtime error: reference array read is out of bounds or has an invalid handle\n");
     return 0;
   }
   const auto result = load_value(*array, static_cast<std::uint64_t>(index));
-  validate_array_value(expected_kind, result);
+  validate_array_item(*array, result);
   if (expected_kind == NYRT_ARRAY_TUPLE && result == 0)
     nyrt_fail("NIL native runtime error: record or tuple array read encountered an uninitialized element\n");
   return result;
+}
+
+std::int64_t nyrt_array_capacity(const void *value,
+                                 std::uint32_t expected_kind) noexcept {
+  const auto *array = checked_array(value, expected_kind);
+  if (array == nullptr || array->capacity > static_cast<std::uint64_t>(
+          std::numeric_limits<std::int32_t>::max()))
+    return -1;
+  return static_cast<std::int64_t>(array->capacity);
+}
+
+std::int32_t nyrt_array_reserve(void *value, std::uint32_t expected_kind,
+                                std::int64_t minimum_capacity) noexcept {
+  auto *array = checked_array(value, expected_kind);
+  if (array == nullptr || minimum_capacity < 0 ||
+      minimum_capacity > std::numeric_limits<std::int32_t>::max())
+    return 0;
+  return reserve(*array, static_cast<std::uint64_t>(minimum_capacity)) ? 1 : 0;
 }
 
 std::int32_t nyrt_array_set(void *value, std::uint32_t expected_kind,
@@ -1746,6 +2029,7 @@ std::int32_t nyrt_array_set(void *value, std::uint32_t expected_kind,
   auto *array = checked_array(value, expected_kind);
   if (array == nullptr)
     return 0;
+  validate_array_item(*array, item);
   if (index < 0 || static_cast<std::uint64_t>(index) >= array->length)
     return 0;
   store_value(*array, static_cast<std::uint64_t>(index), item);
@@ -1759,6 +2043,7 @@ std::int32_t nyrt_array_push(void *value, std::uint32_t expected_kind,
   if (array == nullptr ||
       array->length == std::numeric_limits<std::uint64_t>::max())
     return 0;
+  validate_array_item(*array, item);
   if (array->length == array->capacity) {
     const std::uint64_t maximum = maximum_array_capacity(array->stride);
     if (array->capacity >= maximum)
@@ -1916,6 +2201,28 @@ std::int32_t nyrt_io_v1(const char *operation, std::uint64_t first,
       if (first == 0) return fail("native text cannot contain NUL");
       const char octet = static_cast<char>(static_cast<unsigned char>(first));
       return output_text(std::string_view(&octet, 1));
+    }
+
+    if (name == "text.from_bytes") {
+      const auto *array = checked_array(
+          reinterpret_cast<const void *>(static_cast<std::uintptr_t>(first)), NYRT_ARRAY_U8);
+      if (!array) return fail("expected a live byte array");
+      if (array->length > maximum_file_bytes) return fail("input exceeds size limit");
+      if (!array->length) return output_text("");
+      const std::string_view bytes(static_cast<const char *>(array->data),
+                                   static_cast<std::size_t>(array->length));
+      if (bytes.find('\0') != std::string_view::npos)
+        return fail("native text cannot contain NUL");
+      return output_text(bytes);
+    }
+    if (name == "text.to_bytes") {
+      const std::string_view bytes(text(first));
+      if (bytes.size() > maximum_file_bytes) return fail("input exceeds size limit");
+      auto *array = make_array(NYRT_ARRAY_U8, bytes.size());
+      if (!array) return fail("allocation failed");
+      if (!bytes.empty()) std::memcpy(array->data, bytes.data(), bytes.size());
+      *value = reinterpret_cast<std::uintptr_t>(array);
+      return 1;
     }
 
     if (name == "file.file_lock_is_held") {
@@ -2116,8 +2423,7 @@ std::int32_t nyrt_io_v1(const char *operation, std::uint64_t first,
 #ifdef _WIN32
         wchar_t buffer[1024] = {};
         DWORD size = static_cast<DWORD>(sizeof(buffer) / sizeof(*buffer));
-        // The SDK runtime does not otherwise require an advapi32 import
-        // library. Resolve only the OS copy, never a working-directory DLL.
+        // Resolve only the OS copy, never a working-directory DLL.
         const HMODULE library = LoadLibraryExW(L"advapi32.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
         if (!library) return fail("user name is unavailable");
         const auto get_user_name = reinterpret_cast<BOOL (WINAPI *)(LPWSTR, LPDWORD)>(

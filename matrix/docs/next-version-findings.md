@@ -140,33 +140,96 @@ and Dictionary now check remaining capacity using subtraction.
 [The focused harness](../../tests/tools/collection_copy_bounds.py) checks
 19 cases: eight successful empty/start/middle/end/full copies and eleven
 rejected negative/minimum/outside/undersized/overflow cases. List, Queue, and
-Stack run on VM/JIT/AOT; HashSet and Dictionary run on VM: **19 × 11 = 209
-checks**. The harness checks panic text, exit status, copied values/order, and
-surrounding sentinels.
+Stack initially ran on VM/JIT/AOT while HashSet and Dictionary ran on VM,
+for 209 checks. With the record-array work in F07, all five collections now run
+on VM/JIT/AOT: **19 × 5 × 3 = 285 checks**. The harness checks panic text, exit
+status, copied values/order, and surrounding sentinels.
 
-**Next step / acceptance:** Keep `ny.collection-copy-bounds` green and extend
-the HashSet/Dictionary route matrix when F07 is resolved. These 209 checks are
-a specific copy/bounds proof, not blanket collection certification.
+**Next step / acceptance:** Keep `ny.collection-copy-bounds` green. These 285
+checks are a specific copy/bounds proof, not blanket collection certification.
 
 ### F07 — Aggregate and nested array layouts limit native collections
 
-**Status:** Open native-backend limitation.
+**Status:** Implemented for the supported native storage profile; qualification is revision-bound.
 
-**Evidence:** Native HashSet compilation rejects the `items` field of
-`vec<map_entry<i32,bool>>` because `array<map_entry<i32,bool>>` lacks a supported
+**Original evidence:** Native HashSet compilation rejected the `items` field of
+`vec<map_entry<i32,bool>>` because `array<map_entry<i32,bool>>` lacked a supported
 native handle layout. Dictionary also relies on map-entry storage and
 `array<key_value_pair<i32,i32>>` destinations; its native compile likewise
-rejects the internal `array<map_entry<i32,i32>>` field before executable
+rejected the internal `array<map_entry<i32,i32>>` field before executable
 emission. A direct probe of `let rows: array<array<i32>> = [[1, 2]]` compiled to
 NIL but native compilation rejected `NEW_ARRAY_LITERAL` with
-`pointer-valued array elements are not implemented`. The copy harness therefore keeps
-HashSet/Dictionary coverage on the VM; passing scalar List/Queue/Stack cases
-does not establish record-array, nested-array, or complete collection support.
+`pointer-valued array elements are not implemented`. The copy harness therefore
+initially kept HashSet/Dictionary coverage on the VM.
 
-**Next step / acceptance:** Define supported aggregate/nested element layouts
-and ownership behavior, add direct array storage/copy/lifetime tests, then run
-HashSet and Dictionary copy and mutation fixtures through JIT/AOT. Keep unsupported
-shapes diagnosed explicitly until they execute correctly.
+**Implemented record slice:** Native arrays now carry exact declared non-class
+record schemas, including concrete generic records and empty specialized arrays.
+Element identity remains nominal and case-sensitive; structurally similar records
+cannot be interchanged. Arrays hold shared mutable records: reads, fills and copies
+retain identity, while replacing a slot leaves previously extracted records intact.
+Array aliases survive reservation and growth; GC traces the record and its reachable
+supported fields. Out-of-range or uninitialized record reads fail because there is
+no default record. Out-of-range writes remain no-ops.
+
+The paired [Ny](../../tests/language/record-arrays.ny) and
+[Matrix record-array fixtures](../../tests/language/record-arrays-matrix.matrix), and
+[contract harness](../../tests/tools/native_record_array_contract.py) specify
+literal/intrinsic/indexed storage, generic identity, checked overlap copies,
+retained values, GC and rejection of mismatched or uninitialized native storage.
+The record-key HashMap and record-queue fixture now passes all six execution
+routes, including queue elements without a default implementation. HashSet and
+Dictionary copies now join List/Queue/Stack on VM/JIT/AOT: the focused bounds
+harness passes 285 checks.
+
+**Implemented enum and nested-array slice:** Native arrays now retain exact
+concrete enum/choice schemas and nested-array element identities. Generic arguments
+and nominal case remain significant. Enum elements preserve immutable variant and
+payload values while contained record and array handles retain shared mutable
+identity. Replacing a slot does not change an extracted enum. Nested arrays hold
+live child-array handles, preserving aliases rather than cloning rows. Children
+may have different lengths and capacities; their aliases survive outer replacement,
+reservation and growth. GC follows child arrays and transitive enum payloads.
+
+Empty arrays retain their schema without manufacturing an element. Nonempty
+construction requires initialized values. Invalid or uninitialized enum/nested-array
+reads fail explicitly; no zero enum or empty child is synthesized. Valid-value
+out-of-bounds writes remain no-ops, and scalar read defaults are unchanged. The
+shared runtime owns exact descriptors and validates child handles; compiler
+admission proves complete nominal and tuple payload layouts. The VM additionally
+checks exact enum variants/payloads and distinct typed child-array handles.
+
+The paired Ny/Matrix [enum](../../tests/language/enum-arrays.ny) and
+[nested-array fixtures](../../tests/language/nested-arrays.ny), together with
+[the focused harness](../../tests/tools/enum_nested_array_contract.py), specify
+source/binary execution, JIT/AOT, cross-frontend libraries, exact schema rejection,
+initialized storage, aliases and GC. Runtime ABI tests cover owned descriptors,
+foreign/stale child handles, wrong widths/types/depths and transitive reclamation.
+Qualification results remain tied to the tested source revision and host; adding
+these fixtures does not itself establish a completed platform campaign.
+
+**Implemented class/reference and recursive slice:** Direct class arrays retain
+checked ancestor views and virtual dispatch. Exact `ref<Record>` / `ref<Class>`
+elements retain shared object identity; arrays and reference wrappers remain
+invariant. Fresh class literals may apply checked element upcasts. Invalid reads
+have no fabricated default. Finite recursive nominal schemas use initialized
+handles, empty arrays and terminating enum variants; GC follows reachable cycles.
+Required-field construction checks remain in force, as do checkpoint restrictions
+for direct cyclic aggregates. Paired class/reference and recursive Ny/Matrix
+fixtures specify these storage boundaries.
+
+**Implemented binary32 slice:** `f32` scalar conversions, arithmetic and arrays
+share a nearest/ties-even contract. Native arrays use four-byte elements;
+interpreter arrays, ordinary function and aggregate carriers preserve the exact
+widened binary32 value.
+Ny and Matrix (`override single`) fixtures cover storage, calls and arithmetic.
+
+**Next step / acceptance:** Keep these focused contracts and six-route fixtures
+green. Supported schemas must be finite and use supported field/payload layouts.
+Foreign float ABI, raw floating pointers, binding references, parallel workers
+and new query profiles require separate contracts. Keep unsupported shapes diagnosed
+explicitly and establish each new layout's identity, initialization, copy and
+lifetime contract. These focused results do not certify all collection methods,
+project queries or platform SDKs.
 
 ## Editor and authoring experience
 
@@ -627,7 +690,9 @@ escapes at their source location instead of silently changing literal content.
 
 ### F21 — Uninitialized Ny locals fail after source checking
 
-**Status:** Open diagnostic-timing gap; observed for Ny text locals.
+**Status:** Source diagnostic implemented on the November 26 hardening branch;
+broader validation and SDK/platform qualification are recorded in the
+[hardening notebook](../../notebook/2026-11-26-language-library-hardening.md).
 
 **Evidence:** `let blank: text` followed by `println(blank)` compiles to textual
 NIL with an uninitialized `LOAD_LOCAL`. Execution reports `Local not found`,
@@ -639,10 +704,11 @@ Matrix requires an initializer and rejects the corresponding declaration with
 `expected 'is' before the value, found 'say'`; the Ny probe does not establish
 an equivalent Matrix runtime gap.
 
-**Next step / acceptance:** Diagnose a local read before definite assignment
-during source checking, with the declaration and failing read identified.
-Preserve valid declaration-then-assignment code and test branches, loops,
-and both frontends before making a broader definite-assignment guarantee.
+**Implementation:** A shared lexical must-analysis diagnoses the read during
+source checking and identifies its declaration line. Focused source/analyzer
+rejections and Ny/Matrix execution controls cover branches, loops, early exits,
+short-circuiting and fault/recover paths. Direct NIL still has independent
+native admission checks. This does not infer effects of calls or alias writes.
 
 ## STL completeness audit — 2026-10-15
 
@@ -653,9 +719,9 @@ on the native routes. The ordering below favors the 3D validation consumer.
 
 | Priority | Gap | Evidence and proposed scope |
 | --- | --- | --- |
-| 1 | Native application-data storage | F07 remains the prerequisite for arrays of records and nested arrays. Native array element support also excludes `f32`. Vertex records and many generic collections need compiler/runtime work, not just new STL declarations. |
-| 2 | Predictable buffers | [`vec.with_capacity`](../../nilstd/src/collections/vector.ny) ignores its argument; `capacity()` reports backing-array length. Implement actual reservation and resizing, fresh clone/subrange and append-range operations, then checked slices/views. A type-checker recognition of `resize` is not an implemented library contract. |
-| 3 | Collections that scale | [`HashMap`](../../nilstd/src/collections/hash_map.ny) stores hashes but still scans entries. [`map`](../../nilstd/src/collections/map.ny) explicitly uses linear storage. [`queue.dequeue`](../../nilstd/src/collections/queue.ny) removes index zero and shifts the tail. Add bucketed hashing and a ring queue/deque with measured growth and collision coverage. |
+| 1 | Native application-data storage | F07 now implements exact declared non-class records, enum/choice elements and nested arrays with finite supported schemas, including concrete generics and shared child identities. Class/reference elements and initialized recursive nominal schemas now have separate F07 storage contracts. `f32` now has scalar conversion/arithmetic and four-byte native array storage contracts; foreign ABI and other opt-in numeric boundaries remain separate. |
+| 2 | Predictable buffers | [`vec.with_capacity`](../../nilstd/src/collections/vector.ny) now reserves real backing storage without changing logical length; `capacity()` reports reserved slots. Resizing, fresh clone/subrange and append-range operations, and checked slices/views remain gaps. A type-checker recognition of `resize` is not an implemented library contract. |
+| 3 | Collections that scale | [`HashMap`](../../nilstd/src/collections/hash_map.ny) now uses buckets and collision chains; [`queue`](../../nilstd/src/collections/queue.ny) uses a ring buffer with O(1) dequeue and amortized O(1) enqueue. Focused fixtures cover growth, collisions, wraparound and aliases. [`map`](../../nilstd/src/collections/map.ny) still uses linear storage; a deque API and measured performance benchmarks remain work. HashMap removal remains O(n), and collisions can make lookup linear. |
 | 4 | Strict serialization | The former NyData parser could return partially parsed objects/lists at EOF, skip child errors, and return a first value without validating the remaining input. Add checked parsing, source locations, input/depth limits, and malformed-input fixtures. The old experimental JSON module also lacked Unicode correctness. Superseded by F67 and the shared NILData engine. |
 | 5 | Numerically robust math | F27 adds scaled norms, checked normalization, and finite-value helpers to [`vec2`/`vec3`](../../nilstd/src/math/vector.ny). Interpolation and relative-plus-absolute comparison remain gaps; existing `approx_eq` uses absolute tolerance. Dot/cross products and squared lengths still use ordinary arithmetic. |
 | 6 | Reusable sequence algorithms | `vec.map`, `vec.filter`, and container-specific iterators exist. A common iterator contract, sequence zip/fold/chunks/windows, and comparator/key-based sorting remain gaps. Existing stable numeric/text sorts and checked copy/fill/gather should be reused. |
@@ -1712,9 +1778,10 @@ the active loop.
 
 Out-of-range tuple reads and uninitialized tuple slots fail explicitly. There
 is no synthetic default tuple. Out-of-range writes remain no-ops, and existing
-scalar-array read defaults are unchanged. Native arrays whose elements are
-records, choices or other arrays remain excluded; support for tuple handles
-does not establish a general aggregate-array ABI.
+scalar-array read defaults are unchanged. F07 subsequently adds direct declared
+record and choice elements plus nested arrays under explicit identity,
+initialization and lifetime contracts. Class/reference and recursive-schema
+and binary32 contracts are also recorded in F07. Tuple support alone does not establish a general aggregate-array ABI.
 
 **Coverage:** Paired Ny/Matrix tuple-array fixtures and
 `tests/tools/tuple_array_contract.py` specify source and binary execution,
@@ -1726,8 +1793,9 @@ Raw text/binary NIL tests cover malformed nominal fields and initialization,
 legacy intrinsic wrappers, and collection at the tuple-initializer allocation
 boundary.
 
-**Follow-up:** Extend other aggregate-array layouts only with equally explicit
-schema, initialization and lifetime contracts. Nested declaration patterns,
+**Follow-up:** F07 implements direct record/choice arrays and nested arrays.
+Extend remaining aggregate-array layouts only with equally explicit schema,
+initialization and lifetime contracts. Nested declaration patterns,
 custom formatting and native FFI layout remain separate work from storing
 typed tuple handles.
 The VM still represents raw pointers as integers: a matching virtual address
@@ -1864,9 +1932,9 @@ wrapper types to conceal this grammar friction.
 ### F57 — Query composition needs evaluation, ordering and lifetime contracts
 
 **Observation:** Existing callback-based collection helpers and experimental LINQ
-sources did not establish native closure lifetimes or query semantics. Native
-arrays still exclude direct records, enums and nested arrays, so a broad generic
-Enumerable promise would overstate the supported storage model.
+sources did not establish native closure lifetimes or query semantics. At this
+stage native arrays excluded direct records, enums and nested arrays, so a broad
+generic Enumerable promise would have overstated the supported storage model.
 
 **Implemented:** Collected queries share one checked AST and ordinary NIL loop
 lowering. Source and bounds execute once before a shallow snapshot. Filtering,
@@ -1882,8 +1950,9 @@ Current code generation already rejects the block-tail expression used to expose
 the analysis gap, so this was not evidence of an executable double-move path.
 
 **Follow-up:** Grouping, joins, distinct, multiple order keys, lazy iteration and
-SQL translation remain separate work. Aggregate-array support is still needed
-for ordinary arrays of application records. The current snapshot and sorted
+SQL translation remain separate work. F07 now supports ordinary arrays of
+declared records, choices and nested arrays, but does not extend the query
+row/projection contract beyond its checked scalar/text/tuple profile. The current snapshot and sorted
 query allocate temporary arrays; profiling and optimization should preserve
 once-only effects and stable ordering rather than silently changing semantics.
 Generic helper bodies also reject query sources such as `array<T>` before
@@ -1905,12 +1974,13 @@ paths retain the nested type context and source argument evaluation order. The
 native enum fixture now exercises absent/present nested options, a floating
 payload, multiple nested payloads, and side-effect ordering.
 
-**Follow-up:** Multi-payload enum construction is covered, but destructuring a
-multi-payload variant in a match is still unsupported. The current checker can
-misreport each binding as the combined `(T, T)` payload, while code generation
-explicitly rejects multi-payload pattern lowering. Implement component typing,
-extraction and diagnostic consistency together; the current constructor fix does
-not imply that pattern support exists.
+**Enum-array follow-up:** Flat multi-payload patterns now bind each variable or
+wildcard to its corresponding substituted field and require exact arity.
+Lowering extracts the payloads in their declared order. Single tuple/generic
+payloads retain their own internal commas and canonical storage schema, distinct
+from the outer list of variant fields. The enum-array fixture covers tuple and
+Result payloads plus flat tuple/scalar destructuring across the execution routes.
+Nested constructor and literal payload patterns remain outside this profile.
 
 ### F59 — Pattern collection needs complete results and explicit empty-match behavior
 
@@ -1928,9 +1998,10 @@ its input and complete output against 1 MiB before balanced concatenation.
 
 **Follow-up:** Each match search retains its own engine work budget. A shared
 operation budget, streaming consumers, replacement callbacks/templates and
-Unicode-aware progress need separate contracts. Collection returns whole-match
-text because native arrays of `PatternMatch` records remain unsupported; callers
-needing per-match captures can continue using first/next matching.
+Unicode-aware progress need separate contracts. Collection still returns whole-match
+text. F07 removes the blanket record-array storage blocker, but structured
+`PatternMatch` collections and capture results need their own API and coverage;
+callers needing per-match captures can continue using first/next matching.
 
 ### F60 — Indexed values lost their checked element type before lowering
 
@@ -2193,7 +2264,9 @@ expression. Matrix makes the target explicit with `stop switching` and
 remain loop-specific. `give` in a switch body returns from the paragraph.
 Each case has its own lexical scope, including across fallthrough, and local
 owners/borrows are cleaned up at case boundaries and transfers of control.
-Outer-owner movement across switch paths remains conservatively rejected.
+The original implementation rejected all outer-owner moves. The
+[branch ownership update](../../docs/advanced/owned-buffers.md#moves-across-branches)
+now tracks these moves in statement switches. Value switches retain the restriction.
 
 **Control-flow boundary found during review:** A loop exit from a switch
 expression could abandon pending operands in the containing expression, such
@@ -2623,11 +2696,13 @@ Nominal owners remain intact, and native lookup keeps its exact schema checks.
 Paired `choice-text-fields` fixtures exercise construction, field reads,
 mutation, and methods across the standard execution routes.
 
-**Open limitation:** An independent discovery probe also confirmed that native
-arrays of nominal records are outside the current scalar-array profile, both
-as locals and aggregate fields. This patch does not extend their layout or GC
-contract. Enigma uses a bounded typed report batch with primitive columns and
-checked element access; its durable interchange still returns report objects.
+**Earlier storage limitation:** An independent discovery probe also confirmed
+that native arrays of nominal records were outside the scalar-array profile,
+both as locals and aggregate fields. F07 now adds explicit record, choice and
+nested-array layout and GC contracts, with separate class/reference and
+initialized recursive-schema support. Enigma
+uses a bounded typed report batch with primitive columns and checked element
+access; its durable interchange still returns report objects.
 
 ### F92 — A retained application object can outlive its file lock
 
@@ -2651,7 +2726,9 @@ rejected by the ordinary-I/O ABI checks.
 
 ### F93 — A later local binding can rename an imported choice constructor
 
-**Status:** Open Matrix name-resolution defect; application workaround only.
+**Status:** Fixed on the November 26 hardening branch, with lexical parser,
+completion and six-route execution regressions. Platform SDK qualification
+remains separate from this source fix.
 
 **Observed:** While building Enigma's durable client, a local binding named
 `result` in one paragraph changed `Result.Error` construction in an earlier,
@@ -2682,12 +2759,18 @@ local spelling `result`, including in another paragraph. This is broader than
 a same-scope shadowing rule: merely declaring the later local changes the
 earlier constructor's emitted identity.
 
-**Workaround and boundary:** Renaming the local to `gathered` restores the
+**Historical workaround and boundary:** Renaming the local to `gathered` restores the
 Result constructor and the isolated program executes correctly. Enigma uses
 that source workaround. Avoid local or parameter names differing only in case
 from imported type names within a page until resolution becomes lexical or
 reports the collision before code generation. No compiler behavior, loader
-provenance check, or ABI rule was relaxed, and no failing CI fixture was added.
+provenance check, or ABI rule was relaxed in that application workaround.
+
+The compiler now pre-scans only module declarations. Locals and parameters use
+lexical scopes with activation after the initializer, and completion resolves
+names at its cursor position. The retained baseline reproduces the old unknown
+`Error` call; `matrix.routes.lexical-name-scopes` now executes the constructor,
+nested shadowing and restored outer bindings across all six routes.
 
 ### F94 — Comparing variants needs a source diagnostic
 
@@ -2700,3 +2783,65 @@ first request arrived. The native backend already rejects enum operands.
 and enum operands. Matrix advises `consider` and Ny advises `match`. Variant
 matching and scalar payload comparisons use the same existing operations.
 Unchecked and previously built NIL still receive the original runtime rejection.
+
+### F95 — A generic implementation needs its complete receiver type
+
+The [iterator tests](../../tests/tools/trait_members.py) put a packet of
+numbers in a generic reader and call a paragraph returning `T.Item`.
+Matrix originally emitted a bare reader as the receiver. The interpreted
+routes could run it, but native compilation needed the exact packet layout.
+Both named and inherent implementations now retain their declared type
+parameters in the receiver. The checker validates their bounds and the
+emitter substitutes the projected result into the concrete NIL signature.
+
+A separate import test gives the contract's book and the implementation's
+book different paragraphs named `rate`. An inherited body calls the
+paragraph in the contract's book. Calls through `my` still select the
+receiver's implementation, including its overrides.
+
+### F96 — A generic method needs the receiver's module
+
+Two books each declared a generic packet with a default `peek` paragraph.
+Reversing the reads changed both answers because the emitter keyed both
+methods by the short name. The [import-order test](../../tests/tools/trait_module_identity.py)
+keeps the call order fixed and reverses only the reads. It also checks
+the case where the two results have different types.
+
+In the same example, a local called `packet` collided with `Packet`.
+The pre-scan now registers generic record names with the other types, so the
+diagnostic points at the local binding before the call loses its receiver.
+
+### F97 — An associated type belongs to its declaration's parameter
+
+Matrix used to drop the parameter clause in `Output of type T meeting Cursor
+means T.Item`. Even when the parameter survived parsing, a paragraph with
+its own `T` could change the result of `Output of Meter`. The
+[projection tests](../../tests/tools/trait_projections.py) bind the outer
+parameter to a text source and the alias or record to a numeric one.
+They check typed returns, scalar fields and arrays in both languages.
+
+### F98 — A fresh choice can carry a checked class handle
+
+The Anomalous settings reader returned a class on success and text on
+failure. Checking either arm as `any` rejected the entire paragraph, even
+for the text case. The shared checker now verifies the choice owner, arm,
+arity and payload against the destination. This applies only to construction.
+An existing choice retains its exact static type.
+
+The [paired regression](../../tests/tools/class_result.py) observes the
+same handle after two unwraps and after a nested optional round trip.
+The [loader checks](../../tests/class_vm_tests.cpp) cover both text and
+binary NIL, including a derived object's virtual method through a base view.
+
+### F99 — Imports can hide another book's choice constructors
+
+While compiling a consumer of both `nil.std.ui` and `nilwebview`, the
+compiler reported unresolved storage for `EventKind` inside the provider
+books. Both declare that choice. One has `Clicked` and the other has
+`Ready`. The early member-constructor check looked only at the most recently
+registered short name, before lowering could resolve the qualified owner.
+
+The emitter now checks the current book first for unqualified unit and
+payload constructors. The paired books in
+[the enum contract](../../tests/tools/qualified_enum_contract.py) exercise
+shared and distinct alternatives with Ny and Matrix callers.

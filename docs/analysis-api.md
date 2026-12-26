@@ -8,6 +8,7 @@ semantic and ownership checks. It does not generate or execute a program.
 sdk/nilcompiler --analyze -I sdk/nilstd application.matrix
 sdk/nilcompiler --analyze --source-stdin -I sdk/nilstd application.matrix < buffer.txt
 sdk/nilcompiler --analyze --semantic-index -I sdk/nilstd application.matrix
+sdk/nilcompiler --analyze --reflection-primary -I sdk/nilstd application.matrix
 sdk/nilcompiler --analyze -I sdk/nilstd application.matrix \
   --emit-reflection analysis_snapshot.ny
 ```
@@ -169,20 +170,90 @@ declarations/annotations and 1 MiB of metadata, and marks truncation explicitly.
 The full JSON response is limited to 8 MiB. These are representation limits,
 not a compiler execution sandbox or time budget.
 
+## Primary-source reflection
+
+By default, the reflection report includes all loaded source units. For a
+per-file documentation generator or API inventory, use
+`nilcompiler --analyze --reflection-primary`. The compiler checks all imports
+and retains their diagnostics and dependency records. Only the primary unit
+consumes the reflection budget. Text expanded by `@include` belongs to that
+unit and retains the usual zero line numbers for expanded source.
+
+A scoped report has `reflection.scope` set to `"primary"`. The default report
+omits this key. Declaration, parent and annotation owner IDs refer to the
+selected snapshot. A client that requires a complete primary report should
+check `success`, `reflection.semantic_checked`, the scope marker and
+`reflection.truncated == false`. Check `dependenciesComplete` separately
+when using the dependency list for caching.
+
+The same selection applies to `--emit-reflection`. A primary unit that
+exceeds the limits still reports truncation and cannot be exported.
+`--proof-record` requires whole-program analysis and rejects this option.
+
 ## Checked properties
 
-When a function has [compile-time properties](language-reference/properties.md),
-`reflection.properties` contains one entry per clause. Its `owner_id` identifies
-the declaring function in `reflection.declarations`. The `line` field is the
-one-based clause line or zero when unavailable. A `conditional` value of true
-means the guarantee has a guard. Read the guard at that source location
-before relying on the guarantee.
+The [compile-time property checker](language-reference/properties.md) reports
+three optional arrays. Each entry has an `owner_id` identifying the declaring
+function in `reflection.declarations`, a one-based `line` (zero when
+unavailable) and a `verified` flag.
+
+- `reflection.preconditions` lists mandatory input conditions in declaration
+  order. Each entry describes one requirement on the function. The array
+  does not enumerate its call sites.
+- `reflection.properties` lists result guarantees. Only these entries have
+  a `conditional` field. When true, read the guard at the source location
+  to determine which inputs the guarantee covers.
+- `reflection.invariants` lists [loop invariants](language-reference/statements.md#loop-invariants).
+  Each entry has the clause's `line` and the enclosing loop's `loop_line`.
+  Both use one-based source lines or zero when unavailable. Multiple
+  invariants can share a loop and an owner.
 
 `verified` is true only after a successful semantic check of the whole
 compilation. A false value can also mean that checking stopped at an earlier
 error. Check `success`, `semantic_checked` and `truncated` before using a report.
-Older programs omit the properties array. These records describe the analyzed
+Empty arrays are omitted independently. These records describe the analyzed
 source and provide no certificate for a compiled artifact.
+
+## Proof records
+
+`nilcompiler --analyze --proof-record --no-stdlib examples/proofs/scan.matrix`
+adds `proof_record` to a successful `nil.analysis.v1` response. The flag
+requires saved sources. It can accompany `--semantic-index`. Editor overlays,
+completion, signature recovery and reflection file output are excluded.
+No partial record is returned after a failed proof, incomplete dependency
+collection or truncated reflection. Without the flag the field is absent.
+
+The [review tool](tools/proof-records.md) extracts this object into a
+standalone UTF-8 JSON document. `nil.proof.v1` has the following fields.
+
+| Field | Meaning |
+| --- | --- |
+| `schema`, `solver`, `solver_version` | Record version, `Z3` and its four-part version. The version is `unused` for an empty record. |
+| `language`, `entry` | Entry language and lowercase SHA-256 of the primary file's exact bytes. |
+| `dependencies` | Sorted content digests of all consumed disk inputs, including the entry, includes and binary libraries, plus decoded library sources. Equal digests may repeat. |
+| `subjects` | One entry per checked function and per separately checked closed call. |
+
+Each subject has `kind` (`function` or `call`), a qualified target `name`,
+the `source` digest and `line` of the declaration or call, positional
+`parameters` and a `result` type. Line numbers start at one. Zero indicates
+unavailable source positions. Each `nodes` entry has an `op`, string `value`
+and `args` containing zero-based references to earlier nodes of that subject.
+Leaf values name generated variables or encode Boolean and nonnegative
+integer literals. Other nodes apply a typed operator to child terms.
+Negation represents negative integers. The graph carries no free-form
+solver commands.
+
+Each `queries` entry contains a Boolean `root` index, `line`, `kind` and
+`expected` result. A `requirement` or `guard` requires `sat` to exclude
+vacuous domains. A `definedness`, `safety`, `property`, `loop-entry`,
+`loop-step` or `call` query requires `unsat` to exclude a counterexample.
+Only function subjects have the four Boolean comparison roots `types`,
+`requires`, `ensures` and `coverage`. See [the comparison rules](design/NIL-0033-checked-properties.md#verification-records).
+
+The record budget is 256 subjects, 4,096 queries, 65,536 nodes and 262,144
+operand references across the analysis. The existing 8 MiB limit applies
+to the whole response. An empty subject list allows comparison against a
+revision with all clauses removed. It cannot establish a successful replay.
 
 ## Build input dependencies
 
@@ -430,11 +501,15 @@ completion: {
 Items come from lexical lookup and the current module's imports, including
 visibility checks, shadowing and declaration order. Source functions declared
 later in the module remain available according to normal function lookup.
-Candidates require a verified original declaration token. Member queries use
+Source-backed candidates require a verified original declaration token. Member queries use
 the checked receiver type to select source-backed fields and instance methods,
 including imports, inheritance and supported generic substitutions. Accessibility
-and ambiguous member lookup use the same rules as checking. Type names, static
-member contexts, unlocated intrinsics and unsupported bindings are omitted. `type` is
+and ambiguous member lookup use the same rules as checking. Direct built-in array
+receivers also offer `len`, `length`, `get`, `set`, `push`, `capacity` and `reserve`
+from their checked contracts, without fabricating source declarations. These
+methods use the same exact query token and consumed-source snapshot validation.
+Type names, static member contexts, other unlocated intrinsics and unsupported
+bindings are omitted. `type` is
 display metadata, using Matrix vocabulary for a Matrix query; function entries
 and method entries expose their return type rather than a complete signature.
 Source-backed library declarations behind `@pragma once` and `@schema` headers
@@ -443,7 +518,7 @@ macro expansion and conditional rewriting still require a general source map.
 
 The compiler filters by the prefix ending at the requested cursor. Ny matching
 is case-sensitive. Matrix matching uses its ASCII case/separator folding, and
-the insertion is checked against the same page-wide name resolver used by the
+the insertion is checked against the same cursor-local name resolver used by the
 frontend. A spelling redirected to another declaration is omitted. Member queries instead
 validate receiver-directed spelling and do not use the page-wide resolver. Matrix
 declarations retain their written display spelling; Ny declarations retain

@@ -27,13 +27,19 @@ def main():
         root = Path(directory)
         for owner in ('left', 'right'):
             payload, empty = (7, 9) if owner == 'left' else (8, 10)
+            # Both the type and some variants share a name. The module's
+            # distinct alternatives must survive registration of the other book.
+            unit, wrapped = ('Opened', 'Opening') if owner == 'left' else ('Mounted', 'Mounting')
             (root / (owner + '.ny')).write_text(
-                f'module {owner}\npub enum Choice<T>\n Some(T)\n None\nend enum\n'
+                f'module {owner}\npub enum Choice<T>\n Some(T)\n None\n {unit}\n {wrapped}(T)\nend enum\n'
+                f'pub fn first() -> Choice<i32>\n return Choice.{unit}\nend fn\n'
+                f'pub fn second() -> Choice<i32>\n return Choice.{wrapped}({payload})\nend fn\n'
                 'pub fn make(present: bool) -> Choice<i32>\n'
                 f'if present then\n return Choice.Some({payload})\nend if\n'
                 'return Choice.None\nend fn\n'
                 'pub fn value(item: Choice<i32>) -> i32\nmatch item\n'
                 f'{owner}::Choice::Some(payload) -> return payload\n'
+                f'Choice.{unit} -> return {empty}\nChoice.{wrapped}(n) -> return n\n'
                 f'Choice.None -> return {empty}\nend match\nreturn 0\nend fn\n', newline='\n')
         common = [compiler, '--quiet', '--no-stdlib', '--sdk-path', stdlib, '-I', root]
         flags = [('--no-bundle',), ('--no-bundle', '--emit-binary-nil'),
@@ -42,13 +48,16 @@ def main():
             flags += [('--native',), ('--native', '--jit')]
 
         expected = root / 'owners.stdout'
-        expected.write_text('7\n8\n9\n10\n', newline='\n')
+        expected.write_text('7\n8\n9\n10\n9\n7\n10\n8\n', newline='\n')
         for language in ('ny', 'matrix'):
             if language == 'ny':
                 source = 'import left\nimport right\nfn main() -> i32\n'
                 for present in ('true', 'false'):
                     for owner in ('left', 'right'):
                         source += f'println({owner}::value({owner}::make({present})))\n'
+                for owner in ('left', 'right'):
+                    for constructor in ('first', 'second'):
+                        source += f'println({owner}::value({owner}::{constructor}()))\n'
                 source += 'return 0\nend fn\n'
             else:
                 source = ('book validation\nread everything from left\nread everything from right\n'
@@ -56,6 +65,9 @@ def main():
                 for present in ('true', 'false'):
                     for owner in ('left', 'right'):
                         source += f'say {owner}::value with item being ({owner}::make with present being {present})\n'
+                for owner in ('left', 'right'):
+                    for constructor in ('first', 'second'):
+                        source += f'say {owner}::value with item being ({owner}::{constructor} with nothing)\n'
                 source += 'give 0\nend paragraph\n'
             path = root / ('valid-owners.' + language)
             path.write_text(source, newline='\n')
