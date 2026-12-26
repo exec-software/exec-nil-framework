@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 
 const require = createRequire(import.meta.url);
-const clientVersion = "10.1.2";
+const clientVersion = "10.1.1";
 const matcherVersion = "11.0.10";
 const consumers = ["lib/common/fileOperations.js", "lib/common/utils/globPattern.js"];
 const oldGuard = "if (!matcher.makeRe()) {";

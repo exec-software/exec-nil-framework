@@ -540,7 +540,7 @@ is still available for the older synchronous JSON Lines automation interface.
 ## Extension development
 
 The extension and VSIX packager use `minimatch` 11.0.10. The language client
-is pinned to 10.1.2 because two of its glob validators still call the removed
+is pinned to 10.1.1 because two of its glob validators still call the removed
 `makeRe()` method. During bundling, the compatibility plugin in
 `tools/minimatch-client-compat.mjs` checks those two call sites and uses the
 parsed pattern set to reject empty or comment patterns. When updating either
