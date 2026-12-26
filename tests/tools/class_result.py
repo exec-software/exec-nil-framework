@@ -27,6 +27,9 @@ pub class other_handle
 end class
 pub class child_handle inherits record_handle
 end class
+pub struct receipt
+    held: record_handle
+end struct
 pub fn open_record(allowed: bool) -> Result<record_handle, text>
     if not allowed then
         return Result.Error("denied")
@@ -54,6 +57,12 @@ fn main() -> i32
     let mut recovered = inner.unwrap()
     recovered.count = 43
     println(prior.current())
+    let issued = receipt { held: prior }
+    let saved: Option<receipt> = Option.Some(issued)
+    let restored = saved.unwrap()
+    let mut restored_alias = restored.held
+    restored_alias.count = 44
+    println(prior.current())
     return 0
 end fn
 """,
@@ -70,6 +79,9 @@ public other_handle begin class
 end class
 public child_handle inherits record_handle begin class
 end class
+public receipt begin record
+    field held as record_handle
+end record
 PendingRecord means Option of record_handle
 public open_record receives allowed as boolean returns Result of record_handle, text begin paragraph
     when not allowed then
@@ -97,6 +109,12 @@ main returns override integer begin paragraph
     value inner is nested.unwrap with nothing
     variable recovered is inner.unwrap with nothing
     set recovered.count to 43
+    say prior.current with nothing
+    value issued is build receipt with held being prior
+    value saved as Option of receipt is Option.Some holding issued
+    value restored is saved.unwrap with nothing
+    variable restored_alias is restored.held
+    set restored_alias.count to 44
     say prior.current with nothing
     give 0
 end paragraph
@@ -197,7 +215,7 @@ def main():
             '--expected-stdout', oracle, '--expected-exit', '0', '--strict',
             '--work-dir', work / 'custom', '--routes', routes, '--timeout', '30',
             '--compiler-arg=--no-stdlib')
-        oracle.write_text('41\n42\ndenied\n43\n', encoding='utf-8', newline='\n')
+        oracle.write_text('41\n42\ndenied\n43\n44\n', encoding='utf-8', newline='\n')
         for language, program in PROGRAM.items():
             source = work / f'valid.{language}'
             source.write_text(program, encoding='utf-8', newline='\n')
