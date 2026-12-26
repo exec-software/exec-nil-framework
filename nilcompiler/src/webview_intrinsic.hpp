@@ -20,7 +20,7 @@ inline std::optional<Intrinsic> intrinsic(const std::string &name) {
   else if (op == "navigate" || op == "load_html" || op == "evaluate_function" || op == "event_number")
     value.parameters = {"i64", "text"};
   else if (op == "event_text") { value.parameters = {"i64", "text"}; value.output = Output::text; }
-  else if (op == "show" || op == "poll" || op == "release_event" || op == "close")
+  else if (op == "mount" || op == "show" || op == "poll" || op == "release_event" || op == "close")
     value.parameters = {"i64"};
   else return std::nullopt;
   return value;

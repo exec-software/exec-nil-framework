@@ -281,6 +281,7 @@ struct Context::Impl : std::enable_shared_from_this<Impl> {
     std::map<std::string, std::int64_t> properties;
     std::vector<std::pair<void *, unsigned long>> signals;
     Placement placement;
+    std::weak_ptr<std::function<void()>> close_webview;
     unsigned suppress = 0;
     bool event_failure = false; // Window-local: another window must not consume this error.
     GtkSingleSelection *selection = nullptr; // A list's selection, owned by its view.
@@ -697,6 +698,9 @@ struct Context::Impl : std::enable_shared_from_this<Impl> {
     } catch (...) { mark_failure(); }
   }
   void disconnect(Node &node) noexcept {
+    // Retire the native child, pending browser work and copied events before
+    // GTK detaches this container. This also covers ancestor destruction.
+    if (auto close = node.close_webview.lock()) (*close)();
     for (const auto &[source, signal] : node.signals) api().g_signal_handler_disconnect(source, signal);
     node.signals.clear();
     if (node.scroll_tick) api().gtk_widget_remove_tick_callback(node.object, node.scroll_tick);
@@ -771,6 +775,21 @@ Result Context::window(const std::string &title, std::int64_t width, std::int64_
   return success(handle);
 }
 
+Result Context::reserve_webview(std::int64_t parent, std::weak_ptr<std::function<void()>> close, void *&box) {
+  if (!impl_) return failure("context allocation failed");
+  if (auto result = impl_->check(); !result) return result;
+  auto *owner = impl_->find(parent);
+  if (!owner) return Impl::bad_handle();
+  if (owner->kind != Kind::column && owner->kind != Kind::row)
+    return failure("a WebView needs a UI row or column");
+  if (!owner->close_webview.expired() || std::any_of(impl_->nodes.begin(), impl_->nodes.end(),
+      [parent](const auto &item) { return item.second.parent == parent; }))
+    return failure("a WebView needs an empty container");
+  owner->close_webview = std::move(close);
+  box = owner->object;
+  return success();
+}
+
 Result Context::widget(const std::string &kind, std::int64_t parent, const std::string &supplied) {
   if (!impl_) return failure("context allocation failed");
   if (auto result = impl_->check(); !result) return result;
@@ -783,6 +802,7 @@ Result Context::widget(const std::string &kind, std::int64_t parent, const std::
   auto *owner = impl_->find(parent);
   if (!owner) return Impl::bad_handle();
   if (auto result = check_parent(named, owner->kind); !result) return result;
+  if (!owner->close_webview.expired()) return failure("container belongs to a mounted WebView");
   if (impl_->nodes.size() >= max_widgets) return failure("widget limit exceeded (4096 per context)");
   Impl::Node node; node.parent = parent; node.window = owner->window; node.text = label;
   auto &a = api();

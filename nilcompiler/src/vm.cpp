@@ -6673,6 +6673,7 @@ void VM::executeInstruction(const Instruction &instr) {
       const auto &op = contract->operation;
       if (op == "configure") result = webview_.configure(text_arg(0));
       else if (op == "window") result = webview_.window(text_arg(0), word_arg(1), word_arg(2));
+      else if (op == "mount") result = webview_.mount(ui_, word_arg(0));
       else if (op == "show") result = webview_.show(word_arg(0));
       else if (op == "navigate") result = webview_.navigate(word_arg(0), text_arg(1));
       else if (op == "load_html") result = webview_.load_html(word_arg(0), text_arg(1));
