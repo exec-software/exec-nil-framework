@@ -66,8 +66,20 @@ set `NIL_ENABLE_LLVM=OFF` before running the script.
 
 ## Compile and run
 
-Try the two programs included in the checkout. Run these commands from
-the repository root after building the SDK.
+Run these commands from the repository root after building the SDK. By
+default, `nilcompiler` bundles the interpreter and bytecode into a standalone
+executable for the host platform. The first example prints `Hello from Ny`
+and the second prints `Hello from Matrix`.
+
+```sh
+sdk/nilcompiler tests/smoke/hello.ny -o hello-ny
+./hello-ny
+sdk/nilcompiler tests/matrix/execution/hello.matrix -o hello-matrix
+./hello-matrix
+```
+
+Use `--no-bundle` to inspect the NIL separately or run it with another
+interpreter.
 
 ```sh
 sdk/nilcompiler --no-bundle tests/smoke/hello.ny -o hello-ny.nil
@@ -76,10 +88,9 @@ sdk/nilcompiler --no-bundle tests/matrix/execution/hello.matrix -o hello-matrix.
 sdk/nilinterpreter hello-matrix.nil
 ```
 
-You should see `Hello from Ny` and `Hello from Matrix`. To try the distance
-calculation above, save either example and substitute its filename for the
-corresponding input. With LLVM and a host C++ linker, you can also produce
-a standalone executable.
+Use `--native` to compile directly from source with LLVM and a host C++
+linker. Save the Matrix example above as `distance.matrix`. The executable
+prints `25`.
 
 ```sh
 sdk/nilcompiler --native distance.matrix -o distance
