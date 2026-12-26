@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("compiler", "interpreter", "provider", "incompatible"):
+    for name in ("compiler", "interpreter", "provider", "incompatible", "layers", "partial"):
         parser.add_argument("--" + name, required=True, type=Path)
     parser.add_argument("--llvm", required=True, choices=("ON", "OFF"))
     args = parser.parse_args()
@@ -35,6 +35,9 @@ def main():
             ("unknown", "() -> bool", "Unknown display intrinsic"),
             ("open_session", "(path:i64) -> Result<i64,text>", "exact display ABI"),
             ("wait", "(session:i64,timeout:i32) -> Result<i64,text>", "exact display ABI"),
+            ("save_layer", "(frame:i32) -> Result<i64,text>", "exact display ABI"),
+            ("begin_layer", "(output:i64,layer:i32) -> Result<i64,text>", "exact display ABI"),
+            ("begin_layer", "(output:i64) -> Result<i64,text>", "exact display ABI"),
             ("poll", "(session:i64) -> Result<bool,text>", "exact display ABI"),
             ("poll", "(ref session:i64) -> Result<i64,text>", "exact display ABI"),
         ]:
@@ -62,20 +65,32 @@ end fn
             assert "exact display ABI" in run(*compiler, "--no-typecheck", "--native",
                                               "-o", output, source, status=1).stderr
 
-        program = (ROOT / "tests/display_intrinsics.ny").read_text()
-        source.write_text(program.replace('"GOOD_PROVIDER"', json.dumps(str(args.provider.resolve())))
-                          .replace('"BAD_PROVIDER"', json.dumps(str(args.incompatible.resolve()))))
         routes = ["text", "binary", "bundle"]
         if args.llvm == "ON":
             routes.extend(["native", "jit"])
-        for route in routes:
+
+        def check_route(source, route, expected):
             output = work / route
             flags = {"text": ["--no-bundle"], "binary": ["--no-bundle", "--emit-binary-nil"],
                      "bundle": [], "native": ["--native"], "jit": ["--native", "--jit"]}[route]
             result = run(*compiler, *flags, "-o", output, source)
             if route != "jit":
                 result = run(*interpreter, output) if route in ("text", "binary") else run(output)
-            assert result.stdout == "checked display provider\n" and not result.stderr, (route, result)
+            assert result.stdout == expected and not result.stderr, (route, result)
+
+        program = (ROOT / "tests/display_intrinsics.ny").read_text()
+        for provider in (args.provider, args.partial, args.layers):
+            source.write_text(program.replace('"GOOD_PROVIDER"', json.dumps(str(provider.resolve())))
+                              .replace('"BAD_PROVIDER"', json.dumps(str(args.incompatible.resolve())))
+                              .replace("HAS_LAYERS", "true" if provider == args.layers else "false"))
+            for route in routes:
+                check_route(source, route, "checked display provider\n")
+
+        matrix = work / "layers.matrix"
+        matrix.write_text((ROOT / "tests/display_layers.matrix").read_text()
+                          .replace('"LAYER_PROVIDER"', json.dumps(str(args.layers.resolve()))))
+        for route in routes:
+            check_route(matrix, route, "checked Matrix layers\n")
         print("display ABI checked on " + ", ".join(routes))
 
 

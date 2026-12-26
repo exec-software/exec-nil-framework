@@ -20,6 +20,7 @@ struct Context::Provider {
 #ifdef __linux__
   void *module = nullptr;
   std::array<void *, std::size(operations)> functions{};
+  bool layers_supported = true;
   const char *(*last_error)() = nullptr;
   int (*close_session)(Handle) = nullptr;
 
@@ -44,6 +45,12 @@ struct Context::Provider {
     for (const auto &op : operations) {
       const auto symbol = "nd_" + std::string(op.name);
       void *address = dlsym(module, symbol.c_str());
+      // A saved layer is useful only if the same provider can begin a frame
+      // from it. Keep the base ABI usable even with a partial extension.
+      if (!address && op.layer_extension) {
+        layers_supported = false;
+        continue;
+      }
       if (!address) return failure("missing provider symbol " + symbol);
       functions[&op - operations] = address;
       if (op.name == "close_session") close_session = reinterpret_cast<decltype(close_session)>(address);
@@ -99,6 +106,8 @@ Result Context::invoke(std::string_view name, const Arguments &args, const std::
     return {session, {}};
   }
   if (!provider_ || !provider_->session) return failure("no open session");
+  if (op->layer_extension && !provider_->layers_supported)
+    return failure("status -5: layer extension unsupported");
 
   // Preserve argument positions even when a position is text or a handle.
   std::array<Field, std::tuple_size<Arguments>::value> f{};
@@ -124,8 +133,10 @@ Result Context::invoke(std::string_view name, const Arguments &args, const std::
     status = p.call(op, h, f[1], &value);
   } else if (name == "output_field" || name == "event_field") {
     status = p.call(op, h, text.c_str(), &value);
-  } else if (name == "begin_frame" || name == "poll") {
+  } else if (name == "begin_frame" || name == "poll" || name == "save_layer") {
     status = p.call(op, h, &value);
+  } else if (name == "begin_layer") {
+    status = p.call(op, h, args[1], &value);
   } else if (name == "submit_frame" || name == "release_event") {
     status = p.call(op, h);
   } else if (name == "set_role" || name == "push_fill" || name == "push_ring") {

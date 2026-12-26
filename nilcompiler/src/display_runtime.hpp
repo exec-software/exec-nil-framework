@@ -10,7 +10,10 @@ namespace ny::display {
 // The Matrix signature, provider symbol name and narrowing rules are one
 // contract. 'h' stays a 64-bit handle, 'i' is checked before conversion to
 // int32_t, and the single optional 't' always travels separately as text.
-struct Operation { std::string_view name, parameters; };
+struct Operation {
+  std::string_view name, parameters;
+  bool layer_extension = false;
+};
 inline constexpr Operation operations[] = {
     {"open_session", "t"}, {"close_session", "h"}, {"output_count", "h"},
     {"output_at", "hi"}, {"output_field", "ht"}, {"set_role", "hiiiii"},
@@ -18,7 +21,8 @@ inline constexpr Operation operations[] = {
     {"push_line", "hiiiiii"}, {"push_corner_marks", "hiiiiii"},
     {"push_ring", "hiiiii"}, {"push_bar", "hiiiiiii"}, {"push_text", "hiitii"},
     {"push_content", "hiiiih"}, {"poll", "h"}, {"wait", "hi"},
-    {"event_field", "ht"}, {"release_event", "h"}};
+    {"event_field", "ht"}, {"release_event", "h"},
+    {"save_layer", "h", true}, {"begin_layer", "hh", true}};
 inline const Operation *lookup(std::string_view name) {
   for (const auto &op : operations) if (op.name == name) return &op;
   return nullptr;
