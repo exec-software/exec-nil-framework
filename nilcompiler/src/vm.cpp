@@ -53,6 +53,9 @@
 #ifndef _WIN32
 #include <pwd.h>
 #include <unistd.h>
+#include <sys/wait.h>
+#include <poll.h>
+#include <signal.h>
 #else
 #include <io.h>
 #define ssize_t SSIZE_T
@@ -3945,6 +3948,308 @@ void VM::executeInstruction(const Instruction &instr) {
       throw std::runtime_error("unsupported environment intrinsic: " +
                                fn_name);
     }
+
+    // --- Process execution intrinsic --------------------------------------
+    //
+    // process.run(program, args) -> Result<process_result, text>
+    //
+    // Run a program directly — no shell, so an argument is never interpreted as
+    // syntax — wait for it, and return its exit code and captured output.  The
+    // output of each stream is capped so a runaway child cannot exhaust memory;
+    // a program that cannot be started is a Result error, distinct from one that
+    // ran and exited non-zero.
+    if (lib_name == "intrinsic" && fn_name == "process.run") {
+      // Two shapes reach this intrinsic: run(program, args, timeout) and
+      // run_wait(program, args) — the latter is the no-timeout convenience.
+      // Accept both; a missing timeout means wait forever.
+      if (args.size() != 2 && args.size() != 3)
+        throw std::runtime_error("process.run: expected 2 or 3 argument(s)");
+      if (!std::holds_alternative<std::string>(args[0]))
+        throw std::runtime_error("process.run: expected a text program");
+      const std::string program = std::get<std::string>(args[0]);
+      // The timeout in milliseconds; zero means no timeout (wait forever).
+      std::int64_t timeout_ms = 0;
+      if (args.size() == 3) {
+        if (std::holds_alternative<std::int64_t>(args[2]))
+          timeout_ms = std::get<std::int64_t>(args[2]);
+        else if (std::holds_alternative<double>(args[2]))
+          timeout_ms = (std::int64_t)std::get<double>(args[2]);
+        else
+          throw std::runtime_error("process.run: timeout must be a number");
+      }
+
+      // The args arrive as an array of text.  Read them into a vector; a non-text
+      // element is a contract violation, reported rather than guessed at.
+      std::vector<std::string> argv;
+      if (std::holds_alternative<ArrayValue>(args[1])) {
+        for (const auto &element : std::get<ArrayValue>(args[1]).elements) {
+          if (!std::holds_alternative<std::string>(element))
+            throw std::runtime_error("process.run: every argument must be text");
+          argv.push_back(std::get<std::string>(element));
+        }
+      } else if (std::holds_alternative<ArrayHandle>(args[1])) {
+        const int64_t handle = std::get<ArrayHandle>(args[1]).address;
+        auto it = heap_.find(handle);
+        if (it == heap_.end() || it->second.type_name != "array")
+          throw std::runtime_error("process.run: args must be an array of text");
+        for (const auto &element : it->second.data) {
+          if (!std::holds_alternative<std::string>(element))
+            throw std::runtime_error("process.run: every argument must be text");
+          argv.push_back(std::get<std::string>(element));
+        }
+      } else {
+        throw std::runtime_error("process.run: args must be an array of text");
+      }
+
+      // The output ceiling: each stream is capped so a chatty child cannot grow
+      // the runtime's memory without bound.  16 MiB per stream is generous for a
+      // build's output and small enough to be safe.
+      const std::size_t output_cap = 16u * 1024u * 1024u;
+
+      auto push_error = [&](const std::string &message) {
+        EnumValue result;
+        result.variant_name = "Result::Error";
+        result.payloads.push_back(message);
+        pushStack(result);
+      };
+      auto push_result = [&](std::int64_t exit_code, const std::string &out,
+                             const std::string &err) {
+        StructValue record;
+        record.type_name = "process_result";
+        record.fields()["exit_code"] = exit_code;
+        record.string_fields()["stdout"] = out;
+        record.string_fields()["stderr"] = err;
+        EnumValue result;
+        result.variant_name = "Result::Ok";
+        result.payloads.push_back(record);
+        pushStack(result);
+      };
+
+#ifdef _WIN32
+      // Windows: CreateProcess with redirected, capped stdout/stderr pipes.
+      std::string command_line;
+      {
+        // Build a command line: the program quoted, then each argument quoted.
+        auto quote = [](const std::string &s) {
+          std::string q = "\"";
+          for (char c : s) {
+            if (c == '"') q += "\\\"";
+            else q += c;
+          }
+          q += "\"";
+          return q;
+        };
+        command_line = quote(program);
+        for (const auto &a : argv) {
+          command_line += " ";
+          command_line += quote(a);
+        }
+      }
+      SECURITY_ATTRIBUTES sa{};
+      sa.nLength = sizeof(sa);
+      sa.bInheritHandle = TRUE;
+      HANDLE out_read = nullptr, out_write = nullptr, err_read = nullptr,
+             err_write = nullptr;
+      if (!CreatePipe(&out_read, &out_write, &sa, 0) ||
+          !CreatePipe(&err_read, &err_write, &sa, 0)) {
+        push_error("process.run: could not create output pipes");
+        return;
+      }
+      STARTUPINFOA si{};
+      si.cb = sizeof(si);
+      si.dwFlags = STARTF_USESTDHANDLES;
+      si.hStdOutput = out_write;
+      si.hStdError = err_write;
+      si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+      PROCESS_INFORMATION pi{};
+      std::vector<char> mutable_command(command_line.begin(), command_line.end());
+      mutable_command.push_back('\0');
+      if (!CreateProcessA(nullptr, mutable_command.data(), nullptr, nullptr, TRUE,
+                          0, nullptr, nullptr, &si, &pi)) {
+        CloseHandle(out_read); CloseHandle(out_write);
+        CloseHandle(err_read); CloseHandle(err_write);
+        push_error("process.run: could not start '" + program + "' (error " +
+                   std::to_string(GetLastError()) + ")");
+        return;
+      }
+      CloseHandle(out_write); CloseHandle(err_write);
+      auto read_capped = [&](HANDLE handle) {
+        std::string captured;
+        char buffer[4096];
+        DWORD got = 0;
+        while (ReadFile(handle, buffer, sizeof(buffer), &got, nullptr) && got > 0) {
+          if (captured.size() + got > output_cap) {
+            captured.append(buffer, output_cap - captured.size());
+            break;
+          }
+          captured.append(buffer, got);
+        }
+        return captured;
+      };
+      std::string out = read_capped(out_read);
+      std::string err = read_capped(err_read);
+      CloseHandle(out_read); CloseHandle(err_read);
+      // Bound the wait by the timeout; on expiry, kill the child and report.
+      DWORD wait_result = WaitForSingleObject(pi.hProcess,
+          timeout_ms > 0 ? (DWORD)timeout_ms : INFINITE);
+      bool timed_out = wait_result == WAIT_TIMEOUT;
+      if (timed_out) {
+        TerminateProcess(pi.hProcess, 1);
+        WaitForSingleObject(pi.hProcess, 5000);
+      }
+      DWORD exit_code = 0;
+      GetExitCodeProcess(pi.hProcess, &exit_code);
+      CloseHandle(pi.hProcess); CloseHandle(pi.hThread);
+      if (timed_out) {
+        push_error("process.run: '" + program + "' exceeded its " +
+                   std::to_string(timeout_ms) + "ms timeout");
+        return;
+      }
+      push_result((std::int64_t)exit_code, out, err);
+#else
+      // POSIX: fork, exec with redirected capped pipes, waitpid.
+      int out_pipe[2], err_pipe[2];
+      if (pipe(out_pipe) != 0 || pipe(err_pipe) != 0) {
+        push_error("process.run: could not create output pipes");
+        return;
+      }
+      // A start-failure pipe: the child writes one byte if execvp fails, so the
+      // parent can tell "never started" from "started and exited 127".
+      int start_pipe[2];
+      if (pipe(start_pipe) != 0) {
+        close(out_pipe[0]); close(out_pipe[1]);
+        close(err_pipe[0]); close(err_pipe[1]);
+        push_error("process.run: could not create the start pipe");
+        return;
+      }
+      pid_t child = fork();
+      if (child < 0) {
+        close(start_pipe[0]); close(start_pipe[1]);
+        push_error("process.run: could not fork");
+        return;
+      }
+      if (child == 0) {
+        // Child: redirect stdout/stderr to the pipes, exec the program.
+        dup2(out_pipe[1], STDOUT_FILENO);
+        dup2(err_pipe[1], STDERR_FILENO);
+        close(out_pipe[0]); close(out_pipe[1]);
+        close(err_pipe[0]); close(err_pipe[1]);
+        close(start_pipe[0]);
+        std::vector<char *> cargv;
+        cargv.push_back(const_cast<char *>(program.c_str()));
+        for (auto &a : argv) cargv.push_back(const_cast<char *>(a.c_str()));
+        cargv.push_back(nullptr);
+        execvp(cargv[0], cargv.data());
+        // execvp only returns on failure: tell the parent, then exit.
+        const char failed = 1;
+        ssize_t ignored = write(start_pipe[1], &failed, 1);
+        (void)ignored;
+        close(start_pipe[1]);
+        _exit(127);
+      }
+      close(out_pipe[1]); close(err_pipe[1]);
+      close(start_pipe[1]);
+      // Drain BOTH pipes concurrently with poll, so a child writing heavily to
+      // one stream never blocks on a full pipe while we read the other — which
+      // would deadlock waitpid.  Each stream is captured up to the cap; anything
+      // past the cap is read and discarded so the child can finish and exit.
+      std::string out;
+      std::string err;
+      // The drain is bounded by the same deadline as the wait: a child that
+      // produces no output and runs long must not block the drain forever.
+      auto drain_deadline = std::chrono::steady_clock::now() +
+                            std::chrono::milliseconds(timeout_ms > 0 ? timeout_ms : (1 << 30));
+      bool drain_timed_out = false;
+      {
+        int fds[2] = {out_pipe[0], err_pipe[0]};
+        bool out_open = true, err_open = true;
+        char buffer[4096];
+        while (out_open || err_open) {
+          struct pollfd pfds[2];
+          int nfds = 0;
+          if (out_open) { pfds[nfds].fd = fds[0]; pfds[nfds].events = POLLIN; nfds++; }
+          if (err_open) { pfds[nfds].fd = fds[1]; pfds[nfds].events = POLLIN; nfds++; }
+          auto now = std::chrono::steady_clock::now();
+          if (now >= drain_deadline) { drain_timed_out = true; break; }
+          auto wait_ms = std::chrono::duration_cast<std::chrono::milliseconds>(drain_deadline - now).count();
+          if (wait_ms < 0) wait_ms = 0;
+          int ready = poll(pfds, (nfds_t)nfds, (int)wait_ms);
+          if (ready < 0) break;
+          if (ready == 0) { drain_timed_out = true; break; }
+          for (int idx = 0; idx < nfds; ) {
+            if (pfds[idx].revents & (POLLIN | POLLHUP | POLLERR)) {
+              ssize_t got = read(pfds[idx].fd, buffer, sizeof(buffer));
+              if (got > 0) {
+                std::string &sink = (idx == 0) ? out : err;
+                std::size_t room = output_cap > sink.size() ? output_cap - sink.size() : 0;
+                std::size_t take = (std::size_t)got < room ? (std::size_t)got : room;
+                if (take > 0) sink.append(buffer, take);
+                // Past the cap: the bytes are read and discarded (not stored),
+                // so the child is never blocked on a full pipe.
+              } else {
+                // EOF or error: this stream is done.
+                if (idx == 0) { out_open = false; close(fds[0]); }
+                else { err_open = false; close(fds[1]); }
+              }
+            }
+            idx++;
+          }
+        }
+        if (out_open) close(fds[0]);
+        if (err_open) close(fds[1]);
+      }
+      // Wait for the child, bounded by the timeout.  Zero timeout means wait
+      // forever (the child is known to finish); a positive timeout kills the
+      // child on expiry so a hung child cannot block the caller forever.  The
+      // pipes are already drained by the poll loop above, so the child is not
+      // blocked on output when we wait.
+      int status = 0;
+      bool timed_out = false;
+      if (drain_timed_out) {
+        // The drain hit the deadline with the child still running: kill it.
+        kill(child, SIGKILL);
+        waitpid(child, &status, 0);
+        timed_out = true;
+      } else if (timeout_ms <= 0) {
+        waitpid(child, &status, 0);
+      } else {
+        auto deadline = std::chrono::steady_clock::now() +
+                        std::chrono::milliseconds(timeout_ms);
+        while (true) {
+          pid_t done = waitpid(child, &status, WNOHANG);
+          if (done == child) break;
+          if (done < 0) break;
+          if (std::chrono::steady_clock::now() >= deadline) {
+            kill(child, SIGKILL);
+            waitpid(child, &status, 0);
+            timed_out = true;
+            break;
+          }
+          std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+      }
+
+      // Did the child report that it never started?  A byte on the start pipe
+      // means execvp failed: the program was never run, which is a start
+      // failure, not a non-zero exit.
+      char start_failed = 0;
+      ssize_t start_read = read(start_pipe[0], &start_failed, 1);
+      close(start_pipe[0]);
+      if (start_read == 1 && start_failed != 0) {
+        push_error("process.run: could not start '" + program + "'");
+        return;
+      }
+      if (timed_out) {
+        push_error("process.run: '" + program + "' exceeded its " +
+                   std::to_string(timeout_ms) + "ms timeout");
+        return;
+      }
+      int exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+      push_result((std::int64_t)exit_code, out, err);
+#endif
+      return;
+    }
+
 
     // --- Runtime Intrinsics ---
     if (lib_name == "runtime") {
