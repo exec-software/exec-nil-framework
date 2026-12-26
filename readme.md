@@ -66,12 +66,12 @@ set `NIL_ENABLE_LLVM=OFF` before running the script.
 
 ## Compile and run
 
-By default, `nilcompiler` bundles the interpreter and compiled program in
-one executable. Build with the SDK for your destination platform. Users
+By default, `nilcompiler` bundles the interpreter and bytecode into one
+executable. Build with the SDK for your destination platform. Users
 can run the result without installing the SDK or a separate NIL file.
 Ship any external native libraries and application assets alongside it.
 
-From the repository root, compile and run the two included examples.
+After building the SDK, run these commands from the repository root.
 
 ```sh
 sdk/nilcompiler tests/smoke/hello.ny -o hello-ny
@@ -81,11 +81,11 @@ sdk/nilcompiler tests/matrix/execution/hello.matrix -o hello-matrix
 ```
 
 You should see `Hello from Ny` and `Hello from Matrix`. On Windows the
-executables have an `.exe` extension. To try the distance calculation,
-save either program above and substitute its filename for the matching
-input.
+executables have an `.exe` extension.
 
 For native machine code, use an LLVM-enabled SDK and a host C++ linker.
+Save the Matrix example above as `distance.matrix`. This program prints
+`25`.
 
 ```sh
 sdk/nilcompiler --native distance.matrix -o distance
@@ -184,8 +184,10 @@ with a documented mismatch. The Matrix guide records a
 
 The [platform matrix](docs/platform-support.md) distinguishes Linux, Windows
 and macOS development coverage from the [release profile](docs/release/v1-profile.md).
-Sockets, arbitrary random bytes and bytes-to-text conversion require the
-interpreter. Native aggregate globals remain unsupported.
+Sockets and arbitrary random bytes require the interpreter. Native code
+supports [byte conversions](docs/standard-library/text-spans.md#byte-values),
+but native text cannot contain a zero byte. Keep binary data in `array<u8>`.
+Native aggregate globals remain unsupported.
 
 [Durable writes and advisory locks](docs/standard-library/durable-files.md)
 have platform-specific requirements. On Windows, durable writes and
