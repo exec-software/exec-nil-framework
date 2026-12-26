@@ -10,6 +10,7 @@
 #include "ui_intrinsic.hpp"
 #include "game_intrinsic.hpp"
 #include "webview_intrinsic.hpp"
+#include "display_intrinsic.hpp"
 #include "nil_contract.hpp"
 #include "numeric_literal.hpp"
 #include "scalar_text.hpp"
@@ -3378,12 +3379,14 @@ void type_checker::visit(ast_function_decl &p) {
     const auto &arguments = annotation.typed_arguments ? *annotation.typed_arguments : parsed.arguments;
     if (arguments.size() != 1 || arguments.front().name || arguments.front().kind != "text") continue;
     const auto &provider = arguments.front().value;
+    const bool is_display = provider.rfind("display.v1.", 0) == 0;
     const bool is_webview = provider.rfind("webview.v1.", 0) == 0;
     const bool is_game = provider.rfind("game.v1.", 0) == 0;
-    if (!is_webview && !is_game && provider.rfind("ui.v1.", 0) != 0) continue;
-    const auto contract = is_webview ? webview::intrinsic(provider) : ui::intrinsic(provider);
+    if (!is_display && !is_webview && !is_game && provider.rfind("ui.v1.", 0) != 0) continue;
+    const auto contract = is_display ? display::intrinsic(provider) :
+        is_webview ? webview::intrinsic(provider) : ui::intrinsic(provider);
     const auto game = game::intrinsic(provider);
-    const std::string family = is_webview ? "WebView" : is_game ? "game" : "UI";
+    const std::string family = is_display ? "display" : is_webview ? "WebView" : is_game ? "game" : "UI";
     if (!contract && !game) {
       add_error(p.line, "Unknown " + family + " intrinsic '" + provider + "'");
       continue;

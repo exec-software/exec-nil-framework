@@ -925,6 +925,17 @@ if(BUILD_TESTING)
                     --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/game/responsive.matrix" --llvm "${NIL_ENABLE_LLVM}")
             set_tests_properties(nil.game-responsive PROPERTIES LABELS "game;routes" SKIP_RETURN_CODE 77 TIMEOUT 180)
         endif()
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            add_library(nil_display_fixture SHARED tests/display_provider_fixture.cpp)
+            add_library(nil_display_bad_abi SHARED tests/display_provider_fixture.cpp)
+            target_compile_definitions(nil_display_bad_abi PRIVATE NIL_DISPLAY_BAD_ABI=1)
+            add_test(NAME nil.display-intrinsic-contract
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/display_intrinsic_contract.py"
+                    --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
+                    --provider $<TARGET_FILE:nil_display_fixture> --incompatible $<TARGET_FILE:nil_display_bad_abi>
+                    --llvm "${NIL_ENABLE_LLVM}")
+            set_tests_properties(nil.display-intrinsic-contract PROPERTIES LABELS "display;routes;typecheck" TIMEOUT 180)
+        endif()
         add_test(NAME nil.webview-intrinsic-contract
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/webview_intrinsic_contract.py"
                 --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>

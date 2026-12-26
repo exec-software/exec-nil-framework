@@ -9,6 +9,7 @@
 #include "ui_runtime.hpp"
 #include "game_runtime.hpp"
 #include "webview_runtime.hpp"
+#include "display_runtime.hpp"
 #include "integer_conversion.hpp"
 #include "memory_profile.hpp"
 #include "pattern_engine.hpp"
@@ -104,6 +105,7 @@ struct runtime_context {
   ny::game::Context game;
   ny::detail::FileLockRegistry file_locks;
   ny::webview::Context webview;
+  ny::display::Context display;
   struct file {
     std::unique_ptr<std::fstream> stream;
     bool readable = false;
@@ -726,6 +728,25 @@ const char *webview_text_argument(const char *text) {
 
 extern "C" {
 
+std::int32_t nyrt_display_v1(const char *operation, const char *text,
+    std::int64_t a0, std::int64_t a1, std::int64_t a2, std::int64_t a3,
+    std::int64_t a4, std::int64_t a5, std::int64_t a6, std::int64_t a7,
+    std::int64_t *value, const char **error) noexcept {
+  if (!value || !error) return 0;
+  *value = 0;
+  *error = nullptr;
+  if (!operation || !text) { *error = "display: missing text argument"; return 0; }
+  try {
+    auto result = context.display.invoke(operation, {a0, a1, a2, a3, a4, a5, a6, a7}, text);
+    if (!result.error.empty()) { set_error(error, result.error); return 0; }
+    *value = result.number;
+    return 1;
+  } catch (...) {
+    *error = "display: host operation failed";
+    return 0;
+  }
+}
+
 std::int32_t nyrt_webview_v1_configure(const char *path, std::int64_t *value, const char **error) noexcept {
   return webview_number_result(value, error, [&] { return context.webview.configure(webview_text_argument(path)); });
 }
@@ -1085,6 +1106,7 @@ void nyrt_context_end() noexcept {
   context.ui.clear();
   context.game.reset();
   context.webview.clear();
+  context.display.clear();
   context.files.clear();
   context.file_locks.clear();
   nyrt_owned_v1_unwind(0);
@@ -1110,6 +1132,7 @@ void nyrt_profile_site(const char *file, const char *function,
   context.ui.clear();
   context.game.reset();
   context.webview.clear();
+  context.display.clear();
   (void)context.profile.finish("failed", false);
   if (message != nullptr)
     std::fputs(message, stderr);

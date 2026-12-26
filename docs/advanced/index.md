@@ -112,6 +112,22 @@ tested with the backend that will ship them. `nillinker` currently accepts host
 objects and the version-matched Ny runtime, but it does not yet implement
 library search flags or a frozen general-purpose Ny ABI.
 
+The hosted Linux runtime also implements the opt-in `display.v1.*` provider
+contract. An application supplies the absolute path of a trusted native library
+to `display.v1.open_session`. Loading a library executes native code with the
+application's privileges. The ABI version and required symbols are checked
+before opening a session. One execution selects one provider and may reopen
+it after closing its session.
+
+A display call returns `Result<i64,text>`. The integer carries a handle,
+a requested field or zero for a successful action. Both the VM and LLVM
+validate each declaration against the same list in
+`nilcompiler/src/display_runtime.hpp`. Handles retain all 64 bits. Narrower
+fields are checked before conversion. The external provider owns display
+lists, submitted frames and input snapshots. Other hosts report an
+unsupported provider through `Result.Error`. The Linux runtime test
+`nil.display-intrinsic-contract` uses two test libraries and needs no desktop.
+
 ## Debug and automation surfaces
 
 - NIL includes source-line/debug metadata used by `nildebugger`.
