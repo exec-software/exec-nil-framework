@@ -303,6 +303,7 @@ See [NIL-0019](../../docs/design/NIL-0019-binding-reference-parameters.md).
 | `enum Option<T>` | `Option of type T begin choice` | executed for concrete instantiations |
 | `struct Envelope<T>` | `Envelope of type T begin record` | executed for supported field layouts |
 | `type Alias = T` | `Alias means <type>` | executed |
+| `type Reading<T: Cursor> = T::Item` | `Reading of type T meeting Cursor means T.Item` | [executed](../../tests/tools/trait_projections.py) |
 
 Every construction initialises every declared field exactly once with a
 compatible type, inherited fields included. Matrix has no field-default
@@ -355,9 +356,9 @@ first, as in Ny.
 | `impl<T: Bound> Envelope<T>` | `Envelope of type T meeting Bound begin implementation` | executed |
 | `impl<T: A + B>` several bounds | `of type T meeting A and B` | executed |
 | `T.default()` associated function | `T.default with nothing` | executed |
-| default method bodies | **no spelling** | rejected in Ny |
+| default method bodies | `begin paragraph ... end paragraph` inside a contract | executed |
 | supertraits (`: Parent`) | **no spelling** | rejected in Ny |
-| associated types | **no spelling** | rejected in Ny |
+| `type Item`, `type Item = i64`, `T::Item` | `type Item`, `type Item is number`, `T.Item` | executed |
 
 ### Extensions
 
@@ -539,7 +540,7 @@ Field default initialisers · overload sets · arrow-body functions ·
 capturing closures · native indirect calls · dynamic trait objects · generic
 class execution · generic method execution · first-class bound methods ·
 downcasts · reference and container covariance · automatic destructors ·
-postfix `?` · default trait method bodies · supertraits · associated types ·
+postfix `?` · supertraits ·
 scalar `ref` creation · nested array elements · `i8`/`i16`/`u16`/`u32`/`u64`/`f32`
 arithmetic · `any` erasure · standalone range values · inclusive ranges ·
 `do` blocks as expressions · async, channels and task handles · cross-thread

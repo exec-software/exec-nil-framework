@@ -88,6 +88,60 @@ void negative_constructed(std::vector<ny::nil_instruction> body, const std::stri
       {"SET_FIELD", {"padding"}}, {"PUSH_CONST", {"40"}}, {"SET_FIELD", {"x"}}};
   prefix.insert(prefix.end(), body.begin(), body.end()); negative_body(std::move(prefix), label);
 }
+void enum_contracts() {
+  // Class metadata belongs to the whole enum. The tag guard selects which
+  // of the declared payloads can be read from this particular local.
+  auto module = fixture();
+  module.enums.push_back({"Envelope<Base>", {{"Ready", "Base"}, {"Empty", ""}}});
+  auto &body = module.functions.back().body;
+  body = {{"NEW_STRUCT", {"Leaf"}}, {"PUSH_CONST", {"9"}}, {"SET_FIELD", {"padding"}},
+          {"PUSH_CONST", {"40"}}, {"SET_FIELD", {"x"}}, {"CLASS_UPCAST", {"Base"}},
+          {"NEW_VARIANT", {"Envelope::Ready", "1", "Envelope<Base>", "Base"}},
+          {"STORE_LOCAL", {"selected"}}, {"LOAD_LOCAL", {"selected"}},
+          {"IS_VARIANT", {"Envelope::Ready", "Envelope<Base>", "Base"}},
+          {"JMP_IF_NOT", {"done"}}, {"LOAD_LOCAL", {"selected"}},
+          {"UNWRAP_VARIANT", {"1", "Envelope<Base>", "Base"}},
+          {"CALL_METHOD", {"Base", "read", "1"}}, {"CONSOLE_WRITELN", {}},
+          {"LABEL", {"done"}}, {"RET", {}}};
+  for (bool binary : {false, true}) {
+    std::unordered_map<std::string, ny::Value> constants;
+    const auto program = parse(module, binary, constants);
+    ny::VM vm;
+    std::ostringstream output;
+    vm.setOutputStream(output);
+    vm.loadProgram(program, constants);
+    vm.execute();
+    check(output.str() == "42\n", "enum preserves checked ancestor view and virtual dispatch");
+  }
+  auto invalid = module;
+  invalid.functions.back().body[6].args[0] = "Other::Ready";
+  rejected(invalid, "constructor belongs to the declared enum");
+  invalid = module;
+  invalid.functions.back().body[6].args[3] = "Leaf";
+  rejected(invalid, "constructor payload agrees with its declared static view");
+  invalid = module;
+  invalid.enums.back().variants.push_back({"Failed", "text"});
+  invalid.functions.back().body = {{"PUSH_CONST", {"4"}},
+      {"NEW_VARIANT", {"Envelope::Failed", "1", "Envelope<Base>", "text"}},
+      {"POP", {}}, {"RET", {}}};
+  rejected(invalid, "non-class arm of a class-bearing enum still requires its declared type");
+  invalid = module;
+  invalid.functions.back().body[9].args[0] = "Envelope::Empty";
+  rejected(invalid, "match guard agrees with declared arm");
+  invalid = module;
+  invalid.functions.back().body[12].args[2] = "Leaf";
+  rejected(invalid, "enum unwrap preserves the checked static view");
+  invalid = module;
+  auto &unmatched = invalid.functions.back().body;
+  unmatched.erase(unmatched.begin() + 8, unmatched.begin() + 11);
+  rejected(invalid, "class-bearing enum unwrap requires an active arm check");
+  invalid = module;
+  auto &changed = invalid.functions.back().body;
+  changed.insert(changed.begin() + 8, {{"LOAD_LOCAL", {"selected"}}, {"STORE_LOCAL", {"other"}}});
+  changed[13].args[0] = "other";
+  rejected(invalid, "class-bearing enum unwrap must use the matched local");
+}
+
 void positives() {
   for (bool binary : {false, true}) {
     auto module = fixture(); std::unordered_map<std::string, ny::Value> constants;
@@ -227,7 +281,7 @@ void negatives() {
 }
 } // namespace
 int main() {
-  try { positives(); negatives(); }
+  try { positives(); enum_contracts(); negatives(); }
   catch (const std::exception &error) { std::cerr << "Unexpected exception: " << error.what() << '\n'; return 1; }
   if (failures) return 1;
   std::cout << "Class metadata, provenance, dispatch, alias and version contracts passed\n";

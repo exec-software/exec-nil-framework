@@ -969,6 +969,14 @@ std::shared_ptr<ast_decl> parser::parse_text_pattern_declaration(visibility_kind
 
 std::shared_ptr<ast_decl> parser::parse_declaration() {
   const auto collected_annotations = parse_leading_annotations();
+  const auto visibility = parse_visibility_modifier();
+  // Reject misplaced effect promises before any compatibility path can
+  // discard the annotations or synthesize a function for a statement.
+  for (const auto &annotation : collected_annotations) {
+    if (!annotation.has_name("effects")) continue;
+    if (!check(token_kind::fn_kw) && !check(token_kind::function_kw))
+      add_error_at_line(annotation.line, "Effect limits require a free function declaration");
+  }
 
   // Handle `end module` or stray `end` tokens which may appear in some
   // stdlib sources as an explicit module terminator. Historically some
@@ -991,9 +999,6 @@ std::shared_ptr<ast_decl> parser::parse_declaration() {
       return nullptr;
     }
   }
-
-  // stream and maps to the enum values.
-  visibility_kind visibility = parse_visibility_modifier();
 
   if (check(token_kind::identifier) && peek().lexeme == "pattern" &&
       pos_ + 1 < tokens_.size() && tokens_[pos_ + 1].kind == token_kind::identifier) {
@@ -1504,14 +1509,16 @@ parser::parse_function_declaration(visibility_kind vis, bool is_abstract,
     return_type = symbol_table_.canonicalize_type_name(type_str);
   }
 
-  // Parse optional where clause
-  auto where_constraints = parse_where_clause();
-  validate_where_parameters(generic_params, where_constraints);
-  // Merge where constraints into generic params
-  for (auto &gp : generic_params) {
-    if (where_constraints.count(gp.name)) {
-      auto &bounds = where_constraints[gp.name];
-      gp.bounds.insert(gp.bounds.end(), bounds.begin(), bounds.end());
+  // 'where T: Trait' constrains a type. Parse 'where (predicate)' below,
+  // after the function's value parameters have entered scope.
+  if (check(token_kind::where_kw) && !check_ahead(token_kind::left_paren)) {
+    auto where_constraints = parse_where_clause();
+    validate_where_parameters(generic_params, where_constraints);
+    for (auto &gp : generic_params) {
+      if (where_constraints.count(gp.name)) {
+        auto &bounds = where_constraints[gp.name];
+        gp.bounds.insert(gp.bounds.end(), bounds.begin(), bounds.end());
+      }
     }
   }
 
@@ -1565,6 +1572,15 @@ parser::parse_function_declaration(visibility_kind vis, bool is_abstract,
     symbol_table_.insert_symbol(ps);
   }
 
+  while (match(token_kind::where_kw)) {
+    ast_precondition condition;
+    condition.line = previous().line;
+    consume(token_kind::left_paren, "Expected '(' before the input condition");
+    condition.predicate = parse_expression();
+    consume(token_kind::right_paren, "Expected ')' after the input condition");
+    fn->preconditions.push_back(std::move(condition));
+  }
+
   // This pair starts a function contract only here. Ordinary assert.method
   // statements and attached property tests keep their existing grammars.
   while (check(token_kind::assert_kw) && check_ahead(token_kind::property_kw)) {
@@ -1612,8 +1628,8 @@ parser::parse_function_declaration(visibility_kind vis, bool is_abstract,
     }
   }
 
-  if (is_intrinsic && !fn->proof_clauses.empty())
-    add_error_at_line(fn->proof_clauses.front().line,
+  if (is_intrinsic && fn->has_contract())
+    add_error_at_line(fn->contract_line(),
                       "Intrinsic and interop declarations cannot carry proof clauses");
 
   // If intrinsic (or abstract) and no brace, assume no body (bodiless declaration)
@@ -1661,8 +1677,8 @@ parser::parse_function_declaration(visibility_kind vis, bool is_abstract,
         k == token_kind::module_kw || k == token_kind::import_kw ||
         k == token_kind::trait_kw || k == token_kind::annotation) {
       // Bodiless forward declaration
-      if (!fn->proof_clauses.empty())
-        add_error_at_line(fn->proof_clauses.front().line,
+      if (fn->has_contract())
+        add_error_at_line(fn->contract_line(),
                           "A proof requires a function body");
       symbol_table_.leave_scope();
       return fn;
@@ -1698,6 +1714,8 @@ parser::parse_function_declaration(visibility_kind vis, bool is_abstract,
       // Handle annotations inside VB-style function bodies (e.g. @intrinsic("..."))
       // These are not statements — parse them and attach to the function node.
       if (check(token_kind::annotation)) {
+        if (peek().lexeme == "@effects")
+          add_error(peek(), "Effect limits must precede the function declaration");
         std::string ann_str = advance().lexeme; // consume '@name'
         if (match(token_kind::left_paren)) {
           ann_str += "(";
@@ -2217,6 +2235,9 @@ parser::parse_module_declaration(visibility_kind vis) {
 
 std::shared_ptr<ast_stmt> parser::parse_statement() {
   const auto stmt_annotations = parse_leading_annotations();
+  for (const auto &annotation : stmt_annotations)
+    if (annotation.has_name("effects"))
+      add_error_at_line(annotation.line, "Effect limits cannot annotate a statement");
   if (!stmt_annotations.empty() && ny::is_debug_enabled()) {
     // Log for debugging; later phases will pick up annotations from the AST
     // or symbol table when we add those fields.
@@ -2663,6 +2684,22 @@ std::shared_ptr<ast_stmt> parser::parse_while_statement() {
   // Optionally consume 'do' keyword (e.g., "while condition do ... end while")
   match(token_kind::do_kw);
 
+  // The loop form has no result binding. Ordinary assert.method calls
+  // remain executable statements, including at the start of the body.
+  std::vector<ast_precondition> invariants;
+  while (check(token_kind::assert_kw) && check_ahead(token_kind::property_kw)) {
+    const auto start = advance();
+    advance(); // property
+    if (pattern)
+      add_error(start, "Loop invariants require an ordinary while condition");
+    consume(token_kind::left_paren, "Expected '(' before the loop invariant");
+    if (check(token_kind::right_paren) || check(token_kind::end_kw) || is_at_end())
+      add_error(peek(), "Expected a loop invariant expression");
+    else
+      invariants.push_back({parse_expression(), start.line});
+    consume(token_kind::right_paren, "Expected ')' after the loop invariant");
+  }
+
   // Parse body until 'end while'
   auto body_block = std::make_shared<ast_block_stmt>(while_tok.line);
   bool terminated = false;
@@ -2691,7 +2728,9 @@ std::shared_ptr<ast_stmt> parser::parse_while_statement() {
   if (pattern)
     return make_pattern_loop(std::move(*pattern), std::move(cond),
                              std::move(body_block), while_tok.line);
-  return std::make_shared<ast_while_stmt>(cond, body_block, while_tok.line);
+  auto loop = std::make_shared<ast_while_stmt>(cond, body_block, while_tok.line);
+  loop->invariants = std::move(invariants);
+  return loop;
 }
 
 std::shared_ptr<ast_stmt> parser::parse_for_statement() {
@@ -4924,6 +4963,7 @@ std::shared_ptr<ast_decl> parser::parse_trait_declaration(visibility_kind vis) {
   }
 
   // VB-style: trait body terminated by `end trait`
+  std::vector<ast_trait_type> associated_types;
   std::vector<std::shared_ptr<ast_function_decl>> methods;
   bool terminated = false;
   while (!is_at_end()) {
@@ -4940,10 +4980,18 @@ std::shared_ptr<ast_decl> parser::parse_trait_declaration(visibility_kind vis) {
       }
     }
 
-    if (match(token_kind::function_kw) || match(token_kind::fn_kw)) {
-      // Parse function signature (no body for now in traits, though default
-      // impls could be added later)
+    if (match(token_kind::type_kw)) {
+      const auto member = consume(token_kind::identifier, "Expected associated type name");
+      if (match(token_kind::equal)) {
+        add_error(member, "Unsupported trait member: bind the associated type in the impl");
+        parse_type_name();
+      }
+      match(token_kind::semicolon);
+      associated_types.push_back({member.lexeme, std::nullopt, member.line});
+      continue;
+    }
 
+    if (match(token_kind::function_kw) || match(token_kind::fn_kw)) {
       token fn_name_tok =
           consume(token_kind::identifier, "Expected function name");
 
@@ -5015,78 +5063,51 @@ std::shared_ptr<ast_decl> parser::parse_trait_declaration(visibility_kind vis) {
         }
       }
 
-      // Signature only (no body in trait) - look for `end function` or method
-      // is just a signature For trait methods without default impl, we parse
-      // until `end function` For signature-only declarations, check if next
-      // is another function or end trait
-      bool has_body = !is_at_end() &&
-          !check(token_kind::function_kw) && !check(token_kind::fn_kw) &&
-          !check(token_kind::end_kw);
+      auto fn = std::make_shared<ast_function_decl>(fn_name_tok.lexeme);
+      fn->params = std::move(params);
+      fn->return_type = std::move(return_type);
+      fn->generic_params = std::move(fn_gen_params);
+      fn->line = fn_name_tok.line;
+      fn->name_span = span_for_name(fn_name_tok);
+      fn->source_file = options_.filename;
 
-      if (has_body) {
-        add_error(fn_name_tok,
-                  "Default trait methods are not supported; provide a signature "
-                  "in the trait and an explicit method in each impl");
-        // VB-style function body: parse statements until `end function`
-        auto body_block = std::make_shared<ast_block_stmt>(fn_name_tok.line);
-        bool method_terminated = false;
-        while (!is_at_end()) {
-          if (check(token_kind::end_kw)) {
-            size_t save_pos = pos_;
-            advance(); // consume 'end'
-            if (check(token_kind::function_kw) || check(token_kind::fn_kw)) {
-              advance(); // consume 'function' or 'fn'
-              method_terminated = true;
-              break;
-            } else {
-              // Not 'end function', restore position and stop parsing body
-              pos_ = save_pos;
-              break;
-            }
-          }
-          const size_t statement_start = pos_;
-          auto stmt = parse_statement();
-          if (stmt) {
-            body_block->statements.push_back(stmt);
-          }
-          if (pos_ == statement_start)
-            advance();
+      // A new member or the end of the trait closes a signature. Preserve
+      // the historical explicit empty `end fn` form as a requirement.
+      if (check(token_kind::end_kw) &&
+          (check_ahead(token_kind::fn_kw) || check_ahead(token_kind::function_kw))) {
+        advance();
+        advance();
+      } else if (check(token_kind::left_brace)) {
+        fn->body = parse_block_statement(fn->params);
+      } else if (!is_at_end() && !check(token_kind::function_kw) &&
+                 !check(token_kind::fn_kw) && !check(token_kind::type_kw) &&
+                 !check(token_kind::end_kw)) {
+        symbol_table_.enter_scope();
+        for (const auto &param : fn->params)
+          symbol_table_.insert_symbol_with_context(
+              param.name, symbol_kind::variable_symbol, fn.get(), param.type_name,
+              param.is_mut, false, parser_current_module);
+        auto body = std::make_shared<ast_block_stmt>(fn->line);
+        while (!is_at_end() && !check(token_kind::end_kw)) {
+          const auto start = pos_;
+          if (auto statement = parse_statement())
+            body->statements.push_back(std::move(statement));
+          if (pos_ == start) advance();
         }
-        if (!method_terminated)
+        symbol_table_.leave_scope();
+        if (check(token_kind::end_kw) &&
+            (check_ahead(token_kind::fn_kw) || check_ahead(token_kind::function_kw))) {
+          advance();
+          advance();
+        } else {
           add_error(fn_name_tok, "Unterminated trait method; expected 'end fn'");
-        auto fn = std::shared_ptr<ast_function_decl>(
-            new ast_function_decl(fn_name_tok.lexeme));
-        fn->params = params;
-        fn->return_type = return_type;
-        fn->body = body_block;
-        fn->generic_params = fn_gen_params;
-        fn->is_pub = false;
-        fn->line = fn_name_tok.line;
-        fn->name_span = span_for_name(fn_name_tok);
-        methods.push_back(fn);
-      } else {
-        // Signature only
-        auto fn = std::shared_ptr<ast_function_decl>(
-            new ast_function_decl(fn_name_tok.lexeme));
-        fn->params = params;
-        fn->return_type = return_type;
-        fn->body = std::shared_ptr<ast_stmt>(nullptr);
-        fn->generic_params = fn_gen_params;
-        fn->is_pub = false;
-        fn->line = fn_name_tok.line;
-        fn->name_span = span_for_name(fn_name_tok);
-        methods.push_back(fn);
-        // An explicit empty `end fn` is also a signature-only declaration.
-        if (check(token_kind::end_kw) && pos_ + 1 < tokens_.size() &&
-            (tokens_[pos_ + 1].kind == token_kind::function_kw ||
-             tokens_[pos_ + 1].kind == token_kind::fn_kw)) {
-          advance();
-          advance();
         }
+        fn->body = std::move(body);
       }
+      methods.push_back(std::move(fn));
     } else {
-      add_error(peek(), "Unsupported trait member; expected a method signature "
-                        "or 'end trait'");
+      add_error(peek(), "Unsupported trait member; expected a method, "
+                        "an associated type or 'end trait'");
       advance();
     }
   }
@@ -5096,6 +5117,7 @@ std::shared_ptr<ast_decl> parser::parse_trait_declaration(visibility_kind vis) {
   bool is_pub_bool_t = (vis == visibility_kind::visibility_public);
   auto trait_decl = std::make_shared<ast_trait_decl>(
       name, generic_params, methods, is_pub_bool_t, name_tok.line);
+  trait_decl->associated_types = std::move(associated_types);
   trait_decl->name_span = span_for_name(name_tok);
   trait_decl->visibility = vis;
 
@@ -5183,6 +5205,7 @@ std::shared_ptr<ast_decl> parser::parse_impl_declaration() {
   }
 
   // VB-style: impl body terminated by `end impl`
+  std::vector<ast_trait_type> associated_types;
   std::vector<std::shared_ptr<ast_function_decl>> methods;
   bool terminated = false;
   while (!is_at_end()) {
@@ -5199,18 +5222,30 @@ std::shared_ptr<ast_decl> parser::parse_impl_declaration() {
       }
     }
 
+    // Associated bindings belong to this implementation only. Parsing a
+    // normal type alias here would leak its name into the enclosing scope.
+    if (match(token_kind::type_kw)) {
+      const auto member = consume(token_kind::identifier, "Expected associated type name");
+      if (match(token_kind::equal))
+        associated_types.push_back({member.lexeme, parse_type_name(), member.line});
+      else
+        add_error(peek(), "Expected '=' after associated type name");
+      match(token_kind::semicolon);
+      continue;
+    }
+
     // Use standard declaration parser to handle function definitions.
     // This supports annotations, visibility, and intrinsic logic uniformly.
     auto decl = parse_declaration();
     if (decl) {
       if (decl->kind == ast_node_kind::function_decl_node) {
         auto method = std::static_pointer_cast<ast_function_decl>(decl);
-        if (!method->proof_clauses.empty())
-          add_error_at_line(method->proof_clauses.front().line,
+        if (method->has_contract())
+          add_error_at_line(method->contract_line(),
                             "Only free functions can declare proof clauses");
         methods.push_back(method);
       } else {
-        add_error(previous(), "Unsupported impl member; only methods are supported");
+        add_error(previous(), "Unsupported impl member; expected a method or an associated type binding");
       }
     } else {
       // Error recovery
@@ -5220,8 +5255,10 @@ std::shared_ptr<ast_decl> parser::parse_impl_declaration() {
   if (!terminated)
     add_error(previous(), "Unterminated impl declaration; expected 'end impl'");
 
-  return std::make_shared<ast_impl_decl>(target_type, trait_name,
-                                         generic_params, methods, line);
+  auto impl = std::make_shared<ast_impl_decl>(target_type, trait_name,
+                                              generic_params, methods, line);
+  impl->associated_types = std::move(associated_types);
+  return impl;
 }
 
 // Parse a class declaration:
@@ -5378,8 +5415,8 @@ parser::parse_class_declaration(visibility_kind visibility, bool is_abstract) {
                                              member_annotations);
       if (decl) {
         auto fn = std::static_pointer_cast<ast_function_decl>(decl);
-        if (!fn->proof_clauses.empty())
-          add_error_at_line(fn->proof_clauses.front().line,
+        if (fn->has_contract())
+          add_error_at_line(fn->contract_line(),
                             "Only free functions can declare proof clauses");
         fn->is_virtual = is_virtual;
         fn->is_abstract = is_abstract_method;

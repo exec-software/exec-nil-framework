@@ -66,8 +66,20 @@ set `NIL_ENABLE_LLVM=OFF` before running the script.
 
 ## Compile and run
 
-Try the two programs included in the checkout. Run these commands from
-the repository root after building the SDK.
+Run these commands from the repository root after building the SDK. By
+default, `nilcompiler` bundles the interpreter and bytecode into a standalone
+executable for the host platform. The first example prints `Hello from Ny`
+and the second prints `Hello from Matrix`.
+
+```sh
+sdk/nilcompiler tests/smoke/hello.ny -o hello-ny
+./hello-ny
+sdk/nilcompiler tests/matrix/execution/hello.matrix -o hello-matrix
+./hello-matrix
+```
+
+Use `--no-bundle` to inspect the NIL separately or run it with another
+interpreter.
 
 ```sh
 sdk/nilcompiler --no-bundle tests/smoke/hello.ny -o hello-ny.nil
@@ -76,10 +88,9 @@ sdk/nilcompiler --no-bundle tests/matrix/execution/hello.matrix -o hello-matrix.
 sdk/nilinterpreter hello-matrix.nil
 ```
 
-You should see `Hello from Ny` and `Hello from Matrix`. To try the distance
-calculation above, save either example and substitute its filename for the
-corresponding input. With LLVM and a host C++ linker, you can also produce
-a standalone executable.
+Use `--native` to compile directly from source with LLVM and a host C++
+linker. Save the Matrix example above as `distance.matrix`. The executable
+prints `25`.
 
 ```sh
 sdk/nilcompiler --native distance.matrix -o distance
@@ -102,6 +113,30 @@ dispatch board, an inventory model and a telemetry processor. For a smaller
 example, compare the [Ny](examples/proofs/reservations.ny) and
 [Matrix](examples/proofs/reservations.matrix) implementations of a seat
 reservation rule checked at compile time.
+
+## Check program behavior
+
+Ny and Matrix share the same checks for ownership, effects and function
+contracts. Each pair of examples shows how to express one rule in both
+languages.
+
+| Rule | Ny | Matrix |
+| --- | --- | --- |
+| [Move an owned audio buffer](docs/advanced/owned-buffers.md#moves-across-branches) on a branch that returns, then use it on the path that continues. | [Downmix](examples/ownership/branches.ny) | [Downmix](examples/ownership/branches.matrix) |
+| [Limit effects](docs/language-reference/effects.md) so a shipping calculation stays free of console output, including in helpers it calls. | [Shipping](examples/effects/shipping.ny) | [Shipping](examples/effects/shipping.matrix) |
+| [Prove a caller meets a function's requirements](docs/language-reference/properties.md#proving-a-caller-meets-a-requirement) before subtracting a packet header. | [Packet length](examples/proofs/calls.ny) | [Packet length](examples/proofs/calls.matrix) |
+| Use [loop invariants](docs/language-reference/statements.md#loop-invariants) to prove a read-only array scan stays in bounds and makes progress. | [Scan](examples/proofs/scan.ny) | [Scan](examples/proofs/scan.matrix) |
+| Define an iterator with [associated types and default methods](docs/language-reference/traits.md#associated-types-and-default-methods) so each implementation can choose its item type. | [Iterator](examples/traits/iterator.ny) | [Iterator](examples/traits/iterator.matrix) |
+
+A compiler built with Z3 checks intermediate arithmetic for overflow and
+can report an input that violates a property. [Record and replay proofs](docs/tools/proof-records.md)
+with a separate cvc5 solver, or compare revisions to see whether a change
+weakens a guarantee.
+
+These features and [pattern loops](docs/language-reference/statements.md#while-a-variant-matches)
+are enabled by default. The [feature switches](docs/tools/index.md#language-feature-switches)
+let you select them independently in `nilcompiler`, `nilbuild` and `niltest`.
+Disabling proofs rejects code with proof contracts.
 
 ## Rendering examples
 

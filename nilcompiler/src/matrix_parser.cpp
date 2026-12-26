@@ -282,8 +282,9 @@ void parser::prescan_declarations() {
 
     // A name at the end of a predicate or guard can touch 'begin paragraph'.
     // It is a reference, and must never set the spelling of a later function.
-    if (here.is(kw::giving) && next.is_name() && i + 2 < tokens_.size() &&
-        tokens_[i + 2].is(kw::always))
+    if (here.is(kw::requires_) ||
+        (here.is(kw::giving) && next.is_name() && i + 2 < tokens_.size() &&
+         tokens_[i + 2].is(kw::always)))
       in_proof_header = true;
     if (here.is(kw::begin) || here.is(kw::end)) in_proof_header = false;
     if (in_proof_header && next.is(kw::begin) && i + 2 < tokens_.size() &&
@@ -318,10 +319,26 @@ void parser::prescan_declarations() {
     if (here.is_name() && next.is(kw::inherits))
       record_type(here);
 
-    // '<name> of type T begin ...' -- a generic record, choice or paragraph.
+    // A generic declaration has a parameter clause between the name and
+    // its kind. Skip names, bounds and separators, but don't register a
+    // generic paragraph or an implementation target as a new type.
     if (here.is_name() && next.is(kw::of) && i + 2 < tokens_.size() &&
-        tokens_[i + 2].is(kw::type))
+        tokens_[i + 2].is(kw::type)) {
       record(here);
+      size_t tail = i + 3;
+      while (tail < tokens_.size() &&
+             (tokens_[tail].is_name() || tokens_[tail].is(kw::meeting) ||
+              tokens_[tail].is(kw::and_) || tokens_[tail].is(kw::type) ||
+              tokens_[tail].kind == matrix::token_kind::comma))
+        ++tail;
+      if (tail + 1 < tokens_.size() &&
+          (tokens_[tail].is(kw::inherits) || tokens_[tail].is(kw::means) ||
+           (tokens_[tail].is(kw::begin) &&
+            (tokens_[tail + 1].is(kw::record) || tokens_[tail + 1].is(kw::choice) ||
+             tokens_[tail + 1].is(kw::class_) || tokens_[tail + 1].is(kw::contract)))))
+        // A real type takes precedence over an earlier value in the pre-scan.
+        declared_types_[here.key] = here.lexeme;
+    }
 
     // 'field <name> as', 'value|variable|constant <name>', 'allocate <name> as'
     if ((here.is(kw::field) || here.is(kw::value) || here.is(kw::variable) ||
@@ -1044,6 +1061,16 @@ parser::parse_paragraph(bool is_public, int line, const std::string &name,
       return_type && *return_type == "i64")
     return_type = std::string("i32");
 
+  // At a paragraph header, 'requires' describes the inputs a caller must
+  // supply. Book and library authority declarations have a separate grammar.
+  std::vector<ny::ast_precondition> preconditions;
+  while (match(kw::requires_)) {
+    const auto condition_line = previous().line;
+    if (context != paragraph_context::free)
+      error(previous(), "only free paragraphs can declare proof clauses");
+    preconditions.push_back({parse_expression(), condition_line});
+  }
+
   // 'giving' binds the output, 'always' states its property and 'provided'
   // guards the claim. Only the predicate can refer to this clause's output.
   std::vector<ny::ast_proof_clause> proof_clauses;
@@ -1087,15 +1114,12 @@ parser::parse_paragraph(bool is_public, int line, const std::string &name,
     params.insert(params.begin(), receiver);
   }
 
-  const bool body_forbidden = context == paragraph_context::contract_member;
-  const bool body_optional = body_forbidden || is_abstract;
+  const bool body_optional = context == paragraph_context::contract_member || is_abstract;
 
   std::shared_ptr<ny::ast_stmt> body;
   if (check(kw::begin)) {
-    if (body_forbidden)
-      error(peek(), "a contract member is a signature and has no body",
-            "default method bodies are rejected in Ny, so Matrix has no "
-            "spelling for one");
+    if (context == paragraph_context::contract_member && is_abstract)
+      error(peek(), "an abstract contract member cannot have a default body");
     advance(); // 'begin'
     if (!expect(kw::paragraph, "after 'begin'")) return nullptr;
     body = parse_block(kw::paragraph);
@@ -1125,6 +1149,7 @@ parser::parse_paragraph(bool is_public, int line, const std::string &name,
       std::vector<ny::ast_generic_param>{}, is_public, line,
       std::vector<ny::ast_annotation>{}, is_virtual, is_abstract, is_override);
   decl->source_file = filename_;
+  decl->preconditions = std::move(preconditions);
   decl->proof_clauses = std::move(proof_clauses);
   return decl;
 }
@@ -1301,7 +1326,7 @@ std::vector<ny::ast_annotation> parser::parse_annotations() {
       annotation.name.replace(at, 1, "::");
     for (const auto *builtin : {"intrinsic", "interop", "inline", "test", "if_test_mode",
                                 "ai_context", "doc", "category", "performance", "deprecated",
-                                "generate", "property", "example", "integration", "suite"}) {
+                                "generate", "property", "example", "integration", "suite", "effects"}) {
       if (fold_key(annotation.name) == fold_key(builtin)) { annotation.name = builtin; break; }
     }
     const auto parsed_name = ny::parse_annotation_arguments("scope::" + annotation.name);
@@ -1318,6 +1343,12 @@ std::vector<ny::ast_annotation> parser::parse_annotations() {
       if (word == "true" || word == "false" || word == "yes" || word == "no") {
         argument.kind = "boolean";
         argument.value = word == "true" || word == "yes" ? "true" : "false";
+      }
+    }
+    if (annotation.name == "effects") {
+      for (auto &argument : parsed.arguments) if (argument.kind == "symbol") {
+        const auto name = fold_key(argument.value);
+        if (name == "none" || name == "output") argument.value = name;
       }
     }
     if (!parsed.error.empty()) error(opening, "invalid annotation arguments: " + parsed.error);
@@ -1503,18 +1534,15 @@ std::shared_ptr<ny::ast_decl> parser::parse_declaration() {
     }
     const kw closing = peek(1).is(kw::extension) ? kw::extension
                                                  : kw::implementation;
-    return parse_implementation(line, target_name == name
-                                          ? resolve_name(name) : target_name,
-                                std::move(generics), contract, closing);
+    return parse_implementation(line, target_name, std::move(generics),
+                                contract, closing);
   }
   if (check(kw::begin) &&
       (peek(1).is(kw::implementation) || peek(1).is(kw::extension))) {
     refuse_annotations("an implementation or extension");
     const kw closing = peek(1).is(kw::extension) ? kw::extension
                                                  : kw::implementation;
-    return parse_implementation(line, target_name == name
-                                          ? resolve_name(name) : target_name,
-                                std::move(generics), std::nullopt, closing);
+    return parse_implementation(line, target_name, std::move(generics), std::nullopt, closing);
   }
 
   if (match(kw::means)) {
@@ -1524,7 +1552,7 @@ std::shared_ptr<ny::ast_decl> parser::parse_declaration() {
     skip_terminators();
     if (!target) return nullptr;
     return named(std::make_shared<ny::ast_type_alias_decl>(
-        nil_symbol(name), *target, std::vector<ny::ast_generic_param>{},
+        nil_symbol(name), *target, std::move(generics),
         is_public, line), name_token);
   }
 
@@ -1710,14 +1738,15 @@ parser::parse_class(bool is_public, bool is_abstract, int line,
   return decl;
 }
 
-// '<name> begin contract' ... 'end contract'. Members are signatures only:
-// default bodies are rejected in Ny and therefore have no Matrix spelling.
+// A contract can declare an associated type, require a paragraph or
+// provide its default body with the usual 'begin paragraph' spelling.
 std::shared_ptr<ny::ast_decl>
 parser::parse_contract(bool is_public, int line, const std::string &name,
                        std::vector<ny::ast_generic_param> generics) {
   advance(); // 'begin'
   advance(); // 'contract'
 
+  std::vector<ny::ast_trait_type> associated_types;
   std::vector<std::shared_ptr<ny::ast_function_decl>> methods;
   for (;;) {
     skip_terminators();
@@ -1729,15 +1758,28 @@ parser::parse_contract(bool is_public, int line, const std::string &name,
       advance(); advance(); skip_terminators();
       break;
     }
+    if (match(kw::type)) {
+      if (!peek().is_name()) {
+        expected_name("after 'type' in a contract");
+        continue;
+      }
+      const auto &member = advance();
+      associated_types.push_back({nil_symbol(member.lexeme), std::nullopt, member.line});
+      if (match(kw::is)) {
+        error(previous(), "bind the associated type in the implementation");
+        parse_type();
+      }
+      continue;
+    }
     const size_t before = pos_;
     if (auto method = parse_member(paragraph_context::contract_member))
       methods.push_back(method);
     if (pos_ == before) advance();
   }
-  return std::make_shared<ny::ast_trait_decl>(resolve_name(name),
-                                              std::move(generics),
-                                              std::move(methods), is_public,
-                                              line);
+  auto decl = std::make_shared<ny::ast_trait_decl>(
+      resolve_name(name), std::move(generics), std::move(methods), is_public, line);
+  decl->associated_types = std::move(associated_types);
+  return decl;
 }
 
 // 'begin implementation' and 'begin extension' both lower to an impl block.
@@ -1752,6 +1794,7 @@ parser::parse_implementation(int line, const std::string &target,
   advance(); // 'begin'
   advance(); // 'implementation' or 'extension'
 
+  std::vector<ny::ast_trait_type> associated_types;
   std::vector<std::shared_ptr<ny::ast_function_decl>> methods;
   for (;;) {
     skip_terminators();
@@ -1764,6 +1807,18 @@ parser::parse_implementation(int line, const std::string &target,
     if (check(kw::end) && peek(1).is(closing_kind)) {
       advance(); advance(); skip_terminators();
       break;
+    }
+    if (match(kw::type)) {
+      if (!peek().is_name()) {
+        expected_name("after 'type' in an implementation");
+        continue;
+      }
+      const auto &member = advance();
+      if (expect(kw::is, "after an associated type name")) {
+        if (auto type = parse_type())
+          associated_types.push_back({nil_symbol(member.lexeme), std::move(type), member.line});
+      }
+      continue;
     }
     if (check(kw::field)) {
       // An extension may not add a field: that is a storage-layout change,
@@ -1779,9 +1834,21 @@ parser::parse_implementation(int line, const std::string &target,
       methods.push_back(method);
     if (pos_ == before) advance();
   }
-  return std::make_shared<ny::ast_impl_decl>(target, std::move(contract),
-                                             std::move(generics),
-                                             std::move(methods), line);
+  // Both named contracts and inherent methods need the complete receiver
+  // type for specialization, including the native self parameter.
+  auto receiver = target.find('<') == std::string::npos ? resolve_name(target) : target;
+  if (!generics.empty()) {
+    receiver += "<";
+    for (size_t i = 0; i < generics.size(); ++i) {
+      if (i) receiver += ", ";
+      receiver += generics[i].name;
+    }
+    receiver += ">";
+  }
+  auto decl = std::make_shared<ny::ast_impl_decl>(
+      receiver, std::move(contract), std::move(generics), std::move(methods), line);
+  decl->associated_types = std::move(associated_types);
+  return decl;
 }
 
 // ---------------------------------------------------------------------------
@@ -2136,6 +2203,8 @@ parser::finish_intrinsic(bool is_public, int line, const std::string &name,
   if (match(kw::receives)) params = parse_parameters(param_names);
   std::optional<std::string> return_type = std::string("void");
   if (match(kw::returns)) return_type = parse_type();
+  if (check(kw::requires_) || check(kw::giving))
+    error(peek(), "intrinsic declarations cannot carry proof clauses");
   skip_terminators();
   auto decl = std::make_shared<ny::ast_function_decl>(
       resolve_name(name), params, return_type, nullptr,
@@ -2373,11 +2442,26 @@ std::shared_ptr<ny::ast_stmt> parser::parse_repeat() {
       expect(kw::is, "after the loop pattern");
     }
     auto condition = parse_expression();
+    std::vector<ny::ast_precondition> invariants;
+    skip_terminators();
+    while (match(kw::always)) {
+      const auto &start = previous();
+      if (pattern)
+        error(start, "loop invariants require an ordinary 'repeat while' condition");
+      if (at_end() || check(kw::end) || check(kw::always) ||
+          check(matrix::token_kind::statement_end))
+        error(peek(), "expected a loop invariant after 'always'");
+      else
+        invariants.push_back({parse_expression(), start.line});
+      skip_terminators();
+    }
     auto body = parse_block(kw::repeat);
     if (pattern)
       return ny::make_pattern_loop(std::move(*pattern), std::move(condition),
                                    std::move(body), line);
-    return std::make_shared<ny::ast_while_stmt>(condition, body, line);
+    auto loop = std::make_shared<ny::ast_while_stmt>(condition, body, line);
+    loop->invariants = std::move(invariants);
+    return loop;
   }
 
   if (match(kw::forever)) {
@@ -2484,6 +2568,9 @@ std::shared_ptr<ny::ast_stmt> parser::parse_statement() {
   if ((peek().is_name() && peek(1).is(kw::begin) && peek(2).is(kw::test)) ||
       check(kw::note) || check(matrix::token_kind::annotation)) {
     const auto annotations = parse_annotations();
+    for (const auto &annotation : annotations)
+      if (annotation.has_name("effects"))
+        error(start, "Effect limits require a module-level paragraph");
     if (peek().is_name() && peek(1).is(kw::begin) && peek(2).is(kw::test)) {
       const auto name = advance();
       auto test = std::static_pointer_cast<ny::ast_test_block>(parse_test(name.line, name.lexeme));

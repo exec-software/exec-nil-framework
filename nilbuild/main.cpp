@@ -1,4 +1,5 @@
 #include "../common/standard_streams.hpp"
+#include "../common/compiler_feature_options.hpp"
 #include "project_format.hpp"
 #include "../common/content_digest.hpp"
 #include "../common/private_directory.hpp"
@@ -33,6 +34,7 @@ using nilbuild::json;
 namespace {
 constexpr std::size_t manifest_limit = 1024 * 1024;
 struct options {
+  nil::detail::compiler_feature_options features;
   std::string command;
   std::optional<std::string> project, sdk, compiler, interpreter, tester;
   std::string target = "vm";
@@ -58,6 +60,7 @@ constexpr const char *ORIGINAL_EDITION = "original";
 const std::vector<std::string> KNOWN_EDITIONS = {ORIGINAL_EDITION, "2026"};
 
 struct project {
+  nil::detail::compiler_feature_options features;
   fs::path file, directory, entry, output_directory;
   std::string name;
   std::vector<fs::path> include_paths, references;
@@ -177,6 +180,7 @@ project load_project(const fs::path &file, const options &opts, const fs::path &
   if (string_value(data.at("schema"), "schema") != "nil.project.v1")
     throw std::runtime_error("project schema must be 'nil.project.v1'");
   project result;
+  result.features = opts.features;
   result.file = file; result.directory = file.parent_path();
   result.manifest_digest = nil::detail::content_digest(contents);
   if (data.object.count("projectReferences")) {
@@ -313,6 +317,8 @@ void usage() {
       "  --entry FILE         init entrypoint (default: src/main.matrix)\n"
       "  --help               Show help\n"
       "  --version            Show product version\n\n"
+      "Language features for check, build, run and test:\n"
+      << nil::detail::compiler_feature_help << '\n' <<
       "New project files and build state use NILData. JSON/YAML project formats\n"
       "remain available for compatibility. Builds always analyze current inputs;\n"
       "unchanged artifacts skip compilation. Project references build first.\n"
@@ -333,6 +339,12 @@ options parse_options(int argc, char **argv) {
       if (result.command != "run") throw std::runtime_error("program arguments require run");
       while (++i < argc) result.program_arguments.push_back(argv[i]);
       break;
+    }
+    if (result.features.parse(option)) {
+      if (result.command != "check" && result.command != "build" &&
+          result.command != "run" && result.command != "test")
+        throw std::runtime_error(option + " requires check, build, run or test");
+      continue;
     }
     if (option == "-j") option = "--jobs";
     if (!seen.insert(option).second && option != "--test-id") throw std::runtime_error("duplicate option: " + option);
@@ -422,6 +434,7 @@ fs::path self_path(const char *argument, const fs::path &caller) {
   return nil::detail::running_executable_path(argument, caller);
 }
 void add_project_arguments(std::vector<std::string> &args, const project &value) {
+  value.features.append_to(args);
   if (value.sdk) { args.push_back("--sdk-path"); args.push_back(value.sdk->string()); }
   for (const auto &root : value.include_paths) { args.push_back("-I"); args.push_back(root.string()); }
 }
@@ -775,6 +788,16 @@ std::string build_key(const project &value, const build_task &task, const std::v
   auto description = describe(value);
   description.object["schema"] = json::str("nil.build.inputs.v1");
   description.object["target"] = json::str(task.native ? "native" : "vm");
+  // Cache the effective policy, independent of option order and repetition.
+  const auto &policy = value.features.effective;
+  auto features = json::map();
+  features.object["associatedTypes"] = json::flag(policy.associated_types);
+  features.object["traitDefaults"] = json::flag(policy.trait_defaults);
+  features.object["branchOwnership"] = json::flag(policy.branch_ownership);
+  features.object["patternLoops"] = json::flag(policy.pattern_loops);
+  features.object["effects"] = json::flag(policy.effects);
+  features.object["proofs"] = json::flag(policy.proofs);
+  description.object["features"] = std::move(features);
 #if defined(__APPLE__)
 #if defined(__aarch64__) || defined(__arm64__)
   description.object["hostArchitecture"] = json::str("arm64");

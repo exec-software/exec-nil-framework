@@ -79,6 +79,78 @@ void reject(Change change) {
   throw std::runtime_error("invalid isolated worker contract was accepted");
 }
 
+void effect_closures() {
+  auto graph = module();
+  graph.functions[0].annotations = {"@effects(none)"};
+  ny::nil_function sink;
+  sink.name = "sink";
+  sink.return_type = "void";
+  sink.annotations = {"@effects(output)"};
+  sink.body = {{"PUSH_CONST", {"7"}}, {"CALL", {"worker", "1"}},
+               {"CALL", {"println", "1"}}, {"RET", {}}};
+  graph.functions.push_back(sink);
+  const auto workers = ny::collect_nil_parallel_workers(graph);
+  require(workers.size() == 1 && workers.count("worker"),
+          "effect declarations must not register additional LLVM workers");
+  reject([](auto &value) { value.functions[0].annotations = {"@effects(output)"}; });
+
+  // The worker and its caller are now ordinary scalar functions. Add a
+  // recursive edge and an unannotated helper shared by both limits.
+  graph.functions.erase(graph.functions.begin() + 1);
+  auto &caller = graph.functions[0];
+  caller.body.insert(caller.body.end() - 1, {"CALL", {"helper", "1"}});
+  auto helper = caller;
+  helper.name = "helper";
+  helper.annotations.clear();
+  helper.body[2].args[0] = "worker";
+  graph.functions.push_back(helper);
+  require(ny::collect_nil_parallel_workers(graph).empty(), "recursion became a parallel worker");
+  const auto fails = [&](const auto &change) {
+    auto copy = graph;
+    change(copy);
+    try { ny::validate_nil_parallel_contract(copy); }
+    catch (const std::runtime_error &error) {
+      require(std::string(error.what()).find("NIL effect contract") != std::string::npos,
+              "expected a specific NIL effect diagnostic");
+      return;
+    }
+    throw std::runtime_error("invalid NIL effect closure was accepted");
+  };
+  for (const auto &bad : {"@effects", "@effects()", "@effects(console)", "@effects(none,output)",
+                          "@effects(\"none\")", "@effects(none) trailing", "@effects=output"})
+    fails([&](auto &copy) { copy.functions[0].annotations = {bad}; });
+  fails([](auto &copy) { copy.functions[0].annotations.emplace_back("@effects(none)"); });
+  fails([](auto &copy) { copy.functions[2].annotations = {"@effects(output)"}; });
+  fails([](auto &copy) { copy.functions[2].annotations = {" @interop(\"io\")"}; });
+  fails([](auto &copy) { copy.functions[2].params[0] = "value:text"; });
+  fails([](auto &copy) { copy.functions[2].return_type = "ptr<i64>"; });
+  fails([](auto &copy) { copy.functions[2].body.push_back({"STORE_GLOBAL", {"value"}}); });
+  fails([](auto &copy) { copy.functions[2].body[2] = {"CALL", {"println", "1"}}; });
+  fails([](auto &copy) { copy.functions[1].body[2].args[1] = "2"; });
+  fails([](auto &copy) { copy.functions[1].body[2].args[0] = "panic"; });
+  fails([](auto &copy) { copy.functions[1].body.push_back({"STORE_LOCAL", {"println"}}); });
+  fails([](auto &copy) {
+    // A declared function takes precedence over the builtin spelling.
+    auto declared = copy.functions[2];
+    declared.name = "println";
+    declared.body[1] = {"LOAD_GLOBAL", {"counter"}};
+    copy.functions.push_back(declared);
+  });
+  fails([](auto &copy) { copy.functions[2].body[2] = {"JMP", {"outside"}}; });
+  fails([](auto &copy) { copy.functions[2].body.pop_back(); });
+  fails([](auto &copy) {
+    copy.functions[2].body = {{"JMP_IF", {"skip"}}, {"PUSH_CONST", {"0"}},
+                              {"STORE_LOCAL", {"counter"}}, {"LABEL", {"skip"}},
+                              {"LOAD_LOCAL", {"counter"}}, {"RET", {}}};
+  });
+  graph.functions[2].body = {{"JMP_IF", {"left"}}, {"PUSH_CONST", {"0"}},
+                             {"STORE_LOCAL", {"counter"}}, {"JMP", {"done"}},
+                             {"LABEL", {"left"}}, {"PUSH_CONST", {"1"}},
+                             {"STORE_LOCAL", {"counter"}}, {"LABEL", {"done"}},
+                             {"LOAD_LOCAL", {"counter"}}, {"RET", {}}};
+  ny::validate_nil_parallel_contract(graph);
+}
+
 void flat_annotation_rejections() {
   ny::Instruction worker{ny::Opcode::LABEL, {"worker"}};
   worker.is_function_entry = true;
@@ -178,6 +250,7 @@ int main() try {
   reject([](auto &value) { value.functions[0].body.insert(value.functions[0].body.begin(), {"CAST", {"ptr<i64>"}}); });
   reject([](auto &value) { value.functions[1].body[0].args[2] = "i32"; });
   reject([](auto &value) { value.functions.push_back(value.functions[0]); });
+  effect_closures();
   flat_annotation_rejections();
   std::cout << "parallel runtime: overlap, isolation, joined failures, scalar words and rejection contracts passed\n";
   return 0;

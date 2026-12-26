@@ -995,41 +995,43 @@ builtin_impl_target(const std::string &name) {
   return std::nullopt;
 }
 
+std::string codegen::queue_impl_method_specialization(
+    const std::string &method_name, const std::vector<std::string> &type_args,
+    const ast_impl_decl *impl, const ast_function_decl *method) {
+  const auto &owner = impl->checked_type_owner;
+  std::string label = sanitize_identifier(owner) + "__" + method_name;
+  for (const auto &arg : type_args)
+    label += "__" + sanitize_identifier(arg);
+  pending_impl_specializations_.push_back(
+      {owner, label, method_name, type_args, impl, method});
+  return label;
+}
+
 const ast_impl_decl *
 codegen::lookup_generic_impl(const std::string &target_type,
-                             const std::string &method_name) {
-  const auto find_method_impl = [&](const std::string &lookup_name) {
-    auto found = generic_impl_decls_.find(lookup_name);
-    if (found == generic_impl_decls_.end())
-      return static_cast<const ast_impl_decl *>(nullptr);
-    // Prefer the most recently declared matching impl, preserving the old
-    // behavior when a project deliberately repeats a method.
-    for (auto impl = found->second.rbegin(); impl != found->second.rend();
-         ++impl) {
-      if (lookup_impl_method(*impl, method_name))
-        return *impl;
+                             const std::string &method_name,
+                             const std::string &module) {
+  const auto base = target_type.substr(0, target_type.find('<'));
+  auto found = generic_impl_decls_.end();
+  if (!module.empty() && base.find("::") == std::string::npos)
+    found = generic_impl_decls_.find(module + "::" + base);
+  if (found == generic_impl_decls_.end())
+    found = generic_impl_decls_.find(base);
+  // A short imported spelling can identify one receiver. Never strip an
+  // explicit owner or let registration order break a tie between modules.
+  if (found == generic_impl_decls_.end() && base.find("::") == std::string::npos) {
+    const std::string suffix = "::" + base;
+    for (auto it = generic_impl_decls_.begin(); it != generic_impl_decls_.end(); ++it) {
+      const auto &key = it->first;
+      if (key.size() <= suffix.size() || key.compare(key.size() - suffix.size(), suffix.size(), suffix))
+        continue;
+      if (found != generic_impl_decls_.end()) return nullptr;
+      found = it;
     }
-    return static_cast<const ast_impl_decl *>(nullptr);
-  };
-
-  if (const auto *impl = find_method_impl(target_type))
-    return impl;
-
-  // Try stripping type parameters (e.g., "vec<i32>" -> "vec")
-  std::string base = target_type;
-  size_t lt = base.find('<');
-  if (lt != std::string::npos) {
-    base = base.substr(0, lt);
-    if (const auto *impl = find_method_impl(base))
-      return impl;
   }
-  // Try stripping module qualifier (e.g., "core::vec" -> "vec")
-  size_t colon = base.rfind("::");
-  if (colon != std::string::npos) {
-    std::string unqualified = base.substr(colon + 2);
-    if (const auto *impl = find_method_impl(unqualified))
-      return impl;
-  }
+  if (found == generic_impl_decls_.end()) return nullptr;
+  for (auto impl = found->second.rbegin(); impl != found->second.rend(); ++impl)
+    if (lookup_impl_method(*impl, method_name)) return *impl;
   return nullptr;
 }
 
@@ -1133,6 +1135,7 @@ std::string codegen::materialize_struct_schema(const std::string &raw_type,
     field_substitutions[declaration->generic_params[index].name] = argument;
   }
   concrete_name += ">";
+  specialize_associated_types(field_substitutions);
 
   nil_struct_def definition;
   definition.name = concrete_name;
@@ -1641,11 +1644,14 @@ public:
             return substitute_nil_type_name(field.type_name, substitutions);
       return std::nullopt;
     }
-    auto field_substitutions = substitutions;
+    // The receiver was already specialized in the caller. Bind its fields
+    // in a fresh scope so an outer T::Item cannot capture this record's T.
+    std::map<std::string, std::string> field_substitutions;
     if (generic && generic->type_args.size() == declaration->generic_params.size()) {
       for (std::size_t index = 0; index < generic->type_args.size(); ++index)
         field_substitutions[declaration->generic_params[index].name] =
             generic->type_args[index];
+      cg_.specialize_associated_types(field_substitutions);
     }
     for (const auto &field : declaration->fields) {
       if (field.name == field_name)
@@ -2142,6 +2148,11 @@ public:
     }
     case ast_node_kind::while_stmt_node: {
       const auto &while_s = static_cast<const ast_while_stmt &>(s);
+      if (!while_s.invariants.empty() && !while_s.checked_invariants) {
+        cg_.reject_codegen_construct(while_s.invariants.front().line, "Unverified loop invariant",
+                                    "prove the loop invariants before generating NIL");
+        break;
+      }
       std::string start = new_label("L_while_start");
       std::string end = new_label("L_while_end");
       // start label
@@ -3112,7 +3123,7 @@ public:
       if (!declaration && separator != std::string::npos) {
         const std::string receiver = name.substr(0, separator);
         const std::string method = name.substr(separator + 2);
-        if (const auto *impl = cg_.lookup_generic_impl(receiver, method))
+        if (const auto *impl = cg_.lookup_generic_impl(receiver, method, current_module_))
           declaration = cg_.lookup_impl_method(impl, method);
       }
       if (declaration)
@@ -3656,7 +3667,12 @@ public:
       // Check if this identifier refers to a named function used as a value
       // (fn-as-value, e.g. router.get("/ping", ping_handler))
       const auto fqn = resolved_function_name(id);
-      if (cg_.lookup_function_decl(fqn)) {
+      if (const auto *target = cg_.lookup_function_decl(fqn)) {
+        if (!target->preconditions.empty()) {
+          cg_.reject_codegen_construct(id.line, "function with preconditions cannot escape",
+                                       "call it directly or use a total wrapper");
+          break;
+        }
         push_instr("PUSH_FN_PTR", {mangle_fully(fqn)}, id.line);
         break;
       }
@@ -4020,10 +4036,8 @@ public:
                 "provide a matching generic trait implementation");
             break;
           }
-          cg_.queue_impl_method_specialization(base, member.member_name,
-                                               parsed->type_args, impl, method);
-          for (const auto &argument : parsed->type_args)
-            callee_name += "__" + cg_.sanitize_identifier(argument);
+          callee_name = cg_.queue_impl_method_specialization(
+              member.member_name, parsed->type_args, impl, method);
         } else if (!cg_.lookup_function_decl(base + "::" + member.member_name)) {
           cg_.reject_codegen_construct(ce.line,
               "associated trait method has no concrete implementation for '" + receiver + "'",
@@ -4085,7 +4099,7 @@ public:
           // Check if this is a generic impl static method call (e.g.,
           // vec::new())
           if (auto *impl =
-                  cg_.lookup_generic_impl(obj_id.name, ma.member_name)) {
+                  cg_.lookup_generic_impl(obj_id.name, ma.member_name, current_module_)) {
             if (auto *method = cg_.lookup_impl_method(impl, ma.member_name)) {
               // Determine type args from explicit type_args or context
               std::vector<std::string> type_args = ce.type_args;
@@ -4126,16 +4140,8 @@ public:
                 // Queue specialization
                 ny::diag_debug("[codegen] Queueing impl specialization for " +
                                obj_id.name + "::" + ma.member_name);
-                cg_.queue_impl_method_specialization(
-                    obj_id.name, ma.member_name, type_args, impl, method);
-
-                // Build mangled call name: type__typeargs___method
-                std::string mangled_name = cg_.sanitize_identifier(obj_id.name);
-                mangled_name += "__" + ma.member_name;
-                for (const auto &arg : type_args) {
-                  mangled_name += "__" + cg_.sanitize_identifier(arg);
-                }
-                // mangled_name += "___" + ma.member_name;
+                const auto mangled_name = cg_.queue_impl_method_specialization(
+                    ma.member_name, type_args, impl, method);
 
                 // Emit args and call (static method, no self)
                 for (const auto &arg : ce.args)
@@ -4301,77 +4307,17 @@ public:
           // specialized function is queued and called with a matching mangled
           // name.
           bool dispatched_via_specialization = false;
-          if (receiver_type.find('<') != std::string::npos) {
-            // Parse "module::Base<Arg1,Arg2>" -> base="Base", args=[...]
-            std::string rtype = receiver_type;
-            auto bracket = rtype.find('<');
-            std::string base_part = rtype.substr(0, bracket);
-            std::string args_part = rtype.substr(bracket + 1);
-            if (!args_part.empty() && args_part.back() == '>')
-              args_part.pop_back();
-            // Strip module prefix from base (keep last component)
-            auto colon2 = base_part.rfind("::");
-            if (colon2 != std::string::npos)
-              base_part = base_part.substr(colon2 + 2);
-            // Split type args by comma (handles nested generics via depth)
-            std::vector<std::string> type_args;
-            {
-              std::string cur;
-              int depth = 0;
-              for (char c : args_part) {
-                if (c == '<') {
-                  ++depth;
-                  cur += c;
-                } else if (c == '>') {
-                  --depth;
-                  cur += c;
-                } else if (c == ',' && depth == 0) {
-                  while (!cur.empty() && cur.front() == ' ')
-                    cur.erase(0, 1);
-                  while (!cur.empty() && cur.back() == ' ')
-                    cur.pop_back();
-                  if (!cur.empty())
-                    type_args.push_back(cur);
-                  cur.clear();
-                } else {
-                  cur += c;
-                }
-              }
-              while (!cur.empty() && cur.front() == ' ')
-                cur.erase(0, 1);
-              while (!cur.empty() && cur.back() == ' ')
-                cur.pop_back();
-              if (!cur.empty())
-                type_args.push_back(cur);
-            }
-            if (!type_args.empty()) {
-              if (auto *impl =
-                      cg_.lookup_generic_impl(base_part, ma.member_name)) {
-                if (auto *method =
-                        cg_.lookup_impl_method(impl, ma.member_name)) {
-                  cg_.queue_impl_method_specialization(
-                      base_part, ma.member_name, type_args, impl, method);
-                  // Build name using specialization format:
-                  // base__method__typeargs
-                  std::string spec_name = cg_.sanitize_identifier(base_part);
-                  spec_name += "__" + ma.member_name;
-                  for (const auto &ta : type_args)
-                    spec_name += "__" + cg_.sanitize_identifier(ta);
-                  emit_expr(*ma.object);
-                  for (const auto &arg : ce.args)
-                    emit_expr(*arg);
-                  if (ny::is_debug_enabled()) {
-                    std::fprintf(
-                        stderr,
-                        "[codegen] Emit generic method call '%s' -> '%s'\n",
-                        ma.member_name.c_str(), spec_name.c_str());
-                  }
-                  push_instr("CALL",
-                             {spec_name, std::to_string(ce.args.size() + 1)},
-                             ce.line);
-                  dispatched_via_specialization = true;
-                }
-              }
+          if (const auto parsed = parse_generic_type_name(receiver_type)) {
+            if (const auto *impl = cg_.lookup_generic_impl(
+                    parsed->base_name, ma.member_name, current_module_)) {
+              const auto *method = cg_.lookup_impl_method(impl, ma.member_name);
+              const auto label = cg_.queue_impl_method_specialization(
+                  ma.member_name, parsed->type_args, impl, method);
+              emit_expr(*ma.object);
+              for (const auto &arg : ce.args)
+                emit_expr(*arg);
+              push_instr("CALL", {label, std::to_string(ce.args.size() + 1)}, ce.line);
+              dispatched_via_specialization = true;
             }
           }
 
@@ -4466,7 +4412,7 @@ public:
           }
 
           // Check if this is a call to a generic impl method (e.g., vec::new())
-          if (auto *impl = cg_.lookup_generic_impl(type_name, method_name)) {
+          if (auto *impl = cg_.lookup_generic_impl(type_name, method_name, current_module_)) {
             if (auto *method = cg_.lookup_impl_method(impl, method_name)) {
               // Determine type args - for now use type_args if provided,
               // otherwise try to infer from context (call expression's inferred
@@ -4512,16 +4458,8 @@ public:
                                  type_name + "::" + method_name +
                                  " args=" + type_args[0]);
                 }
-                cg_.queue_impl_method_specialization(type_name, method_name,
-                                                     type_args, impl, method);
-
-                // Build mangled call name
-                // Build mangled call name: Type__Method__Args
-                std::string mangled_name = cg_.sanitize_identifier(type_name);
-                mangled_name += "__" + method_name;
-                for (const auto &arg : type_args) {
-                  mangled_name += "__" + cg_.sanitize_identifier(arg);
-                }
+                const auto mangled_name = cg_.queue_impl_method_specialization(
+                    method_name, type_args, impl, method);
 
                 // Emit args and call
                 for (const auto &arg : ce.args)
@@ -4660,6 +4598,12 @@ public:
         const auto name = resolved_function_name(id);
         const auto *declaration = cg_.lookup_function_decl(name);
         if (declaration) {
+          if (!declaration->preconditions.empty() &&
+              (!ce.checked_preconditions || !id.resolved_function_name || !declaration->checked_proofs)) {
+            cg_.reject_codegen_construct(ce.line, "unproved call to '" + name + "'",
+                                         "prove its preconditions before generating NIL");
+            break;
+          }
           call_declaration = declaration;
           if (native_dispatch_annotation_count(*declaration) == 1)
             native_call_declaration = declaration;
@@ -5181,7 +5125,7 @@ public:
                        fname.c_str(), mangled.c_str());
         }
         push_instr("CALL", {mangled, std::to_string(effective_arg_count)},
-                   ce.line);
+                   ce.line, ce.checked_preconditions);
       }
       break;
     }
@@ -6317,7 +6261,7 @@ public:
                                          ? aggregate_fqn
                                          : aggregate_fqn.substr(separator + 2);
     if (cg_.lookup_function_decl(written_name + "::" + member)) return false;
-    if (cg_.lookup_generic_impl(written_name, member)) return false;
+    if (cg_.lookup_generic_impl(written_name, member, current_module_)) return false;
     auto declared = cg_.aggregate_member_names(aggregate_fqn);
     if (declared.empty()) declared = cg_.aggregate_member_names(written_name);
     std::string hint;
@@ -6340,7 +6284,15 @@ public:
   }
   void push_instr(const std::string &op,
                   const std::vector<std::string> &args = {},
-                  int debug_line = 0) {
+                  int debug_line = 0, bool checked_call = false) {
+    // Compiler-generated calls (including protocol adapters) have no source
+    // call site at which to discharge a callee's requirements.
+    if ((op == "CALL" || op == "PUSH_FN_PTR") && !args.empty() && !checked_call &&
+        cg_.direct_only_symbols_.count(args.front())) {
+      cg_.reject_codegen_construct(debug_line, "unproved call to '" + args.front() + "'",
+          "use a total wrapper for callbacks and compiler-generated calls", out_fn.source_file);
+      return;
+    }
     nil_instruction mi;
     mi.opname = op;
     mi.args = args;
@@ -6561,6 +6513,10 @@ codegen::assemble_module(const ast_program &program,
   global_var_names_.clear();
   global_storage_names_.clear();
   declaration_modules_.clear();
+  associated_owners_.clear();
+  generic_impl_decls_.clear();
+  pending_impl_specializations_.clear();
+  direct_only_symbols_.clear();
   auto mod = std::make_unique<nil_module>();
   mod->module_name = "root";
 
@@ -6584,6 +6540,8 @@ codegen::assemble_module(const ast_program &program,
       std::string qualified = current_module.empty()
                                   ? fn_decl.name
                                   : current_module + "::" + fn_decl.name;
+      if (!fn_decl.preconditions.empty())
+        direct_only_symbols_.insert(mangle_fully(qualified));
       // Keep the legacy simple-name alias without overwriting an actual root
       // declaration: its canonical identity is already the bare name. Picking
       // another module's AST here would specialize the wrong function even
@@ -6607,6 +6565,9 @@ codegen::assemble_module(const ast_program &program,
     if (decl && decl->kind == ast_node_kind::impl_decl_node) {
       auto &impl_decl = static_cast<const ast_impl_decl &>(*decl);
 
+      if (!impl_decl.associated_types.empty())
+        associated_owners_[impl_decl.checked_type_owner].push_back(&impl_decl);
+
       // Determine prefix (e.g., "math::vector::vec3")
       std::string base_type = impl_decl.target_type;
 
@@ -6618,7 +6579,7 @@ codegen::assemble_module(const ast_program &program,
       }
 
       if (!impl_decl.generic_params.empty()) {
-        generic_impl_decls_[base_type].push_back(&impl_decl);
+        generic_impl_decls_[impl_decl.checked_type_owner].push_back(&impl_decl);
       }
 
       std::string prefix = base_type;
@@ -6861,7 +6822,7 @@ codegen::assemble_module(const ast_program &program,
           }
         }
 
-        emitter em(fn, *mod, *this, method_substitutions, current_module);
+        emitter em(fn, *mod, *this, method_substitutions, fn_decl->default_origin.value_or(current_module));
         em.register_function_params(*fn_decl);
         // Emit STORE_LOCAL preamble in reverse param order (LIFO) so args
         // pushed by callers are bound into locals.
@@ -6881,9 +6842,15 @@ codegen::assemble_module(const ast_program &program,
       }
     } else if (decl->kind == ast_node_kind::function_decl_node) {
       auto &fn_decl = static_cast<const ast_function_decl &>(*decl);
-      if (!fn_decl.proof_clauses.empty() && !fn_decl.checked_proofs) {
-        reject_codegen_construct(fn_decl.line, "Unverified function property",
-                                 "check the function and prove every property before generating NIL");
+      if (!fn_decl.checked_effects && std::any_of(fn_decl.annotations.begin(), fn_decl.annotations.end(),
+              [](const auto &annotation) { return annotation.has_name("effects"); })) {
+        reject_codegen_construct(fn_decl.line, "Effect limit requires successful type checking",
+                                 "check this function and its callees before lowering");
+        continue;
+      }
+      if (fn_decl.has_contract() && !fn_decl.checked_proofs) {
+        reject_codegen_construct(fn_decl.contract_line(), "Unverified function contract",
+                                 "check the function and prove its contract before generating NIL");
         continue;
       }
       const bool declared_test = std::any_of(fn_decl.annotations.begin(), fn_decl.annotations.end(),
@@ -6939,6 +6906,7 @@ codegen::assemble_module(const ast_program &program,
       fn.is_inline = false;
       fn.is_test = false;
       fn.annotations.clear();
+      if (!fn_decl.preconditions.empty()) fn.annotations.emplace_back(nil_direct_only_annotation);
       for (const auto &ann : fn_decl.annotations) {
         // Build textual representation for the function-level annotations:
         // @name or @name(args)
@@ -7671,6 +7639,28 @@ void codegen::reject_codegen_construct(int line, std::string message,
       {line, std::move(message), std::move(hint), std::move(source_file)});
 }
 
+// The signature and the body must agree on projected types, including nested
+// occurrences in containers. Only use the receiver chosen by the checker.
+void codegen::specialize_associated_types(std::map<std::string, std::string> &subs) const {
+  if (associated_owners_.empty()) return;
+  std::map<std::string, std::string> projected;
+  for (const auto &[parameter, concrete] : subs) {
+    const auto parts = parse_generic_type_name(concrete);
+    const auto found = associated_owners_.find(parts ? parts->base_name : concrete);
+    if (found == associated_owners_.end()) continue;
+    for (const auto *impl : found->second) {
+      if (impl->generic_params.size() != (parts ? parts->type_args.size() : 0)) continue;
+      std::map<std::string, std::string> args;
+      for (size_t i = 0; i < impl->generic_params.size(); ++i)
+        args[impl->generic_params[i].name] = parts->type_args[i];
+      for (const auto &item : impl->associated_types)
+        if (item.type_name)
+          projected[parameter + "::" + item.name] = substitute_nil_type_name(*item.type_name, args);
+    }
+  }
+  subs.insert(projected.begin(), projected.end());
+}
+
 void codegen::generate_specialization(const specialization_request &req,
                                       nil_module &mod,
                                       std::vector<codegen_diagnostic> *diags) {
@@ -7705,6 +7695,8 @@ void codegen::generate_specialization(const specialization_request &req,
       subs[req.decl_node->generic_params[i].name] = req.type_args[i];
     }
   }
+
+  specialize_associated_types(subs);
 
   // Generic parameters may occur at any depth (`array<T>`, `Result<T, E>`,
   // and so on). Keep the specialized NIL signature concrete all the way to
@@ -7762,13 +7754,7 @@ void codegen::generate_impl_method_specialization(
     return;
   }
 
-  // Build mangled name: target_type__method_name__type_args
-  // e.g., vec__new__i32
-  std::string mangled_name = sanitize_identifier(req.target_type);
-  mangled_name += "__" + req.method_name;
-  for (const auto &arg : req.type_args) {
-    mangled_name += "__" + sanitize_identifier(arg);
-  }
+  const auto &mangled_name = req.label;
 
   // Check if already generated
   if (generated_specializations_.count(mangled_name)) {
@@ -7810,6 +7796,7 @@ void codegen::generate_impl_method_specialization(
     concrete_type_for_self += ">";
   }
   subs["Self"] = concrete_type_for_self;
+  specialize_associated_types(subs);
 
   fn.return_type = substitute_nil_type_name(
       req.method_decl->return_type.value_or("void"), subs);
@@ -7829,7 +7816,7 @@ void codegen::generate_impl_method_specialization(
   }
 
   // Emit body with substitutions
-  emitter em(fn, mod, *this, subs, declaration_modules_[req.method_decl]);
+  emitter em(fn, mod, *this, subs, req.method_decl->default_origin.value_or(declaration_modules_[req.method_decl]));
   em.register_function_params(*req.method_decl);
 
   // Materialize specialized method parameters exactly like ordinary and
