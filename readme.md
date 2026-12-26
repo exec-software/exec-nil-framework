@@ -66,10 +66,12 @@ set `NIL_ENABLE_LLVM=OFF` before running the script.
 
 ## Compile and run
 
-Run these commands from the repository root after building the SDK. By
-default, `nilcompiler` bundles the interpreter and bytecode into a standalone
-executable for the host platform. The first example prints `Hello from Ny`
-and the second prints `Hello from Matrix`.
+By default, `nilcompiler` bundles the interpreter and bytecode into one
+executable. Build with the SDK for your destination platform. Users
+can run the result without installing the SDK or a separate NIL file.
+Ship any external native libraries and application assets alongside it.
+
+After building the SDK, run these commands from the repository root.
 
 ```sh
 sdk/nilcompiler tests/smoke/hello.ny -o hello-ny
@@ -78,24 +80,31 @@ sdk/nilcompiler tests/matrix/execution/hello.matrix -o hello-matrix
 ./hello-matrix
 ```
 
-Use `--no-bundle` to inspect the NIL separately or run it with another
-interpreter.
+You should see `Hello from Ny` and `Hello from Matrix`. On Windows the
+executables have an `.exe` extension.
 
-```sh
-sdk/nilcompiler --no-bundle tests/smoke/hello.ny -o hello-ny.nil
-sdk/nilinterpreter hello-ny.nil
-sdk/nilcompiler --no-bundle tests/matrix/execution/hello.matrix -o hello-matrix.nil
-sdk/nilinterpreter hello-matrix.nil
-```
-
-Use `--native` to compile directly from source with LLVM and a host C++
-linker. Save the Matrix example above as `distance.matrix`. The executable
-prints `25`.
+For native machine code, use an LLVM-enabled SDK and a host C++ linker.
+Save the Matrix example above as `distance.matrix`. This program prints
+`25`.
 
 ```sh
 sdk/nilcompiler --native distance.matrix -o distance
 ./distance
 ```
+
+To inspect a separate NIL file or choose the interpreter at run time,
+request unbundled output.
+
+```sh
+sdk/nilcompiler --no-bundle distance.matrix -o distance.nil
+sdk/nilinterpreter distance.nil
+```
+
+In a project with a manifest, `nilbuild build` produces a bundled executable
+and `nilbuild run` builds and launches it. Use `nilbuild build --target native`
+for machine code or `nilbuild build --no-bundle` for a separate NIL file.
+See [application outputs](docs/tools/projects.md#application-outputs) for
+filenames and deployment requirements.
 
 ## Develop an application
 
@@ -138,6 +147,26 @@ are enabled by default. The [feature switches](docs/tools/index.md#language-feat
 let you select them independently in `nilcompiler`, `nilbuild` and `niltest`.
 Disabling proofs rejects code with proof contracts.
 
+## Language and library behavior
+
+- The Matrix editor resolves names and completion suggestions in the current
+  lexical scope. [Definite assignment](docs/language-reference/statements.md#definite-assignment)
+  checks for reads before initialization.
+- [Collection storage](docs/standard-library/index.md#collection-storage-and-lookup)
+  includes array reservation, a ring queue and bucketed `HashMap` lookup.
+  Reserving space preserves the array's length and existing aliases.
+- [Native arrays](docs/standard-library/index.md#checked-arrays) support
+  records, enum values, classes, shared references and nested arrays within
+  the documented schema limits. Class elements preserve virtual dispatch.
+  Shared references preserve object identity. Uninitialized reads of these
+  elements fail.
+- [Binary32 arithmetic](docs/language-reference/types.md#arithmetic-and-conversions)
+  rounds `f32` values at typed boundaries and after each operation. Native
+  arrays store four bytes per `f32` element.
+
+The [language and library validation record](notebook/2026-11-26-language-library-hardening.md)
+lists the covered execution modes and remaining gaps.
+
 ## Rendering examples
 
 The validation programs render scenes on the CPU. Their test drivers compare
@@ -155,8 +184,17 @@ with a documented mismatch. The Matrix guide records a
 
 The [platform matrix](docs/platform-support.md) distinguishes Linux, Windows
 and macOS development coverage from the [release profile](docs/release/v1-profile.md).
-Some standard library calls require the interpreter. Check the profile before
-choosing a backend for deployment.
+Sockets and arbitrary random bytes require the interpreter. Native code
+supports [byte conversions](docs/standard-library/text-spans.md#byte-values),
+but native text cannot contain a zero byte. Keep binary data in `array<u8>`.
+Native aggregate globals remain unsupported.
+
+[Durable writes and advisory locks](docs/standard-library/durable-files.md)
+have platform-specific requirements. On Windows, durable writes and
+directory synchronization require local NTFS. Check the
+[Windows validation record](notebook/2026-11-21-windows-durable-parity.md)
+and [Goetic and Enigma integration notes](notebook/2026-11-21-goetic-enigma-sdk.md)
+for the tested SDK revisions and deployment limits.
 
 Read the [contribution guide](CONTRIBUTING.md) and [design index](docs/design/README.md)
 before proposing a language or runtime change. For a bug report, include the

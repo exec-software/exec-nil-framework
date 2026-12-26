@@ -157,9 +157,23 @@ Indices and counts are `i32` (`override integer` in Matrix). The exercised
 element types are `i32`, `i64`, `u8`, `bool`, `f64`, and NUL-free `text`.
 Paired tuple-array fixtures also cover generic construction, access and checked
 overlapping copies, preserving tuple schemas and contained reference identities.
-Raw tuple-array reads outside the array fail instead of returning a default
-tuple; scalar defaults remain unchanged. Ny and Matrix consumer fixtures cover
-the shared APIs. See the
+Native storage also supports exact declared non-class records, enums/choices and
+nested arrays, including concrete generics with finite, supported schemas. Copies
+preserve shared mutable record identity; replacing a slot does not replace an
+already extracted record or enum value. Enum payloads preserve contained aliases.
+Nested arrays retain shared child handles and may be jagged; they do not clone
+rows. Growth and collection preserve reachable child arrays and payload values.
+Raw tuple/record/enum/nested-array reads outside the array or from uninitialized
+storage fail instead of fabricating a default; scalar defaults remain unchanged.
+Class elements retain checked ancestor views and virtual dispatch; exact
+aggregate-reference elements retain shared identity. Arrays and reference wrappers
+remain invariant. Recursive nominal schemas can use fully initialized handles,
+empty arrays and terminating enum variants; GC follows reachable cycles. Invalid
+class/reference reads also fail. Binary32 (`f32`) scalars and arrays use explicit
+rounding and four-byte array storage, including `new_f32`, `get_f32` and `set_f32`.
+Ny and Matrix consumer fixtures specify the
+shared APIs; storage support alone does not qualify every collection method,
+query shape or platform SDK. See the
 [checked-array contract](../docs/standard-library/index.md#checked-arrays)
 for signatures, naming, zero-length rules, and remaining work.
 
@@ -201,8 +215,16 @@ bytes as an independent oracle; Matrix quoted literals remain raw.
 The collection `copy_to` guards in list, queue, stack, hash_set, and dictionary
 also use subtraction-safe remaining-capacity checks. This addresses the
 extreme-offset defect from the independent validation SDK without changing its
-historical copy. Scalar list/queue/stack copies have VM and native coverage;
-hash_set/dictionary internals still require aggregate-array native support.
+historical copy. List/queue/stack and hash_set/dictionary copy cases now run on
+VM, JIT and AOT: 285 focused checks of bounds, panic behavior, order and sentinels.
+This does not certify every collection method or element type.
+
+Vector construction now reserves real backing storage. Queue uses a ring buffer,
+and HashMap uses buckets with collision chains while retaining dense insertion
+order. Scalar fixtures and the record-key HashMap/record-queue fixture cover all
+six execution routes. The record queue does not require a default element. See
+[collection storage and lookup](../docs/standard-library/index.md#collection-storage-and-lookup)
+for complexity, retained references and remaining native-layout work.
 
 The checked-byte subset adds `Convert.try_hex_to_bytes` and 16 bounded endian
 read/write functions under `nil.std.io`. These are implemented in Ny, with

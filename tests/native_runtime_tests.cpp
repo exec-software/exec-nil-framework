@@ -1,6 +1,7 @@
 #include "native_runtime.hpp"
 #include "integer_conversion.hpp"
 #include "array_intrinsic.hpp"
+#include "binary32.hpp"
 
 #include <chrono>
 #include <cstdint>
@@ -182,6 +183,108 @@ void check_scalar_formatting(bool &ok) {
                     "nan", "NaN formatting failed");
 }
 
+void check_binary32_runtime_contract(bool &ok) {
+  ok &= expect(nyrt_f32_v1_from_f64(16777217.0) == 16777216.0 &&
+                   nyrt_f32_v1_from_f64(16777219.0) == 16777220.0 &&
+                   nyrt_f32_v1_from_i64(4611686293305294849LL) == 4611686568183201792.0,
+               "f32 runtime conversion lost nearest-even or direct integer rounding");
+  ok &= expect(nyrt_f32_v1_pack(1.25) == 0x3fa00000U &&
+                   nyrt_f32_v1_unpack(0x3fa00000U) == 1.25 &&
+                   nyrt_f32_v1_pack(-0.0) == 0x80000000U &&
+                   ny::binary32_detail::carrier_bits(nyrt_f32_v1_unpack(0x80000000U)) ==
+                       0x8000000000000000ULL,
+               "f32 runtime confused array words with widened scalar carrier words");
+  for (const auto word : {0U, 0x80000000U, 1U, 0x00800000U, 0x7f7fffffU,
+                          0x7f800000U, 0xff800000U, 0x7fc00000U}) {
+    const auto widened = nyrt_f32_v1_unpack(word);
+    const auto payload = ny::binary32_detail::carrier_bits(widened);
+    auto *boxed = nyrt_any_v1_box("f32", 3, payload);
+    ok &= expect(boxed && nyrt_any_v1_is_type(boxed, "f32", 3) == 1 &&
+                     nyrt_any_v1_is_type(boxed, "f64", 3) == 0 &&
+                     nyrt_any_v1_unbox(boxed, "f32", 3) == payload &&
+                     nyrt_f32_v1_pack(widened) == word,
+                 "f32 dynamic boxing changed exact type, signed zero or canonical scalar bits");
+  }
+  ok &= expect(nyrt_f32_v1_pack(0x1p-150) == 0 &&
+                   nyrt_f32_v1_pack(-0x1p-150) == 0x80000000U &&
+                   nyrt_f32_v1_pack(0x1.ffffffp127) == 0x7f800000U &&
+                   nyrt_f32_v1_pack(nyrt_f32_v1_unpack(0xff800001U)) == 0x7fc00000U,
+               "f32 runtime special-value policy disagrees with scalar conversion");
+
+  auto *array = nyrt_array_new_with_value(NYRT_ARRAY_F32, 2, nyrt_f32_v1_pack(1.25));
+  if (!expect(array != nullptr, "could not allocate f32 array")) { ok = false; return; }
+  const auto before = nyrt_managed_bytes();
+  ok &= expect(nyrt_array_reserve(array, NYRT_ARRAY_F32, 128) == 1 &&
+                   nyrt_managed_bytes() - before == (128 - 2) * 4 &&
+                   nyrt_array_length(array, NYRT_ARRAY_F32) == 2,
+               "f32 array reserve did not use four-byte payload storage");
+  for (int index = 0; index < 160; ++index)
+    ok &= expect(nyrt_array_push(array, NYRT_ARRAY_F32, nyrt_f32_v1_pack(index + 0.25)) == 1,
+                 "f32 array growth failed");
+  ok &= expect(nyrt_array_set(array, NYRT_ARRAY_F32, 0, 0x80000000U) == 1 &&
+                   nyrt_array_get(array, NYRT_ARRAY_F32, 0) == 0x80000000U &&
+                   nyrt_f32_v1_unpack(nyrt_array_get(array, NYRT_ARRAY_F32, 161)) == 159.25 &&
+                   nyrt_array_length(array, NYRT_ARRAY_F64) == -1 &&
+                   nyrt_array_set(array, NYRT_ARRAY_F64, 0, 0) == 0 &&
+                   nyrt_array_set(array, NYRT_ARRAY_F32, -1, 0) == 0 &&
+                   nyrt_array_set(array, NYRT_ARRAY_F32, 162, 0) == 0 &&
+                   nyrt_array_get(array, NYRT_ARRAY_F32, -1) == 0 &&
+                   nyrt_array_get(array, NYRT_ARRAY_F32, 162) == 0 &&
+                   nyrt_array_length(array, NYRT_ARRAY_F32) == 162 &&
+                   nyrt_buffer_new(NYRT_ARRAY_F32, 1) == nullptr,
+               "f32 array confused width, signed zero, bounds or unsupported raw-pointer storage");
+  auto *zeros = nyrt_array_new(NYRT_ARRAY_F32, 2);
+  ok &= expect(zeros && nyrt_array_get(zeros, NYRT_ARRAY_F32, 0) == 0 &&
+                   nyrt_array_get(zeros, NYRT_ARRAY_F32, 1) == 0,
+               "f32 default array storage was not positive zero");
+  const auto bits = [](const void *value) {
+    return static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(value));
+  };
+  const std::string type = "array<f32>";
+  auto *rows = nyrt_typed_array_v1_new(NYRT_ARRAY_NESTED, type.data(), type.size(), 2, bits(array));
+  if (!expect(rows != nullptr, "could not allocate nested f32 rows")) { ok = false; return; }
+  std::uint64_t root = bits(rows);
+  const void *slots[] = {&root};
+  nyrt_roots_enter(slots, 1); nyrt_collect();
+  ok &= expect(nyrt_managed_objects() == 2 &&
+                   nyrt_array_get(rows, NYRT_ARRAY_NESTED, 1) == bits(array) &&
+                   nyrt_array_get(array, NYRT_ARRAY_F32, 0) == 0x80000000U,
+               "nested f32 array tracing changed child identity or scalar bits");
+  root = 0; nyrt_collect();
+  ok &= expect(nyrt_managed_objects() == 0,
+               "unrooted f32 array descriptors survived collection");
+  nyrt_roots_leave(slots);
+}
+
+int binary32_failure_case(const std::string &mode) {
+  nyrt_context_begin(0, nullptr);
+  constexpr auto invalid = std::uint64_t{1} << 32;
+  if (mode == "unpack-high-bits") nyrt_f32_v1_unpack(invalid);
+  else if (mode == "array-new-high-bits") nyrt_array_new_with_value(NYRT_ARRAY_F32, 1, invalid);
+  else if (mode == "array-set-high-bits") nyrt_array_set(nyrt_array_new(NYRT_ARRAY_F32, 0), NYRT_ARRAY_F32, -1, invalid);
+  else if (mode == "array-push-high-bits") nyrt_array_push(nyrt_array_new(NYRT_ARRAY_F32, 0), NYRT_ARRAY_F32, invalid);
+  else if (mode == "box-unrounded") nyrt_any_v1_box("f32", 3, ny::binary32_detail::carrier_bits(16777217.0));
+  else if (mode == "box-array-word") nyrt_any_v1_box("f32", 3, 0x3f800000U);
+  else if (mode == "box-noncanonical-nan") nyrt_any_v1_box("f32", 3, 0x7ff8000000000001ULL);
+  else if (mode == "box-width-mismatch") {
+    auto *box = nyrt_any_v1_box("f32", 3, ny::binary32_detail::carrier_bits(1.0));
+    nyrt_any_v1_unbox(box, "f64", 3);
+  } else if (mode == "nested-wrong-width") {
+    auto *child = nyrt_array_new(NYRT_ARRAY_F64, 0);
+    const std::string type = "array<f32>";
+    nyrt_typed_array_v1_new(NYRT_ARRAY_NESTED, type.data(), type.size(), 1,
+        static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(child)));
+  } else if (mode == "parallel-input") {
+    nyrt_parallel_map_v1(nyrt_array_new(NYRT_ARRAY_F32, 0), NYRT_ARRAY_F32,
+        NYRT_ARRAY_I64, +[](std::uint64_t value) { return value; });
+  } else if (mode == "parallel-output") {
+    nyrt_parallel_map_v1(nyrt_array_new(NYRT_ARRAY_I64, 0), NYRT_ARRAY_I64,
+        NYRT_ARRAY_F32, +[](std::uint64_t value) { return value; });
+  } else return 2;
+  std::cerr << "f32 failure case unexpectedly succeeded\n";
+  return 0;
+}
+
 void check_array_contract(bool &ok) {
   ok &= expect(nyrt_array_new(999, 0) == nullptr,
                "unknown array kind was accepted");
@@ -201,6 +304,21 @@ void check_array_contract(bool &ok) {
 
   void *bytes = make_bytes({0, 127, 128, 255});
   ok &= expect(bytes != nullptr, "could not allocate byte array");
+  ok &= expect(nyrt_array_capacity(forged, NYRT_ARRAY_U8) == -1 &&
+                   nyrt_array_reserve(forged, NYRT_ARRAY_U8, 64) == 0 &&
+                   nyrt_array_reserve(bytes, NYRT_ARRAY_I32, 64) == 0,
+               "array capacity accepted a forged descriptor or wrong kind");
+  ok &= expect(nyrt_array_reserve(bytes, NYRT_ARRAY_U8, 64) == 1 &&
+                   nyrt_array_capacity(bytes, NYRT_ARRAY_U8) >= 64 &&
+                   nyrt_array_length(bytes, NYRT_ARRAY_U8) == 4,
+               "reservation did not provide capacity while preserving length");
+  const auto reserved = nyrt_array_capacity(bytes, NYRT_ARRAY_U8);
+  ok &= expect(nyrt_array_reserve(bytes, NYRT_ARRAY_U8, 0) == 1 &&
+                   nyrt_array_reserve(bytes, NYRT_ARRAY_U8, -1) == 0 &&
+                   nyrt_array_reserve(bytes, NYRT_ARRAY_U8,
+                       static_cast<std::int64_t>(std::numeric_limits<std::int32_t>::max()) + 1) == 0 &&
+                   nyrt_array_capacity(bytes, NYRT_ARRAY_U8) == reserved,
+               "invalid/no-op reservation changed capacity");
   ok &= expect_bytes(bytes, {0, 127, 128, 255},
                      "u8 edge values did not round trip");
   ok &= expect(nyrt_array_length(bytes, NYRT_ARRAY_I32) == -1 &&
@@ -368,6 +486,401 @@ void check_tuple_array_contract(bool &ok) {
   } catch (const std::runtime_error &) { wrong_case_rejected = true; }
   ok &= expect(wrong_case_rejected,
                "tuple array intrinsic ignored case-sensitive nominal identity");
+}
+
+void check_record_array_contract(bool &ok) {
+  const auto bits = [](const void *value) {
+    return static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(value));
+  };
+  constexpr char type[] = "catalog::Entry<i64>";
+  constexpr auto type_length = sizeof(type) - 1;
+  ok &= expect(nyrt_array_new(NYRT_ARRAY_RECORD, 0) == nullptr &&
+                   nyrt_array_new_with_value(NYRT_ARRAY_RECORD, 1, 1) == nullptr &&
+                   nyrt_buffer_new(NYRT_ARRAY_RECORD, 1) == nullptr,
+               "record arrays accepted an untyped constructor or raw pointer layout");
+  ok &= expect(nyrt_record_array_v1_new(nullptr, type_length, 0, 0) == nullptr &&
+                   nyrt_record_array_v1_new(type, 0, 0, 0) == nullptr &&
+                   nyrt_record_array_v1_new(type, sizeof(type), 0, 0) == nullptr &&
+                   nyrt_record_array_v1_new(type, type_length, -1, 0) == nullptr,
+               "record array accepted invalid descriptor or length metadata");
+  const auto objects_before_failure = nyrt_managed_objects();
+  const auto bytes_before_failure = nyrt_managed_bytes();
+  ok &= expect(nyrt_record_array_v1_new(type, type_length,
+                   std::numeric_limits<std::int64_t>::max(), 1) == nullptr &&
+                   nyrt_managed_objects() == objects_before_failure &&
+                   nyrt_managed_bytes() == bytes_before_failure,
+               "failed record array allocation retained a descriptor or managed bytes");
+  auto *text = nyrt_i64_to_text(987654321);
+  auto *nested_array = nyrt_array_new_with_value(NYRT_ARRAY_I64, 1, 73);
+  auto *nested = static_cast<std::uint64_t *>(nyrt_alloc(16));
+  auto *record = static_cast<std::uint64_t *>(nyrt_alloc(16));
+  if (!expect(text && nested_array && nested && record,
+              "could not allocate record array graph")) { ok = false; return; }
+  nested[0] = bits(text);
+  nested[1] = bits(nested_array);
+  record[0] = bits(nested);
+  record[1] = 42;
+  std::string descriptor(type);
+  void *array = nyrt_record_array_v1_new(descriptor.data(), descriptor.size(), 2, bits(record));
+  if (!expect(array != nullptr, "could not allocate typed record array")) { ok = false; return; }
+  descriptor.assign(descriptor.size(), 'x');
+  ok &= expect(nyrt_record_array_v1_require(array, type, type_length) == array,
+               "record array borrowed its descriptor instead of copying it");
+  ok &= expect(nyrt_array_reserve(array, NYRT_ARRAY_RECORD, 128) == 1 &&
+                   nyrt_array_length(array, NYRT_ARRAY_RECORD) == 2,
+               "record array reserve changed its initialized length");
+  for (int index = 0; index < 160; ++index)
+    ok &= expect(nyrt_array_push(array, NYRT_ARRAY_RECORD, bits(record)) == 1,
+                 "record array growth failed");
+  record[1] = 43;
+  ok &= expect(nyrt_record_array_v1_require(array, type, type_length) == array &&
+                   nyrt_array_get(array, NYRT_ARRAY_RECORD, 161) == bits(record) &&
+                   nyrt_array_length(array, NYRT_ARRAY_TUPLE) == -1 &&
+                   nyrt_array_set(array, NYRT_ARRAY_RECORD, -1, bits(record)) == 0 &&
+                   nyrt_array_set(array, NYRT_ARRAY_RECORD, 162, bits(record)) == 0 &&
+                   nyrt_array_length(array, NYRT_ARRAY_RECORD) == 162,
+               "record array growth changed shared identity or admitted a wrong kind/index");
+  std::uint64_t root = bits(array);
+  const void *slots[] = {&root};
+  nyrt_roots_enter(slots, 1);
+  nyrt_collect();
+  ok &= expect(nyrt_managed_objects() == 5 && record[1] == 43 &&
+                   nyrt_array_get(nested_array, NYRT_ARRAY_I64, 0) == 73,
+               "record array tracing lost shared identity or its transitive graph");
+  ok &= expect_text(reinterpret_cast<const char *>(static_cast<std::uintptr_t>(nested[0])),
+                    "987654321", "record array lost transitive managed text");
+  auto *replacement = static_cast<std::uint64_t *>(nyrt_alloc(16));
+  if (replacement) {
+    replacement[1] = 99;
+    for (int index = 0; index < 162; ++index)
+      ok &= expect(nyrt_array_set(array, NYRT_ARRAY_RECORD, index, bits(replacement)) == 1,
+                   "record array replacement failed");
+    nyrt_collect();
+    ok &= expect(nyrt_managed_objects() == 2 &&
+                     nyrt_array_get(array, NYRT_ARRAY_RECORD, 0) == bits(replacement),
+                 "replaced record elements retained an unreachable graph");
+  } else ok = false;
+  root = 0;
+  nyrt_collect();
+  ok &= expect(nyrt_managed_objects() == 0,
+               "unrooted record array graph survived collection");
+  nyrt_roots_leave(slots);
+  auto *empty = nyrt_record_array_v1_new(type, type_length, 0, 0);
+  ok &= expect(empty && nyrt_record_array_v1_require(empty, type, type_length) == empty &&
+                   nyrt_array_length(empty, NYRT_ARRAY_RECORD) == 0,
+               "empty record array required a fabricated default object");
+}
+
+// Each mode is a separate process: runtime contract failures deliberately exit
+// instead of permitting a malformed record handle to reach generated code.
+int record_array_failure_case(const std::string &mode) {
+  nyrt_context_begin(0, nullptr);
+  constexpr char type[] = "catalog::Entry<i64>";
+  constexpr auto length = sizeof(type) - 1;
+  void *array = nyrt_record_array_v1_new(type, length, 0, 0);
+  if (mode == "identity-case")
+    nyrt_record_array_v1_require(array, "catalog::entry<i64>", length);
+  else if (mode == "identity-generic")
+    nyrt_record_array_v1_require(array, "catalog::Entry<u64>", length);
+  else if (mode == "identity-namespace")
+    nyrt_record_array_v1_require(array, "catalog__Entry<i64>", length);
+  else if (mode == "wrong-kind")
+    nyrt_record_array_v1_require(nyrt_array_new(NYRT_ARRAY_TUPLE, 0), type, length);
+  else if (mode == "foreign")
+    nyrt_record_array_v1_require(reinterpret_cast<const void *>(std::uintptr_t{1}), type, length);
+  else if (mode == "stale") {
+    std::uint64_t root = 0;
+    const void *slots[] = {&root};
+    nyrt_roots_enter(slots, 1);
+    nyrt_collect();
+    nyrt_record_array_v1_require(array, type, length);
+  } else if (mode == "default")
+    nyrt_record_array_v1_new(type, length, 1, 0);
+  else if (mode == "empty-read")
+    nyrt_array_get(array, NYRT_ARRAY_RECORD, 0);
+  else if (mode == "negative-read")
+    nyrt_array_get(array, NYRT_ARRAY_RECORD, -1);
+  else if (mode == "null-push")
+    nyrt_array_push(array, NYRT_ARRAY_RECORD, 0);
+  else return 2;
+  std::cerr << "record array failure case unexpectedly succeeded\n";
+  return 0;
+}
+
+void check_enum_nested_array_contract(bool &ok) {
+  const auto bits = [](const void *value) {
+    return static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(value));
+  };
+  const auto create = [](std::uint32_t kind, const std::string &type,
+                         std::int64_t length, std::uint64_t initial) {
+    return nyrt_typed_array_v1_new(kind, type.data(), type.size(), length, initial);
+  };
+  const auto require = [](const void *array, std::uint32_t kind, const std::string &type) {
+    return nyrt_typed_array_v1_require(array, kind, type.data(), type.size());
+  };
+  for (auto kind : {NYRT_ARRAY_ENUM, NYRT_ARRAY_NESTED})
+    ok &= expect(nyrt_array_new(kind, 0) == nullptr &&
+                     nyrt_array_new_with_value(kind, 1, 1) == nullptr &&
+                     nyrt_buffer_new(kind, 1) == nullptr,
+                 "typed array accepted an untyped constructor or raw buffer layout");
+  ok &= expect(create(NYRT_ARRAY_I32, "i32", 0, 0) == nullptr &&
+                   create(NYRT_ARRAY_NESTED, "array<>", 0, 0) == nullptr &&
+                   create(NYRT_ARRAY_NESTED, "array<i32,i64>", 0, 0) == nullptr &&
+                   create(NYRT_ARRAY_NESTED, "array<i32>trailing", 0, 0) == nullptr &&
+                   create(NYRT_ARRAY_ENUM, "", 0, 0) == nullptr,
+               "typed array accepted malformed kind or descriptor metadata");
+
+  std::uint64_t root = 0, retained = 0;
+  const void *slots[] = {&root, &retained};
+  nyrt_roots_enter(slots, 2);
+  nyrt_collect(); // Start with a closed graph independent of earlier ABI tests.
+  auto *text = nyrt_i64_to_text(314159);
+  auto *numbers = nyrt_array_new_with_value(NYRT_ARRAY_I32, 1, 17);
+  auto *record = static_cast<std::uint64_t *>(nyrt_alloc(16));
+  auto *variant = static_cast<std::uint64_t *>(nyrt_alloc(24));
+  if (!expect(text && numbers && record && variant,
+              "could not allocate enum payload graph")) {
+    ok = false; nyrt_roots_leave(slots); return;
+  }
+  record[0] = bits(text); record[1] = bits(numbers);
+  variant[0] = bits("catalog::Choice::Data"); variant[1] = 1; variant[2] = bits(record);
+  const std::string enum_type = "catalog::Choice<i32>";
+  const std::string nested_type = "array<" + enum_type + ">";
+  const std::string outer_type = "array<" + nested_type + ">";
+  std::string descriptor = enum_type;
+  void *variants = create(NYRT_ARRAY_ENUM, descriptor, 2, bits(variant));
+  descriptor.assign(descriptor.size(), 'x');
+  void *nested = create(NYRT_ARRAY_NESTED, nested_type, 2, bits(variants));
+  void *outer = create(NYRT_ARRAY_NESTED, outer_type, 1, bits(nested));
+  if (!expect(variants && nested && outer, "could not allocate nested enum array graph")) {
+    ok = false; nyrt_roots_leave(slots); return;
+  }
+  ok &= expect(require(variants, NYRT_ARRAY_ENUM, enum_type) == variants &&
+                   require(nested, NYRT_ARRAY_NESTED, nested_type) == nested &&
+                   require(outer, NYRT_ARRAY_NESTED, outer_type) == outer,
+               "typed array descriptor identity was borrowed or changed");
+  for (int index = 0; index < 80; ++index)
+    ok &= expect(nyrt_array_push(variants, NYRT_ARRAY_ENUM, bits(variant)) == 1,
+                 "enum array growth failed");
+  ok &= expect(nyrt_array_reserve(nested, NYRT_ARRAY_NESTED, 128) == 1 &&
+                   nyrt_array_length(nested, NYRT_ARRAY_NESTED) == 2 &&
+                   nyrt_array_get(nested, NYRT_ARRAY_NESTED, 1) == bits(variants) &&
+                   nyrt_array_get(variants, NYRT_ARRAY_ENUM, 81) == bits(variant),
+               "typed array growth changed alias identity or length");
+  root = bits(outer);
+  nyrt_collect();
+  ok &= expect(nyrt_managed_objects() == 7 &&
+                   nyrt_array_get(numbers, NYRT_ARRAY_I32, 0) == 17,
+               "nested enum array tracing lost its transitive payload graph");
+  ok &= expect_text(reinterpret_cast<const char *>(static_cast<std::uintptr_t>(record[0])),
+                    "314159", "nested enum array lost managed text");
+  retained = bits(variant);
+  void *replacement = create(NYRT_ARRAY_ENUM, enum_type, 0, 0);
+  ok &= expect(replacement &&
+                   nyrt_array_set(nested, NYRT_ARRAY_NESTED, 0, bits(replacement)) == 1 &&
+                   nyrt_array_set(nested, NYRT_ARRAY_NESTED, 1, bits(replacement)) == 1 &&
+                   nyrt_array_set(nested, NYRT_ARRAY_NESTED, -1, bits(variants)) == 0 &&
+                   nyrt_array_set(nested, NYRT_ARRAY_NESTED, 2, bits(variants)) == 0,
+               "nested replacement or no-op bounds changed existing slots");
+  nyrt_collect();
+  ok &= expect(nyrt_managed_objects() == 7 && variant[2] == bits(record) &&
+                   nyrt_array_get(nested, NYRT_ARRAY_NESTED, 0) == bits(replacement),
+               "replacement lost an extracted enum or retained the removed child descriptor");
+  retained = 0; nyrt_collect();
+  ok &= expect(nyrt_managed_objects() == 3,
+               "unreachable enum payload graph survived nested replacement");
+  root = 0; nyrt_collect();
+  ok &= expect(nyrt_managed_objects() == 0,
+               "unrooted nested array graph survived collection");
+  nyrt_roots_leave(slots);
+
+  auto *child = nyrt_array_new_with_value(NYRT_ARRAY_I32, 1, 5);
+  auto *rows = create(NYRT_ARRAY_NESTED, "array<i32>", 2, bits(child));
+  auto *empty = create(NYRT_ARRAY_NESTED, "array<i32>", 0, 0);
+  ok &= expect(child && rows && empty &&
+                   nyrt_array_reserve(empty, NYRT_ARRAY_NESTED, 32) == 1 &&
+                   nyrt_array_push(empty, NYRT_ARRAY_NESTED, bits(child)) == 1 &&
+                   nyrt_array_set(child, NYRT_ARRAY_I32, 0, 29) == 1 &&
+                   nyrt_array_get(rows, NYRT_ARRAY_NESTED, 0) == bits(child) &&
+                   nyrt_array_get(rows, NYRT_ARRAY_NESTED, 1) == bits(child) &&
+                   nyrt_array_get(child, NYRT_ARRAY_I32, 0) == 29,
+               "nested scalar arrays did not preserve shared mutable child identity");
+  auto *tuple_child = nyrt_array_new(NYRT_ARRAY_TUPLE, 0);
+  auto *tuple_rows = create(NYRT_ARRAY_NESTED, "array<tuple<i32,text>>", 1, bits(tuple_child));
+  ok &= expect(tuple_rows && nyrt_array_get(tuple_rows, NYRT_ARRAY_NESTED, 0) == bits(tuple_child),
+               "nested tuple arrays rejected their compiler-proven tuple layout");
+}
+
+void check_class_reference_array_contract(bool &ok) {
+  const auto bits = [](const void *value) {
+    return static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(value));
+  };
+  const auto create = [](std::uint32_t kind, const std::string &type,
+                         std::int64_t length, std::uint64_t initial) {
+    return nyrt_typed_array_v1_new(kind, type.data(), type.size(), length, initial);
+  };
+  for (const auto kind : {NYRT_ARRAY_CLASS, NYRT_ARRAY_REFERENCE}) {
+    const std::string type = kind == NYRT_ARRAY_CLASS
+        ? "catalog::Base<i32>" : "ref<catalog::Record<i32>>";
+    const std::string rows_type = "array<" + type + ">";
+    ok &= expect(nyrt_array_new(kind, 0) == nullptr &&
+                     nyrt_array_new_with_value(kind, 1, 1) == nullptr &&
+                     nyrt_buffer_new(kind, 1) == nullptr &&
+                     create(kind, "", 0, 0) == nullptr &&
+                     create(kind, type, -1, 0) == nullptr,
+                 "class/reference array admitted an untyped/raw buffer constructor or invalid metadata");
+    for (const auto invalid : {"i32", "array<i32>", "ptr<i32>", "tuple<i32>",
+                               "ref<i32>", "ref<array<i32>>", "ref<ref<catalog::Base>>",
+                               "ref<catalog::Base,Other>", "ref<>", "ref<catalog::Base>trailing"})
+      ok &= expect(create(kind, invalid, 0, 0) == nullptr,
+                   "class/reference array accepted a scalar/container descriptor");
+    if (kind == NYRT_ARRAY_CLASS) {
+      for (const auto malformed : {"catalog::Base<>", "catalog::Base<i32,>", "catalog::Base<i32>tail"})
+        ok &= expect(create(kind, malformed, 0, 0) == nullptr,
+                     "class array accepted malformed generic metadata");
+    } else {
+      ok &= expect(create(kind, "catalog::Record<i32>", 0, 0) == nullptr,
+                   "reference array erased its invariant wrapper descriptor");
+    }
+
+    std::uint64_t root = 0, retained = 0;
+    const void *slots[] = {&root, &retained};
+    nyrt_roots_enter(slots, 2);
+    nyrt_collect();
+    auto *text = nyrt_i64_to_text(271828);
+    auto *numbers = nyrt_array_new_with_value(NYRT_ARRAY_I32, 1, 23);
+    auto *object = static_cast<std::uint64_t *>(nyrt_alloc(24));
+    if (!expect(text && numbers && object, "could not allocate class/reference object graph")) {
+      ok = false; nyrt_roots_leave(slots); return;
+    }
+    object[0] = bits(text); object[1] = bits(numbers); object[2] = 31;
+    std::string descriptor = type;
+    auto *array = create(kind, descriptor, 2, bits(object));
+    descriptor.assign(descriptor.size(), 'x');
+    auto *rows = array ? create(NYRT_ARRAY_NESTED, rows_type, 1, bits(array)) : nullptr;
+    if (!expect(array && rows, "could not allocate class/reference arrays")) {
+      ok = false; nyrt_roots_leave(slots); return;
+    }
+    root = bits(rows);
+    ok &= expect(nyrt_typed_array_v1_require(array, kind, type.data(), type.size()) == array &&
+                     nyrt_array_reserve(array, kind, 64) == 1 &&
+                     nyrt_array_length(array, kind) == 2,
+                 "class/reference descriptor was borrowed or reserve changed length");
+    for (int index = 0; index < 80; ++index)
+      ok &= expect(nyrt_array_push(array, kind, bits(object)) == 1,
+                   "class/reference array growth failed");
+    object[2] = 37;
+    nyrt_collect();
+    ok &= expect(nyrt_managed_objects() == 5 &&
+                     nyrt_array_get(rows, NYRT_ARRAY_NESTED, 0) == bits(array) &&
+                     nyrt_array_get(array, kind, 81) == bits(object) && object[2] == 37 &&
+                     nyrt_array_get(numbers, NYRT_ARRAY_I32, 0) == 23 &&
+                     nyrt_array_set(array, kind, -1, bits(object)) == 0 &&
+                     nyrt_array_set(array, kind, 82, bits(object)) == 0 &&
+                     nyrt_array_length(array, kind) == 82,
+                 "class/reference growth, tracing or bounds changed object identity");
+    ok &= expect_text(reinterpret_cast<const char *>(static_cast<std::uintptr_t>(object[0])),
+                       "271828", "class/reference tracing lost managed text");
+    retained = bits(object);
+    auto *replacement = static_cast<std::uint64_t *>(nyrt_alloc(24));
+    if (!expect(replacement != nullptr, "could not allocate replacement referent")) {
+      ok = false; nyrt_roots_leave(slots); return;
+    }
+    replacement[2] = 41;
+    for (int index = 0; index < 82; ++index)
+      ok &= expect(nyrt_array_set(array, kind, index, bits(replacement)) == 1,
+                   "class/reference replacement failed");
+    nyrt_collect();
+    ok &= expect(nyrt_managed_objects() == 6 && object[2] == 37 &&
+                     nyrt_array_get(array, kind, 0) == bits(replacement),
+                 "class/reference replacement lost an independently retained alias");
+    retained = 0; nyrt_collect();
+    ok &= expect(nyrt_managed_objects() == 3,
+                 "replaced class/reference referent graph survived without roots");
+    root = 0; nyrt_collect();
+    ok &= expect(nyrt_managed_objects() == 0,
+                 "unrooted class/reference array graph survived collection");
+    nyrt_roots_leave(slots);
+    auto *empty = create(kind, type, 0, 0);
+    ok &= expect(empty && nyrt_array_length(empty, kind) == 0 &&
+                     nyrt_array_reserve(empty, kind, 16) == 1 &&
+                     nyrt_array_length(empty, kind) == 0,
+                 "empty class/reference array required a fabricated default object");
+  }
+}
+
+int typed_array_failure_case(const std::string &mode) {
+  nyrt_context_begin(0, nullptr);
+  const auto bits = [](const void *value) {
+    return static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(value));
+  };
+  const auto create = [](std::uint32_t kind, const std::string &type,
+                         std::int64_t length, std::uint64_t initial) {
+    return nyrt_typed_array_v1_new(kind, type.data(), type.size(), length, initial);
+  };
+  const auto require = [](const void *array, std::uint32_t kind, const std::string &type) {
+    return nyrt_typed_array_v1_require(array, kind, type.data(), type.size());
+  };
+  void *enums = create(NYRT_ARRAY_ENUM, "catalog::Choice<i32>", 0, 0);
+  void *nested = create(NYRT_ARRAY_NESTED, "array<i32>", 0, 0);
+  for (const auto kind : {NYRT_ARRAY_CLASS, NYRT_ARRAY_REFERENCE}) {
+    const std::string prefix = kind == NYRT_ARRAY_CLASS ? "class" : "reference";
+    if (mode.rfind(prefix + "-", 0) != 0) continue;
+    const std::string type = kind == NYRT_ARRAY_CLASS ? "catalog::Base" : "ref<catalog::Record<i32>>";
+    auto *array = create(kind, type, 0, 0);
+    if (mode == prefix + "-null") create(kind, type, 1, 0);
+    else if (mode == prefix + "-oob") nyrt_array_get(array, kind, -1);
+    else if (mode == prefix + "-identity") require(array, kind, type + "Other");
+    else if (mode == prefix + "-null-push") nyrt_array_push(array, kind, 0);
+    else if (mode == prefix + "-null-set") nyrt_array_set(array, kind, 0, 0);
+    else if (mode == prefix + "-wrong-kind") require(array, NYRT_ARRAY_RECORD, type);
+    else if (mode == prefix + "-foreign") require(reinterpret_cast<void *>(std::uintptr_t{1}), kind, type);
+    else if (mode == prefix + "-context") {
+      nyrt_context_end(); nyrt_context_begin(0, nullptr);
+      require(array, kind, type);
+    } else return 2;
+    std::cerr << "class/reference array failure case unexpectedly succeeded\n";
+    return 0;
+  }
+  if (mode == "enum-identity-case") require(enums, NYRT_ARRAY_ENUM, "catalog::choice<i32>");
+  else if (mode == "enum-identity-generic") require(enums, NYRT_ARRAY_ENUM, "catalog::Choice<i64>");
+  else if (mode == "enum-wrong-kind") require(enums, NYRT_ARRAY_RECORD, "catalog::Choice<i32>");
+  else if (mode == "enum-default") create(NYRT_ARRAY_ENUM, "catalog::Choice<i32>", 1, 0);
+  else if (mode == "enum-empty-read") nyrt_array_get(enums, NYRT_ARRAY_ENUM, 0);
+  else if (mode == "enum-null-push") nyrt_array_push(enums, NYRT_ARRAY_ENUM, 0);
+  else if (mode == "nested-default") create(NYRT_ARRAY_NESTED, "array<i32>", 1, 0);
+  else if (mode == "nested-empty-read") nyrt_array_get(nested, NYRT_ARRAY_NESTED, 0);
+  else if (mode == "nested-null-push") nyrt_array_push(nested, NYRT_ARRAY_NESTED, 0);
+  else if (mode == "nested-forged-child") nyrt_array_push(nested, NYRT_ARRAY_NESTED, 1);
+  else if (mode == "nested-pointer-child") nyrt_array_push(nested, NYRT_ARRAY_NESTED, bits(nyrt_buffer_new(NYRT_ARRAY_I32, 1)));
+  else if (mode == "nested-wrong-width") nyrt_array_push(nested, NYRT_ARRAY_NESTED, bits(nyrt_array_new(NYRT_ARRAY_I64, 0)));
+  else if (mode == "nested-wrong-record") {
+    auto *rows = create(NYRT_ARRAY_NESTED, "array<catalog::Record>", 0, 0);
+    nyrt_array_push(rows, NYRT_ARRAY_NESTED, bits(create(NYRT_ARRAY_RECORD, "catalog__Record", 0, 0)));
+  } else if (mode == "nested-wrong-enum") {
+    auto *rows = create(NYRT_ARRAY_NESTED, "array<catalog::Choice<i32>>", 0, 0);
+    nyrt_array_push(rows, NYRT_ARRAY_NESTED, bits(create(NYRT_ARRAY_ENUM, "catalog::Choice<i64>", 0, 0)));
+  } else if (mode == "nested-wrong-class") {
+    auto *rows = create(NYRT_ARRAY_NESTED, "array<catalog::Base>", 0, 0);
+    nyrt_array_push(rows, NYRT_ARRAY_NESTED, bits(create(NYRT_ARRAY_CLASS, "catalog::Derived", 0, 0)));
+  } else if (mode == "nested-wrong-reference") {
+    auto *rows = create(NYRT_ARRAY_NESTED, "array<ref<catalog::Record<i32>>>", 0, 0);
+    nyrt_array_push(rows, NYRT_ARRAY_NESTED, bits(create(NYRT_ARRAY_REFERENCE, "ref<catalog::Record<i64>>", 0, 0)));
+  } else if (mode == "nested-reference-erasure") {
+    auto *rows = create(NYRT_ARRAY_NESTED, "array<ref<catalog::Record<i32>>>", 0, 0);
+    nyrt_array_push(rows, NYRT_ARRAY_NESTED, bits(create(NYRT_ARRAY_RECORD, "catalog::Record<i32>", 0, 0)));
+  } else if (mode == "nested-wrong-depth") {
+    auto *rows = create(NYRT_ARRAY_NESTED, "array<array<i32>>", 0, 0);
+    nyrt_array_push(rows, NYRT_ARRAY_NESTED, bits(nyrt_array_new(NYRT_ARRAY_I32, 0)));
+  } else if (mode == "nested-stale-child") {
+    auto *child = nyrt_array_new(NYRT_ARRAY_I32, 0);
+    std::uint64_t root = bits(nested);
+    const void *slots[] = {&root}; nyrt_roots_enter(slots, 1); nyrt_collect();
+    nyrt_array_push(nested, NYRT_ARRAY_NESTED, bits(child));
+  } else if (mode == "nested-foreign-parent") require(reinterpret_cast<void *>(std::uintptr_t{1}), NYRT_ARRAY_NESTED, "array<i32>");
+  else return 2;
+  std::cerr << "typed array failure case unexpectedly succeeded\n";
+  return 0;
 }
 
 void check_buffer_contract(bool &ok) {
@@ -901,9 +1414,14 @@ void check_ordinary_io_contract(bool &ok) {
 }
 
 void check_durable_io_contract(bool &ok) {
-  nyrt_context_begin(0, nullptr);
   try {
     temporary_directory temporary;
+    // Release every context-owned handle before the directory is removed,
+    // including when a fixture operation throws. Windows locks deny deletion.
+    struct context_scope {
+      context_scope() { nyrt_context_begin(0, nullptr); }
+      ~context_scope() { nyrt_context_end(); }
+    } context;
     const auto directory = temporary.path().u8string();
     const auto destination = (temporary.path() / "checkpoint.bin").u8string();
     const auto lock_path = (temporary.path() / "writer.lock").u8string();
@@ -915,16 +1433,6 @@ void check_durable_io_contract(bool &ok) {
     const auto call = [&](const char *name, std::uint64_t a = 0, std::uint64_t b = 0, std::uint64_t c = 0) {
       return nyrt_io_v1(name, a, b, c, &value, &error);
     };
-#ifdef _WIN32
-    ok &= expect(call("file.sync_directory", word(directory.c_str())) == 0 && error,
-                 "unsupported durable I/O reported success");
-    ok &= expect(call("file.acquire_file_lock", word(lock_path.c_str()), 1) == 0 && error &&
-                     !std::filesystem::exists(std::filesystem::u8path(lock_path)),
-                 "unsupported locking mutated the namespace");
-    ok &= expect(call("file.file_lock_is_held", 0) == 0 && error &&
-                     std::string(error) == "file.file_lock_is_held: unsupported platform",
-                 "unsupported lock ownership query reported a verdict");
-#else
     ok &= expect(call("file.file_lock_is_held", 1) == 1 && value == 0 && !error,
                  "new native context reported an unknown token as held");
     ok &= expect(call("file.sync_directory", word(directory.c_str())) == 1 && value == 1 && !error,
@@ -983,17 +1491,23 @@ void check_durable_io_contract(bool &ok) {
                  "native lock survived context teardown");
     ok &= expect(call("file.acquire_file_lock", word(lock_path.c_str()), 0) == 1 && value > abandoned,
                  "native teardown failed to close the backing descriptor");
-#endif
+    ok &= expect(call("file.release_file_lock", value) == 1 && value == 1 && !error,
+                 "native final lock release failed");
   } catch (const std::exception &exception) {
     std::cerr << "durable I/O native test setup failed: " << exception.what() << '\n';
     ok = false;
   }
-  nyrt_context_end();
 }
 
 } // namespace
 
-int main() {
+int main(int argc, char **argv) {
+  if (argc == 3 && std::string(argv[1]) == "--f32-failure")
+    return binary32_failure_case(argv[2]);
+  if (argc == 3 && std::string(argv[1]) == "--record-array-failure")
+    return record_array_failure_case(argv[2]);
+  if (argc == 3 && std::string(argv[1]) == "--typed-array-failure")
+    return typed_array_failure_case(argv[2]);
   bool ok = true;
   ok &= expect(nyrt_abi_version() == 1, "native runtime ABI version changed");
   const auto sleep_started = std::chrono::steady_clock::now();
@@ -1041,6 +1555,10 @@ int main() {
   check_conversion_contract(ok);
   check_file_contract(ok);
   check_tuple_array_contract(ok);
+  check_record_array_contract(ok);
+  check_enum_nested_array_contract(ok);
+  check_class_reference_array_contract(ok);
+  check_binary32_runtime_contract(ok);
 
   auto *owned = static_cast<unsigned char *>(nyrt_alloc(8));
   ok &= expect(owned != nullptr, "could not allocate context-owned storage");

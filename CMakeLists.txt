@@ -116,6 +116,21 @@ if(BUILD_TESTING)
         target_compile_definitions(nil_durable_file_io_tests PRIVATE NIL_TEST_WRAP_FSYNC=1)
         target_link_options(nil_durable_file_io_tests PRIVATE "-Wl,--wrap=fsync")
     endif()
+    if(WIN32)
+        target_link_libraries(nil_durable_file_io_tests PRIVATE advapi32)
+        add_executable(nil_windows_durable_file_io_tests
+            tests/windows_durable_file_io_tests.cpp
+            nilcompiler/src/secure_file_io.cpp)
+        target_compile_features(nil_windows_durable_file_io_tests PRIVATE cxx_std_17)
+        target_link_libraries(nil_windows_durable_file_io_tests PRIVATE advapi32)
+        add_test(NAME nil.windows-private-files-locks COMMAND $<TARGET_FILE:nil_windows_durable_file_io_tests>)
+        set_tests_properties(nil.windows-private-files-locks PROPERTIES LABELS "stdlib;io;security;windows;rc" TIMEOUT 90)
+        add_executable(nil_windows_durable_publication_tests tests/windows_durable_publication_tests.cpp)
+        target_compile_features(nil_windows_durable_publication_tests PRIVATE cxx_std_17)
+        target_link_libraries(nil_windows_durable_publication_tests PRIVATE advapi32)
+        add_test(NAME nil.windows-durable-publication COMMAND $<TARGET_FILE:nil_windows_durable_publication_tests>)
+        set_tests_properties(nil.windows-durable-publication PROPERTIES LABELS "stdlib;io;security;windows;rc" TIMEOUT 90)
+    endif()
     add_test(NAME nil.durable-file-io COMMAND $<TARGET_FILE:nil_durable_file_io_tests>)
     set_tests_properties(nil.durable-file-io PROPERTIES LABELS "stdlib;io;security;rc" TIMEOUT 30)
     add_executable(nil_durable_vm_lifecycle_tests tests/durable_vm_lifecycle_tests.cpp)
@@ -520,6 +535,11 @@ if(BUILD_TESTING)
         "${CMAKE_CURRENT_SOURCE_DIR}/nilcompiler/src")
     target_compile_features(ny_inline_asm_contract_tests PRIVATE cxx_std_17)
     add_test(NAME inline-assembly.contract COMMAND $<TARGET_FILE:ny_inline_asm_contract_tests>)
+
+    add_executable(nil_binary32_tests tests/binary32_tests.cpp)
+    target_include_directories(nil_binary32_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/nilcompiler/src")
+    target_compile_features(nil_binary32_tests PRIVATE cxx_std_17)
+    add_test(NAME nil.binary32-conversion COMMAND $<TARGET_FILE:nil_binary32_tests>)
 
     add_executable(ny_native_runtime_tests tests/native_runtime_tests.cpp)
     target_link_libraries(ny_native_runtime_tests PRIVATE nilruntime)
@@ -1073,6 +1093,11 @@ if(BUILD_TESTING)
                     --llvm "${NIL_ENABLE_LLVM}"
                     --cxx "${CMAKE_C_COMPILER}"
         )
+        add_test(NAME nil.bundle-contract
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/bundle_contract.py"
+                --compiler $<TARGET_FILE:nilcompiler>
+                --interpreter $<TARGET_FILE:nilinterpreter>)
+        set_tests_properties(nil.bundle-contract PROPERTIES LABELS "tools;interpreter;bundle" TIMEOUT 180)
         set(NIL_PROJECT_CONTRACT_TIMEOUT 180)
         if(APPLE)
             # The mixed-language contract performs multiple independently
@@ -1633,12 +1658,14 @@ if(BUILD_TESTING)
                         --assembler $<TARGET_FILE:nilassembler>
                         --linker $<TARGET_FILE:nillinker>
                         --runtime $<TARGET_FILE:nilruntime>
+                        --nilstd "${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src"
                         --llvm "${NIL_ENABLE_LLVM}"
             )
             set_tests_properties(ny.global-contract PROPERTIES LABELS "routes;rc" TIMEOUT 180)
             add_test(
                 NAME ny.native-array-contract
                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/native_array_contract.py"
+                        --compiler $<TARGET_FILE:nilcompiler>
                         --interpreter $<TARGET_FILE:nilinterpreter>
                         --assembler $<TARGET_FILE:nilassembler>
                         --linker $<TARGET_FILE:nillinker>
@@ -1646,6 +1673,18 @@ if(BUILD_TESTING)
             )
             set_tests_properties(ny.native-array-contract PROPERTIES
                 LABELS "routes;native;rc" SKIP_RETURN_CODE 77 TIMEOUT 180)
+            if(NIL_ENABLE_LLVM)
+                add_test(
+                    NAME ny.native-fault-provenance
+                    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/native_fault_provenance.py"
+                            --interpreter $<TARGET_FILE:nilinterpreter>
+                            --assembler $<TARGET_FILE:nilassembler>
+                            --linker $<TARGET_FILE:nillinker>
+                            --runtime $<TARGET_FILE:nilruntime>
+                )
+                set_tests_properties(ny.native-fault-provenance PROPERTIES
+                    LABELS "routes;native;rc" TIMEOUT 240)
+            endif()
             add_test(
                 NAME ny.tools.native-nil-validation
                 COMMAND "${Python3_EXECUTABLE}"
@@ -1833,6 +1872,146 @@ if(BUILD_TESTING)
                     SKIP_RETURN_CODE 77
             )
         endfunction()
+
+        foreach(nil_collection_fixture IN ITEMS array-capacity queue-ring hashmap-buckets-scalar record-arrays)
+            add_ny_route_test(
+                ny.routes.${nil_collection_fixture}
+                --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/${nil_collection_fixture}.ny"
+                --expected-stdout "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/${nil_collection_fixture}.stdout"
+                --expected-exit 0 --routes all
+                --compiler-arg=--sdk-path --compiler-arg=${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src
+            )
+        endforeach()
+        add_ny_route_test(
+            ny.routes.record-arrays-matrix
+            --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/record-arrays-matrix.matrix"
+            --expected-stdout "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/record-arrays-matrix.stdout"
+            --expected-exit 0 --routes all
+            --compiler-arg=--sdk-path --compiler-arg=${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src
+        )
+        foreach(nil_aggregate_array_fixture IN ITEMS enum-arrays nested-arrays class-reference-arrays recursive-arrays)
+            add_ny_route_test(
+                ny.routes.${nil_aggregate_array_fixture}
+                --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/${nil_aggregate_array_fixture}.ny"
+                --expected-stdout "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/${nil_aggregate_array_fixture}.stdout"
+                --expected-exit 0 --routes all
+                --compiler-arg=--sdk-path --compiler-arg=${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src
+            )
+            add_ny_route_test(
+                ny.routes.${nil_aggregate_array_fixture}-matrix
+                --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/${nil_aggregate_array_fixture}-matrix.matrix"
+                --expected-stdout "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/${nil_aggregate_array_fixture}-matrix.stdout"
+                --expected-exit 0 --routes all
+                --compiler-arg=--sdk-path --compiler-arg=${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src
+            )
+        endforeach()
+        foreach(nil_f32_fixture IN ITEMS scalar-f32-contract array-f32-contract)
+            add_ny_route_test(
+                ny.routes.${nil_f32_fixture}
+                --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/${nil_f32_fixture}.ny"
+                --expected-stdout "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/${nil_f32_fixture}.stdout"
+                --expected-exit 0 --routes all
+                --compiler-arg=--sdk-path --compiler-arg=${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src
+            )
+        endforeach()
+        add_ny_route_test(
+            ny.routes.array-f32-contract-matrix
+            --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/array-f32-contract-matrix.matrix"
+            --expected-stdout "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/array-f32-contract-matrix.stdout"
+            --expected-exit 0 --routes all
+            --compiler-arg=--sdk-path --compiler-arg=${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src
+        )
+        add_test(NAME ny.f32-contract
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/f32_contract.py"
+                --compiler $<TARGET_FILE:nilcompiler>
+                --interpreter $<TARGET_FILE:nilinterpreter>
+                --assembler $<TARGET_FILE:nilassembler>
+                --stdlib "${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src"
+                --llvm "${NIL_ENABLE_LLVM}"
+                --runtime-tests $<TARGET_FILE:ny_native_runtime_tests>
+                --runtime-tests $<TARGET_FILE:nil_shared_runtime_tests>
+        )
+        set_tests_properties(ny.f32-contract PROPERTIES LABELS "native;arrays;scalar;nil" TIMEOUT 600)
+        foreach(nil_array_contract IN ITEMS class_reference recursive)
+            string(REPLACE "_" "-" nil_array_contract_name "${nil_array_contract}")
+            add_test(
+                NAME ny.${nil_array_contract_name}-array-contract
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/${nil_array_contract}_array_contract.py"
+                        --compiler $<TARGET_FILE:nilcompiler>
+                        --interpreter $<TARGET_FILE:nilinterpreter>
+                        --assembler $<TARGET_FILE:nilassembler>
+                        --stdlib "${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src"
+                        --llvm "${NIL_ENABLE_LLVM}"
+                        --runtime-tests $<TARGET_FILE:ny_native_runtime_tests>
+                        --runtime-tests $<TARGET_FILE:nil_shared_runtime_tests>
+            )
+            set_tests_properties(ny.${nil_array_contract_name}-array-contract PROPERTIES LABELS "native;arrays;nil" TIMEOUT 600)
+        endforeach()
+        add_test(
+            NAME ny.enum-nested-array-contract
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/enum_nested_array_contract.py"
+                    --compiler $<TARGET_FILE:nilcompiler>
+                    --interpreter $<TARGET_FILE:nilinterpreter>
+                    --assembler $<TARGET_FILE:nilassembler>
+                    --stdlib "${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src"
+                    --llvm "${NIL_ENABLE_LLVM}"
+                    --runtime-tests $<TARGET_FILE:ny_native_runtime_tests>
+                    --runtime-tests $<TARGET_FILE:nil_shared_runtime_tests>
+        )
+        set_tests_properties(ny.enum-nested-array-contract PROPERTIES LABELS "native;arrays;nil" TIMEOUT 600)
+        add_test(
+            NAME ny.record-array-contract
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/native_record_array_contract.py"
+                    --compiler $<TARGET_FILE:nilcompiler>
+                    --interpreter $<TARGET_FILE:nilinterpreter>
+                    --assembler $<TARGET_FILE:nilassembler>
+                    --stdlib "${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src"
+                    --llvm "${NIL_ENABLE_LLVM}"
+                    --runtime-tests $<TARGET_FILE:ny_native_runtime_tests>
+                    --runtime-tests $<TARGET_FILE:nil_shared_runtime_tests>
+        )
+        set_tests_properties(ny.record-array-contract PROPERTIES LABELS "native;arrays;nil" TIMEOUT 600)
+        add_ny_route_test(
+            ny.routes.hashmap-buckets
+            --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/hashmap-buckets.ny"
+            --expected-stdout "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/hashmap-buckets.stdout"
+            --expected-exit 0 --routes all
+            --compiler-arg=--sdk-path --compiler-arg=${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src
+        )
+        add_ny_route_test(
+            matrix.routes.queue-ring
+            --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/matrix/execution/queue-ring.matrix"
+            --expected-stdout "${CMAKE_CURRENT_SOURCE_DIR}/tests/matrix/execution/queue-ring.expected"
+            --expected-exit 0 --routes all
+            --compiler-arg=--sdk-path --compiler-arg=${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src
+        )
+        foreach(nil_assignment_frontend IN ITEMS ny matrix)
+            if(nil_assignment_frontend STREQUAL "matrix")
+                set(nil_assignment_fixture definite-assignment-matrix)
+            else()
+                set(nil_assignment_fixture definite-assignment)
+            endif()
+            add_ny_route_test(
+                ny.routes.${nil_assignment_fixture}
+                --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/${nil_assignment_fixture}.${nil_assignment_frontend}"
+                --expected-stdout "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/${nil_assignment_fixture}.stdout"
+                --expected-exit 0 --routes all
+            )
+        endforeach()
+        add_test(NAME tools.definite-assignment
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/definite_assignment_contract.py"
+                --compiler $<TARGET_FILE:nilcompiler>
+                --interpreter $<TARGET_FILE:nilinterpreter>
+                --assembler $<TARGET_FILE:nilassembler>
+                --llvm "${NIL_ENABLE_LLVM}")
+        set_tests_properties(tools.definite-assignment PROPERTIES LABELS "compiler;tools" TIMEOUT 300)
+        add_ny_route_test(
+            matrix.routes.lexical-name-scopes
+            --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/matrix/routes/lexical-name-scopes.matrix"
+            --expected-stdout "${CMAKE_CURRENT_SOURCE_DIR}/tests/matrix/routes/lexical-name-scopes.stdout"
+            --expected-exit 0 --routes all
+            --compiler-arg=--sdk-path --compiler-arg=${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src
+        )
 
         # Matrix stage 6: faults, ownership, parallelism, time and assembly on
         # the execution routes. The samples are the normative corpus, so the
@@ -2323,7 +2502,7 @@ if(BUILD_TESTING)
                 --routes llvm-jit,llvm-aot
             )
         endforeach()
-        foreach(ny_cast_width IN ITEMS f32 u64)
+        foreach(ny_cast_width IN ITEMS i16 u64)
             add_ny_route_test(
                 ny.routes.scalar-cast-unsupported-${ny_cast_width}
                 --compiler-arg=--no-typecheck
@@ -2732,16 +2911,16 @@ if(BUILD_TESTING)
             --routes all
         )
         add_ny_route_test(
-            ny.routes.native-rejects-recursive-struct-field
+            ny.routes.native-rejects-fabricated-recursive-value
             --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/native-struct-recursive-field.ny"
             --expected-stdout "${CMAKE_CURRENT_SOURCE_DIR}/tests/routes/empty.stdout"
             --expected-exit 0
             --routes llvm-jit,llvm-aot
             --compiler-arg=--no-typecheck
-            --xfail "llvm-jit=cyclic struct layouts are not supported"
-            --xfail "llvm-aot=cyclic struct layouts are not supported"
-            --xfail-stderr-contains "llvm-jit=is a recursive aggregate"
-            --xfail-stderr-contains "llvm-aot=is a recursive aggregate"
+            --xfail "llvm-jit=cannot fabricate an aggregate from a scalar"
+            --xfail "llvm-aot=cannot fabricate an aggregate from a scalar"
+            --xfail-stderr-contains "llvm-jit=requires aggregate type"
+            --xfail-stderr-contains "llvm-aot=requires aggregate type"
         )
         add_ny_route_test(
             ny.routes.rejects-incomplete-struct-literal
@@ -3432,7 +3611,7 @@ if(BUILD_TESTING)
         foreach(parity_fixture IN ITEMS scientific-literals scientific-literals-matrix
                                         formatted-text formatted-text-matrix
                                         tuple-arrays tuple-arrays-matrix
-                                        record-arrays-matrix
+                                        record-array-references-matrix
                                         text-patterns text-patterns-matrix
                                         pattern-operations pattern-operations-matrix
                                         nildata-roundtrip nildata-roundtrip-matrix

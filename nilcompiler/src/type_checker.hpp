@@ -165,6 +165,10 @@ public:
   resolve_type_name_with_imports(const std::string &type_name) const;
 
 private:
+  // Expression matches also support ordinary value comparisons. Preserve the
+  // resolved binding patterns for the later definite-assignment pass.
+  std::map<const ast_expr *, ast_pattern> assignment_patterns_;
+  std::vector<bool *> checked_matches_;
   bool inline_test_ = false;
   std::vector<bool *> checked_tests_;
   compiler_features features_;
@@ -265,6 +269,7 @@ private:
                              ast_expr *value);
   bool class_method_is_virtual(const symbol &receiver, const std::string &name);
   std::vector<ast_expr *> checked_class_conversions_;
+  std::vector<ast_expr *> checked_scalar_conversions_;
   std::set<std::string> checking_dynamic_types_;
   bool checking_tuple_binding_ = false;
   std::vector<ast_expr *> checked_any_boxes_;

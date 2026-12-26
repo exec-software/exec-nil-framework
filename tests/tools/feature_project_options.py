@@ -109,7 +109,7 @@ def main():
         same = run(builder, 'build', *tools, flags=[*ALL_OFF, *ALL_ON])
         assert 'up to date:' in same.stderr, same
         changed = run(builder, 'build', *tools, flags=['--no-proofs'])
-        assert 'building iterator (vm)' in changed.stderr, changed
+        assert 'building iterator (vm bundle)' in changed.stderr, changed
         same = run(builder, 'build', *tools, flags=['--no-proofs', '--proofs', '--no-proofs'])
         assert 'up to date:' in same.stderr, same
 

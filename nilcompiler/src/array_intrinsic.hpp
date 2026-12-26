@@ -119,19 +119,21 @@ struct array_intrinsic_contract {
 // Typed array intrinsics use the existing five-operand INTEROP_CALL form:
 // provider, operation, arity, exact result type, exact element type. The final
 // operand is a language type, never a guessed host FFI calling convention.
+// The caller may admit an enum, record, class, object reference or nested array
+// only after validating its concrete element schema with module type metadata.
 inline array_intrinsic_contract parse_array_intrinsic(
-    const std::vector<std::string> &operands) {
+    const std::vector<std::string> &operands, bool validated_element = false) {
   if (operands.size() != 5 || operands[0] != "intrinsic" ||
       !is_array_intrinsic(operands[1]))
     throw std::runtime_error("array intrinsic requires exact typed metadata");
   const auto &name = operands[1];
   const std::string element = canonical_array_type(operands[4]);
   if (element != "i32" && element != "i64" && element != "u8" &&
-      element != "bool" && element != "f64" && element != "text" && element != "anything" &&
-      !is_array_tuple_type(element))
+      element != "bool" && element != "f32" && element != "f64" && element != "text" && element != "anything" &&
+      !is_array_tuple_type(element) && !validated_element)
     throw std::runtime_error("array intrinsic has unsupported element type '" + element + "'");
   if ((name.find("_u8") != std::string::npos && element != "u8") ||
-      name.find("_f32") != std::string::npos)
+      (name.find("_f32") != std::string::npos && element != "f32"))
     throw std::runtime_error("array intrinsic element metadata disagrees with its operation");
   const auto operation = name.rfind("array.new", 0) == 0
       ? array_intrinsic_operation::create

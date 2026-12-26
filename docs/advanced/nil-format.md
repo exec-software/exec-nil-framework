@@ -50,6 +50,32 @@ but the next substantive record must be a function header. Old readers ignore
 the comment; the unchanged header remains compatible and no binary version
 change is required. This single line number does not identify a source file.
 
+## Bundled application executables
+
+A bundled application is a platform interpreter executable followed by textual
+or binary executable NIL and a trailer. The embedded payload uses the same NIL
+formats described above; bundle trailer versions are independent of those
+formats. The interpreter locates the payload in its own executable and does not
+need a sidecar NIL file or an installed SDK.
+
+| Trailer | Encoding after the NIL payload |
+| --- | --- |
+| V1, ordinary bounds behavior | Little-endian `u64` payload length, then the eight bytes `NYBUNDLE` |
+| V2, explicit execution settings | Little-endian `u64` flags, little-endian `u64` payload length, then the eight bytes `NYBNDL02` |
+
+V2 flag bit 0 enables strict array bounds. Unknown flag bits are rejected;
+payloads must be nonempty, fit inside the executable before its trailer, and
+be no larger than 256 MiB. `nilcompiler --bundle-strict-bounds` emits V2 with
+bit 0 set. `nilbuild` selects this for edition `2026`, preserving its bounds
+behavior when the executable is copied and launched directly. Ordinary bundles
+continue to use the unchanged V1 trailer.
+
+The interpreter being embedded must support the selected bundle and NIL
+formats. Use matching SDK tools when selecting a stub with
+`nilcompiler --interpreter PATH`; older interpreters do not recognize the V2
+trailer. Bundling includes the interpreter and resolved program, not arbitrary
+native shared libraries or application assets.
+
 ## Opt-in source debugging
 
 Source file paths and lexical bindings are retained only with `--debug-info`.
@@ -214,7 +240,15 @@ checked method boundary, not through general reference covariance.
 Readers validate class schemas, acyclic ancestry (at most 256 levels), inherited
 field identity, method signatures and concrete abstract-method obligations.
 Class provenance is checked through operand/local control flow, calls, returns
-and fields. A cast, raw pointer or foreign return cannot manufacture a class
+and fields. On interpreted routes, class-bearing typed enums preserve the exact
+nominal identity and payload views through those boundaries.
+`NEW_VARIANT tag count enum_type payload_type`,
+`IS_VARIANT tag enum_type payload_type` and
+`UNWRAP_VARIANT count enum_type payload_type` resolve one declared enum schema.
+The constructor must supply the declared payload types; an ancestor class
+payload requires an explicit `CLASS_UPCAST`. At execution, extraction checks the
+actual live variant and its payload layout before exposing a class-bearing
+value. A cast, raw pointer or foreign return cannot manufacture a class
 handle. Native objects carry a private dynamic tag; field accesses select the
 actual concrete layout, including fields inherited from a non-first base.
 Dispatch uses checked direct targets, not NIL-supplied host function pointers.
@@ -241,14 +275,25 @@ declared-width arithmetic instead of the legacy untyped instruction behavior.
 ## Typed globals
 
 `LOAD_GLOBAL name type` and `STORE_GLOBAL name type` carry an optional trailing
-storage type: `text`, `bool`, `u8`, `i32`, `i64`, or `f64`. Every access to one
+storage type: `text`, `bool`, `u8`, `i32`, `i64`, `f64`, or `anything`. Every access to one
 name must agree; mixing typed and untyped accesses is invalid. Text/binary
 readers check that metadata and both engines reject incompatible stored values.
-Typed native globals track initialization and fail on a read before a store.
+Typed globals track initialization and fail on a read before a store.
+
+The interpreter additionally accepts an exact declared record, class or enum
+identity, including a concrete `Option<ImportedClass>` schema. The compiler
+materializes that schema before emitting global accesses. The loader checks
+every store's proven nominal type; the interpreter recursively checks stored
+values, class static views and initialization on both reads and writes.
+Borrowed and affine handles cannot escape through this storage. Repeated
+references retain aliasing, with validation keyed by both backing object and
+resolved schema. Native compilation explicitly rejects nominal aggregate
+globals before replacing an existing output artifact.
 
 The historical one-operand form remains readable, with the legacy integer ABI
-on native routes and general VM values on interpreted routes. Aggregate globals
-remain interpreter-only. These optional operands use the existing instruction
+on native routes and general VM values on interpreted routes. Legacy untyped
+globals cannot establish class provenance. Aggregate globals remain
+interpreter-only. These optional operands use the existing instruction
 encoding, not a new binary section or version; older tools that require exactly
 one operand must be rebuilt with the SDK. Source globals use exact
 `module::name` storage identities; unnamed-root globals retain bare names.
@@ -260,33 +305,41 @@ can type-check but still fails if it reads before initialization.
 
 ## Native arrays and aggregate references
 
-Native arrays are runtime descriptors with exact element kinds for `i32`,
-`i64`, `bool`, `u8`, `f64`, NUL-free `text`, and supported structural tuples.
-`f64` values retain their bits; text and tuple elements hold traced pointers.
-Tuple metadata preserves the exact ordered `@nil_tuple` schema, including
-nominal type names. Function and field boundaries preserve array element
-identity. Scalar out-of-range reads yield the element's zero value; tuple reads
-fail on an invalid index or uninitialized element rather than fabricating a
-default tuple. Out-of-range writes are no-ops. Arrays of records, enums and
-nested arrays remain unsupported natively.
+Native arrays are runtime descriptors with exact element kinds for supported
+scalars, text, tuples, records, enums, nested arrays, classes and nominal
+aggregate-reference wrappers. Typed descriptors preserve exact nominal and
+nested element identity. Values retain shared handles; nested rows may be
+jagged. Finite recursive schemas are valid metadata, while required fields
+must be initialized before an object escapes. GC traces reachable cycles.
+
+Native `f32` arrays store binary32 bits in four-byte slots; runtime calls pass
+those bits as zero-extended words. Interpreter arrays, ordinary function words
+and aggregate fields carry exact widened binary32 values in the existing
+binary64 carrier. Explicit `CAST f32` establishes that width;
+a numerically representable `f64` alone is not an `f32` provenance proof.
+Scalar out-of-range reads preserve their defaults; aggregate, reference, nested
+and dynamic reads fail without fabricating a value. Valid-value out-of-range
+writes remain no-ops.
 
 The public STL array primitives lower to
 `INTEROP_CALL intrinsic operation arity result_type element_type`, where
 `operation` is `array.new_with_value`, `array.get`, `array.set`, or
-`array.length` (the fixed `u8` variants are also supported). The final operand
+`array.length` (the fixed `u8` and `f32` variants are also supported). The final operand
 is exact element metadata, not an FFI calling convention. Constructors return
 `array<T>`, getters return `T`, setters return `void`, and length returns `i32`.
 Size and index arguments use the `i32` contract; constructors reject negative
 sizes and raw NIL values outside that range instead of truncating or clamping.
 The historical four-operand `array.length 1 i64` form remains readable.
-Declared `f32` helpers and unsupported aggregate-element constructors reject
-explicitly. Tuple constructors, getters and setters require matching schemas.
+Constructors, getters and setters require matching element schemas; unsupported
+widths and opaque element shapes reject explicitly.
 
 Nested struct fields hold nominally typed object handles, matching the VM's
 reference semantics. `ref<Struct>` and aggregate-only `REF_LOCAL` preserve that
 object identity across calls, returns, fields, and local aliases. They are not
 raw pointer reinterpretations, scalar stack references, or a borrow/lifetime
-checker. Recursive layouts and references to unsupported targets fail closed.
+checker. Finite recursive schemas use these same handles; references to
+unsupported targets still fail closed. Recursive metadata does not bypass
+required-field initialization or manufacture a referent.
 Explicit scalar/text binding-reference parameters use a separate compiler-owned
 cell schema and nonescaping call contract described in
 [NIL-0019](../design/NIL-0019-binding-reference-parameters.md). They reuse typed

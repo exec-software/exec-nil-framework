@@ -4,6 +4,7 @@
  * See the LICENSE file in the project root for license terms.
  */
 #include "type_checker.hpp"
+#include "definite_assignment.hpp"
 #include "diagnostics.hpp"
 #include "dynamic_type.hpp"
 #include "checked_conversion_intrinsic.hpp"
@@ -63,11 +64,12 @@ static std::optional<std::string> module_context(const std::string &name) {
 static std::optional<std::string> promoted_scalar_join(const std::string &left,
                                                        const std::string &right) {
   const auto numeric = [](const std::string &type) {
-    return type == "i32" || type == "i64" || type == "u8" || type == "f64";
+    return type == "i32" || type == "i64" || type == "u8" || type == "f32" || type == "f64";
   };
   if (!numeric(left) || !numeric(right))
     return std::nullopt;
   return left == "f64" || right == "f64" ? "f64" :
+         left == "f32" || right == "f32" ? "f32" :
          left == "i64" || right == "i64" ? "i64" :
          left == "i32" || right == "i32" ? "i32" : "u8";
 }
@@ -402,6 +404,28 @@ void type_checker::capture_member_completion(
   for (unsigned depth = 0; depth < 32 &&
       (parts.base_name == "ref" || parts.base_name == "ptr") && parts.type_args.size() == 1; ++depth)
     parts = parse_generic_type_string(resolve_type(parts.type_args.front()).name);
+  if (!wrapped_receiver && parts.base_name == "array" && parts.type_args.size() == 1) {
+    completion_ = completion_result{true, path, expression.member_name, span, {}, true};
+    std::size_t builtin_bytes = 0;
+    // These operations have concrete checker and lowering contracts. Do not
+    // expose the broader container-member heuristics as executable methods.
+    for (const auto *name : {"len", "length", "get", "set", "push", "capacity", "reserve"}) {
+      const auto before = diagnostics_.size();
+      const auto type = resolve_member_type(receiver, name, expression.line);
+      const bool invalid = diagnostics_.size() != before;
+      diagnostics_.resize(before);
+      if (type && !invalid) {
+        builtin_bytes += std::string(name).size() + 6 + type->size();
+        if (builtin_bytes > 4 * 1024 * 1024) {
+          completion_->available = false;
+          completion_->candidates.clear();
+          return;
+        }
+        completion_->candidates.push_back(
+            {name, "method", *type, {}, {}, completion_origin::builtin});
+      }
+    }
+  }
   const symbol *owner = symbols_.lookup(parts.base_name);
   if (!owner || !owner->defining_node) {
     if (const auto imported = resolve_type_name_with_imports(parts.base_name)) {
@@ -415,7 +439,8 @@ void type_checker::capture_member_completion(
   const bool record = node_kind == ast_node_kind::struct_decl_node;
   const bool class_type = node_kind == ast_node_kind::class_decl_node;
   if (!record && !class_type && (owner->defining_node || owner->members.empty())) return;
-  completion_ = completion_result{true, path, expression.member_name, span, {}, true};
+  if (!completion_)
+    completion_ = completion_result{true, path, expression.member_name, span, {}, true};
   auto &result = *completion_;
 
   std::set<std::string> names;
@@ -438,6 +463,8 @@ void type_checker::capture_member_completion(
   if (names.size() > 32768) { result.available = false; return; }
 
   std::size_t bytes = 0;
+  for (const auto &candidate : result.candidates)
+    bytes += candidate.name.size() + candidate.kind.size() + candidate.type.size() + candidate.path.size();
   for (const auto &name : names) {
     const ast_node *declaration = nullptr;
     std::optional<source_span> declaration_span;
@@ -619,6 +646,9 @@ bool type_checker::check(ast_program &program, proof_record *record,
   if (record) *record = {};
   program.accept(*this);
   validate_scalar_text_calls();
+  for (const auto &diagnostic : detail::check_definite_assignment(program, assignment_patterns_))
+    diagnostics_.push_back({diagnostic.line, diagnostic.message,
+                            diagnostic.source_file, diagnostic.hint});
   auto ownership = check_ownership(program, features_.branch_ownership);
   if (!features_.branch_ownership && !ownership.diagnostics.empty())
     requires_feature_check_ = true;
@@ -717,11 +747,13 @@ bool type_checker::check(ast_program &program, proof_record *record,
     // --no-typecheck is diagnostic continuation, not permission to fabricate
     // a fault ABI or bypass opaque-token and cleanup proofs.
     for (auto *proof : checked_switches_) *proof = false;
+    for (auto *proof : checked_matches_) *proof = false;
     for (auto *proof : checked_tests_) *proof = false;
     for (auto *attempt : checked_attempts_) attempt->fault_checked = false;
     for (auto *handler : checked_fault_handlers_) handler->fault_checked = false;
     for (auto *raise : checked_raises_) raise->fault_checked = false;
     for (auto *value : checked_class_conversions_) value->checked_class_upcast.reset();
+    for (auto *value : checked_scalar_conversions_) value->checked_scalar_destination.reset();
     for (auto *value : checked_any_boxes_) {
       value->checked_any_box_type.reset();
       value->rejected_dynamic_operation = "anything boxing requires successful type checking";
@@ -889,6 +921,21 @@ type_info type_checker::resolve_type(const std::string &name) {
       canonical += resolve_type(function->first[index]).name;
     }
     return {canonical + ") -> " + resolve_type(function->second).name, true};
+  }
+
+  // Enum metadata uses parentheses for several independent payload fields.
+  // Source tuple types have already become tuple<T, U>; retain that distinction
+  // while resolving each field, including tuple/generic fields with commas.
+  // Treating the whole list as a generic name drops its closing parenthesis.
+  if (name.size() >= 2 && name.front() == '(' && name.back() == ')') {
+    const auto fields = parse_generic_type_string(
+        "tuple<" + name.substr(1, name.size() - 2) + ">");
+    std::string canonical = "(";
+    for (std::size_t index = 0; index < fields.type_args.size(); ++index) {
+      if (index) canonical += ", ";
+      canonical += resolve_type(fields.type_args[index]).name;
+    }
+    return {canonical + ")", false};
   }
 
   const auto structural_tuple = parse_generic_type_string(name);
@@ -1817,10 +1864,14 @@ std::optional<bool> type_checker::check_enum_constructor(
   // Check both arms of Result<Class, Error>, including the non-class arm.
   // Existing containers still require identical types at assignment.
   const bool class_context = type_contains_class(target);
-  const bool dynamic = std::any_of(fields.begin(), fields.end(), [&](const auto &field) {
-    return resolve_type(field).name.find("anything") != std::string::npos;
+  // Even a non-generic enum can carry a managed field. Give fresh tuple
+  // and array literals the same context as an ordinary typed argument.
+  const bool managed_payload = std::any_of(fields.begin(), fields.end(), [&](const auto &field) {
+    const auto type = resolve_type(field).name;
+    return type.find("anything") != std::string::npos || type_contains_class(type) ||
+           type_contains_tuple(type) || parse_generic_type_string(type).base_name == "array";
   });
-  if (!class_context && !dynamic) return std::nullopt;
+  if (!class_context && !managed_payload) return std::nullopt;
   if (class_context) {
     requires_feature_check_ = true;
     if (declaration.generic_params.size() != parts.type_args.size()) {
@@ -1840,7 +1891,7 @@ std::optional<bool> type_checker::check_enum_constructor(
   if (fields.size() != (call ? call->args.size() : 0U)) {
     add_error(value.line, "Enum variant '" + variant_name + "' requires " +
         std::to_string(fields.size()) + " initialized payload values");
-    if (dynamic) value.rejected_dynamic_operation = "Incomplete dynamic enum payload";
+    if (managed_payload) value.rejected_dynamic_operation = "Incomplete dynamic enum payload";
     return false;
   }
   for (std::size_t i = 0; i < fields.size(); ++i) {
@@ -1862,10 +1913,24 @@ bool type_checker::check_assignment_type(const type_info &expected,
                                          ast_expr *value) {
   if (value) {
     value->checked_class_upcast.reset();
+    value->checked_scalar_destination.reset();
     value->checked_any_box_type.reset();
   }
   const auto target = resolve_type(expected.name).name;
   const auto source = resolve_type(actual.name).name;
+  const auto numeric_storage = [](const std::string &type) {
+    return type == "i32" || type == "i64" || type == "u8" || type == "f32" || type == "f64";
+  };
+  // An f32 destination is a rounding boundary. Whole arrays remain invariant;
+  // only individual scalar values can narrow, and widening f32 to f64 is exact.
+  if ((target == "f32" && numeric_storage(source)) ||
+      (target == "f64" && source == "f32")) {
+    if (value) {
+      value->checked_scalar_destination = target;
+      checked_scalar_conversions_.push_back(value);
+    }
+    return true;
+  }
   // A legacy wildcard cannot establish the representation a checked array
   // read relies on. A fresh empty array takes its type from its destination.
   if (has_array_contracts_ && target.rfind("array<", 0) == 0 &&
@@ -1914,11 +1979,32 @@ bool type_checker::check_assignment_type(const type_info &expected,
     if (value) value->rejected_tuple_operation = "Tuple storage type mismatch: expected '" + target + "', got '" + source + "'";
     return false;
   };
+  // Empty and partially empty nested literals gain their destination shape
+  // recursively. A nonliteral child is still an invariant existing handle,
+  // and a concrete scalar-element child cannot change its element width.
+  if (target_tuple.base_name == "array" && target_tuple.type_args.size() == 1 && value &&
+      value->kind == ast_node_kind::array_literal_expr_node) {
+    auto &array = static_cast<ast_array_literal_expr &>(*value);
+    if (array.elements.empty()) {
+      value->inferred_type = target;
+      return true;
+    }
+    if (parse_generic_type_string(target_tuple.type_args.front()).base_name == "array") {
+      for (auto &element : array.elements)
+        if (!element || !check_assignment_type(resolve_type(target_tuple.type_args.front()),
+              resolve_type(element->inferred_type.value_or("<unknown>")), element.get()))
+          return false;
+      value->inferred_type = target;
+      return true;
+    }
+  }
   // A newly constructed array can contextualize each fresh tuple. Existing
   // arrays retain invariant element layouts; no array handle is reinterpreted.
   if (target_tuple.base_name == "array" && target_tuple.type_args.size() == 1 &&
       (type_contains_tuple(target_tuple.type_args.front()) ||
-       target_tuple.type_args.front() == "anything" || target_tuple.type_args.front() == "bool") && value &&
+       target_tuple.type_args.front() == "anything" || target_tuple.type_args.front() == "bool" ||
+       target_tuple.type_args.front() == "f32" || target_tuple.type_args.front() == "f64" ||
+       resolve_class_symbol(target_tuple.type_args.front()) != nullptr) && value &&
       value->kind == ast_node_kind::array_literal_expr_node) {
     auto &array = static_cast<ast_array_literal_expr &>(*value);
     for (auto &element : array.elements) {
@@ -2268,6 +2354,10 @@ type_checker::resolve_member_type(const type_info &struct_type,
       base == "core::vec") {
     if (mem == "len" || mem == "length" || mem == "size")
       return std::string("i32");
+    if (base == "array" && member_name == "capacity")
+      return std::string("i32");
+    if (base == "array" && member_name == "reserve")
+      return std::string("void");
     if (mem == "push" || mem == "add") {
       return std::string("void");
     }
@@ -2304,6 +2394,8 @@ type_checker::resolve_member_type(const type_info &struct_type,
 
   // Strings: length -> i32, substr -> String, predicates -> bool
   if (base == "string" || base == "text" || base == "core::string") {
+    if (mem == "capacity" || mem == "reserve")
+      return std::nullopt;
     if (mem == "len" || mem == "length" || mem == "size")
       return std::string("i32");
     if (mem == "substr" || mem == "substring" || mem == "concat" ||
@@ -2743,11 +2835,15 @@ void type_checker::bind_pattern_to_type(ast_pattern &pattern,
         payload_index = 1;
       }
       if (payload_index.has_value()) {
+        if (pattern.subpatterns.size() != 1) {
+          add_error(line, "Enum pattern '" + pattern.name +
+              "' requires 1 payload pattern, got " + std::to_string(pattern.subpatterns.size()));
+          return;
+        }
         const std::string &payload_name = type_parts.type_args[*payload_index];
         const type_info payload_type{payload_name,
                                      is_primitive_name(payload_name)};
-        for (auto &subpattern : pattern.subpatterns)
-          bind_pattern_to_type(subpattern, payload_type, line);
+        bind_pattern_to_type(pattern.subpatterns.front(), payload_type, line);
         return;
       }
 
@@ -2771,31 +2867,30 @@ void type_checker::bind_pattern_to_type(ast_pattern &pattern,
         // Find the variant in the enum declaration
         for (const auto &v : enum_decl.variants) {
           if (v.name == variant_name) {
+            std::vector<std::string> payload_types;
             if (v.associated_type.has_value()) {
-              // Substitute generic params with concrete type args.
-              // e.g. option<i32> matched against some(T): T -> i32.
-              std::string assoc_type_name = *v.associated_type;
-              if (!enum_decl.generic_params.empty() &&
-                  !type_parts.type_args.empty()) {
-                for (size_t pi = 0; pi < enum_decl.generic_params.size() &&
-                                    pi < type_parts.type_args.size();
-                     ++pi) {
-                  const std::string &param = enum_decl.generic_params[pi].name;
-                  const std::string &concrete = type_parts.type_args[pi];
-                  if (assoc_type_name == param) {
-                    assoc_type_name = concrete;
-                    break;
-                  }
-                }
-              }
-              type_info assoc_type{assoc_type_name,
-                                   is_primitive_name(assoc_type_name)};
-              for (auto &sp : pattern.subpatterns) {
-                bind_pattern_to_type(sp, assoc_type, line);
-              }
+              // Substitute inside each payload's complete structure, then
+              // bind its corresponding pattern. A tuple payload is one
+              // field; the parenthesized enum payload list is several.
+              std::map<std::string, std::string> substitutions;
+              for (std::size_t index = 0; index < enum_decl.generic_params.size() &&
+                   index < type_parts.type_args.size(); ++index)
+                substitutions[enum_decl.generic_params[index].name] = type_parts.type_args[index];
+              const auto associated = instantiate_generic_type(*v.associated_type, substitutions);
+              if (associated.size() >= 2 && associated.front() == '(' && associated.back() == ')')
+                payload_types = parse_generic_type_string(
+                    "tuple<" + associated.substr(1, associated.size() - 2) + ">").type_args;
+              else payload_types.push_back(associated);
+            }
+            if (payload_types.size() != pattern.subpatterns.size()) {
+              add_error(line, "Enum pattern '" + pattern.name + "' requires " +
+                  std::to_string(payload_types.size()) + " payload patterns, got " +
+                  std::to_string(pattern.subpatterns.size()));
               return;
             }
-            break;
+            for (std::size_t index = 0; index < payload_types.size(); ++index)
+              bind_pattern_to_type(pattern.subpatterns[index], resolve_type(payload_types[index]), line);
+            return;
           }
         }
       }
@@ -3708,7 +3803,10 @@ void type_checker::visit(ast_variable_decl &p) {
       const auto context = parse_generic_type_string(declared.name);
       if (context.base_name == "array" && context.type_args.size() == 1 &&
           (type_contains_tuple(context.type_args.front()) || context.type_args.front() == "anything" ||
-           context.type_args.front() == "bool"))
+           context.type_args.front() == "bool" ||
+           context.type_args.front() == "f32" || context.type_args.front() == "f64" ||
+           resolve_class_symbol(context.type_args.front()) != nullptr ||
+           parse_generic_type_string(context.type_args.front()).base_name == "array"))
         p.initializer->inferred_type = declared.name;
     }
     p.initializer->accept(*this);
@@ -3775,7 +3873,7 @@ void type_checker::visit(ast_variable_decl &p) {
   // This enables codegen to determine type arguments for generic calls
   const auto scalar_type = [](const std::string &type) {
     return type == "i32" || type == "i64" || type == "u8" ||
-           type == "bool" || type == "f64";
+           type == "bool" || type == "f32" || type == "f64";
   };
   const auto canonical_variable_type = resolve_type(var_type_name).name;
   // Lowering must see the same nominal identities as the checked binding.
@@ -4400,7 +4498,10 @@ void type_checker::visit(ast_return_stmt &s) {
       const auto context =
           parse_generic_type_string(current_function_return_type_->name);
       if ((array.elements.empty() || type_contains_tuple(current_function_return_type_->name) ||
-           (context.type_args.size() == 1 && (context.type_args[0] == "anything" || context.type_args[0] == "bool"))) &&
+           (context.type_args.size() == 1 && (context.type_args[0] == "anything" || context.type_args[0] == "bool" ||
+            context.type_args[0] == "f32" || context.type_args[0] == "f64" ||
+            resolve_class_symbol(context.type_args[0]) != nullptr ||
+            parse_generic_type_string(context.type_args[0]).base_name == "array"))) &&
           context.base_name == "array" &&
           context.type_args.size() == 1 && context.type_args[0] != "any" &&
           context.type_args[0] != "<unknown>") {
@@ -4661,6 +4762,27 @@ void type_checker::visit(ast_struct_literal_expr &e) {
   // Parse the generic type to get base name and type args
   auto parts = parse_generic_type_string(full_type_name);
 
+  // A constructor through a source alias still constructs the exact declared
+  // record/class. Resolve the alias in its defining scope before looking up
+  // fields: otherwise aliases bypass field checks, and nested constructors
+  // retain the alias spelling in NIL when no local binding supplies context.
+  const auto constructor_name = resolve_type_name_with_imports(parts.base_name);
+  const auto *constructor_symbol =
+      symbols_.lookup(constructor_name.value_or(parts.base_name));
+  if (constructor_symbol && constructor_symbol->defining_node &&
+      constructor_symbol->defining_node->kind == ast_node_kind::type_alias_decl_node) {
+    const auto constructor_type = resolve_type(full_type_name);
+    if (!constructor_type.name.empty() && constructor_type.name.front() == '<') {
+      last_expr_type_ = constructor_type;
+      e.inferred_type = constructor_type.name;
+      return;
+    }
+    full_type_name = constructor_type.name;
+    parts = parse_generic_type_string(full_type_name);
+    e.type_name = parts.base_name;
+    e.type_args = parts.type_args;
+  }
+
   // Look up struct declaration to get field types
   // Try unqualified name first, then module-qualified
   const symbol *sym = symbols_.lookup(parts.base_name);
@@ -4861,7 +4983,7 @@ void type_checker::visit(ast_struct_literal_expr &e) {
                           "compiler.");
 
   last_expr_type_ = resolve_type(full_type_name);
-  e.inferred_type = full_type_name; // Set inferred type on the AST node
+  e.inferred_type = last_expr_type_->name;
 }
 
 void type_checker::visit(ast_while_stmt &s) {
@@ -5490,6 +5612,9 @@ void type_checker::visit(ast_switch_expr &e) {
 }
 
 void type_checker::visit(ast_match_stmt &s) {
+  s.checked_exhaustive = false;
+  s.checked_exhaustive_arm = 0;
+  checked_matches_.push_back(&s.checked_exhaustive);
   s.rejected_pattern.reset();
   const auto tuple_errors_before = diagnostics_.size();
   // Evaluate the match target first; this establishes a type that arms may
@@ -5560,7 +5685,40 @@ void type_checker::visit(ast_match_stmt &s) {
   if (s.target && parse_generic_type_string(target_type.name).base_name == "tuple" &&
       diagnostics_.size() != tuple_errors_before)
     s.target->rejected_tuple_operation = "Invalid tuple pattern or tuple match body";
-
+  if (diagnostics_.size() != tuple_errors_before) return;
+  const auto canonical = resolve_type(target_type.name).name;
+  const auto parts = parse_generic_type_string(canonical);
+  const symbol *owner = resolve_pattern_type_symbol(parts.base_name);
+  const ast_enum_decl *enumeration = owner && owner->defining_node &&
+      owner->defining_node->kind == ast_node_kind::enum_decl_node
+      ? static_cast<const ast_enum_decl *>(owner->defining_node) : nullptr;
+  std::set<std::string> covered;
+  bool true_arm = false, false_arm = false;
+  std::function<bool(const ast_pattern &)> irrefutable = [&](const ast_pattern &pattern) {
+    return pattern.kind == ast_pattern_kind::wildcard_pattern ||
+        pattern.kind == ast_pattern_kind::variable_pattern ||
+        (pattern.kind == ast_pattern_kind::constructor_pattern && pattern.name.empty() &&
+         std::all_of(pattern.subpatterns.begin(), pattern.subpatterns.end(), irrefutable));
+  };
+  for (std::size_t index = 0; index < s.arms.size(); ++index) {
+    const auto &arm = s.arms[index];
+    if (arm.guard) continue;
+    const auto &pattern = arm.pattern;
+    if (irrefutable(pattern)) s.checked_exhaustive = true;
+    if (canonical == "bool" && pattern.kind == ast_pattern_kind::literal_pattern &&
+        pattern.literal_kind == ast_node_kind::boolean_literal_node) {
+      true_arm = true_arm || pattern.literal_value == "true";
+      false_arm = false_arm || pattern.literal_value == "false";
+    }
+    if (enumeration && pattern.kind == ast_pattern_kind::constructor_pattern &&
+        std::all_of(pattern.subpatterns.begin(), pattern.subpatterns.end(), irrefutable)) {
+      for (const auto &variant : enumeration->variants)
+        if (pattern.name == owner->name + "::" + variant.name) covered.insert(variant.name);
+    }
+    s.checked_exhaustive = s.checked_exhaustive || (true_arm && false_arm) ||
+        (enumeration && !enumeration->variants.empty() && covered.size() == enumeration->variants.size());
+    if (s.checked_exhaustive) { s.checked_exhaustive_arm = index; break; }
+  }
 }
 
 bool type_checker::check_runtime_primitive(ast_call_expr &e) {
@@ -5954,6 +6112,19 @@ void type_checker::visit(ast_call_expr &e) {
       for (std::size_t i = 0; i < function->generic_params.size() && i < e.type_args.size(); ++i)
         source_substitutions[function->generic_params[i].name] = e.type_args[i];
   }
+  const auto concrete_array_context = [&](const auto &self, const std::string &name,
+                                          unsigned depth) -> bool {
+    if (depth >= 64) return false;
+    const auto type = resolve_type(name).name;
+    if (type == "any" || type == "<unknown>") return false;
+    const auto shape = parse_generic_type_string(type);
+    for (const auto &argument : shape.type_args)
+      if (!self(self, argument, depth + 1)) return false;
+    if (shape.base_name == "array" || shape.base_name == "tuple" ||
+        type == "anything" || is_primitive_name(type)) return true;
+    const auto *owner = symbols_.lookup_type(shape.base_name);
+    return owner && owner->defining_node;
+  };
   std::size_t source_argument_index = 0;
   for (auto &arg : e.args) {
     // Fresh array literals can be heterogeneous only when their destination
@@ -5970,7 +6141,15 @@ void type_checker::visit(ast_call_expr &e) {
       if (parameter < source_signature->first.size()) {
         const auto expected = resolve_type(instantiate_generic_type(
             source_signature->first[parameter], source_substitutions)).name;
-        if (expected == "array<anything>" || expected == "array<bool>") arg->inferred_type = expected;
+        const auto shape = parse_generic_type_string(expected);
+        if (shape.base_name == "array" && shape.type_args.size() == 1 &&
+            (shape.type_args.front() == "anything" || shape.type_args.front() == "bool" ||
+             shape.type_args.front() == "f32" || shape.type_args.front() == "f64" ||
+             resolve_class_symbol(shape.type_args.front()) != nullptr ||
+             type_contains_tuple(shape.type_args.front()) ||
+             (parse_generic_type_string(shape.type_args.front()).base_name == "array" &&
+              concrete_array_context(concrete_array_context, expected, 0))))
+          arg->inferred_type = expected;
       }
     }
     ++source_argument_index;
@@ -6208,6 +6387,9 @@ void type_checker::visit(ast_call_expr &e) {
                 ". Expected '" + expected.name + "', got '" + actual.name + "'");
             if (tuple_boundary)
               e.rejected_tuple_operation = "Function argument has incompatible tuple storage type";
+          } else if (e.args[i] && e.args[i]->kind == ast_node_kind::array_literal_expr_node &&
+                     e.args[i]->inferred_type) {
+            arg_types[i] = resolve_type(*e.args[i]->inferred_type);
           }
         }
         for (std::size_t argument_index = 0;
@@ -7018,6 +7200,18 @@ void type_checker::visit(ast_call_expr &e) {
         e.inferred_type = last_expr_type_->name;
         return;
       }
+      if (builtin_array && (method_name == "capacity" || method_name == "reserve")) {
+        builtin_arity(method_name == "capacity" ? 0 : 1);
+        if (method_name == "reserve" && !arg_types.empty()) {
+          const auto capacity = resolve_type(arg_types.front().name).name;
+          if (capacity != "i32" && capacity != "i64" && capacity != "u8")
+            add_error(e.line, "Array.reserve capacity must be an integer, got '" + capacity + "'");
+        }
+        last_expr_type_ = method_name == "capacity" ? type_i32 : type_void;
+        ma->inferred_type = last_expr_type_->name;
+        e.inferred_type = last_expr_type_->name;
+        return;
+      }
       if (builtin_array && (method_name == "get" || method_name == "set")) {
         builtin_arity(method_name == "get" ? 1 : 2);
         if (!arg_types.empty()) {
@@ -7073,9 +7267,7 @@ void type_checker::visit(ast_call_expr &e) {
           const bool storage_conversion =
               (expected.name == "u8" || expected.name == "bool") &&
               integer_storage_value(actual.name);
-          const bool compatible = tuple_storage || expected.name == "anything" || expected.name == "bool"
-              ? check_assignment_type(expected, actual, e.args.front().get())
-              : are_types_compatible(expected, actual);
+          const bool compatible = check_assignment_type(expected, actual, e.args.front().get());
           if (!storage_conversion && !compatible) {
             add_error(e.line, "Array.push element type mismatch. Expected '" +
                                   expected.name + "', got '" + actual.name + "'");
@@ -7262,6 +7454,8 @@ void type_checker::visit(ast_call_expr &e) {
         // Option<T>.map<U>(fn(T) -> U) infers U from the callback result after
         // T has been supplied by the concrete receiver.
         const auto method_inference_errors = diagnostics_.size();
+        std::vector<std::pair<ast_expr *, std::string>> inferred_variant_values;
+        std::vector<std::pair<ast_expr *, std::string>> inferred_variant_payloads;
         if (!s->generic_params.empty() && !e.type_args.empty()) {
           if (e.type_args.size() > s->generic_params.size())
             add_error(e.line, "Method '" + method_name + "' expects " +
@@ -7271,13 +7465,15 @@ void type_checker::visit(ast_call_expr &e) {
           for (std::size_t index = 0;
                index < s->generic_params.size() && index < e.type_args.size(); ++index)
             substitutions[s->generic_params[index].name] = e.type_args[index];
-        } else if (!s->generic_params.empty()) {
+        }
+        if (!s->generic_params.empty()) {
           std::set<std::string> method_parameters;
           for (const auto &parameter : s->generic_params)
             method_parameters.insert(parameter.name);
           std::function<void(const std::string &, const std::string &)> infer_method;
           infer_method = [&](const std::string &expected_name, const std::string &actual_name) {
             if (method_parameters.count(expected_name)) {
+              if (!e.type_args.empty()) return; // Explicit arguments are destinations, not inference evidence.
               if (actual_name == "any" || actual_name == "<unknown>") return;
               const auto actual = resolve_type(actual_name).name;
               const auto found = substitutions.find(expected_name);
@@ -7303,16 +7499,99 @@ void type_checker::visit(ast_call_expr &e) {
             for (std::size_t index = 0; index < expected.type_args.size(); ++index)
               infer_method(expected.type_args[index], actual.type_args[index]);
           };
+          // A fresh enum constructor can still have an open/unknown result
+          // before a destination supplies its generic arguments. Infer those
+          // arguments from its payload, not from the unresolved result type.
+          std::function<void(const std::string &, ast_expr &, unsigned)> infer_value;
+          infer_value = [&](const std::string &expected_name, ast_expr &value, unsigned depth) {
+            if (depth >= 64) return;
+            infer_method(expected_name, value.inferred_type.value_or("<unknown>"));
+            const ast_call_expr *constructor = nullptr;
+            const ast_member_access_expr *variant_member = nullptr;
+            if (value.kind == ast_node_kind::call_expr_node) {
+              constructor = &static_cast<const ast_call_expr &>(value);
+              if (constructor->callee && constructor->callee->kind == ast_node_kind::member_access_expr_node)
+                variant_member = &static_cast<const ast_member_access_expr &>(*constructor->callee);
+            } else if (value.kind == ast_node_kind::member_access_expr_node) {
+              variant_member = &static_cast<const ast_member_access_expr &>(value);
+            }
+            if (!variant_member) return;
+            const auto &member = *variant_member;
+            if (!member.object || member.object->kind != ast_node_kind::identifier_expr_node) return;
+            const auto &identifier = static_cast<const ast_identifier_expr &>(*member.object);
+            if (const auto *binding = symbols_.lookup_non_global(identifier.name);
+                binding && binding->kind != symbol_kind::type_symbol) return;
+            const auto *owner = resolve_pattern_type_symbol(identifier.name);
+            const auto expected = parse_generic_type_string(resolve_type(expected_name).name);
+            if (!owner || !owner->defining_node || owner->name != expected.base_name ||
+                owner->defining_node->kind != ast_node_kind::enum_decl_node) return;
+            const auto &enumeration = static_cast<const ast_enum_decl &>(*owner->defining_node);
+            if (expected.type_args.size() != enumeration.generic_params.size()) return;
+            const auto variant = std::find_if(enumeration.variants.begin(), enumeration.variants.end(),
+                [&](const ast_enum_variant &candidate) { return candidate.name == member.member_name; });
+            if (variant == enumeration.variants.end()) return;
+            std::map<std::string, std::string> payload_substitutions;
+            for (std::size_t index = 0; index < expected.type_args.size(); ++index)
+              payload_substitutions[enumeration.generic_params[index].name] = expected.type_args[index];
+            std::vector<std::string> fields;
+            if (variant->associated_type) {
+              const auto payload = instantiate_generic_type(*variant->associated_type, payload_substitutions);
+              fields = payload.size() >= 2 && payload.front() == '(' && payload.back() == ')'
+                  ? parse_generic_type_string("tuple<" + payload.substr(1, payload.size() - 2) + ">").type_args
+                  : std::vector<std::string>{payload};
+            }
+            const auto provided = constructor ? constructor->args.size() : 0U;
+            if (fields.size() != provided) {
+              add_error(value.line, "Enum variant '" + member.member_name + "' expects " +
+                  std::to_string(fields.size()) + " payload arguments, got " + std::to_string(provided));
+              return;
+            }
+            for (std::size_t index = 0; index < fields.size(); ++index) {
+              if (!constructor->args[index]) return;
+              infer_value(fields[index], *constructor->args[index], depth + 1);
+              inferred_variant_payloads.emplace_back(constructor->args[index].get(), fields[index]);
+            }
+            inferred_variant_values.emplace_back(&value, expected_name);
+          };
           const auto receiver_substitutions = substitutions;
           const std::size_t offset = has_receiver_parameter ? 1U : 0U;
           for (std::size_t index = 0; index < e.args.size() && index + offset < s->params.size(); ++index)
-            if (s->params[index + offset].type_name)
-              infer_method(instantiate_generic_type(*s->params[index + offset].type_name,
-                                                   receiver_substitutions), arg_types[index].name);
+            if (s->params[index + offset].type_name && e.args[index])
+              infer_value(instantiate_generic_type(*s->params[index + offset].type_name,
+                                                   receiver_substitutions), *e.args[index], 0);
         }
-        if (diagnostics_.size() == method_inference_errors)
+        // Retain the method's own concrete arguments for monomorphization.
+        // Receiver arguments alone cannot specialize Option<T>.map<U>:
+        // otherwise its serialized callback and result still contain U.
+        if (!s->generic_params.empty() && diagnostics_.size() == method_inference_errors) {
+          std::vector<std::string> method_type_arguments;
+          for (const auto &parameter : s->generic_params) {
+            const auto found = substitutions.find(parameter.name);
+            if (found == substitutions.end()) {
+              add_error(e.line, "Could not infer generic type '" + parameter.name +
+                  "' for method '" + method_name + "'");
+              continue;
+            }
+            method_type_arguments.push_back(found->second);
+          }
+          if (method_type_arguments.size() == s->generic_params.size()) {
+            validate_generic_args(s->generic_params, method_type_arguments, e.line);
+            e.type_args = std::move(method_type_arguments);
+          }
+        }
+        if (diagnostics_.size() == method_inference_errors) {
+          for (const auto &[value, expected] : inferred_variant_values)
+            value->inferred_type = resolve_type(instantiate_generic_type(expected, substitutions)).name;
+          for (const auto &[value, expected] : inferred_variant_payloads)
+            if (!check_assignment_type(resolve_type(instantiate_generic_type(expected, substitutions)),
+                                       resolve_type(value->inferred_type.value_or("<unknown>")), value))
+              add_error(value->line, "Enum constructor payload has incompatible type in generic method argument");
+          for (std::size_t index = 0; index < e.args.size(); ++index)
+            if (e.args[index] && e.args[index]->inferred_type)
+              arg_types[index] = resolve_type(*e.args[index]->inferred_type);
           apply_argument_array_context(*s, substitutions,
                                        has_receiver_parameter ? 1U : 0U);
+        }
 
         if (s->type_name) {
           std::string inst_ret =
@@ -7441,7 +7720,7 @@ void type_checker::visit(ast_binary_expr &e) {
     return type == "i32" || type == "i64" || type == "u8";
   };
   const auto numeric = [&](const std::string &type) {
-    return integer(type) || type == "f64";
+    return integer(type) || type == "f32" || type == "f64";
   };
   if ((arithmetic || bitwise) &&
       (left_type.name == "bool" || right_type.name == "bool")) {
@@ -7464,11 +7743,19 @@ void type_checker::visit(ast_binary_expr &e) {
     std::string type = left_type.name;
     if (e.op != token_kind::less_less && e.op != token_kind::greater_greater) {
       type = left_type.name == "f64" || right_type.name == "f64" ? "f64" :
+             left_type.name == "f32" || right_type.name == "f32" ? "f32" :
              left_type.name == "i64" || right_type.name == "i64" ? "i64" :
              left_type.name == "i32" || right_type.name == "i32" ? "i32" : "u8";
     }
     last_expr_type_ = resolve_type(type);
     e.inferred_type = type;
+    return;
+  }
+
+  if (is_comparison && numeric(left_type.name) && numeric(right_type.name) &&
+      (left_type.name == "f32" || right_type.name == "f32")) {
+    last_expr_type_ = type_bool;
+    e.inferred_type = "bool";
     return;
   }
 
@@ -7521,12 +7808,12 @@ void type_checker::visit(ast_cast_expr &e) {
       add_error(e.line, "Boolean numeric values must be exactly 0 or 1");
   const auto scalar = [](const std::string &name) {
     return name == "bool" || name == "i32" || name == "i64" ||
-           name == "u8" || name == "f64";
+           name == "u8" || name == "f32" || name == "f64";
   };
   const auto unavailable_scalar = [](const std::string &name) {
     return name == "i8" || name == "i16" || name == "u16" ||
            name == "u32" || name == "u64" || name == "isize" ||
-           name == "usize" || name == "char" || name == "f32" ||
+           name == "usize" || name == "char" ||
            name == "float" || name == "double";
   };
   const std::function<bool(const std::string &)> known_identity_type =
@@ -7546,7 +7833,7 @@ void type_checker::visit(ast_cast_expr &e) {
   if (unavailable_scalar(target.name) || unavailable_scalar(source.name)) {
     add_error(e.line, "Unsupported scalar cast from '" + source.name +
                           "' to '" + target.name +
-                          "'; supported scalar types are bool, i32, i64, u8, f64");
+                          "'; supported scalar types are bool, i32, i64, u8, f32, f64");
   } else if (source.name.rfind("fn(", 0) == 0 && scalar(target.name)) {
     add_error(e.line, "Cannot cast a function value to scalar type '" +
                           target.name + "'");
@@ -7949,6 +8236,9 @@ void type_checker::visit(ast_assignment_expr &e) {
   if (target_type &&
       !(storage_conversion && !type_contains_tuple(target_type->name) &&
                               !type_contains_tuple(val_type.name) &&
+                              resolve_class_symbol(target_type->name) == nullptr &&
+                              resolve_class_symbol(val_type.name) == nullptr &&
+                              target_type->name != "f32" && val_type.name != "f32" &&
                               target_type->name != "anything" && val_type.name != "anything"
                            ? storage_types_compatible(*target_type, val_type)
                            : check_assignment_type(*target_type, val_type, e.value.get()))) {
@@ -8449,6 +8739,8 @@ void type_checker::visit(ast_match_expr &e) {
         static_cast<const ast_identifier_expr &>(*c.pattern).name == "_";
     const bool enum_pattern = pattern.kind == ast_pattern_kind::constructor_pattern;
     const bool value_pattern = !wildcard && !enum_pattern;
+    if (!value_pattern && c.pattern)
+      assignment_patterns_[c.pattern.get()] = pattern;
     std::optional<type_info> pattern_type;
     if (value_pattern && c.pattern) {
       // Non-enum expression patterns compare against ordinary values. They
@@ -8709,9 +9001,15 @@ void type_checker::visit(ast_array_literal_expr &e) {
     const auto context = parse_generic_type_string(context_type.name);
     if (context.base_name == "array" && context.type_args.size() == 1 &&
         (type_contains_tuple(context.type_args.front()) || context.type_args.front() == "anything" ||
-         context.type_args.front() == "bool")) {
+         context.type_args.front() == "bool" ||
+         context.type_args.front() == "f32" || context.type_args.front() == "f64" ||
+         resolve_class_symbol(context.type_args.front()) != nullptr ||
+         parse_generic_type_string(context.type_args.front()).base_name == "array")) {
       const auto expected = resolve_type(context.type_args.front());
       for (auto &element : e.elements) {
+        if (element->kind == ast_node_kind::array_literal_expr_node &&
+            parse_generic_type_string(expected.name).base_name == "array")
+          element->inferred_type = expected.name;
         element->accept(*this);
         const auto actual = last_expr_type_.value_or(type_unknown);
         if (!check_assignment_type(expected, actual, element.get())) {
@@ -9855,6 +10153,20 @@ std::string type_checker::instantiate_generic_type(
     return result + ") -> " + instantiate_generic_type(function->second, substitutions);
   }
 
+  // Several enum payload fields are a structural list, not a generic name.
+  // Substitute each field without dropping a nested tuple's surrounding list.
+  if (generic_type_name.size() >= 2 && generic_type_name.front() == '(' &&
+      generic_type_name.back() == ')') {
+    const auto fields = parse_generic_type_string(
+        "tuple<" + generic_type_name.substr(1, generic_type_name.size() - 2) + ">");
+    std::string result = "(";
+    for (std::size_t index = 0; index < fields.type_args.size(); ++index) {
+      if (index) result += ", ";
+      result += instantiate_generic_type(fields.type_args[index], substitutions);
+    }
+    return result + ")";
+  }
+
   auto parts = parse_generic_type_string(generic_type_name);
 
   if (parts.type_args.empty()) {
@@ -10768,7 +11080,7 @@ void type_checker::validate_scalar_text_calls() {
       diagnostic_source_scope source_scope(diagnostic_source_file_, edge.source_file);
       add_error(edge.line, "Function '" + edge.callee->name +
           "' interpolates generic type '" + parameter + "', but this call supplies '" +
-          type + "'; expected text, bool, i32, i64, u8 or f64; call an explicit formatter for other types");
+          type + "'; expected text, bool, i32, i64, u8, f32 or f64; call an explicit formatter for other types");
     }
   }
 }
@@ -10787,7 +11099,7 @@ void type_checker::visit(ast_interpolated_string_expr &e) {
       if (!supports_scalar_text(type) && !(symbol && symbol->is_generic_parameter))
         add_error(part.expression->line,
             "Cannot interpolate value of type '" + type +
-            "'; expected text, bool, i32, i64, u8 or f64; "
+            "'; expected text, bool, i32, i64, u8, f32 or f64; "
             "call an explicit formatter for other types");
     }
   }
