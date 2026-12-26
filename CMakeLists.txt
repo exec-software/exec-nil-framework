@@ -1079,6 +1079,13 @@ if(BUILD_TESTING)
             # fingerprinted VM/native builds; each retains its own deadline.
             set(NIL_PROJECT_CONTRACT_TIMEOUT 900)
         endif()
+        add_test(NAME nilbuild.feature-project-options
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/feature_project_options.py"
+                --builder $<TARGET_FILE:nilbuild> --tester $<TARGET_FILE:niltest>
+                --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
+                --llvm "${NIL_ENABLE_LLVM}" --cxx "${CMAKE_C_COMPILER}")
+        set_tests_properties(nilbuild.feature-project-options PROPERTIES
+            LABELS "tools;project;matrix;ny;typecheck" TIMEOUT "${NIL_PROJECT_CONTRACT_TIMEOUT}")
         set_tests_properties(nilbuild.project-contract PROPERTIES
             LABELS "tools;project;analysis;rc" TIMEOUT "${NIL_PROJECT_CONTRACT_TIMEOUT}")
         if(UNIX)

@@ -101,6 +101,9 @@ The features below are **on by default** in both Ny and Matrix.
 The last setting for each feature wins. The same options work with
 `--analyze` and apply to the whole compilation, including imported source
 and the checked interfaces embedded in NIL libraries.
+[Project commands](projects.md#language-features) and the
+[test runner](testing.md) accept the same switches. Settings are local to
+each invocation. Project builds also track them in the cache key.
 
 | Enable | Disable | Behavior when disabled |
 | --- | --- | --- |
