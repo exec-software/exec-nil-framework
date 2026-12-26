@@ -3014,12 +3014,6 @@ public:
             std::string variant_fqn =
                 canonicalize_variant_name(arm.pattern.name);
 
-            if (!final_proven_arm) {
-              push_instr("LOAD_LOCAL", {tmp_target}, match_s.line);
-              emit_is_variant(variant_fqn, match_enum_type, match_s.line);
-              push_instr("JMP_IF_NOT", {label_next}, match_s.line);
-            }
-
             std::vector<std::string> bindings;
             // Only the pattern KIND decides whether a payload is discarded. A
             // payload named "_" is not automatically a wildcard: an ordinary
@@ -3030,6 +3024,17 @@ public:
             for (const auto &payload : arm.pattern.subpatterns)
               bindings.push_back(payload.kind == ast_pattern_kind::wildcard_pattern
                   ? std::string{} : payload.name);
+            // Exhaustiveness proves which arm remains in source. A NIL
+            // reader still needs the same-local tag check before extracting
+            // a class handle, including one nested inside a record.
+            const bool extracts_payload = std::any_of(bindings.begin(), bindings.end(),
+                [](const auto &name) { return !name.empty(); });
+            if (!final_proven_arm || extracts_payload) {
+              if (final_proven_arm) label_next = new_label("L_match_invalid");
+              push_instr("LOAD_LOCAL", {tmp_target}, match_s.line);
+              emit_is_variant(variant_fqn, match_enum_type, match_s.line);
+              push_instr("JMP_IF_NOT", {label_next}, match_s.line);
+            }
             emit_variant_pattern_bindings(bindings, tmp_target, variant_fqn,
                                           match_enum_type, match_s.line);
             break;
@@ -3056,9 +3061,15 @@ public:
         // After a successful arm, jump to end to skip the rest
         push_instr("JMP", {label_end}, match_s.line);
 
-        // Emit label for next case (if not last)
         if (i + 1 < arm_count) {
           push_instr("LABEL", {label_next}, match_s.line);
+        } else if (label_next != label_end) {
+          // An invalid tag cannot fall through an exhaustive match and
+          // bypass the assignments guaranteed by its final arm.
+          push_instr("LABEL", {label_next}, match_s.line);
+          push_instr("PUSH_CONST_STR", {get_or_add_const_string_name(
+              "Invalid enum tag in exhaustive match")}, match_s.line);
+          push_instr("CALL", {"panic", "1"}, match_s.line);
         }
       }
 

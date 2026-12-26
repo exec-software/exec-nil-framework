@@ -145,9 +145,19 @@ fn read_result(value: Response<Counter>) -> i64
     end match
     return -1
 end fn
+# The final exhaustive arm must still check the tag before loading a class.
+fn read_final(value: Response<Counter>) -> i64
+    match value
+        Response.Empty -> return 0
+        Response.Ready(data) -> return data.count
+    end match
+    return -1
+end fn
 fn main() -> i32
     println(read_result(make(true)))
     println(read_result(make(false)))
+    println(read_final(make(true)))
+    println(read_final(make(false)))
     return 0
 end fn
 """
@@ -209,7 +219,7 @@ def main():
         oracle = work / 'expected.stdout'
         custom = work / 'custom.ny'
         custom.write_text(CUSTOM, encoding='utf-8', newline='\n')
-        oracle.write_text('41\n0\n', encoding='utf-8', newline='\n')
+        oracle.write_text('41\n0\n41\n0\n', encoding='utf-8', newline='\n')
         run(sys.executable, ROOT / 'tests/routes/ny_route_matrix.py',
             '--compiler', compiler, '--interpreter', interpreter, '--source', custom,
             '--expected-stdout', oracle, '--expected-exit', '0', '--strict',

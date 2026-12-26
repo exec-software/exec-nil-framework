@@ -1319,7 +1319,9 @@ nil_fault_analysis analyze_fault_body(const nil_function &function,
         for (std::size_t index = 0; index < count; ++index) {
           const auto &actual = state.stack[state.stack.size() - count + index];
           check_class_argument(payloads[index], actual);
-          if (actual == "?" || actual != stack_type(payloads[index], module))
+          if (actual != stack_type(payloads[index], module) ||
+              (actual == "?" && !module.classes.empty() &&
+               class_sensitive_type(schema.name, module, provenance_types, true)))
             fail("enum payload requires its exact checked value category", pc);
         }
         pop(count); state.stack.push_back("#enum:" + canonical_dynamic_type(schema.name)); break;
