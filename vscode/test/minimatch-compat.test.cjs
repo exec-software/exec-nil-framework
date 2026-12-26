@@ -59,10 +59,10 @@ test("every language-client and packaging matcher resolves the patched version",
   const lock = require("../package-lock.json");
   const matchers = Object.entries(lock.packages).filter(([name]) => name.endsWith("/minimatch"));
   assert.equal(matchers.length, 1);
-  assert.equal(matchers[0][1].version, "11.0.9");
+  assert.equal(matchers[0][1].version, "11.0.10");
   for (const parent of ["vscode-languageclient/node", "@vscode/vsce"]) {
     const fromParent = createRequire(require.resolve(parent));
-    assert.equal(fromParent("minimatch/package.json").version, "11.0.9");
+    assert.equal(fromParent("minimatch/package.json").version, "11.0.10");
   }
   assert.equal(Minimatch.prototype.makeRe, undefined, "no legacy RegExp shim is installed");
 });

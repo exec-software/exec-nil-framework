@@ -539,7 +539,7 @@ is still available for the older synchronous JSON Lines automation interface.
 
 ## Extension development
 
-The extension and VSIX packager use `minimatch` 11.0.9. The language client
+The extension and VSIX packager use `minimatch` 11.0.10. The language client
 is pinned to 10.1.2 because two of its glob validators still call the removed
 `makeRe()` method. During bundling, the compatibility plugin in
 `tools/minimatch-client-compat.mjs` checks those two call sites and uses the
