@@ -23,7 +23,7 @@ from native_output_staging import native_output_path
 
 SNAPSHOT_OUTPUT = b'snapshot-content-ok\nsnapshot-errors-ok\nsnapshot-links-ok\n'
 CONVERSION_OUTPUT = b'from-bytes-ok\n'
-NATIVE_REJECTION = b"unsupported native annotation '@intrinsic(\"text.from_bytes\")'"
+NATIVE_REJECTION = b'text.from_bytes: native text cannot contain NUL'
 SNAPSHOT_REJECTION = b'file.read_rooted_snapshot requires (text,text,i64) -> Result<FileSnapshot,text>'
 SOURCES = ('rooted-file-snapshot.ny', 'text-from-bytes.ny', 'text-from-bytes-native-reject.ny',
            'rooted-file-snapshot-invalid-schema.ny', 'rooted-file-snapshot-invalid-signature.ny')
@@ -81,7 +81,8 @@ def main() -> int:
               'snapshot_routes': [], 'conversion_routes': [], 'native_rejections': [],
               'unbox_rejections': [],
               'llvm_enabled': args.llvm == 'ON', 'whole_seconds': 300,
-              'scope': 'Source-library interpreter/native regression. FileSnapshot content is a byte array on every route; text.from_bytes is interpreter-only.',
+              'scope': ('FileSnapshot content is a byte array on every route. Byte conversions round-trip '
+                        'all nonzero bytes. Only interpreter text supports embedded NUL.'),
               'link_cases': 'required; POSIX file/directory symlinks, Windows directory junctions (no symlink privilege required)',
               'work_directory_retained': True}
 
@@ -98,7 +99,7 @@ def main() -> int:
             raise AssertionError(name + ': bounded process cleanup failed')
         if rejection:
             if row.get('exit_code', 0) <= 0 or stdout or rejection not in stderr:
-                raise AssertionError(name + ': native compilation did not fail for the exact expected contract')
+                raise AssertionError(name + ': did not fail for the exact expected contract')
         elif row['status'] != 'PASS' or stderr or (expected is not None and stdout != expected):
             raise AssertionError(name + ': exit/stdout/stderr contract failed')
         return row
@@ -189,6 +190,7 @@ def main() -> int:
             report['unbox_rejections'].append({'route': route, 'status': 'PASS',
                                               'reason': expected.decode()})
 
+        conversion_routes = []
         for encoding in ('text', 'binary'):
             flags = [] if encoding == 'text' else ['--emit-binary-nil']
             nil = work / ('conversion-' + encoding + '.nil')
@@ -196,21 +198,56 @@ def main() -> int:
                                                   sources['text-from-bytes.ny']])
             if nil.read_bytes().startswith(b'NIL\0') != (encoding == 'binary'):
                 raise AssertionError('compiled conversion encoding differs')
-            row = run('conversion-' + encoding, [interpreter, '--no-ai', nil], CONVERSION_OUTPUT)
-            report['conversion_routes'].append({'route': encoding + '-interpreter', 'status': 'PASS',
-                'all_256_byte_values': True, 'copy_independent_of_source_mutation': True,
-                'empty_and_1MiB_payloads': True, 'elapsed_seconds': row['elapsed_seconds']})
+            conversion_routes.append((encoding + '-interpreter', [interpreter, '--no-ai', nil, '--']))
         if args.llvm == 'ON':
-            for route, flags in (('llvm-aot', []), ('llvm-jit', ['--jit'])):
-                target = work / ('conversion-rejected-' + route)
-                run('conversion-rejected-' + route, [*base, '--native', *flags, '-o', target,
-                                                      sources['text-from-bytes-native-reject.ny']],
-                    rejection=NATIVE_REJECTION)
-                if target.exists() or native_output_path(target).exists():
-                    raise AssertionError('rejected binary text conversion published an executable')
+            native = work / 'conversion-native'
+            run('compile-conversion-native', [*base, '--native', '-o', native, sources['text-from-bytes.ny']])
+            conversion_routes.append(('llvm-aot', [native_output_path(native)]))
+            conversion_routes.append(('llvm-jit', [*base, '--native', '--jit', '-o', work / 'conversion-jit',
+                                                    sources['text-from-bytes.ny'], '--']))
+
+        for route, command in conversion_routes:
+            row = run('conversion-' + route, command, CONVERSION_OUTPUT)
+            entry = {'route': route, 'status': 'PASS', 'all_256_byte_values': False,
+                     'nonzero_bytes_round_trip': True, 'copy_independent_of_source_mutation': True,
+                     'empty_and_1MiB_payloads': True, 'elapsed_seconds': row['elapsed_seconds']}
+            if route.endswith('-interpreter'):
+                row = run('all-bytes-' + route, [*command, 'all-bytes'], b'all-bytes-ok\n')
+                entry['all_256_byte_values'] = True
+                entry['elapsed_seconds'] += row['elapsed_seconds']
+            report['conversion_routes'].append(entry)
+
+        if args.llvm == 'ON':
+            # Native conversion must compile, then fail at runtime without printing a truncated prefix.
+            source = sources['text-from-bytes-native-reject.ny']
+            target = work / 'conversion-nul-native'
+            run('compile-conversion-nul-native', [*base, '--native', '-o', target, source])
+            for route, command in (('llvm-aot', [native_output_path(target)]),
+                                   ('llvm-jit', [*base, '--native', '--jit', '-o', work / 'conversion-nul-jit', source])):
+                row = run('conversion-nul-' + route, command, rejection=NATIVE_REJECTION)
+                if (logs / row['stderr']).read_bytes().rstrip(b'\r\n') != NATIVE_REJECTION:
+                    raise AssertionError(route + ': unexpected native text conversion diagnostic')
                 report['native_rejections'].append({'route': route, 'status': 'PASS',
-                    'case': 'text.from_bytes',
-                    'reason': NATIVE_REJECTION.decode()})
+                    'case': 'text.from_bytes-embedded-nul', 'reason': NATIVE_REJECTION.decode()})
+            # Both wrong signatures are still pointers at the LLVM boundary.
+            # Check the concrete type before publishing or executing native code.
+            for operation, argument, result, expression in (
+                    ('text.from_bytes', 'array<i64>', 'text', 'wrong([65 as i64])'),
+                    ('text.to_bytes', 'text', 'array<i64>', 'wrong("a").len()')):
+                source = work / (operation + '.ny')
+                source.write_text(f'@intrinsic("{operation}")\n'
+                                  f'fn wrong(value: {argument}) -> {result}\nend fn\n'
+                                  'fn main() -> i32\n'
+                                  f'    println({expression})\n    return 0\nend fn\n', encoding='utf-8')
+                reason = operation + ' requires its exact ordinary-I/O ABI and enum schema'
+                for route, flags in (('llvm-aot', []), ('llvm-jit', ['--jit'])):
+                    target = work / ('invalid-' + operation + '-' + route)
+                    run(target.name, [*base, '--native', *flags, '-o', target, source],
+                        rejection=reason.encode())
+                    if target.exists() or native_output_path(target).exists():
+                        raise AssertionError('invalid byte conversion ABI published an executable')
+                    report['native_rejections'].append({'route': route, 'case': operation + '-abi',
+                                                        'status': 'PASS', 'reason': reason})
             for case in ('invalid-schema', 'invalid-signature'):
                 for route, flags in (('llvm-aot', []), ('llvm-jit', ['--jit'])):
                     target = work / ('snapshot-rejected-' + case + '-' + route)
@@ -226,7 +263,9 @@ def main() -> int:
             raise AssertionError('snapshot route inventory incomplete')
         if len(report['unbox_rejections']) != (4 if args.llvm == 'ON' else 2):
             raise AssertionError('wrong-element extraction route inventory incomplete')
-        if len(report['conversion_routes']) != 2 or len(report['native_rejections']) != (6 if args.llvm == 'ON' else 0):
+        if (len(report['conversion_routes']) != (4 if args.llvm == 'ON' else 2)
+                or sum(row['all_256_byte_values'] for row in report['conversion_routes']) != 2
+                or len(report['native_rejections']) != (10 if args.llvm == 'ON' else 0)):
             raise AssertionError('conversion route inventory incomplete')
         for item in inputs.values():
             if support.file_record(Path(item['path'])) != {key: item[key] for key in ('bytes', 'sha256')}:

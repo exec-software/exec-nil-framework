@@ -6,6 +6,8 @@
 #include "nildata.hpp"
 #include "codegen.hpp"
 #include "array_intrinsic.hpp"
+#include "binary32.hpp"
+#include "binding_reference.hpp"
 #include "matrix_hag_bridge.hpp"
 #include "nil_contract.hpp"
 #include "dynamic_type.hpp"
@@ -52,6 +54,9 @@
 #ifndef _WIN32
 #include <pwd.h>
 #include <unistd.h>
+#include <sys/wait.h>
+#include <poll.h>
+#include <signal.h>
 #else
 #include <io.h>
 #define ssize_t SSIZE_T
@@ -312,23 +317,37 @@ static Value scalar_arithmetic(const Instruction &instruction,
                (!unary && std::holds_alternative<double>(right)) ? "f64" : "i64";
   if (type != "i32" && type != "i64" && type != "u8" &&
       type != "u16" && type != "u32" && type != "u64" &&
-      !(type == "f64" && !bitwise))
+      !((type == "f64" || type == "f32") && !bitwise))
     throw std::runtime_error("Unsupported scalar arithmetic type '" + type + "'");
-  if (type == "f64") {
+  if (type == "f64" || type == "f32") {
+    const auto operand = [&](const Value &value, double &result) {
+      if (type != "f32") return numeric_value(value, result);
+      if (const auto *integer = std::get_if<int64_t>(&value)) {
+        result = binary32_round_i64(*integer);
+        return true;
+      }
+      if (const auto *floating = std::get_if<double>(&value)) {
+        result = binary32_round(*floating);
+        return true;
+      }
+      return false;
+    };
     double a = 0.0, b = 0.0;
-    if (!numeric_value(left, a) || (!unary && !numeric_value(right, b)))
+    if (!operand(left, a) || (!unary && !operand(right, b)))
       throw std::runtime_error("Arithmetic operands must be numeric scalars");
     if ((op == Opcode::DIV || op == Opcode::MOD) && b == 0.0)
       throw std::runtime_error(op == Opcode::DIV ? "Division by zero" : "Modulo by zero");
+    double result = 0.0;
     switch (op) {
-    case Opcode::ADD: return a + b;
-    case Opcode::SUB: return a - b;
-    case Opcode::MUL: return a * b;
-    case Opcode::DIV: return a / b;
-    case Opcode::MOD: return std::fmod(a, b);
-    case Opcode::NEG: return -a;
+    case Opcode::ADD: result = a + b; break;
+    case Opcode::SUB: result = a - b; break;
+    case Opcode::MUL: result = a * b; break;
+    case Opcode::DIV: result = a / b; break;
+    case Opcode::MOD: result = std::fmod(a, b); break;
+    case Opcode::NEG: result = -a; break;
     default: throw std::runtime_error("Invalid floating arithmetic operation");
     }
+    return type == "f32" ? binary32_round(result) : result;
   }
   if (!std::holds_alternative<int64_t>(left) ||
       (!unary && !std::holds_alternative<int64_t>(right)))
@@ -401,14 +420,14 @@ builtin_call_arity(const std::string &name) {
       name == "String__to_uppercase" || name == "String__to_upper" ||
       name == "String__to_lowercase" || name == "String__to_lower" ||
       name == "String__trim" || name == "array__len" ||
-      name == "array__length" || name == "__ritual_len" ||
+      name == "array__length" || name == "array__capacity" || name == "__ritual_len" ||
       name == "__ritual_iter" || name == "__ritual_next" ||
       name == "__ritual_is_done" || name == "__ritual_value") {
     return BuiltinCallArity{1, 1};
   }
   if (name == "String__contains" || name == "String__starts_with" ||
       name == "String__ends_with" || name == "array__push" ||
-      name == "array__get" || name == "__ritual_index" ||
+      name == "array__get" || name == "array__reserve" || name == "__ritual_index" ||
       name == "__ritual_tuple_get") {
     return BuiltinCallArity{2, 2};
   }
@@ -848,6 +867,7 @@ void VM::loadProgram(const std::vector<Instruction> &program,
   ++checkpoint_generation_;
   program_ = program;
   class_metadata_ = program.empty() ? nullptr : program.front().module_metadata;
+  provenance_type_cache_.clear();
   constants_ = constants;
   labels_.clear();
   functions_.clear();
@@ -1171,7 +1191,12 @@ void VM::validateCheckpointAdmission() const {
       throw std::runtime_error(
           "VM checkpoint profile excludes interop, console, time, native and parallel instructions");
     case Opcode::CALL:
-      if (instruction.args.empty() || !hasFunction(instruction.args.front()))
+      // These two builtins only inspect/change VM-owned array storage, which
+      // is copied below. Other builtins still require an explicit effect review.
+      if (instruction.args.empty() ||
+          (!hasFunction(instruction.args.front()) &&
+           instruction.args.front() != "array__capacity" &&
+           instruction.args.front() != "array__reserve"))
         throw std::runtime_error(
             "VM checkpoint profile excludes builtin and dynamic CALL targets");
       break;
@@ -1377,8 +1402,12 @@ std::shared_ptr<VM::CheckpointState> VM::cloneCheckpointState(
     copied.element_type = clone.text(block.element_type);
     copied.element_count = block.element_count;
     copied.marked = block.marked;
-    clone.items(block.data.size(), sizeof(Value));
-    copied.data.reserve(block.data.size());
+    // Array capacity is observable language state. Preserve reservations when
+    // snapshotting/restoring, and charge their storage before allocating it.
+    const auto copied_capacity = block.type_name == "array"
+        ? block.data.capacity() : block.data.size();
+    clone.items(copied_capacity, sizeof(Value));
+    copied.data.reserve(copied_capacity);
     for (const auto &value : block.data)
       copied.data.push_back(clone.value(value));
     clone.charge(block.byte_data.size());
@@ -1587,21 +1616,93 @@ void VM::executeInstruction(const Instruction &instr) {
       message << ", so the valid indices are 0 to " << (length - 1);
     throw std::runtime_error(message.str());
   };
-  const auto array_default_value = [](const HeapBlock &block) -> Value {
+  const auto record_array_schema = [&](const std::string &type) -> const nil_struct_def * {
+    if (!class_metadata_ || type == "$integer" || type.rfind("fn(", 0) == 0 ||
+        is_array_storage_type(type) ||
+        is_array_tuple_type(type)) return nullptr;
+    const auto expected = canonical_array_type(type);
+    const auto scalar = canonical_array_scalar(expected);
+    if (scalar == "i8" || scalar == "i16" || scalar == "i32" || scalar == "i64" ||
+        scalar == "u8" || scalar == "u16" || scalar == "u32" || scalar == "u64" ||
+        scalar == "f32" || scalar == "f64" || scalar == "bool" || scalar == "char" ||
+        scalar == "text" || scalar == "anything" || scalar == "any" ||
+        expected.rfind("array<", 0) == 0 || expected.rfind("ptr<", 0) == 0 ||
+        expected.rfind("ref<", 0) == 0)
+      return nullptr;
+    if (find_nil_class(*class_metadata_, expected)) return nullptr;
+    const nil_struct_def *schema = nullptr;
+    for (const auto &candidate : class_metadata_->structs) {
+      if (canonical_array_type(candidate.name) != expected) continue;
+      if (schema)
+        throw std::runtime_error("record array requires one exact declared element schema");
+      schema = &candidate;
+    }
+    return schema;
+  };
+  const auto enum_array_schema = [&](const std::string &type) -> const nil_enum_def * {
+    if (!class_metadata_ || type == "$integer" || type.rfind("fn(", 0) == 0 ||
+        is_array_storage_type(type) || is_array_tuple_type(type)) return nullptr;
+    const auto expected = canonical_array_type(type);
+    const auto scalar = canonical_array_scalar(expected);
+    if (scalar == "i8" || scalar == "i16" || scalar == "i32" || scalar == "i64" ||
+        scalar == "u8" || scalar == "u16" || scalar == "u32" || scalar == "u64" ||
+        scalar == "f32" || scalar == "f64" || scalar == "bool" || scalar == "char" ||
+        scalar == "text" || scalar == "anything" || scalar == "any" ||
+        expected.rfind("ptr<", 0) == 0 || expected.rfind("ref<", 0) == 0)
+      return nullptr;
+    const nil_enum_def *schema = nullptr;
+    for (const auto &candidate : class_metadata_->enums) {
+      if (canonical_array_type(candidate.name) != expected) continue;
+      if (schema)
+        throw std::runtime_error("enum array requires one exact declared element schema");
+      schema = &candidate;
+    }
+    if (schema)
+      for (const auto &record : class_metadata_->structs)
+        if (canonical_array_type(record.name) == expected)
+          throw std::runtime_error("enum array requires one exact declared element schema");
+    return schema;
+  };
+  const auto object_array_schema = [&](const std::string &type) -> const nil_struct_def * {
+    if (!class_metadata_ || contains_binding_cell_type(type)) return nullptr;
+    const auto expected = canonical_array_type(type);
+    const bool reference = expected.rfind("ref<", 0) == 0 && expected.back() == '>';
+    const auto nominal = reference ? expected.substr(4, expected.size() - 5) : expected;
+    if (is_array_tuple_type(nominal) ||
+        (!reference && !find_nil_class(*class_metadata_, nominal))) return nullptr;
+    const nil_struct_def *schema = nullptr;
+    for (const auto &candidate : class_metadata_->structs) {
+      if (canonical_array_type(candidate.name) != nominal) continue;
+      if (schema) throw std::runtime_error("object array requires one exact declared element schema");
+      schema = &candidate;
+    }
+    if (schema)
+      for (const auto &candidate : class_metadata_->enums)
+        if (canonical_array_type(candidate.name) == nominal)
+          throw std::runtime_error("object array requires one exact declared element schema");
+    return schema;
+  };
+  const auto array_default_value = [&](const HeapBlock &block) -> Value {
     if (block.element_type == "anything")
       throw std::runtime_error("anything array read is out of bounds or uninitialized");
     if (is_array_tuple_type(block.element_type))
       throw std::runtime_error("tuple array read is out of bounds or has an invalid handle");
+    if (record_array_schema(block.element_type))
+      throw std::runtime_error("record array read is out of bounds or uninitialized");
+    if (enum_array_schema(block.element_type))
+      throw std::runtime_error("enum array read is out of bounds or uninitialized");
+    if (object_array_schema(block.element_type))
+      throw std::runtime_error("object array read is out of bounds or uninitialized");
+    if (is_array_storage_type(block.element_type))
+      throw std::runtime_error("nested array read is out of bounds or uninitialized");
     // Match intrinsic metadata normalization for supported scalar types.
     // Keep the original block metadata intact: nominal aggregate names are
     // case-sensitive even though built-in scalar aliases are normalized here.
     const auto element = canonical_array_scalar(block.element_type);
     if (element == "text")
       return std::string{};
-    if (element == "f64")
+    if (element == "f64" || element == "f32")
       return 0.0;
-    if (is_array_storage_type(block.element_type))
-      return ArrayHandle{};
     return int64_t(0);
   };
   const auto validate_tuple_schema = [&](const auto &self, const std::string &type,
@@ -1631,6 +1732,63 @@ void VM::executeInstruction(const Instruction &instr) {
     }
     return schema;
   };
+  // A zero-length literal still establishes a typed mutable array. Prove its
+  // declared element schema without requiring a fabricated record value. Keep
+  // the interpreter's wider reference/class surface independent from the
+  // native element ABI; enums and nested arrays share exact metadata checks.
+  const auto validate_array_element_schema = [&](const auto &self,
+      const std::string &written, const std::string &operation, unsigned depth) -> void {
+    const auto reject = [&]() {
+      throw std::runtime_error(operation +
+          ": array element requires one exact declared schema for '" + written + "'");
+    };
+    if (depth >= 64) reject();
+    const auto compact = canonical_dynamic_type(written);
+    if (compact == "$integer" || compact == "any") return;
+    if (compact.size() > 2 && compact.compare(compact.size() - 2, 2, "[]") == 0) {
+      self(self, compact.substr(0, compact.size() - 2), operation, depth + 1);
+      return;
+    }
+    // Callable storage retains its existing signature/provenance validation.
+    if (compact.rfind("fn(", 0) == 0) return;
+    const auto type = canonical_array_type(compact);
+    const auto scalar = canonical_array_scalar(type);
+    if (scalar == "i8" || scalar == "i16" || scalar == "i32" || scalar == "i64" ||
+        scalar == "u8" || scalar == "u16" || scalar == "u32" || scalar == "u64" ||
+        scalar == "isize" || scalar == "usize" || scalar == "f32" || scalar == "f64" ||
+        scalar == "bool" || scalar == "char" || scalar == "text" || scalar == "anything")
+      return;
+    if (const auto elements = array_tuple_elements(type)) {
+      (void)validate_tuple_schema(validate_tuple_schema, type, operation, depth);
+      for (const auto &element : *elements)
+        self(self, element, operation + " tuple element", depth + 1);
+      return;
+    }
+    const auto open = type.find('<');
+    if (open != std::string::npos) {
+      const auto container = type.substr(0, open);
+      if (container == "array" || container == "ptr" || container == "ref" ||
+          container == "mut_ref" || container == "slice" || container == "owned") {
+        const auto arguments = array_tuple_elements("tuple<" +
+            type.substr(open + 1, type.size() - open - 2) + ">");
+        if (!arguments || arguments->size() != 1) reject();
+        if (container == "ref") {
+          if (!object_array_schema(type)) reject();
+          return;
+        }
+        if (container != "ptr" || arguments->front() != "void")
+          self(self, arguments->front(), operation, depth + 1);
+        return;
+      }
+    }
+    if (!class_metadata_) reject();
+    std::size_t matches = 0;
+    for (const auto &schema : class_metadata_->structs)
+      matches += canonical_array_type(schema.name) == type;
+    for (const auto &schema : class_metadata_->enums)
+      matches += canonical_array_type(schema.name) == type;
+    if (matches != 1) reject();
+  };
   const auto resolve_storage_schema = [&](const auto &definitions, const std::string &type) {
     using Definition = typename std::decay_t<decltype(definitions)>::value_type;
     const Definition *match = nullptr;
@@ -1651,7 +1809,8 @@ void VM::executeInstruction(const Instruction &instr) {
     }
     return match;
   };
-  std::unordered_set<const StructData *> validated_storage_objects;
+  std::unordered_map<const StructData *, std::unordered_set<const nil_struct_def *>>
+      validated_storage_objects;
   const auto validate_tuple_value = [&](const auto &self, const Value &value,
                                          const std::string &type,
                                          const std::string &operation,
@@ -1685,8 +1844,9 @@ void VM::executeInstruction(const Instruction &instr) {
       if (!std::holds_alternative<std::string>(value)) reject();
       return;
     }
-    if (expected == "f64") {
-      if (!std::holds_alternative<double>(value)) reject();
+    if (expected == "f64" || expected == "f32") {
+      const auto *floating = std::get_if<double>(&value);
+      if (!floating || (expected == "f32" && !binary32_is_canonical(*floating))) reject();
       return;
     }
     if (expected == "i32" || expected == "i64" || expected == "u8" || expected == "bool") {
@@ -1776,13 +1936,15 @@ void VM::executeInstruction(const Instruction &instr) {
     if (!schema || !object || !object->data) reject();
     const auto *actual_schema = resolve_storage_schema(class_metadata_->structs, object->type_name);
     if (find_nil_class(*class_metadata_, nominal)) {
-      validateClassValue(value, nominal);
+      validateClassValue(value, expected);
       if (!actual_schema) reject();
       schema = actual_schema;
     } else if (actual_schema != schema) reject();
-    // Repeated record references preserve aliasing, and recursive interpreter
-    // records must not recurse forever during this storage-boundary check.
-    if (!validated_storage_objects.insert(object->data.get()).second) return;
+    // Repeated references to the same object and schema preserve aliasing and
+    // terminate recursion. An embedding caller can present the same backing
+    // data through different nominal wrappers; each schema must be checked.
+    // Class ancestor views resolve to the actual schema above.
+    if (!validated_storage_objects[object->data.get()].insert(schema).second) return;
     const auto &data = *object->data;
     if (data.fields.size() + data.array_fields.size() + data.string_fields.size() +
         data.double_fields.size() + data.struct_fields.size() + data.enum_fields.size() +
@@ -1808,15 +1970,45 @@ void VM::executeInstruction(const Instruction &instr) {
   const auto canonical_pointer_value =
       [&](const HeapBlock &block, const Value &value,
          const std::string &operation) -> Value {
-    if (block.type_name == "array" && (is_array_tuple_type(block.element_type) || block.element_type == "anything")) {
-      validate_tuple_value(validate_tuple_value, value, block.element_type, operation, 0);
+    const auto *record_schema = block.type_name == "array"
+        ? record_array_schema(block.element_type) : nullptr;
+    const auto *enum_schema = block.type_name == "array"
+        ? enum_array_schema(block.element_type) : nullptr;
+    const auto *object_schema = block.type_name == "array"
+        ? object_array_schema(block.element_type) : nullptr;
+    const bool nested = block.type_name == "array" && is_array_storage_type(block.element_type);
+    if (block.type_name == "array" && (is_array_tuple_type(block.element_type) ||
+        block.element_type == "anything" || record_schema || enum_schema || object_schema || nested)) {
+      if (record_schema) {
+        const auto *object = std::get_if<StructValue>(&value);
+        if (!object || record_array_schema(object->type_name) != record_schema)
+          throw std::runtime_error(operation + ": record array requires its exact declared element type");
+      }
+      if (enum_schema) {
+        const auto *variant = std::get_if<EnumValue>(&value);
+        auto actual = variant ? variant->type_name : std::string{};
+        if (variant && actual.empty()) {
+          const auto tag = canonical_variant_name(variant->variant_name);
+          const auto separator = tag.rfind("::");
+          if (separator != std::string::npos) actual = tag.substr(0, separator);
+        }
+        if (!variant || actual.empty() || enum_array_schema(actual) != enum_schema)
+          throw std::runtime_error(operation + ": enum array requires its exact declared element type");
+      }
+      auto expected = block.element_type;
+      // Preserve legacy postfix metadata while storing a checked ArrayHandle.
+      if (nested && expected.size() > 2 && expected.compare(expected.size() - 2, 2, "[]") == 0)
+        expected = "array<" + expected.substr(0, expected.size() - 2) + ">";
+      validate_tuple_value(validate_tuple_value, value, expected, operation, 0);
       return value;
     }
     const std::string storage_type = canonical_array_scalar(
         block.type_name == "array" ? block.element_type : block.type_name);
-    if (storage_type == "f64") {
-      if (!std::holds_alternative<double>(value))
-        throw std::runtime_error(operation + ": expected an f64 value");
+    if (storage_type == "f64" || storage_type == "f32") {
+      const auto *floating = std::get_if<double>(&value);
+      if (!floating || (storage_type == "f32" && !binary32_is_canonical(*floating)))
+        throw std::runtime_error(operation + (storage_type == "f64"
+            ? ": expected an f64 value" : ": expected an exact f32 value"));
       return value;
     }
     if (storage_type == "text") {
@@ -1852,13 +2044,30 @@ void VM::executeInstruction(const Instruction &instr) {
     if (instr.args.size() != 2)
       return;
     const auto &type = instr.args[1];
-    if (type == "anything") {
+    if (type == "anything" || has_nominal_global_storage_syntax(type)) {
+      if (type != "anything") {
+        if (!class_metadata_)
+          throw std::runtime_error("global storage requires exact module type metadata");
+        // Nominal globals are an interpreter contract. Their serialized
+        // spelling must identify a declared schema, never infer one from a
+        // suffix, an opaque integer, or a borrowed storage handle.
+        validate_nil_dynamic_type(*class_metadata_, type, true);
+        const auto exact = canonical_dynamic_type(type);
+        const auto structures = std::count_if(class_metadata_->structs.begin(), class_metadata_->structs.end(),
+            [&](const auto &schema) { return canonical_dynamic_type(schema.name) == exact; });
+        const auto enumerations = std::count_if(class_metadata_->enums.begin(), class_metadata_->enums.end(),
+            [&](const auto &schema) { return canonical_dynamic_type(schema.name) == exact; });
+        if (structures + enumerations != 1)
+          throw std::runtime_error("global storage requires one exact declared nominal schema");
+      }
       validate_tuple_value(validate_tuple_value, value, type, "global storage", 0);
       return;
     }
     const auto *integer = std::get_if<int64_t>(&value);
     bool valid = type == "text" ? std::holds_alternative<std::string>(value)
                  : type == "f64" ? std::holds_alternative<double>(value)
+                 : type == "f32" ? (std::holds_alternative<double>(value) &&
+                                      binary32_is_canonical(std::get<double>(value)))
                  : integer != nullptr;
     if (valid && integer) {
       valid = (type != "bool" || (*integer == 0 || *integer == 1)) &&
@@ -1868,6 +2077,58 @@ void VM::executeInstruction(const Instruction &instr) {
     if (!valid)
       throw std::runtime_error("Global '" + instr.args[0] +
                                "' value does not match storage type '" + type + "'");
+  };
+  const auto enum_payload_types = [](const std::string &raw) {
+    const auto type = canonical_dynamic_type(raw);
+    if (type.empty() || type == "void") return std::vector<std::string>{};
+    if (type.front() == '(' && type.back() == ')') {
+      const auto parts = array_tuple_elements("tuple<" + type.substr(1, type.size() - 2) + ">");
+      if (!parts) throw std::runtime_error("enum operation has malformed payload metadata");
+      return *parts;
+    }
+    return std::vector<std::string>{type};
+  };
+  const auto requires_provenance = [&](const std::string &type) {
+    if (!class_metadata_) return false;
+    const auto known = provenance_type_cache_.find(type);
+    if (known != provenance_type_cache_.end()) return known->second;
+    const bool required = nil_type_requires_provenance(*class_metadata_, type);
+    provenance_type_cache_.emplace(type, required);
+    return required;
+  };
+  const auto validate_provenance_enum = [&](const Value &value, const std::string &type,
+                                           const std::string &payload, std::size_t count,
+                                           const std::string &operation) {
+    const auto reject = [&]() {
+      throw std::runtime_error(operation + ": requires its exact declared enum, live variant and payload types");
+    };
+    if (!class_metadata_) reject();
+    const auto exact = canonical_dynamic_type(type);
+    const nil_enum_def *schema = nullptr;
+    for (const auto &candidate : class_metadata_->enums) {
+      if (canonical_dynamic_type(candidate.name) != exact) continue;
+      if (schema) reject();
+      schema = &candidate;
+    }
+    const auto *item = std::get_if<EnumValue>(&value);
+    if (!schema || !item || canonical_dynamic_type(item->type_name) != exact) reject();
+    validate_nil_dynamic_type(*class_metadata_, exact, true);
+    const auto tag = canonical_variant_name(item->variant_name);
+    const auto separator = tag.rfind("::");
+    const auto name = separator == std::string::npos ? tag : tag.substr(separator + 2);
+    const nil_enum_def::variant *variant = nullptr;
+    for (const auto &candidate : schema->variants) {
+      if (candidate.name != name) continue;
+      if (variant) reject();
+      variant = &candidate;
+    }
+    if (!variant || item->payloads.size() != count) reject();
+    const auto requested = enum_payload_types(payload);
+    const auto declared = enum_payload_types(variant->associated_type);
+    if (requested.size() != count || requested != declared) reject();
+    // The actual tag selects the payload layout. Metadata for another variant
+    // must never turn a scalar or another class into a checked receiver.
+    validate_tuple_value(validate_tuple_value, value, exact, operation, 0);
   };
   switch (instr.op) {
   case Opcode::PUSH_CONST_STR:
@@ -1990,16 +2251,24 @@ void VM::executeInstruction(const Instruction &instr) {
     std::string fn_name = instr.args[0];
     int arg_count = std::stoi(instr.args[1]);
 
-    // Lexical function values and parsed declarations are authoritative. A
-    // legacy builtin spelling (or a substring used by an old adapter) must
-    // never replace a real Ny function body or impose its builtin arity.
+    // Source callbacks use a dedicated scratch slot. An unrelated local
+    // whose spelling matches a mangled direct target cannot redirect it.
     std::string actual_fn_name = fn_name;
-    if (hasLocal(fn_name)) {
+    auto function = functions_.find(fn_name);
+    if (function == functions_.end() && hasLocal(fn_name)) {
       const Value fn_value = getLocal(fn_name);
-      if (std::holds_alternative<std::string>(fn_value))
-        actual_fn_name = std::get<std::string>(fn_value);
+      if (const auto *name = std::get_if<std::string>(&fn_value)) {
+        actual_fn_name = *name;
+        function = functions_.find(actual_fn_name);
+        if (function != functions_.end()) {
+          const auto &annotations = program_[function->second.entry_pc].function_annotations;
+          if (std::find(annotations.begin(), annotations.end(), nil_direct_only_annotation) !=
+              annotations.end())
+            throw std::runtime_error("CALL: function '" + actual_fn_name +
+                                     "' requires a checked direct call");
+        }
+      }
     }
-    const auto function = functions_.find(actual_fn_name);
     if (function != functions_.end()) {
       if (arg_count < 0 ||
           static_cast<size_t>(arg_count) != function->second.param_count) {
@@ -2300,6 +2569,30 @@ void VM::executeInstruction(const Instruction &instr) {
       pushStack(s);
       break;
     }
+    // Capacity never materializes elements, changes length, or replaces a
+    // stable array handle. Unlike legacy adapters, malformed inputs fail.
+    if (fn_name == "array__reserve" || fn_name == "array__capacity") {
+      std::vector<Value> args;
+      for (int i = 0; i < arg_count; ++i) args.push_back(popStack());
+      std::reverse(args.begin(), args.end());
+      const auto *handle = std::get_if<ArrayHandle>(&args.at(0));
+      const auto found = handle ? heap_.find(handle->address) : heap_.end();
+      if (found == heap_.end() || found->second.type_name != "array")
+        throw std::runtime_error("array capacity operation requires a typed array handle");
+      auto &data = found->second.data;
+      if (fn_name == "array__reserve") {
+        const auto *minimum = std::get_if<std::int64_t>(&args.at(1));
+        if (!minimum || *minimum < 0 ||
+            *minimum > std::numeric_limits<std::int32_t>::max())
+          throw std::runtime_error("array.reserve capacity must be between 0 and 2147483647");
+        data.reserve(static_cast<std::size_t>(*minimum));
+      } else {
+        if (data.capacity() > static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max()))
+          throw std::runtime_error("array capacity exceeds the i32 range");
+        pushStack(static_cast<std::int64_t>(data.capacity()));
+      }
+      break;
+    }
     // array__push(self: array<T> handle, elem: T) -> void
     // Appends an element to a heap-allocated array (NEW_ARRAY_LITERAL).
     if (fn_name == "array__push") {
@@ -2337,7 +2630,7 @@ void VM::executeInstruction(const Instruction &instr) {
         auto it = heap_.find(handle);
         if (it != heap_.end() && it->second.type_name == "array" &&
             idx >= 0 && idx < (int64_t)it->second.data.size()) {
-          pushStack(it->second.data[(size_t)idx]);
+          pushStack(canonical_pointer_value(it->second, it->second.data[(size_t)idx], "array__get"));
         } else {
           pushStack(it != heap_.end() && it->second.type_name == "array"
                         ? array_default_value(it->second) : Value(int64_t(0)));
@@ -2599,8 +2892,12 @@ void VM::executeInstruction(const Instruction &instr) {
       throw std::runtime_error("RET bypasses live fault state");
     if (!instr.args.empty() &&
         instr.args.front() == nil_nonvoid_fallthrough_operand) {
+      std::string where = "unknown";
+      if (!call_stack_.empty())
+        where = call_stack_.back().fn_name;
       throw std::runtime_error(
-          "non-void function reached compiler-generated fallthrough");
+          "non-void function reached compiler-generated fallthrough in '" +
+          where + "'");
     }
     if (!instr.args.empty())
       throw std::runtime_error("invalid RET operand");
@@ -2772,6 +3069,10 @@ void VM::executeInstruction(const Instruction &instr) {
     // INTEROP_CALL lib_name fn_name arg_count
     // Dynamically dispatch to native function
     std::string lib_name = instr.args[0];
+    if (lib_name != "intrinsic" && instr.args.size() >= 4 &&
+        (contains_binary32_type(instr.args[3]) ||
+         (instr.args.size() >= 5 && contains_binary32_type(instr.args[4]))))
+      throw std::runtime_error("INTEROP_CALL: f32 foreign-call ABI is unsupported");
     std::string fn_name = instr.args[1];
     // `host` means a symbol the consumer supplies at link time, which exists
     // only in a native object. Refuse it here rather than letting the dynamic
@@ -2791,14 +3092,18 @@ void VM::executeInstruction(const Instruction &instr) {
                        "INTEROP_CALL " + lib_name + "::" + fn_name);
     const size_t result_base = stack_.size() - static_cast<size_t>(arg_count);
     const bool returns_void = instr.args.size() > 3 && instr.args[3] == "void";
-    if (lib_name == "intrinsic" &&
-        (fn_name == "file.write_bytes_durable" || fn_name == "file.sync_directory" ||
+    if (fn_name == "file.write_bytes_durable" || fn_name == "file.sync_directory" ||
          fn_name == "file.acquire_file_lock" || fn_name == "file.release_file_lock" ||
          fn_name == "file.file_lock_is_held" ||
          fn_name == "file.create_private_directory" ||
          fn_name == "file.is_private_regular_file" ||
          fn_name == "file.is_private_directory" ||
-         fn_name == "checksum.sha256_hex")) {
+         fn_name == "checksum.sha256_hex") {
+      // These handlers dispatch by operation name below. Check the library
+      // before dispatch so a foreign operand cannot bypass their Result ABI
+      // contract or perform a host operation under a different library name.
+      if (lib_name != "intrinsic")
+        throw std::runtime_error(fn_name + ": requires the intrinsic library");
       const auto contract = ordinary_io::intrinsic(fn_name);
       const auto expected = "nil::std::core::Result<" + contract->payload + ",text>";
       bool valid = arg_count == static_cast<int>(contract->parameters.size()) &&
@@ -3024,7 +3329,14 @@ void VM::executeInstruction(const Instruction &instr) {
           metadata.push_back(found->second.element_type);
         }
       }
-      const auto contract = parse_array_intrinsic(metadata);
+      bool validated_element = false;
+      if (metadata.size() == 5) {
+        validated_element = record_array_schema(metadata[4]) || enum_array_schema(metadata[4]) || object_array_schema(metadata[4]) ||
+                            is_array_storage_type(metadata[4]);
+        if (validated_element)
+          validate_array_element_schema(validate_array_element_schema, metadata[4], fn_name, 0);
+      }
+      const auto contract = parse_array_intrinsic(metadata, validated_element);
       if (is_array_tuple_type(contract.element))
         (void)validate_tuple_schema(validate_tuple_schema, contract.element, fn_name, 0);
       if (args.size() != contract.argument_count)
@@ -3084,7 +3396,7 @@ void VM::executeInstruction(const Instruction &instr) {
       if (contract.operation == array_intrinsic_operation::get) {
         const auto value = in_bounds ? block.data[static_cast<std::size_t>(index)]
                                      : array_default_value(block);
-        pushStack(contract.element == "anything" ? canonical_pointer_value(block, value, fn_name) : value);
+        pushStack(canonical_pointer_value(block, value, fn_name));
       } else {
         const auto value = canonical_pointer_value(block, args[2], fn_name);
         if (in_bounds)
@@ -3640,6 +3952,308 @@ void VM::executeInstruction(const Instruction &instr) {
       throw std::runtime_error("unsupported environment intrinsic: " +
                                fn_name);
     }
+
+    // --- Process execution intrinsic --------------------------------------
+    //
+    // process.run(program, args) -> Result<process_result, text>
+    //
+    // Run a program directly — no shell, so an argument is never interpreted as
+    // syntax — wait for it, and return its exit code and captured output.  The
+    // output of each stream is capped so a runaway child cannot exhaust memory;
+    // a program that cannot be started is a Result error, distinct from one that
+    // ran and exited non-zero.
+    if (lib_name == "intrinsic" && fn_name == "process.run") {
+      // Two shapes reach this intrinsic: run(program, args, timeout) and
+      // run_wait(program, args) — the latter is the no-timeout convenience.
+      // Accept both; a missing timeout means wait forever.
+      if (args.size() != 2 && args.size() != 3)
+        throw std::runtime_error("process.run: expected 2 or 3 argument(s)");
+      if (!std::holds_alternative<std::string>(args[0]))
+        throw std::runtime_error("process.run: expected a text program");
+      const std::string program = std::get<std::string>(args[0]);
+      // The timeout in milliseconds; zero means no timeout (wait forever).
+      std::int64_t timeout_ms = 0;
+      if (args.size() == 3) {
+        if (std::holds_alternative<std::int64_t>(args[2]))
+          timeout_ms = std::get<std::int64_t>(args[2]);
+        else if (std::holds_alternative<double>(args[2]))
+          timeout_ms = (std::int64_t)std::get<double>(args[2]);
+        else
+          throw std::runtime_error("process.run: timeout must be a number");
+      }
+
+      // The args arrive as an array of text.  Read them into a vector; a non-text
+      // element is a contract violation, reported rather than guessed at.
+      std::vector<std::string> argv;
+      if (std::holds_alternative<ArrayValue>(args[1])) {
+        for (const auto &element : std::get<ArrayValue>(args[1]).elements) {
+          if (!std::holds_alternative<std::string>(element))
+            throw std::runtime_error("process.run: every argument must be text");
+          argv.push_back(std::get<std::string>(element));
+        }
+      } else if (std::holds_alternative<ArrayHandle>(args[1])) {
+        const int64_t handle = std::get<ArrayHandle>(args[1]).address;
+        auto it = heap_.find(handle);
+        if (it == heap_.end() || it->second.type_name != "array")
+          throw std::runtime_error("process.run: args must be an array of text");
+        for (const auto &element : it->second.data) {
+          if (!std::holds_alternative<std::string>(element))
+            throw std::runtime_error("process.run: every argument must be text");
+          argv.push_back(std::get<std::string>(element));
+        }
+      } else {
+        throw std::runtime_error("process.run: args must be an array of text");
+      }
+
+      // The output ceiling: each stream is capped so a chatty child cannot grow
+      // the runtime's memory without bound.  16 MiB per stream is generous for a
+      // build's output and small enough to be safe.
+      const std::size_t output_cap = 16u * 1024u * 1024u;
+
+      auto push_error = [&](const std::string &message) {
+        EnumValue result;
+        result.variant_name = "Result::Error";
+        result.payloads.push_back(message);
+        pushStack(result);
+      };
+      auto push_result = [&](std::int64_t exit_code, const std::string &out,
+                             const std::string &err) {
+        StructValue record;
+        record.type_name = "process_result";
+        record.fields()["exit_code"] = exit_code;
+        record.string_fields()["stdout"] = out;
+        record.string_fields()["stderr"] = err;
+        EnumValue result;
+        result.variant_name = "Result::Ok";
+        result.payloads.push_back(record);
+        pushStack(result);
+      };
+
+#ifdef _WIN32
+      // Windows: CreateProcess with redirected, capped stdout/stderr pipes.
+      std::string command_line;
+      {
+        // Build a command line: the program quoted, then each argument quoted.
+        auto quote = [](const std::string &s) {
+          std::string q = "\"";
+          for (char c : s) {
+            if (c == '"') q += "\\\"";
+            else q += c;
+          }
+          q += "\"";
+          return q;
+        };
+        command_line = quote(program);
+        for (const auto &a : argv) {
+          command_line += " ";
+          command_line += quote(a);
+        }
+      }
+      SECURITY_ATTRIBUTES sa{};
+      sa.nLength = sizeof(sa);
+      sa.bInheritHandle = TRUE;
+      HANDLE out_read = nullptr, out_write = nullptr, err_read = nullptr,
+             err_write = nullptr;
+      if (!CreatePipe(&out_read, &out_write, &sa, 0) ||
+          !CreatePipe(&err_read, &err_write, &sa, 0)) {
+        push_error("process.run: could not create output pipes");
+        return;
+      }
+      STARTUPINFOA si{};
+      si.cb = sizeof(si);
+      si.dwFlags = STARTF_USESTDHANDLES;
+      si.hStdOutput = out_write;
+      si.hStdError = err_write;
+      si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+      PROCESS_INFORMATION pi{};
+      std::vector<char> mutable_command(command_line.begin(), command_line.end());
+      mutable_command.push_back('\0');
+      if (!CreateProcessA(nullptr, mutable_command.data(), nullptr, nullptr, TRUE,
+                          0, nullptr, nullptr, &si, &pi)) {
+        CloseHandle(out_read); CloseHandle(out_write);
+        CloseHandle(err_read); CloseHandle(err_write);
+        push_error("process.run: could not start '" + program + "' (error " +
+                   std::to_string(GetLastError()) + ")");
+        return;
+      }
+      CloseHandle(out_write); CloseHandle(err_write);
+      auto read_capped = [&](HANDLE handle) {
+        std::string captured;
+        char buffer[4096];
+        DWORD got = 0;
+        while (ReadFile(handle, buffer, sizeof(buffer), &got, nullptr) && got > 0) {
+          if (captured.size() + got > output_cap) {
+            captured.append(buffer, output_cap - captured.size());
+            break;
+          }
+          captured.append(buffer, got);
+        }
+        return captured;
+      };
+      std::string out = read_capped(out_read);
+      std::string err = read_capped(err_read);
+      CloseHandle(out_read); CloseHandle(err_read);
+      // Bound the wait by the timeout; on expiry, kill the child and report.
+      DWORD wait_result = WaitForSingleObject(pi.hProcess,
+          timeout_ms > 0 ? (DWORD)timeout_ms : INFINITE);
+      bool timed_out = wait_result == WAIT_TIMEOUT;
+      if (timed_out) {
+        TerminateProcess(pi.hProcess, 1);
+        WaitForSingleObject(pi.hProcess, 5000);
+      }
+      DWORD exit_code = 0;
+      GetExitCodeProcess(pi.hProcess, &exit_code);
+      CloseHandle(pi.hProcess); CloseHandle(pi.hThread);
+      if (timed_out) {
+        push_error("process.run: '" + program + "' exceeded its " +
+                   std::to_string(timeout_ms) + "ms timeout");
+        return;
+      }
+      push_result((std::int64_t)exit_code, out, err);
+#else
+      // POSIX: fork, exec with redirected capped pipes, waitpid.
+      int out_pipe[2], err_pipe[2];
+      if (pipe(out_pipe) != 0 || pipe(err_pipe) != 0) {
+        push_error("process.run: could not create output pipes");
+        return;
+      }
+      // A start-failure pipe: the child writes one byte if execvp fails, so the
+      // parent can tell "never started" from "started and exited 127".
+      int start_pipe[2];
+      if (pipe(start_pipe) != 0) {
+        close(out_pipe[0]); close(out_pipe[1]);
+        close(err_pipe[0]); close(err_pipe[1]);
+        push_error("process.run: could not create the start pipe");
+        return;
+      }
+      pid_t child = fork();
+      if (child < 0) {
+        close(start_pipe[0]); close(start_pipe[1]);
+        push_error("process.run: could not fork");
+        return;
+      }
+      if (child == 0) {
+        // Child: redirect stdout/stderr to the pipes, exec the program.
+        dup2(out_pipe[1], STDOUT_FILENO);
+        dup2(err_pipe[1], STDERR_FILENO);
+        close(out_pipe[0]); close(out_pipe[1]);
+        close(err_pipe[0]); close(err_pipe[1]);
+        close(start_pipe[0]);
+        std::vector<char *> cargv;
+        cargv.push_back(const_cast<char *>(program.c_str()));
+        for (auto &a : argv) cargv.push_back(const_cast<char *>(a.c_str()));
+        cargv.push_back(nullptr);
+        execvp(cargv[0], cargv.data());
+        // execvp only returns on failure: tell the parent, then exit.
+        const char failed = 1;
+        ssize_t ignored = write(start_pipe[1], &failed, 1);
+        (void)ignored;
+        close(start_pipe[1]);
+        _exit(127);
+      }
+      close(out_pipe[1]); close(err_pipe[1]);
+      close(start_pipe[1]);
+      // Drain BOTH pipes concurrently with poll, so a child writing heavily to
+      // one stream never blocks on a full pipe while we read the other — which
+      // would deadlock waitpid.  Each stream is captured up to the cap; anything
+      // past the cap is read and discarded so the child can finish and exit.
+      std::string out;
+      std::string err;
+      // The drain is bounded by the same deadline as the wait: a child that
+      // produces no output and runs long must not block the drain forever.
+      auto drain_deadline = std::chrono::steady_clock::now() +
+                            std::chrono::milliseconds(timeout_ms > 0 ? timeout_ms : (1 << 30));
+      bool drain_timed_out = false;
+      {
+        int fds[2] = {out_pipe[0], err_pipe[0]};
+        bool out_open = true, err_open = true;
+        char buffer[4096];
+        while (out_open || err_open) {
+          struct pollfd pfds[2];
+          int nfds = 0;
+          if (out_open) { pfds[nfds].fd = fds[0]; pfds[nfds].events = POLLIN; nfds++; }
+          if (err_open) { pfds[nfds].fd = fds[1]; pfds[nfds].events = POLLIN; nfds++; }
+          auto now = std::chrono::steady_clock::now();
+          if (now >= drain_deadline) { drain_timed_out = true; break; }
+          auto wait_ms = std::chrono::duration_cast<std::chrono::milliseconds>(drain_deadline - now).count();
+          if (wait_ms < 0) wait_ms = 0;
+          int ready = poll(pfds, (nfds_t)nfds, (int)wait_ms);
+          if (ready < 0) break;
+          if (ready == 0) { drain_timed_out = true; break; }
+          for (int idx = 0; idx < nfds; ) {
+            if (pfds[idx].revents & (POLLIN | POLLHUP | POLLERR)) {
+              ssize_t got = read(pfds[idx].fd, buffer, sizeof(buffer));
+              if (got > 0) {
+                std::string &sink = (idx == 0) ? out : err;
+                std::size_t room = output_cap > sink.size() ? output_cap - sink.size() : 0;
+                std::size_t take = (std::size_t)got < room ? (std::size_t)got : room;
+                if (take > 0) sink.append(buffer, take);
+                // Past the cap: the bytes are read and discarded (not stored),
+                // so the child is never blocked on a full pipe.
+              } else {
+                // EOF or error: this stream is done.
+                if (idx == 0) { out_open = false; close(fds[0]); }
+                else { err_open = false; close(fds[1]); }
+              }
+            }
+            idx++;
+          }
+        }
+        if (out_open) close(fds[0]);
+        if (err_open) close(fds[1]);
+      }
+      // Wait for the child, bounded by the timeout.  Zero timeout means wait
+      // forever (the child is known to finish); a positive timeout kills the
+      // child on expiry so a hung child cannot block the caller forever.  The
+      // pipes are already drained by the poll loop above, so the child is not
+      // blocked on output when we wait.
+      int status = 0;
+      bool timed_out = false;
+      if (drain_timed_out) {
+        // The drain hit the deadline with the child still running: kill it.
+        kill(child, SIGKILL);
+        waitpid(child, &status, 0);
+        timed_out = true;
+      } else if (timeout_ms <= 0) {
+        waitpid(child, &status, 0);
+      } else {
+        auto deadline = std::chrono::steady_clock::now() +
+                        std::chrono::milliseconds(timeout_ms);
+        while (true) {
+          pid_t done = waitpid(child, &status, WNOHANG);
+          if (done == child) break;
+          if (done < 0) break;
+          if (std::chrono::steady_clock::now() >= deadline) {
+            kill(child, SIGKILL);
+            waitpid(child, &status, 0);
+            timed_out = true;
+            break;
+          }
+          std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+      }
+
+      // Did the child report that it never started?  A byte on the start pipe
+      // means execvp failed: the program was never run, which is a start
+      // failure, not a non-zero exit.
+      char start_failed = 0;
+      ssize_t start_read = read(start_pipe[0], &start_failed, 1);
+      close(start_pipe[0]);
+      if (start_read == 1 && start_failed != 0) {
+        push_error("process.run: could not start '" + program + "'");
+        return;
+      }
+      if (timed_out) {
+        push_error("process.run: '" + program + "' exceeded its " +
+                   std::to_string(timeout_ms) + "ms timeout");
+        return;
+      }
+      int exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+      push_result((std::int64_t)exit_code, out, err);
+#endif
+      return;
+    }
+
 
     // --- Runtime Intrinsics ---
     if (lib_name == "runtime") {
@@ -5245,12 +5859,35 @@ void VM::executeInstruction(const Instruction &instr) {
 
     // --- Additional Dir Intrinsics ---
     if (fn_name == "dir.create_all") {
-      if (args.size() == 1) {
-        std::error_code ec;
-        pushStack(
-            (int64_t)(fs::create_directories(get_str(args[0]), ec) ? 1 : 0));
-      } else
-        pushStack((int64_t)0);
+      // Declared Result<bool, text> (ordinary_io contract, Output::result):
+      // the payload must be an EnumValue, not a raw integer.  Pushing a bare
+      // int64 here left IS_VARIANT matching no variant when a caller asked
+      // .is_error, which fell through to the compiler-generated nonvoid
+      // return trap — the "non-void function reached compiler-generated
+      // fallthrough" runtime error.  Ok carries 1 when the directory is
+      // present afterwards (it may have been there already; "present" is the
+      // question a caller is asking); Error carries why it is not.
+      auto reply = [&](bool ok, bool present, const std::string &error) {
+        EnumValue result;
+        result.variant_name = ok ? "Result::Ok" : "Result::Error";
+        if (ok) result.payloads.push_back(static_cast<int64_t>(present ? 1 : 0));
+        else result.payloads.push_back(error);
+        pushStack(result);
+      };
+      if (args.size() != 1 || !std::holds_alternative<std::string>(args[0])) {
+        reply(false, false, "dir.create_all: expected a text path");
+        return;
+      }
+      const std::string &path = std::get<std::string>(args[0]);
+      std::error_code ec;
+      const bool created = fs::create_directories(path, ec);
+      if (ec) {
+        reply(false, false, "dir.create_all: " + ec.message());
+        return;
+      }
+      // create_directories returns false when the directory already existed,
+      // which is still success for the caller's question.
+      reply(true, created || fs::is_directory(path, ec), ec ? "" : "");
       return;
     }
     if (fn_name == "dir.delete_all") {
@@ -6452,6 +7089,7 @@ void VM::executeInstruction(const Instruction &instr) {
       const auto &op = contract->operation;
       if (op == "configure") result = webview_.configure(text_arg(0));
       else if (op == "window") result = webview_.window(text_arg(0), word_arg(1), word_arg(2));
+      else if (op == "mount") result = webview_.mount(ui_, word_arg(0));
       else if (op == "show") result = webview_.show(word_arg(0));
       else if (op == "navigate") result = webview_.navigate(word_arg(0), text_arg(1));
       else if (op == "load_html") result = webview_.load_html(word_arg(0), text_arg(1));
@@ -8248,8 +8886,8 @@ void VM::executeInstruction(const Instruction &instr) {
     HeapBlock block;
     block.type_name = "array";
     block.element_type = instr.args.size() >= 2 ? instr.args[1] : "any";
-    if (is_array_tuple_type(block.element_type))
-      (void)validate_tuple_schema(validate_tuple_schema, block.element_type, "NEW_ARRAY_LITERAL", 0);
+    validate_array_element_schema(validate_array_element_schema,
+        block.element_type, "NEW_ARRAY_LITERAL", 0);
     block.element_count = count;
     block.data.resize(count);
 
@@ -8293,9 +8931,8 @@ void VM::executeInstruction(const Instruction &instr) {
       if (array && exact != heap_.end() && exact->second.type_name == "array") {
         if (idx >= 0 &&
             static_cast<std::size_t>(idx) < exact->second.data.size())
-          value = exact->second.element_type == "anything"
-              ? canonical_pointer_value(exact->second, exact->second.data[static_cast<std::size_t>(idx)], "GET_INDEX")
-              : exact->second.data[static_cast<std::size_t>(idx)];
+          value = canonical_pointer_value(exact->second,
+              exact->second.data[static_cast<std::size_t>(idx)], "GET_INDEX");
         else {
           bounds_fault("read from", idx, exact->second.data.size());
           value = array_default_value(exact->second);
@@ -8425,6 +9062,10 @@ void VM::executeInstruction(const Instruction &instr) {
     std::reverse(payloads.begin(), payloads.end());
     ev.payloads = std::move(payloads);
 
+    if (instr.args.size() == 4 && requires_provenance(instr.args[2]))
+      validate_provenance_enum(Value(ev), instr.args[2], instr.args[3],
+                               static_cast<std::size_t>(arg_count), "NEW_VARIANT");
+
     pushStack(ev);
   } break;
   case Opcode::IS_VARIANT: {
@@ -8449,6 +9090,11 @@ void VM::executeInstruction(const Instruction &instr) {
     // UNWRAP_VARIANT count - Pop enum value and push its payloads
     int payload_count = instr.args.empty() ? 0 : std::stoi(instr.args[0]);
     Value v = popStack();
+
+    if (instr.args.size() == 3 &&
+        (requires_provenance(instr.args[1]) || requires_provenance(instr.args[2])))
+      validate_provenance_enum(v, instr.args[1], instr.args[2],
+                               static_cast<std::size_t>(payload_count), "UNWRAP_VARIANT");
 
     if (std::holds_alternative<EnumValue>(v)) {
       const auto &ev = std::get<EnumValue>(v);
@@ -8529,7 +9175,9 @@ void VM::executeInstruction(const Instruction &instr) {
       else
         pushStack(scalar_text(*integer));
     } else if (const auto *floating = std::get_if<double>(&a);
-               floating && (type.empty() || type == "f64")) {
+               floating && (type.empty() || type == "f64" || type == "f32")) {
+      if (type == "f32" && !binary32_is_canonical(*floating))
+        throw std::runtime_error("TO_STRING operand does not match its f32 source type");
       pushStack(scalar_text(*floating));
     } else if (std::holds_alternative<std::string>(a) &&
                (type.empty() || type == "text")) {
@@ -8551,10 +9199,10 @@ void VM::executeInstruction(const Instruction &instr) {
 
     if (target_type == "i8" || target_type == "i16" ||
         target_type == "isize" || target_type == "usize" ||
-        target_type == "char" || target_type == "f32" ||
+        target_type == "char" ||
         target_type == "float" || target_type == "double") {
       throw std::runtime_error("CAST: unsupported scalar target '" + target_type +
-                               "'; supported targets are bool, i32, i64, u8, u16, u32, u64, f64");
+                               "'; supported targets are bool, i32, i64, u8, u16, u32, u64, f32, f64");
     }
     const auto floating_integer_word = [](double value) -> int64_t {
       // INT64_MAX rounds up to 2^63 as a double, so the upper comparison must
@@ -8611,7 +9259,19 @@ void VM::executeInstruction(const Instruction &instr) {
       const int64_t integer = integer_word();
       pushStack(target_type == "i32" ? signed_low_word(integer) : integer);
     }
-    // f32 conversion remains unavailable until its rounding/ABI is coherent.
+    else if (target_type == "f32") {
+      if (const auto *integer = std::get_if<int64_t>(&v))
+        pushStack(binary32_round_i64(*integer));
+      else if (const auto *floating = std::get_if<double>(&v))
+        pushStack(binary32_round(*floating));
+      else if (const auto *text = std::get_if<std::string>(&v)) {
+        const auto parsed = parse_finite_f64(*text);
+        if (!parsed)
+          throw std::runtime_error("CAST: text is not a complete finite f32 value");
+        pushStack(binary32_round(*parsed));
+      } else
+        throw std::runtime_error("CAST: value cannot be converted to 'f32'");
+    }
     else if (target_type == "f64") {
       if (std::holds_alternative<double>(v)) {
         pushStack(v); // Already double
@@ -8681,6 +9341,8 @@ void VM::executeInstruction(const Instruction &instr) {
   // Memory opcodes
   case Opcode::OWN_ALLOC:
   case Opcode::ALLOC: {
+    if (!instr.args.empty() && contains_binary32_type(instr.args[0]))
+      throw std::runtime_error("ALLOC: f32 raw-pointer storage is unsupported");
     // ALLOC type_name: pop size from stack, allocate heap block, push pointer
     std::string type_name = instr.args.empty() ? "any" : instr.args[0];
     int64_t count = 1;
@@ -9031,6 +9693,11 @@ void VM::validateClassValue(const Value &value, const std::string &expected) con
     const auto *integer = std::get_if<int64_t>(&value);
     if (!integer || (*integer != 0 && *integer != 1))
       throw std::runtime_error("boolean values must be exactly 0 or 1");
+  }
+  if (expected == "f32") {
+    const auto *floating = std::get_if<double>(&value);
+    if (!floating || !binary32_is_canonical(*floating))
+      throw std::runtime_error("f32 value must have its exact canonical binary32 representation");
   }
   if (!class_metadata_) return;
   auto nominal = expected;

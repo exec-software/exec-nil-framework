@@ -19,7 +19,7 @@ inline std::string scalar_text_type(std::string_view type) {
 inline bool supports_scalar_text(std::string_view type) {
   return type == "bool" || type == "i32" || type == "int" ||
          type == "i64" || type == "u8" || type == "u16" ||
-         type == "u32" || type == "u64" || type == "f64" ||
+         type == "u32" || type == "u64" || type == "f32" || type == "f64" ||
          type == "text" || type == "String" || type == "string";
 }
 

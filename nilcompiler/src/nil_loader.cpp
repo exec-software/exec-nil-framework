@@ -27,6 +27,7 @@
 #include <stdexcept>
 #include <string_view>
 #include <type_traits>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -398,7 +399,8 @@ void validate_instruction(Opcode opcode, const std::string &name,
   if ((opcode == Opcode::LOAD_GLOBAL || opcode == Opcode::STORE_GLOBAL) &&
       (arguments.front().empty() ||
        (arguments.size() == 2 &&
-        !is_typed_global_storage_type(arguments[1]))))
+        !is_typed_global_storage_type(arguments[1]) &&
+        !has_nominal_global_storage_syntax(arguments[1]))))
     throw std::runtime_error("NIL global access has an empty name or unsupported "
                              "storage type" + context);
 
@@ -411,10 +413,19 @@ void validate_instruction(Opcode opcode, const std::string &name,
     const auto &type = arguments.front();
     if (type != "i32" && type != "i64" && type != "u8" &&
         type != "u16" && type != "u32" && type != "u64" &&
-        !(arithmetic && type == "f64"))
+        !(arithmetic && (type == "f64" || type == "f32")))
       throw std::runtime_error("NIL opcode '" + name +
           "' has unsupported scalar arithmetic type '" + type + "'" + context);
   }
+
+  if (opcode == Opcode::ALLOC && !arguments.empty() && contains_binary32_type(arguments[0]))
+    throw std::runtime_error("NIL f32 raw-pointer storage is unsupported" + context);
+
+  if (opcode == Opcode::INTEROP_CALL && arguments.size() >= 4 &&
+      arguments[0] != "intrinsic" &&
+      (contains_binary32_type(arguments[3]) ||
+       (arguments.size() >= 5 && contains_binary32_type(arguments[4]))))
+    throw std::runtime_error("NIL f32 foreign-call ABI is unsupported" + context);
 
   if (opcode == Opcode::INLINE_ASM &&
       ((arguments[0] != "x86_64" && arguments[0] != "aarch64") || arguments[1].empty() ||
@@ -565,40 +576,176 @@ struct fault_flow_state {
 static std::optional<std::pair<std::vector<std::string>, std::string>>
 fault_callable_signature(const std::string &raw);
 
-bool class_sensitive_type(const std::string &raw, const nil_module &module) {
-  std::unordered_set<std::string> visited;
-  std::vector<std::string> pending{compact_binding_type(raw)};
-  while (!pending.empty()) {
-    auto type = pending.back(); pending.pop_back();
-    if (type.rfind("ref<", 0) == 0 && type.back() == '>') type = type.substr(4, type.size() - 5);
-    if (!visited.insert(type).second) continue;
-    if (type == "anything") return true;
-    // Compiler-owned binding cells carry stack storage in native code. Use
-    // the existing exact-provenance CFG analysis for these handles too, so
-    // casts, unknown calls, globals, arrays and raw pointers cannot erase the
-    // bounded lifetime proven by their reference-parameter contract.
-    if (contains_binding_cell_type(type)) return true;
-    if (find_nil_class(module, type)) return true;
-    if (const auto signature = fault_callable_signature(type)) {
-      pending.push_back(signature->second);
-      pending.insert(pending.end(), signature->first.begin(), signature->first.end());
-    }
-    for (const auto &schema : module.structs) if (schema.name == type)
-      for (const auto &field : schema.fields) pending.push_back(compact_binding_type(field.second));
+std::optional<std::vector<std::string>> enum_payload_types(const std::string &raw) {
+  const auto type = canonical_dynamic_type(raw);
+  if (type.empty() || type == "void") return std::vector<std::string>{};
+  if (type.front() == '(' && type.back() == ')')
+    return array_tuple_elements("tuple<" + type.substr(1, type.size() - 2) + ">");
+  return std::vector<std::string>{type};
+}
+
+// One immutable admission pass owns these indexes and completed-query caches.
+// Do not retain them across loads: embedding callers may edit a program or its
+// declarations between validations. Duplicate declarations remain separate.
+struct provenance_type_index {
+  const nil_module *module;
+  std::unordered_map<std::string, std::vector<const nil_struct_def *>> records;
+  std::unordered_map<std::string, std::vector<const nil_enum_def *>> enumerations;
+  std::unordered_map<std::string, std::vector<const nil_function *>> functions;
+  std::unordered_set<std::string> classes;
+  std::unordered_map<std::string, bool> sensitive;
+  std::unordered_map<std::string, bool> contains_class;
+  std::unordered_set<std::string> dynamic_types;
+  std::unordered_set<const nil_enum_def *> checked_enums;
+  static constexpr std::size_t memo_limit = 4096;
+  static constexpr std::size_t memo_key_limit = 4096;
+
+  explicit provenance_type_index(const nil_module &value, bool index_functions = false)
+      : module(&value) {
+    for (const auto &schema : value.structs)
+      records[canonical_dynamic_type(schema.name)].push_back(&schema);
+    for (const auto &schema : value.enums)
+      enumerations[canonical_dynamic_type(schema.name)].push_back(&schema);
+    if (index_functions)
+      for (const auto &function : value.functions)
+        functions[function.name].push_back(&function);
+    for (const auto &klass : value.classes) classes.insert(klass.name);
   }
-  return false;
+
+  void validate_dynamic(const std::string &type) {
+    if (dynamic_types.count(type)) return;
+    validate_nil_dynamic_type(*module, type);
+    if (dynamic_types.size() < memo_limit && type.size() <= memo_key_limit)
+      dynamic_types.insert(type);
+  }
+};
+
+const nil_enum_def *exact_enum_schema(const nil_module &module, const std::string &raw,
+                                     const provenance_type_index *types = nullptr) {
+  const auto type = canonical_dynamic_type(raw);
+  if (types) {
+    if (types->records.count(type)) return nullptr;
+    const auto found = types->enumerations.find(type);
+    return found != types->enumerations.end() && found->second.size() == 1
+        ? found->second.front() : nullptr;
+  }
+  const nil_enum_def *result = nullptr;
+  for (const auto &schema : module.structs)
+    if (canonical_dynamic_type(schema.name) == type) return nullptr;
+  for (const auto &schema : module.enums)
+    if (canonical_dynamic_type(schema.name) == type) {
+      if (result) return nullptr;
+      result = &schema;
+    }
+  return result;
+}
+
+bool variant_owner_matches(const std::string &tag, const nil_enum_def &schema) {
+  const auto separator = tag.rfind("::");
+  if (separator == std::string::npos) return false;
+  const auto owner = canonical_dynamic_type(tag.substr(0, separator));
+  auto declared = canonical_dynamic_type(schema.name);
+  if (owner.find('<') == std::string::npos) {
+    const auto generic = declared.find('<');
+    if (generic != std::string::npos) declared.resize(generic);
+  }
+  // The instruction's exact enum identity resolves the schema. A source tag
+  // may omit its namespace/generic arguments, but cannot select another owner.
+  return owner == declared || (declared.size() > owner.size() + 2 &&
+      declared.compare(declared.size() - owner.size() - 2, owner.size() + 2,
+                       "::" + owner) == 0);
+}
+
+// Keep container provenance structural and exact. A typed array carries one
+// element type even when that type itself contains generic arguments.
+std::optional<std::string> provenance_array_element(const std::string &raw) {
+  const auto type = canonical_dynamic_type(raw);
+  if (type.rfind("array<", 0) != 0 || type.back() != '>') return std::nullopt;
+  const auto elements = array_tuple_elements("tuple<" + type.substr(6, type.size() - 7) + ">");
+  return elements && elements->size() == 1
+      ? std::optional<std::string>(elements->front()) : std::nullopt;
+}
+
+bool class_sensitive_type(const std::string &raw, const nil_module &module,
+                          provenance_type_index *types = nullptr,
+                          bool classes_only = false) {
+  if (!types) {
+    provenance_type_index local(module);
+    return class_sensitive_type(raw, module, &local, classes_only);
+  }
+  // Dynamic boxes and exact record references also need provenance, but
+  // only a reachable class requires the extra pattern-match guard below.
+  auto &cache = classes_only ? types->contains_class : types->sensitive;
+  const auto cached = cache.find(raw);
+  if (cached != cache.end()) return cached->second;
+  const auto compute = [&]() {
+    std::unordered_set<std::string> visited;
+    std::vector<std::string> pending{compact_binding_type(raw)};
+    while (!pending.empty()) {
+      auto type = pending.back(); pending.pop_back();
+      if (type.rfind("ref<", 0) == 0 && type.back() == '>') {
+        type = type.substr(4, type.size() - 5);
+        // Object references retain their checked wrapper identity even when
+        // the referent has no class or dynamic fields. Arrays cannot erase a
+        // ref<Record> into Record (or fabricate it from the same pointer ABI).
+        if (!classes_only && types->records.count(type)) return true;
+      }
+      if (!visited.insert(type).second) continue;
+      if (visited.size() > 4096)
+        throw std::runtime_error("NIL provenance type graph exceeds its bound");
+      if (!classes_only && type == "anything") return true;
+      if (const auto element = provenance_array_element(type))
+        pending.push_back(*element);
+      // Compiler-owned binding cells carry stack storage in native code. Use
+      // the existing exact-provenance CFG analysis for these handles too, so
+      // casts, unknown calls, globals, arrays and raw pointers cannot erase the
+      // bounded lifetime proven by their reference-parameter contract.
+      if (!classes_only && contains_binding_cell_type(type)) return true;
+      if (types->classes.count(type)) return true;
+      if (const auto signature = fault_callable_signature(type)) {
+        pending.push_back(signature->second);
+        pending.insert(pending.end(), signature->first.begin(), signature->first.end());
+      }
+      const auto canonical = canonical_dynamic_type(type);
+      const auto records = types->records.find(canonical);
+      if (records != types->records.end())
+        for (const auto *schema : records->second)
+          for (const auto &field : schema->fields) pending.push_back(compact_binding_type(field.second));
+      const auto enumerations = types->enumerations.find(canonical);
+      if (enumerations != types->enumerations.end())
+        for (const auto *schema : enumerations->second)
+          for (const auto &variant : schema->variants) {
+            const auto payloads = enum_payload_types(variant.associated_type);
+            if (!payloads) throw std::runtime_error("NIL enum has malformed payload metadata");
+            pending.insert(pending.end(), payloads->begin(), payloads->end());
+          }
+    }
+    return false;
+  };
+  const bool result = compute();
+  // Cache only this complete root query. Reusing a false subtree would change
+  // cycle handling and could skip the per-query 4096-node validation bound.
+  if (cache.size() < provenance_type_index::memo_limit &&
+      raw.size() <= provenance_type_index::memo_key_limit)
+    cache.emplace(raw, result);
+  return result;
 }
 
 constexpr const char *unproven_class_value = "#class-unproven";
-bool class_provenance_type(const std::string &type, const nil_module &module) {
+bool class_provenance_type(const std::string &type, const nil_module &module,
+                           provenance_type_index *types = nullptr) {
   if (type == unproven_class_value || type == "#anything") return true;
   // An opaque cast of a callable must not disguise a class-returning target
   // as a scalar callback, including through nested callable signatures.
   if (type.rfind("#callable:", 0) == 0)
-    return class_sensitive_type(type.substr(10), module);
+    return class_sensitive_type(type.substr(10), module, types);
+  if (type.rfind("#enum:", 0) == 0)
+    return class_sensitive_type(type.substr(6), module, types);
+  if (type.rfind("#typed:array<", 0) == 0)
+    return class_sensitive_type(type.substr(7), module, types);
   if (!type.empty() && (type.front() == '@' || type.front() == '!')) {
     const auto marker = type.find('@');
-    if (marker != std::string::npos) return class_sensitive_type(type.substr(marker + 1), module);
+    if (marker != std::string::npos) return class_sensitive_type(type.substr(marker + 1), module, types);
   }
   return false;
 }
@@ -656,7 +803,8 @@ static std::string fault_callable_type(const nil_function &function) {
   return fault_callable_signature(signature) ? "#callable:" + signature : "#text";
 }
 
-std::string fault_stack_type(const std::string &type, const nil_module &module) {
+std::string fault_stack_type(const std::string &type, const nil_module &module,
+                             const provenance_type_index *types = nullptr) {
   if (contains_binding_cell_type(type)) {
     const auto canonical = compact_binding_type(type);
     for (const auto &schema : module.structs)
@@ -670,6 +818,7 @@ std::string fault_stack_type(const std::string &type, const nil_module &module) 
   if (fault_callable_signature(type)) return "#callable:" + compact_binding_type(type);
   if (type == "i32" || type == "i64" || type == "u8" || type == "bool") return "#word";
   if (type == "f64") return "#float";
+  if (type == "f32") return "#float32";
   if (type == "text") return "#text";
   if (type.rfind("ref<", 0) == 0 && type.back() == '>')
     for (const auto &schema : module.structs)
@@ -679,8 +828,17 @@ std::string fault_stack_type(const std::string &type, const nil_module &module) 
   // VM embedders may supply instruction objects without serialized schemas.
   if (!type.empty() && type.front() != '&' && type.front() != '*' &&
       type.find('[') == std::string::npos && type != "any" && type != "void") {
+    if (types) {
+      const auto canonical = canonical_dynamic_type(type);
+      if (types->enumerations.count(canonical))
+        return exact_enum_schema(module, type, types)
+            ? "#enum:" + canonical : unproven_class_value;
+      return "?";
+    }
     for (const auto &schema : module.enums)
-      if (schema.name == type) return "#enum";
+      if (canonical_dynamic_type(schema.name) == canonical_dynamic_type(type))
+        return exact_enum_schema(module, type)
+            ? "#enum:" + canonical_dynamic_type(type) : unproven_class_value;
     return "?";
   }
   return "?";
@@ -690,22 +848,30 @@ nil_fault_analysis analyze_fault_body(const nil_function &function,
                                      const nil_module &module,
                                      bool require_schemas,
                                      bool force_class_validation = false,
-                                     const std::unordered_set<std::size_t> *source_returns = nullptr) {
+                                     const std::unordered_set<std::size_t> *source_returns = nullptr,
+                                     provenance_type_index *shared_types = nullptr) {
   nil_fault_analysis result;
   result.instructions.resize(function.body.size());
   std::vector<Opcode> ops;
   ops.reserve(function.body.size());
   bool has_faults = false;
   bool has_dynamic_operations = false;
+  bool has_object_references = false;
   for (const auto &instruction : function.body) {
     const auto opcode = decode_opcode(instruction.opname, " in function '" + function.name + "'");
     ops.push_back(opcode);
     has_faults = has_faults || is_fault_opcode(opcode);
     has_dynamic_operations = has_dynamic_operations || opcode == Opcode::BOX_ANY || opcode == Opcode::UNBOX_ANY || opcode == Opcode::IS_ANY_TYPE;
+    has_object_references = has_object_references || opcode == Opcode::REF_LOCAL;
   }
   if (!has_faults && !force_class_validation) return result;
+  std::optional<provenance_type_index> local_types;
+  if (!shared_types) local_types.emplace(module, true);
+  auto *provenance_types = shared_types ? shared_types : &*local_types;
+  if (provenance_types->module != &module)
+    throw std::logic_error("NIL provenance index belongs to another module");
   const auto stack_type = [&](const std::string &type, const nil_module &context) {
-    const auto category = fault_stack_type(type, context);
+    const auto category = fault_stack_type(type, context, provenance_types);
     if (!has_dynamic_operations) return category;
     if (category == "#word") return std::string("#scalar:") + canonical_dynamic_type(type);
     if (category == "#enum") return std::string("#enum:") + canonical_dynamic_type(type);
@@ -741,7 +907,7 @@ nil_fault_analysis analyze_fault_body(const nil_function &function,
       if (contains_binding_cell_type(type)) fail("binding-reference cells cannot be fault payloads", pc);
       if (find_nil_class(module, type)) fail("classes cannot be fault payloads", pc);
       if (type == "void" || type == "any" || type == "anything" || type == "bool" || type == "i32" ||
-          type == "i64" || type == "u8" || type == "f64" || type == "text" ||
+          type == "i64" || type == "u8" || type == "f32" || type == "f64" || type == "text" ||
           type.front() == '*' || type.front() == '&' || type.back() == ']')
         fail("fault type must be a concrete nominal struct, not a scalar, pointer, or array", pc);
       const auto count = std::count_if(module.structs.begin(), module.structs.end(),
@@ -783,7 +949,7 @@ nil_fault_analysis analyze_fault_body(const nil_function &function,
       if (old.stack[i] == state.stack[i]) continue;
       if ((old.stack[i] == "?" || state.stack[i] == "?" ||
            old.stack[i] == unproven_class_value || state.stack[i] == unproven_class_value) &&
-          (class_provenance_type(old.stack[i], module) || class_provenance_type(state.stack[i], module))) {
+          (class_provenance_type(old.stack[i], module, provenance_types) || class_provenance_type(state.stack[i], module, provenance_types))) {
         if (old.stack[i] != unproven_class_value) { old.stack[i] = unproven_class_value; changed = true; }
         continue;
       }
@@ -798,14 +964,19 @@ nil_fault_analysis analyze_fault_body(const nil_function &function,
     for (auto &local : old.locals) {
       const auto found = state.locals.find(local.first);
       if (found == state.locals.end() || found->second != local.second) {
-        const bool tainted = class_provenance_type(local.second, module) ||
-            (found != state.locals.end() && class_provenance_type(found->second, module));
+        if (found != state.locals.end() && has_dynamic_operations &&
+            integer_category(local.second) && integer_category(found->second)) {
+          if (local.second != "#word") { local.second = "#word"; changed = true; }
+          continue;
+        }
+        const bool tainted = class_provenance_type(local.second, module, provenance_types) ||
+            (found != state.locals.end() && class_provenance_type(found->second, module, provenance_types));
         const std::string merged = tainted ? unproven_class_value : "?";
         if (local.second != merged) { local.second = merged; changed = true; }
       }
     }
     for (const auto &local : state.locals)
-      if (!old.locals.count(local.first) && class_provenance_type(local.second, module)) {
+      if (!old.locals.count(local.first) && class_provenance_type(local.second, module, provenance_types)) {
         old.locals[local.first] = unproven_class_value; changed = true;
       }
     for (auto &initialization : old.initialized_fields) {
@@ -840,7 +1011,7 @@ nil_fault_analysis analyze_fault_body(const nil_function &function,
       state.stack.resize(state.stack.size() - count);
     };
     const auto class_type = [&](const std::string &type) {
-      return class_provenance_type(type, module);
+      return class_provenance_type(type, module, provenance_types);
     };
     const auto reject_class_operands = [&](std::size_t count) {
       if (state.stack.size() < count) fail("operand underflow", pc);
@@ -853,20 +1024,76 @@ nil_fault_analysis analyze_fault_body(const nil_function &function,
     const auto check_class_argument = [&](const std::string &expected, const std::string &actual) {
       const auto checked = stack_type(expected, module);
       if (actual == "#owned") fail("affine owned storage cannot escape through a call or aggregate", pc);
+      if ((checked == "#float32" || actual == "#float32") && checked != actual)
+        fail("f32 argument or storage requires its exact proven scalar type", pc);
       if (checked == "#anything" && actual != checked)
         fail("anything storage requires an explicitly boxed value", pc);
       if (actual == "#anything" && checked != actual)
         fail("anything must be extracted with a checked cast before use as '" + expected + "'", pc);
       if ((class_type(checked) || class_type(actual)) && checked != actual)
         fail("class argument or storage requires its exact checked static view", pc);
+      if (checked.rfind("#enum:", 0) == 0 && checked != actual &&
+          !(actual == "#enum" && !class_sensitive_type(expected, module, provenance_types)))
+        fail("enum argument or storage requires its exact proven nominal type", pc);
       if (checked.rfind("#callable:", 0) == 0 && checked != actual)
         fail("callable argument or storage requires its exact checked signature", pc);
+      if (checked.rfind("#typed:array<", 0) == 0 && checked != actual)
+        fail("array argument or storage requires its exact proven element type", pc);
     };
-    const auto opaque_stack_type = [&](const std::string &raw) {
+    const auto checked_array_element = [&](const std::string &receiver) {
+      if (receiver.rfind("#typed:array<", 0) != 0)
+        fail("array operation requires a proven typed array receiver", pc);
+      const auto element = provenance_array_element(receiver.substr(7));
+      if (!element) fail("array operation requires one exact element type", pc);
+      if (contains_binding_cell_type(*element))
+        fail("array storage cannot contain binding-reference cells", pc);
+      return *element;
+    };
+    const auto check_array_value = [&](const std::string &element,
+                                       const std::string &actual) {
+      require_complete(actual);
+      check_class_argument(element, actual);
+      const auto expected = stack_type(element, module);
+      if (expected.rfind("#enum:", 0) == 0 && expected != actual)
+        fail("enum array storage requires its exact proven nominal type", pc);
+      if (class_type(actual) && expected != actual)
+        fail("array storage requires exact checked element provenance", pc);
+    };
+    const auto opaque_stack_type = [&](const std::string &raw, bool declared_storage = false) {
       const auto type = stack_type(raw, module);
+      if (!declared_storage && type.rfind("#enum:", 0) == 0 && class_type(type))
+        fail("opaque result metadata cannot establish a class-bearing enum", pc);
       if (type.rfind("#callable:", 0) == 0)
         fail("opaque result metadata cannot establish a checked callable signature", pc);
       return type;
+    };
+    const auto checked_enum = [&](const std::string &raw) -> const nil_enum_def & {
+      const auto *schema = exact_enum_schema(module, raw, provenance_types);
+      if (!schema) fail("enum operation requires one exact concrete enum schema", pc);
+      if (!provenance_types->checked_enums.count(schema)) {
+        provenance_types->validate_dynamic(canonical_dynamic_type(raw));
+        std::set<std::string> variants;
+        for (const auto &variant : schema->variants)
+          if (variant.name.empty() || !variants.insert(variant.name).second)
+            fail("enum operation requires unique declared variants", pc);
+        if (provenance_types->checked_enums.size() < provenance_type_index::memo_limit)
+          provenance_types->checked_enums.insert(schema);
+      }
+      return *schema;
+    };
+    const auto checked_variant_payload = [&](const nil_enum_def &schema,
+                                             const std::string &tag,
+                                             const std::string &payload) {
+      if (!variant_owner_matches(tag, schema)) fail("enum tag owner disagrees with its schema", pc);
+      const auto name = tag.substr(tag.rfind("::") + 2);
+      const auto variant = std::find_if(schema.variants.begin(), schema.variants.end(),
+          [&](const auto &candidate) { return candidate.name == name; });
+      if (variant == schema.variants.end()) fail("enum tag is absent from its schema", pc);
+      const auto declared = enum_payload_types(variant->associated_type);
+      const auto written = enum_payload_types(payload);
+      if (!declared || !written || *declared != *written)
+        fail("enum payload metadata disagrees with its exact schema", pc);
+      return *declared;
     };
     const auto exception_edge = [&](fault_flow_state exceptional) {
       if (exceptional.regions.empty()) return;
@@ -931,9 +1158,9 @@ nil_fault_analysis analyze_fault_body(const nil_function &function,
     case Opcode::PUSH_CONST_STR:
       state.stack.push_back("#text"); break;
     case Opcode::PUSH_FN_PTR: {
-      const auto target = std::find_if(module.functions.begin(), module.functions.end(),
-          [&](const auto &candidate) { return candidate.name == args[0]; });
-      state.stack.push_back(target == module.functions.end() ? "#text" : fault_callable_type(*target));
+      const auto targets = provenance_types->functions.find(args[0]);
+      state.stack.push_back(targets == provenance_types->functions.end()
+          ? "#text" : fault_callable_type(*targets->second.front()));
       break;
     }
     case Opcode::LOAD_LOCAL: {
@@ -942,7 +1169,12 @@ nil_fault_analysis analyze_fault_body(const nil_function &function,
     }
     case Opcode::STORE_LOCAL: {
       if (state.stack.empty()) fail("store requires an operand", pc);
-      const auto type = state.stack.back(); pop(1); state.locals[args[0]] = type; break;
+      const auto type = state.stack.back();
+      const auto previous = state.locals.find(args[0]);
+      if (previous != state.locals.end() &&
+          (previous->second == "#float32" || type == "#float32") && previous->second != type)
+        fail("f32 local assignment requires its exact established scalar type", pc);
+      pop(1); state.locals[args[0]] = type; break;
     }
     case Opcode::REF_LOCAL: {
       const auto local = state.locals.find(args[0]);
@@ -952,17 +1184,20 @@ nil_fault_analysis analyze_fault_body(const nil_function &function,
           std::any_of(module.structs.begin(), module.structs.end(),
                       [&](const auto &schema) { return schema.name == local->second.substr(1); }))
         state.stack.push_back("@ref<" + local->second.substr(1) + ">");
-      else if (local != state.locals.end() && class_provenance_type(local->second, module))
+      else if (local != state.locals.end() && class_provenance_type(local->second, module, provenance_types))
         state.stack.push_back(unproven_class_value);
       else state.stack.push_back("?");
       break;
     }
     case Opcode::LOAD_GLOBAL: {
-      const auto type = args.size() == 2 ? opaque_stack_type(args[1]) : "?";
+      const auto type = args.size() == 2 ? opaque_stack_type(args[1], true) : "?";
       state.stack.push_back(type); break;
     }
     case Opcode::STORE_GLOBAL:
-      if (args.size() == 2 && args[1] == "anything") {
+      if (args.size() == 2 && has_nominal_global_storage_syntax(args[1])) {
+        if (state.stack.empty() || state.stack.back() != stack_type(args[1], module))
+          fail("aggregate global store requires its exact proven nominal type", pc);
+      } else if (args.size() == 2 && args[1] == "anything") {
         if (state.stack.empty() || state.stack.back() != "#anything") fail("anything global requires a boxed value", pc);
       } else reject_class_operands(1);
       pop(1); break;
@@ -975,7 +1210,7 @@ nil_fault_analysis analyze_fault_body(const nil_function &function,
         fail("cannot construct an abstract class", pc);
       const auto schema = std::find_if(module.structs.begin(), module.structs.end(),
                                       [&](const auto &value) { return value.name == args[0]; });
-      if ((has_dynamic_operations || class_sensitive_type(args[0], module)) && schema != module.structs.end() && !schema->fields.empty()) {
+      if ((has_dynamic_operations || has_object_references || class_sensitive_type(args[0], module, provenance_types)) && schema != module.structs.end() && !schema->fields.empty()) {
         const auto construction = "!" + std::to_string(pc) + "@" + args[0];
         state.initialized_fields[construction].clear();
         state.stack.push_back(construction);
@@ -992,7 +1227,7 @@ nil_fault_analysis analyze_fault_body(const nil_function &function,
         for (const auto &schema : module.structs)
           if (schema.name == owner.substr(1))
             for (const auto &field : schema.fields)
-              if (field.first == args[0]) { field_type = opaque_stack_type(field.second); known_field = true; }
+              if (field.first == args[0]) { field_type = opaque_stack_type(field.second, true); known_field = true; }
       if (class_type(owner) && !known_field) fail("class field read requires a declared field", pc);
       state.stack.push_back(field_type); break;
     }
@@ -1024,29 +1259,41 @@ nil_fault_analysis analyze_fault_body(const nil_function &function,
     }
     case Opcode::SET_FIELD_PTR: case Opcode::WRITE_PTR: reject_class_operands(2); pop(2); break;
     case Opcode::GET_INDEX: {
-      reject_class_operands(2);
+      if (state.stack.size() < 2) fail("index read requires two operands", pc);
       const auto owner = state.stack[state.stack.size() - 2];
       std::string element = "?";
-      if (owner.rfind("#typed:array<", 0) == 0 || owner.rfind("#typed:ptr<", 0) == 0) {
-        const auto open = owner.find('<');
-        element = stack_type(owner.substr(open + 1, owner.size() - open - 2), module);
+      if (owner.rfind("#typed:array<", 0) == 0) {
+        if (!integer_category(state.stack.back())) fail("array index requires an integer", pc);
+        element = stack_type(checked_array_element(owner), module);
+      } else {
+        reject_class_operands(2);
+        if (owner.rfind("#typed:ptr<", 0) == 0) {
+          const auto open = owner.find('<');
+          element = stack_type(owner.substr(open + 1, owner.size() - open - 2), module);
+        }
       }
       pop(2); state.stack.push_back(element); break;
     }
     case Opcode::SET_INDEX: {
       if (state.stack.size() < 3) fail("index write requires three operands", pc);
       const auto owner = state.stack[state.stack.size() - 3];
-      if (owner == "#typed:array<anything>") {
-        if (state.stack.back() != "#anything") fail("anything array requires a boxed value", pc);
+      if (owner.rfind("#typed:array<", 0) == 0) {
+        if (!integer_category(state.stack[state.stack.size() - 2]))
+          fail("array index requires an integer", pc);
+        check_array_value(checked_array_element(owner), state.stack.back());
       } else reject_class_operands(3);
       pop(3); break;
     }
     case Opcode::NEW_ARRAY_LITERAL: {
       const auto count = static_cast<std::size_t>(std::stoull(args[0]));
       if (state.stack.size() < count) fail("array literal requires its declared operands", pc);
-      if (args.size() == 2 && args[1] == "anything") {
-        for (std::size_t index = state.stack.size() - count; index < state.stack.size(); ++index)
-          if (state.stack[index] != "#anything") fail("anything array requires boxed elements", pc);
+      if (args.size() == 2) {
+        const auto element = checked_array_element("#typed:array<" + args[1] + ">");
+        for (std::size_t index = state.stack.size() - count; index < state.stack.size(); ++index) {
+          if (element == "anything" && state.stack[index] != "#anything")
+            fail("anything array requires boxed elements", pc);
+          check_array_value(element, state.stack[index]);
+        }
       } else reject_class_operands(count);
       pop(count); state.stack.push_back(args.size() == 2 ? stack_type("array<" + args[1] + ">", module) : "?"); break;
     }
@@ -1066,69 +1313,117 @@ nil_fault_analysis analyze_fault_body(const nil_function &function,
     case Opcode::NEW_VARIANT: {
       const auto count = static_cast<std::size_t>(std::stoull(args[1]));
       if (state.stack.size() < count) fail("enum constructor requires payloads", pc);
-      std::vector<std::string> payloads;
-      if (args.size() == 4 && args[3] != "void") {
-        if (args[3].front() == '(' && args[3].back() == ')') {
-          const auto parts = array_tuple_elements("tuple<" + args[3].substr(1, args[3].size() - 2) + ">");
-          if (parts) payloads = *parts;
-        } else payloads.push_back(args[3]);
-      }
-      if (payloads.size() == count && std::find(payloads.begin(), payloads.end(), "anything") != payloads.end()) {
+      if (args.size() == 4) {
+        const auto &schema = checked_enum(args[2]);
+        const auto payloads = checked_variant_payload(schema, args[0], args[3]);
+        if (payloads.size() != count) fail("enum payload count disagrees with its schema", pc);
         for (std::size_t index = 0; index < count; ++index) {
           const auto &actual = state.stack[state.stack.size() - count + index];
-          if (payloads[index] == "anything") {
-            if (actual != "#anything") fail("anything enum payload requires a boxed value", pc);
-          } else if (class_type(actual)) fail("enum payload cannot erase class or boxed provenance", pc);
+          check_class_argument(payloads[index], actual);
+          if (actual != stack_type(payloads[index], module) ||
+              (actual == "?" && !module.classes.empty() &&
+               class_sensitive_type(schema.name, module, provenance_types, true)))
+            fail("enum payload requires its exact checked value category", pc);
         }
-      } else reject_class_operands(count);
-      std::string enumeration_type;
-      if (args.size() == 4) enumeration_type = args[2];
-      else {
-        const auto separator = args[0].rfind("::");
-        if (separator != std::string::npos) enumeration_type = args[0].substr(0, separator);
+        pop(count); state.stack.push_back("#enum:" + canonical_dynamic_type(schema.name)); break;
       }
+      reject_class_operands(count);
+      const auto separator = args[0].rfind("::");
+      if (separator != std::string::npos &&
+          class_sensitive_type(args[0].substr(0, separator), module, provenance_types))
+        fail("class-bearing enum construction requires exact payload metadata", pc);
       pop(count);
-      state.stack.push_back(has_dynamic_operations && !enumeration_type.empty()
-          ? stack_type(enumeration_type, module) : "#enum"); break;
+      state.stack.push_back("#enum"); break;
     }
-    case Opcode::IS_VARIANT: reject_class_operands(1); pop(1); state.stack.push_back(stack_type("bool", module)); break;
+    case Opcode::IS_VARIANT:
+      if (args.size() == 3) {
+        const auto &schema = checked_enum(args[1]);
+        (void)checked_variant_payload(schema, args[0], args[2]);
+        if (state.stack.empty() || state.stack.back() != "#enum:" + canonical_dynamic_type(schema.name))
+          fail("enum test requires its exact proven nominal receiver", pc);
+      } else reject_class_operands(1);
+      pop(1); state.stack.push_back(stack_type("bool", module)); break;
     case Opcode::UNWRAP_VARIANT: {
-      reject_class_operands(1);
-      std::vector<std::string> payloads;
-      if (args.size() == 3 && args[2] != "void") {
-        if (args[2].front() == '(' && args[2].back() == ')') {
-          const auto parts = array_tuple_elements("tuple<" + args[2].substr(1, args[2].size() - 2) + ">");
-          if (parts) payloads = *parts;
-        } else payloads.push_back(args[2]);
+      if (state.stack.empty()) fail("enum unwrap requires a receiver", pc);
+      const bool typed = args.size() == 3;
+      if (typed) {
+        const auto &schema = checked_enum(args[1]);
+        if (state.stack.back() != "#enum:" + canonical_dynamic_type(schema.name))
+          fail("enum unwrap requires its exact proven nominal receiver", pc);
+        const auto written = enum_payload_types(args[2]);
+        const auto count = static_cast<std::size_t>(std::stoull(args[0]));
+        if (!written || written->size() != count ||
+            std::none_of(schema.variants.begin(), schema.variants.end(), [&](const auto &variant) {
+              const auto declared = enum_payload_types(variant.associated_type);
+              return declared && *declared == *written;
+            })) fail("enum unwrap payload metadata disagrees with its schema", pc);
+        // A user-defined pattern binds a payload only on the successful
+        // edge of a tag check on this same local. The built-in unwrap()
+        // methods emit a direct extraction instead. Their live tag and
+        // payload are validated by the runtime before exposing any handle.
+        const auto owner = schema.name.substr(0, schema.name.find('<'));
+        const bool builtin = owner == "Option" || owner == "Result" ||
+            owner == "nil::std::core::Option" || owner == "nil::std::core::Result";
+        if (!builtin && !module.classes.empty() &&
+            class_sensitive_type(schema.name, module, provenance_types, true)) {
+          if (pc < 4 || ops[pc - 4] != Opcode::LOAD_LOCAL ||
+              ops[pc - 3] != Opcode::IS_VARIANT || ops[pc - 2] != Opcode::JMP_IF_NOT ||
+              ops[pc - 1] != Opcode::LOAD_LOCAL ||
+              function.body[pc - 4].args != function.body[pc - 1].args)
+            fail("class-bearing enum unwrap requires a checked match on the same local", pc);
+          const auto &guard = function.body[pc - 3].args;
+          if (guard.size() != 3 || canonical_dynamic_type(guard[1]) != canonical_dynamic_type(args[1]) ||
+              enum_payload_types(guard[2]) != written)
+            fail("enum unwrap disagrees with its checked variant", pc);
+        }
+        pop(1);
+        for (const auto &payload : *written) state.stack.push_back(opaque_stack_type(payload, true));
+        break;
       }
-      for (const auto &payload : payloads)
-        if (payload != "anything" && class_sensitive_type(payload, module))
-          fail("enum payload metadata cannot fabricate class provenance", pc);
+      reject_class_operands(1);
       pop(1); const auto count = args.empty() ? 0 : std::stoull(args[0]);
-      if (args.size() == 3 && payloads.size() != count) fail("enum payload count disagrees with its metadata", pc);
-      for (std::size_t i = 0; i < count; ++i) state.stack.push_back(args.size() == 3 ? opaque_stack_type(payloads[i]) : "?");
+      for (std::size_t i = 0; i < count; ++i) state.stack.push_back("?");
       break;
     }
     case Opcode::CALL: {
       exception_edge(state);
       const auto count = static_cast<std::size_t>(std::stoull(args[1]));
       if (state.stack.size() < count) fail("call argument underflow", pc);
-      // Source array methods retain their historical direct-call adapters.
-      // Permit boxed elements only through a proven array<anything> receiver,
-      // never by relaxing the general external-call provenance boundary.
+      // Capacity adapters may inspect/reserve storage for any proven array,
+      // including class-bearing arrays, without exposing or fabricating an
+      // element. They cannot accept a forged pointer or synthesize provenance.
+      if ((args[0] == "array__reserve" || args[0] == "array__capacity") &&
+          !provenance_types->functions.count(args[0]) && !state.locals.count(args[0])) {
+        const bool reserving = args[0] == "array__reserve";
+        if (count != (reserving ? 2U : 1U))
+          fail("array capacity method has an invalid argument count", pc);
+        const auto start = state.stack.size() - count;
+        if (state.stack[start].rfind("#typed:array<", 0) != 0)
+          fail("array capacity method requires a proven typed array", pc);
+        if (reserving && !integer_category(state.stack[start + 1]))
+          fail("array reserve capacity requires an integer", pc);
+        pop(count);
+        if (!reserving) state.stack.push_back(stack_type("i32", module));
+        break;
+      }
+      // Checked array adapters preserve exact element categories, including
+      // sensitive enum payloads and nested arrays. They are not foreign calls.
       if ((args[0] == "array__push" || args[0] == "array__set" ||
-           args[0] == "array__get" || args[0] == "array__len") && count != 0 &&
-          state.stack[state.stack.size() - count] == "#typed:array<anything>") {
-        const auto expected_count = args[0] == "array__set" ? 3U : args[0] == "array__len" ? 1U : 2U;
-        if (count != expected_count) fail("anything array method has an invalid argument count", pc);
-        if ((args[0] == "array__push" || args[0] == "array__set") && state.stack.back() != "#anything")
-          fail("anything array mutation requires a boxed value", pc);
+           args[0] == "array__get" || args[0] == "array__len" || args[0] == "array__length") &&
+          !provenance_types->functions.count(args[0]) && !state.locals.count(args[0]) &&
+          count != 0 && state.stack[state.stack.size() - count].rfind("#typed:array<", 0) == 0) {
+        const bool length = args[0] == "array__len" || args[0] == "array__length";
+        const auto expected_count = args[0] == "array__set" ? 3U : length ? 1U : 2U;
+        if (count != expected_count) fail("array method has an invalid argument count", pc);
+        const auto element = checked_array_element(state.stack[state.stack.size() - count]);
+        if (args[0] == "array__push" || args[0] == "array__set")
+          check_array_value(element, state.stack.back());
         if ((args[0] == "array__set" || args[0] == "array__get") &&
             !integer_category(state.stack[state.stack.size() - count + 1]))
-          fail("anything array index requires an integer", pc);
+          fail("array index requires an integer", pc);
         pop(count);
-        if (args[0] == "array__get") state.stack.push_back("#anything");
-        else if (args[0] == "array__len") state.stack.push_back(stack_type("i64", module));
+        if (args[0] == "array__get") state.stack.push_back(stack_type(element, module));
+        else if (length) state.stack.push_back(stack_type("i64", module));
         break;
       }
       const auto local_callable = state.locals.find(args[0]);
@@ -1141,9 +1436,9 @@ nil_fault_analysis analyze_fault_body(const nil_function &function,
         // cannot authorize passing caller storage or class provenance.
         reject_class_operands(count);
         for (const auto &type : signature->first)
-          if (class_sensitive_type(type, module))
+          if (class_sensitive_type(type, module, provenance_types))
             fail("indirect calls cannot receive binding-reference or class storage", pc);
-        if (class_sensitive_type(signature->second, module))
+        if (class_sensitive_type(signature->second, module, provenance_types))
           fail("indirect calls cannot return binding-reference or class storage", pc);
         pop(count);
         if (signature->second != "void")
@@ -1152,10 +1447,22 @@ nil_fault_analysis analyze_fault_body(const nil_function &function,
       }
       if (local_callable != state.locals.end())
         fail("indirect call lacks a checked callable signature", pc);
-      const auto callee = std::find_if(module.functions.begin(), module.functions.end(), [&](const auto &fn) { return fn.name == args[0]; });
-      if (callee != module.functions.end()) {
+      const auto callees = provenance_types->functions.find(args[0]);
+      const auto *callee = callees == provenance_types->functions.end() ? nullptr : callees->second.front();
+      if (callee) {
         if (callee->return_type.empty() || callee->params.size() != count)
           fail("call requires an exact signature and matching arity", pc);
+        const bool external = callee->body.empty() || std::any_of(callee->annotations.begin(), callee->annotations.end(),
+            [](const auto &annotation) {
+              const auto dispatch = compact_binding_type(annotation);
+              return dispatch.rfind("@intrinsic", 0) == 0 || dispatch.rfind("@interop", 0) == 0 ||
+                  dispatch.rfind("@ritual", 0) == 0 || dispatch.rfind("@native", 0) == 0;
+            });
+        if (external) {
+          reject_class_operands(count);
+          if (class_sensitive_type(callee->return_type, module, provenance_types))
+            fail("external calls cannot establish class-bearing result provenance", pc);
+        }
         for (std::size_t i = 0; i < count; ++i) {
           const auto colon = callee->params[i].find(':');
           auto type = colon == std::string::npos ? "" : callee->params[i].substr(colon + 1);
@@ -1165,7 +1472,7 @@ nil_fault_analysis analyze_fault_body(const nil_function &function,
         }
       } else reject_class_operands(count);
       pop(count);
-      if (callee != module.functions.end()) {
+      if (callee) {
         if (callee->return_type != "void") {
           const auto result_type = stack_type(callee->return_type, module);
           if (result_type.rfind("#callable:", 0) == 0 &&
@@ -1224,18 +1531,43 @@ nil_fault_analysis analyze_fault_body(const nil_function &function,
       break;
     }
     case Opcode::INTEROP_CALL: {
-      if (args.size() == 5 && args[0] == "intrinsic" && is_array_intrinsic(args[1]) && args[4] == "anything") {
-        const auto contract = parse_array_intrinsic(args);
+      if (args.size() == 5 && args[0] == "intrinsic" && is_array_intrinsic(args[1])) {
+        const auto element_type = canonical_dynamic_type(args[4]);
+        auto leaf = element_type;
+        bool nested = false;
+        for (unsigned depth = 0; depth < 64; ++depth) {
+          const auto child = provenance_array_element(leaf);
+          if (!child) break;
+          nested = true;
+          leaf = *child;
+        }
+        const bool reference = leaf.rfind("ref<", 0) == 0 && leaf.back() == '>';
+        const auto nominal = reference ? leaf.substr(4, leaf.size() - 5) : leaf;
+        const auto records = provenance_types->records.find(nominal);
+        const bool object = records != provenance_types->records.end() && records->second.size() == 1 &&
+            !provenance_types->enumerations.count(nominal) && !contains_binding_cell_type(leaf) &&
+            !is_array_tuple_type(nominal);
+        const bool class_or_reference = object &&
+            (reference || provenance_types->classes.count(nominal));
+        const bool record = records != provenance_types->records.end() && records->second.size() == 1 &&
+            !reference && !provenance_types->enumerations.count(leaf) && !provenance_types->classes.count(leaf);
+        const bool enumeration = exact_enum_schema(module, leaf, provenance_types) != nullptr;
+        const bool supported_leaf = record || enumeration || class_or_reference || is_array_tuple_type(leaf) ||
+            leaf == "i32" || leaf == "i64" || leaf == "u8" || leaf == "bool" ||
+            leaf == "f32" || leaf == "f64" || leaf == "text" || leaf == "anything";
+        const auto contract = parse_array_intrinsic(args, record || enumeration || class_or_reference || (nested && supported_leaf));
         if (state.stack.size() < contract.argument_count) fail("array intrinsic requires its declared operands", pc);
         const auto start = state.stack.size() - contract.argument_count;
         const bool create = contract.operation == array_intrinsic_operation::create;
-        if (create ? !integer_category(state.stack[start]) : state.stack[start] != "#typed:array<anything>")
-          fail("anything array intrinsic requires its exact array or size operand", pc);
-        if (contract.operation == array_intrinsic_operation::create || contract.operation == array_intrinsic_operation::set) {
-          if (state.stack.back() != "#anything") fail("anything array mutation requires a boxed value", pc);
-        }
-        if ((contract.operation == array_intrinsic_operation::get || contract.operation == array_intrinsic_operation::set) && !integer_category(state.stack[start + 1]))
-          fail("anything array index requires an integer", pc);
+        if (create ? !integer_category(state.stack[start])
+                   : state.stack[start] != "#typed:array<" + contract.element + ">")
+          fail("array intrinsic requires its exact proven array or integer size operand", pc);
+        (void)checked_array_element("#typed:array<" + contract.element + ">");
+        if (contract.operation == array_intrinsic_operation::create || contract.operation == array_intrinsic_operation::set)
+          check_array_value(contract.element, state.stack.back());
+        if ((contract.operation == array_intrinsic_operation::get || contract.operation == array_intrinsic_operation::set) &&
+            !integer_category(state.stack[start + 1]))
+          fail("array index requires an integer", pc);
         pop(contract.argument_count);
         if (contract.result != "void") state.stack.push_back(stack_type(contract.result, module));
         break;
@@ -1243,7 +1575,7 @@ nil_fault_analysis analyze_fault_body(const nil_function &function,
       reject_class_operands(static_cast<std::size_t>(std::stoull(args[2])));
       pop(static_cast<std::size_t>(std::stoull(args[2])));
       if (args.size() < 4) fail("interop in a fault-bearing function requires explicit result metadata", pc);
-      if (class_sensitive_type(args[3], module)) fail("interop cannot synthesize class provenance", pc);
+      if (class_sensitive_type(args[3], module, provenance_types)) fail("interop cannot synthesize class provenance", pc);
       if (args[3] != "void") state.stack.push_back(opaque_stack_type(args[3]));
       break;
     }
@@ -1272,8 +1604,14 @@ nil_fault_analysis analyze_fault_body(const nil_function &function,
       const auto source_type = state.stack.back();
       const auto target_type = stack_type(args[0], module);
       if (source_type == "#owned") fail("CAST cannot erase affine ownership provenance", pc);
+      if (source_type == target_type && source_type.rfind("#typed:array<", 0) == 0) {
+        (void)checked_array_element(source_type);
+        pop(1); state.stack.push_back(target_type); break;
+      }
       if (class_type(source_type) || class_type(target_type))
         fail("CAST cannot fabricate or erase class provenance; use CLASS_UPCAST", pc);
+      if (target_type.rfind("#enum:", 0) == 0 && source_type != target_type)
+        fail("CAST cannot fabricate or change enum provenance", pc);
       if (target_type.rfind("#callable:", 0) == 0 && source_type != target_type)
         fail("CAST cannot fabricate or change a callable signature", pc);
       if (!target_type.empty() && target_type.front() == '@' && source_type != target_type)
@@ -1287,10 +1625,16 @@ nil_fault_analysis analyze_fault_body(const nil_function &function,
           ? stack_type(owner.substr(11, owner.size() - 12), module) : "?";
       pop(1); state.stack.push_back(type); break;
     }
-    case Opcode::TO_STRING: reject_class_operands(1); pop(1); state.stack.push_back("#text"); break;
+    case Opcode::TO_STRING:
+      reject_class_operands(1);
+      if (!args.empty() && args[0] == "f32") check_class_argument("f32", state.stack.back());
+      pop(1); state.stack.push_back("#text"); break;
     case Opcode::STR_CONCAT: reject_class_operands(2); pop(2); state.stack.push_back("#text"); break;
     case Opcode::LEN: case Opcode::STRLEN:
-      reject_class_operands(1); pop(1); state.stack.push_back(stack_type("i64", module)); break;
+      if (opcode == Opcode::LEN && !state.stack.empty() && state.stack.back().rfind("#typed:array<", 0) == 0)
+        (void)checked_array_element(state.stack.back());
+      else reject_class_operands(1);
+      pop(1); state.stack.push_back(stack_type("i64", module)); break;
     case Opcode::NOT:
       reject_class_operands(1); pop(1); state.stack.push_back(stack_type("bool", module)); break;
     case Opcode::TIME_NOW: state.stack.push_back(stack_type("i64", module)); break;
@@ -1313,9 +1657,13 @@ nil_fault_analysis analyze_fault_body(const nil_function &function,
     case Opcode::JMP_IF: case Opcode::JMP_IF_NOT:
       reject_class_operands(1); pop(1); enqueue(labels.at(args[0]), state, false, pc); break;
     case Opcode::LABEL: case Opcode::NOP: break;
-    case Opcode::NEG:
+    case Opcode::NEG: {
       reject_class_operands(1);
-      pop(1); state.stack.push_back(args.empty() ? "?" : opaque_stack_type(args[0])); break;
+      const auto type = args.empty()
+          ? (integer_category(state.stack.back()) ? "#word" : "?")
+          : opaque_stack_type(args[0]);
+      pop(1); state.stack.push_back(type); break;
+    }
     case Opcode::MATH_SIN: case Opcode::MATH_COS: case Opcode::MATH_TAN:
     case Opcode::MATH_ASIN: case Opcode::MATH_ACOS: case Opcode::MATH_ATAN:
     case Opcode::MATH_SQRT: case Opcode::MATH_EXP: case Opcode::MATH_LOG:
@@ -1335,9 +1683,18 @@ nil_fault_analysis analyze_fault_body(const nil_function &function,
     }
     case Opcode::ADD: case Opcode::SUB: case Opcode::MUL: case Opcode::DIV:
     case Opcode::MOD: case Opcode::BIT_AND: case Opcode::BIT_OR: case Opcode::BIT_XOR:
-    case Opcode::SHL: case Opcode::SHR:
+    case Opcode::SHL: case Opcode::SHR: {
       reject_class_operands(2);
-      pop(2); state.stack.push_back(args.empty() ? "?" : opaque_stack_type(args[0])); break;
+      // Legacy untyped arithmetic is also emitted for synthetic loop indices.
+      // Proven integer operands retain that category, but no exact width is
+      // invented for boxing or typed storage. Unknown/noninteger inputs stay
+      // unproven and cannot become checked array indices through arithmetic.
+      const auto type = args.empty()
+          ? (integer_category(state.stack[state.stack.size() - 2]) &&
+             integer_category(state.stack.back()) ? "#word" : "?")
+          : opaque_stack_type(args[0]);
+      pop(2); state.stack.push_back(type); break;
+    }
     case Opcode::COUNT: fail("invalid opcode", pc); break;
     }
     if (!terminal) enqueue(pc + 1, state, false, pc);
@@ -1345,7 +1702,165 @@ nil_fault_analysis analyze_fault_body(const nil_function &function,
   return result;
 }
 
+// Admission intentionally visits each ENTER landing even if its protected body
+// cannot raise. Those synthetic edges must not become runtime type evidence.
+// Keep a separate, conservative may-analysis over actual fault-producing
+// instructions. Runtime branches take both edges; calls can raise any type.
+// This pass only supplies optional optimization facts, never admission rights.
+void analyze_actual_fault_types(const nil_function &function,
+                                nil_fault_analysis &validated) {
+  using types = std::optional<std::set<std::string>>; // nullopt means unknown.
+  struct state {
+    types pending = std::set<std::string>{};
+    std::map<std::string, types> saved;
+  };
+  constexpr std::size_t maximum_exact_types = 64;
+  const auto merge_types = [&](types &destination, const types &source) {
+    if (!destination) return false;
+    if (!source) { destination.reset(); return true; }
+    const auto before = destination->size();
+    destination->insert(source->begin(), source->end());
+    if (destination->size() > maximum_exact_types) destination.reset();
+    return !destination || destination->size() != before;
+  };
+  if (function.body.empty() || validated.instructions.empty() ||
+      !validated.instructions.front().reachable) return;
+  std::vector<Opcode> opcodes;
+  std::unordered_map<std::string, std::size_t> labels;
+  for (std::size_t pc = 0; pc < function.body.size(); ++pc) {
+    const auto &instruction = function.body[pc];
+    opcodes.push_back(decode_opcode(instruction.opname, " in validated fault function"));
+    if (opcodes.back() == Opcode::LABEL) labels.emplace(instruction.args[0], pc);
+  }
+  std::vector<std::optional<state>> incoming(function.body.size());
+  std::deque<std::size_t> queue{0};
+  incoming[0] = state{};
+  // Proof is optional. An unusually connected CFG may fall back to dynamic
+  // matching instead of spending unbounded work on an optimization.
+  constexpr std::size_t maximum_visits = 1000000;
+  std::size_t visits_left = function.body.size() > maximum_visits / 128
+      ? maximum_visits : function.body.size() * 128;
+  bool complete = true;
+  const auto enqueue = [&](std::size_t destination, const state &value) {
+    if (destination >= incoming.size() || !validated.instructions[destination].reachable) {
+      // Some providers have terminal behavior recognized by admission (for
+      // example the builtin panic). Unknown effects cannot invent successors
+      // or make otherwise-valid NIL fail this optional proof pass.
+      complete = false;
+      return;
+    }
+    if (!incoming[destination]) {
+      incoming[destination] = value;
+      queue.push_back(destination);
+      return;
+    }
+    auto &previous = *incoming[destination];
+    bool changed = merge_types(previous.pending, value.pending);
+    for (const auto &[slot, fault_types] : value.saved) {
+      const auto found = previous.saved.find(slot);
+      if (found == previous.saved.end()) {
+        // Shape validation normally makes this impossible. Retain no exact
+        // fact if an embedder ever supplies a broader instruction contract.
+        previous.saved.emplace(slot, std::nullopt);
+        changed = true;
+      } else changed = merge_types(found->second, fault_types) || changed;
+    }
+    for (auto &[slot, fault_types] : previous.saved)
+      if (!value.saved.count(slot) && fault_types) {
+        fault_types.reset(); changed = true;
+      }
+    if (changed) queue.push_back(destination);
+  };
+  while (complete && !queue.empty()) {
+    if (visits_left-- == 0) return;
+    const auto pc = queue.front(); queue.pop_front();
+    auto value = *incoming[pc];
+    const auto &instruction = function.body[pc];
+    const auto &args = instruction.args;
+    const auto &shape = validated.instructions[pc];
+    const auto fault_edge = [&](const types &fault_types) {
+      if (shape.regions.empty()) return;
+      const auto &region = shape.regions.back();
+      auto exceptional = value;
+      for (auto slot = exceptional.saved.begin(); slot != exceptional.saved.end();)
+        if (std::find(region.saved_slots.begin(), region.saved_slots.end(), slot->first) ==
+            region.saved_slots.end()) slot = exceptional.saved.erase(slot);
+        else ++slot;
+      exceptional.pending = fault_types;
+      enqueue(region.dispatch_pc, exceptional);
+    };
+    const auto saved_types = [&](const std::string &slot) -> types {
+      const auto found = value.saved.find(slot);
+      return found == value.saved.end() ? types{} : found->second;
+    };
+    switch (opcodes[pc]) {
+    case Opcode::FAULT_RAISE:
+      fault_edge(std::set<std::string>{args[0]});
+      continue;
+    case Opcode::FAULT_RESUME: {
+      const auto resumed = saved_types(args[0]);
+      value.saved.erase(args[0]);
+      fault_edge(resumed);
+      continue;
+    }
+    case Opcode::FAULT_RETHROW:
+      fault_edge(saved_types(args[0]));
+      continue;
+    case Opcode::FAULT_SAVE:
+      value.saved[args[0]] = value.pending;
+      value.pending = std::set<std::string>{};
+      break;
+    case Opcode::FAULT_DROP:
+      value.saved.erase(args[0]);
+      break;
+    case Opcode::CALL: case Opcode::CALL_METHOD: case Opcode::INTEROP_CALL:
+    case Opcode::PARALLEL_MAP:
+      fault_edge(std::nullopt);
+      break;
+    case Opcode::RET:
+      continue;
+    case Opcode::JMP:
+      enqueue(labels.at(args[0]), value);
+      continue;
+    case Opcode::JMP_IF: case Opcode::JMP_IF_NOT:
+      // Source literal booleans lower to exactly this adjacent pair. Every
+      // jump/dispatch target is a LABEL, so no edge can enter this branch
+      // instruction without executing its preceding PUSH_CONST. Do not infer
+      // conditions through locals, labels, casts, or computed expressions.
+      if (pc && opcodes[pc - 1] == Opcode::PUSH_CONST) {
+        const auto &literal = function.body[pc - 1].args[0];
+        if (literal == "0" || literal == "1") {
+          const bool taken = (literal == "1") == (opcodes[pc] == Opcode::JMP_IF);
+          enqueue(taken ? labels.at(args[0]) : pc + 1, value);
+          continue;
+        }
+      }
+      enqueue(labels.at(args[0]), value);
+      break;
+    default:
+      break;
+    }
+    enqueue(pc + 1, value);
+  }
+  if (!complete) return;
+  // Publish after the fixed point: a later incoming edge may widen an exact
+  // fault to several types or to unknown. Empty/unreachable sets prove nothing.
+  for (std::size_t pc = 0; pc < opcodes.size(); ++pc) {
+    if (opcodes[pc] != Opcode::FAULT_MATCH || !incoming[pc]) continue;
+    const auto &args = function.body[pc].args;
+    const auto saved = incoming[pc]->saved.find(args[0]);
+    if (saved == incoming[pc]->saved.end() || !saved->second || saved->second->empty()) continue;
+    const auto &known = *saved->second;
+    if (!known.count(args[1])) validated.instructions[pc].known_fault_match = false;
+    else if (known.size() == 1) validated.instructions[pc].known_fault_match = true;
+  }
+}
+
 } // namespace
+
+bool nil_type_requires_provenance(const nil_module &module, const std::string &type) {
+  return class_sensitive_type(type, module);
+}
 
 void validate_nil_dynamic_type(const nil_module &module, const std::string &raw,
                                bool allow_anything) {
@@ -1362,13 +1877,14 @@ void validate_nil_dynamic_type(const nil_module &module, const std::string &raw,
     if (visited.size() > 4096 || !dynamic_type_syntax_supported(type, true)) fail(type);
     if (type == "anything" || type == "bool" || type == "i32" || type == "i64" ||
         type == "u8" || type == "u16" || type == "u32" || type == "u64" ||
-        type == "f64" || type == "text") continue;
+        type == "f32" || type == "f64" || type == "text") continue;
     if (const auto signature = fault_callable_signature(type)) {
       pending.insert(pending.end(), signature->first.begin(), signature->first.end());
       if (signature->second != "void") pending.push_back(signature->second);
       continue;
     }
     if (type.rfind("ptr<", 0) == 0 || type.rfind("array<", 0) == 0) {
+      if (type.rfind("ptr<", 0) == 0 && contains_binary32_type(type)) fail(type);
       const auto open = type.find('<');
       pending.push_back(type.substr(open + 1, type.size() - open - 2));
       continue;
@@ -1400,7 +1916,9 @@ void validate_nil_dynamic_type(const nil_module &module, const std::string &raw,
 
 nil_fault_analysis analyze_nil_fault_function(const nil_function &function,
                                               const nil_module &module) {
-  return analyze_fault_body(function, module, true);
+  auto result = analyze_fault_body(function, module, true);
+  analyze_actual_fault_types(function, result);
+  return result;
 }
 
 void finalize_nil_switch_returns(nil_module &module) {
@@ -1454,17 +1972,42 @@ void finalize_nil_switch_returns(nil_module &module) {
 }
 
 void validate_nil_fault_contract(const nil_module &module) {
+  provenance_type_index types(module, true);
   for (const auto &function : module.functions)
-    (void)analyze_fault_body(function, module, true);
+    (void)analyze_fault_body(function, module, true, false, nullptr, &types);
 }
 
 void validate_nil_class_provenance(const nil_module &module) {
+  provenance_type_index types(module, true);
   std::unordered_set<std::string> related;
-  bool dynamic_operations = false;
   for (const auto &function : module.functions)
     for (const auto &instruction : function.body)
+      if ((instruction.opname == "LOAD_GLOBAL" || instruction.opname == "STORE_GLOBAL") &&
+          instruction.args.size() == 2 && has_nominal_global_storage_syntax(instruction.args[1])) {
+        const auto &type = instruction.args[1];
+        types.validate_dynamic(type);
+        const auto records = types.records.find(type);
+        const auto enumerations = types.enumerations.find(type);
+        if ((records == types.records.end() ? 0 : records->second.size()) +
+            (enumerations == types.enumerations.end() ? 0 : enumerations->second.size()) != 1)
+          throw std::runtime_error("NIL aggregate global requires one exact nominal schema");
+        related.insert(type);
+      }
+  bool dynamic_operations = false;
+  for (const auto &function : module.functions)
+    for (const auto &instruction : function.body) {
       dynamic_operations = dynamic_operations || instruction.opname == "BOX_ANY" ||
           instruction.opname == "UNBOX_ANY" || instruction.opname == "IS_ANY_TYPE";
+      if (instruction.opname == "NEW_ARRAY_LITERAL" && instruction.args.size() == 2 &&
+          instruction.args[1] == "anything")
+        dynamic_operations = true;
+      // Empty nested arrays can carry sensitive storage without any BOX_ANY
+      // instruction or nominal declaration in the module. Their type metadata
+      // still requires the same exact-provenance pass.
+      for (const auto &argument : instruction.args)
+        if (argument.find("anything") != std::string::npos && provenance_array_element(argument))
+          dynamic_operations = true;
+    }
   for (const auto &function : module.functions) {
     dynamic_operations = dynamic_operations || function.return_type.find("anything") != std::string::npos;
     for (const auto &parameter : function.params)
@@ -1555,8 +2098,31 @@ void validate_nil_class_provenance(const nil_module &module) {
     related.insert(klass.name);
     related.insert("ref<" + klass.name + ">");
   }
-  // Most modules have neither classes nor binding cells. Their ordinary call
-  // graphs need no provenance walk after the metadata checks above.
+  for (const auto &schema : module.structs)
+    related.insert("ref<" + schema.name + ">");
+  // f32 shares the VM's double carrier with f64, but its NIL identity must
+  // remain exact at typed storage boundaries, including canonical values such
+  // as 1.5 that happen to be representable in both widths. Keep this additional
+  // analysis scoped to modules that actually mention the new scalar type.
+  bool binary32_operations = false;
+  for (const auto &function : module.functions) {
+    binary32_operations = binary32_operations || contains_binary32_type(function.return_type);
+    for (const auto &parameter : function.params) {
+      const auto colon = parameter.find(':');
+      if (colon != std::string::npos)
+        binary32_operations = binary32_operations || contains_binary32_type(parameter.substr(colon + 1));
+    }
+    for (const auto &instruction : function.body)
+      for (const auto &argument : instruction.args)
+        binary32_operations = binary32_operations || contains_binary32_type(argument);
+  }
+  for (const auto &schema : module.structs)
+    for (const auto &field : schema.fields)
+      binary32_operations = binary32_operations || contains_binary32_type(field.second);
+  for (const auto &enumeration : module.enums)
+    for (const auto &variant : enumeration.variants)
+      binary32_operations = binary32_operations || contains_binary32_type(variant.associated_type);
+  if (binary32_operations) related.insert("f32");
   if (related.empty()) return;
   bool changed = true;
   while (changed) {
@@ -1564,21 +2130,29 @@ void validate_nil_class_provenance(const nil_module &module) {
     for (const auto &enumeration : module.enums)
       if (!related.count(enumeration.name) && std::any_of(enumeration.variants.begin(), enumeration.variants.end(),
           [&](const auto &variant) {
-            return related.count(compact_binding_type(variant.associated_type)) != 0 ||
-                (dynamic_operations && variant.associated_type.find("anything") != std::string::npos);
+            const auto fields = enum_payload_types(variant.associated_type);
+            if (!fields) throw std::runtime_error("NIL enum has malformed payload metadata");
+            return std::any_of(fields->begin(), fields->end(), [&](const auto &field) {
+              return related.count(compact_binding_type(field)) != 0 ||
+                  contains_binary32_type(field) || class_sensitive_type(field, module, &types) ||
+                  (dynamic_operations && field.find("anything") != std::string::npos);
+            });
           }))
         changed = related.insert(enumeration.name).second || changed;
     for (const auto &schema : module.structs)
       if (!related.count(schema.name) && std::any_of(schema.fields.begin(), schema.fields.end(),
               [&](const auto &field) {
                 return related.count(compact_binding_type(field.second)) != 0 ||
-                    class_sensitive_type(field.second, module) || fault_callable_signature(field.second).has_value();
+                    contains_binary32_type(field.second) ||
+                    class_sensitive_type(field.second, module, &types) || fault_callable_signature(field.second).has_value();
               }))
         changed = related.insert(schema.name).second || changed;
   }
   const auto related_type = [&](const std::string &raw) {
     const auto type = compact_binding_type(raw);
-    return related.count(type) != 0 || (dynamic_operations && type.find("anything") != std::string::npos) || contains_binding_cell_type(type) ||
+    return related.count(type) != 0 || contains_binary32_type(type) ||
+        class_sensitive_type(type, module, &types) ||
+        (dynamic_operations && type.find("anything") != std::string::npos) || contains_binding_cell_type(type) ||
         fault_callable_signature(type).has_value();
   };
   for (const auto &function : module.functions) {
@@ -1590,20 +2164,24 @@ void validate_nil_class_provenance(const nil_module &module) {
     }
     for (const auto &instruction : function.body) {
       if (instruction.opname == "CLASS_UPCAST" || instruction.opname == "CALL_METHOD" ||
+          instruction.opname == "REF_LOCAL" ||
           instruction.opname == "BOX_ANY" || instruction.opname == "UNBOX_ANY" || instruction.opname == "IS_ANY_TYPE") relevant = true;
       for (const auto &argument : instruction.args)
         if (related_type(argument)) relevant = true;
-      if ((instruction.opname == "CALL" || instruction.opname == "PUSH_FN_PTR") && !instruction.args.empty())
-        for (const auto &target : module.functions) if (target.name == instruction.args[0]) {
-          if (related_type(target.return_type)) relevant = true;
-          for (const auto &parameter : target.params) {
+      if ((instruction.opname == "CALL" || instruction.opname == "PUSH_FN_PTR") && !instruction.args.empty()) {
+        const auto targets = types.functions.find(instruction.args[0]);
+        if (targets == types.functions.end()) continue;
+        for (const auto *target : targets->second) {
+          if (related_type(target->return_type)) relevant = true;
+          for (const auto &parameter : target->params) {
             const auto colon = parameter.find(':');
             const auto start = colon == std::string::npos ? std::string::npos : parameter.find_first_not_of(" \t", colon + 1);
             if (start != std::string::npos && related_type(parameter.substr(start))) relevant = true;
           }
         }
+      }
     }
-    if (relevant) (void)analyze_fault_body(function, module, true, true);
+    if (relevant) (void)analyze_fault_body(function, module, true, true, nullptr, &types);
   }
 }
 
@@ -1673,27 +2251,42 @@ static void attach_class_metadata(std::vector<Instruction> &program, nil_module 
     } else if (instruction.op == Opcode::INTEROP_CALL) {
       const nil_instruction call{"INTEROP_CALL", instruction.args, instruction.line};
       checked_conversion::validate_instruction(metadata, call);
-    } else if (instruction.op == Opcode::CLASS_UPCAST || instruction.op == Opcode::CALL_METHOD ||
+    } else if ((instruction.op == Opcode::LOAD_GLOBAL || instruction.op == Opcode::STORE_GLOBAL) &&
+               instruction.args.size() == 2 && has_nominal_global_storage_syntax(instruction.args[1]))
+      throw std::runtime_error("Nominal global instructions require a declared function");
+    else if (((instruction.op == Opcode::NEW_VARIANT && instruction.args.size() == 4) &&
+              class_sensitive_type(instruction.args[2], metadata)) ||
+             ((instruction.op == Opcode::IS_VARIANT || instruction.op == Opcode::UNWRAP_VARIANT) &&
+              instruction.args.size() == 3 && class_sensitive_type(instruction.args[1], metadata)))
+      throw std::runtime_error("Class-bearing enum instructions require a declared function");
+    else if (instruction.op == Opcode::CLASS_UPCAST || instruction.op == Opcode::CALL_METHOD ||
                instruction.op == Opcode::BOX_ANY || instruction.op == Opcode::UNBOX_ANY || instruction.op == Opcode::IS_ANY_TYPE)
       throw std::runtime_error("Class or anything instruction outside a declared function");
   }
   checked_conversion::validate_module(metadata);
+  validate_global_storage_contract(metadata);
   validate_nil_class_contract(metadata);
   // Tuple arrays also use exact record schemas at execution time, including
   // modules that declare no classes at all.
   if (!program.empty() && (!metadata.classes.empty() || !metadata.structs.empty() ||
                            !metadata.enums.empty() || std::any_of(program.begin(), program.end(), [](const auto &instruction) {
-                             return instruction.op == Opcode::BOX_ANY || instruction.op == Opcode::UNBOX_ANY || instruction.op == Opcode::IS_ANY_TYPE;
+                             return instruction.op == Opcode::BOX_ANY || instruction.op == Opcode::UNBOX_ANY || instruction.op == Opcode::IS_ANY_TYPE ||
+                                 contains_binary32_type(instruction.function_return_type) ||
+                                 std::any_of(instruction.function_parameter_types.begin(), instruction.function_parameter_types.end(), contains_binary32_type) ||
+                                 std::any_of(instruction.args.begin(), instruction.args.end(), contains_binary32_type);
                            })))
     program.front().module_metadata = std::make_shared<const nil_module>(std::move(metadata));
 }
 
 void validate_nil_class_contract(const std::vector<Instruction> &program) {
   if (program.empty()) return;
+  validate_global_storage_contract(program);
   const auto metadata = program.front().module_metadata;
   if (!metadata) {
     for (const auto &instruction : program)
-      if (instruction.op == Opcode::CLASS_UPCAST || instruction.op == Opcode::CALL_METHOD ||
+      if (((instruction.op == Opcode::LOAD_GLOBAL || instruction.op == Opcode::STORE_GLOBAL) &&
+           instruction.args.size() == 2 && has_nominal_global_storage_syntax(instruction.args[1])) ||
+          instruction.op == Opcode::CLASS_UPCAST || instruction.op == Opcode::CALL_METHOD ||
           instruction.op == Opcode::BOX_ANY || instruction.op == Opcode::UNBOX_ANY || instruction.op == Opcode::IS_ANY_TYPE)
         throw std::runtime_error("NIL class/anything instructions require explicit module metadata");
       else {

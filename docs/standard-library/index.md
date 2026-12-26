@@ -195,13 +195,19 @@ sudden power loss.
 The additive [durable-files reference](durable-files.md) covers
 `write_bytes_durable`, `sync_directory`, context-owned advisory file locks and
 the `file_lock_is_held` ownership query,
-owner-only directory creation, private-entry metadata verdicts, and
-`sha256_hex`.
-Those POSIX primitives supply explicit filesystem barriers and nonblocking
+owner-only directory creation, private-entry metadata verdicts, and portable
+`sha256_hex`. The filesystem primitives have POSIX and Windows implementations;
+Windows durable publication and directory synchronization require local NTFS.
+The [Windows development campaign](../../notebook/2026-11-21-windows-durable-parity.md)
+passes the private-entry, locking and publication contracts, including installed
+Ny/Matrix VM, AOT and JIT routes against both `nilstd` and `nillib` in the
+unchanged `b564ef6` SDK. The qualification helper is pinned separately to
+`6bd3b18`; stable-release qualification remains separate. These APIs supply
+filesystem barriers and nonblocking
 single-writer coordination. They preserve existing atomic-write/stream-flush
 semantics and do not expand an older installed SDK's guarantees.
 
-These two secure whole-file APIs now have a native provider in the versioned
+The bounded byte-read and atomic byte-write APIs have a native provider in the versioned
 `nilruntime` ABI. `native.runtime-abi` tests the C boundary directly, and
 `ny.routes.native_cli_secure_byte_io` exercises the public Ny wrappers through
 LLVM JIT and AOT with exact bytes, an explicit read ceiling, no-clobber
@@ -215,10 +221,11 @@ context-owned stream tokens; they do not expose host file descriptors. Ordinary
 file operations retain their follow-link/overwrite semantics and are **not**
 substitutes for the stricter secure byte APIs. Native text is NUL-free:
 `read_text` rejects NUL-bearing content and directs callers to `read_bytes`.
-Native paths require valid UTF-8. `environment.list` still requires unsupported
-native named-struct-array lowering; do not infer enumeration support from the
-scalar environment operations. New source-tree verification is recorded in the
-Windows-port notebook; an older installed SDK does not acquire these additions.
+Native paths require valid UTF-8. `environment.list` remains outside this focused
+native qualification; record-array storage and scalar environment operations
+alone do not establish enumeration-provider support. New source-tree verification
+is recorded in the Windows-port notebook; an older installed SDK does not acquire
+these additions.
 
 The reviewed native release boundary is currently Linux. Development SDKs on
 Linux, Windows, Intel macOS and Apple Silicon macOS pass the full installed
@@ -354,22 +361,104 @@ The scalar test slice covers `i32`, `i64`, `u8`, `bool`, `f64`, and NUL-free
 `text`. The [tuple-array contract](../../tests/tools/tuple_array_contract.py)
 adds generic construction, indexed/intrinsic access and overlapping checked
 copies with exact tuple schemas. Copies preserve tuple values and contained
-reference identities. Native record, enum and nested-array element arrays
-remain unsupported. Checked byte stores retain the existing `u8` conversion
-rules; these APIs validate indices and ranges, not numeric conversions.
-Raw scalar array accessors retain their zero/no-op bounds behavior. Raw tuple
-reads outside the array fail because no default tuple exists; use checked
-operations or validate bounds before reading.
+reference identities. Native arrays also support exact declared non-class records,
+including concrete generic records with supported native schemas. Each element
+retains its record's shared mutable identity. Reads, fills and copies preserve
+that identity; replacing a slot leaves an already extracted record intact.
+Growth preserves array aliases, and garbage collection traces reachable record
+fields, including supported text, array and reference handles. This is shallow
+storage, not a recursive clone. The [record-array fixture](../../tests/language/record-arrays.ny)
+and [contract harness](../../tests/tools/native_record_array_contract.py) specify
+aliasing, generic schemas, initialized storage, checked overlap copies and lifetime
+behavior.
+
+Native enum/choice arrays retain exact concrete enum identity, including generic
+arguments, variant tags and initialized payloads. Reading or copying an element
+preserves its value; replacing that slot leaves an extracted enum unchanged.
+Mutable records and arrays inside its payload retain their shared identities.
+Nested arrays store live child-array handles with exact element types at each
+depth. They may be jagged: each child has its own length and capacity. Repeating,
+filling, copying or gathering a child handle shares that child instead of cloning
+its rows. Mutating a child remains visible through its aliases; replacing an outer
+slot leaves an extracted child intact. GC traces nested children and enum payloads.
+The [enum fixtures](../../tests/language/enum-arrays.ny),
+[nested-array fixtures](../../tests/language/nested-arrays.ny), paired Matrix
+consumers and [contract harness](../../tests/tools/enum_nested_array_contract.py)
+specify identity, growth, initialized storage, aliases, lifetime and rejection
+behavior. Their native schema graphs must be finite and use supported payload and
+field layouts. Recursive nominal edges use shared handles; empty arrays and
+terminating enum variants allow fully initialized construction before cycles are
+formed. Required fields remain checked before an object escapes. Native GC
+traces reachable cycles; direct cyclic-aggregate checkpoint restrictions remain.
+
+Class arrays retain checked ancestor views and virtual dispatch. Exact
+`ref<Record>` and `ref<Class>` array elements retain shared object identity.
+Fresh class literals may insert checked upcasts, but existing arrays and reference
+wrappers remain invariant. These are aggregate handles, not binding cells or
+foreign pointers. Invalid class/reference reads fail instead of returning null.
+The [class/reference fixture](../../tests/language/class-reference-arrays.ny) and
+[recursive fixture](../../tests/language/recursive-arrays.ny), with their paired
+Matrix consumers, specify these boundaries. Native binary32 `f32` arrays use
+four-byte storage; interpreter arrays retain exact widened binary32 carriers.
+Both preserve exact element identity. Typed `new_f32`, `get_f32` and `set_f32` share
+the generic primitive contract; scalar conversions round to nearest, ties to even.
+Defaults are positive floating zero. See [scalar types](../language-reference/types.md)
+for arithmetic, overflow, NaN and foreign-ABI limits.
+These storage contracts do not widen the query row/projection profile or certify
+all collection methods or platform SDKs.
+
+Checked byte stores retain the existing `u8` conversion rules; these APIs validate
+indices and ranges, not numeric conversions. Raw scalar array accessors retain
+their default-read/no-op-write bounds behavior. Invalid or uninitialized tuple,
+record, enum and nested-array reads fail because no default value exists; use
+checked operations or validate bounds before reading. Out-of-bounds writes of
+valid values remain no-ops.
 
 The related `copy_to` guards on `list`, `queue`, `stack`, `hash_set`, and
 `dictionary` now check remaining destination space by subtraction. Invalid
 copies still panic with the existing collection-specific messages before any
 write. This fixes the extreme-offset overflow identified by the independent
-3D validation project. Its copied SDK remains a historical test subject.
+3D validation project. Its copied SDK remains a historical test subject. The
+[copy harness](../../tests/tools/collection_copy_bounds.py) now runs all five
+collections on VM, JIT and AOT: 19 cases per collection and route, or 285 checks.
+HashSet and Dictionary use the record-array storage contract for their internal
+entries and copy destinations. This focused result does not certify every method
+or element shape.
 
-Further array work remains: real vector reservation/resizing, strided buffer
-views with ownership rules, and native record/enum/nested-array element layouts.
-None is implied by these helpers.
+### Collection storage and lookup
+
+`vec<T>.with_capacity(n)` now reserves backing-array storage while keeping the
+logical length at zero. `capacity()` reports real reserved slots. Clearing a
+vector retains that storage for reuse. Array reservation is available directly
+through [`array.reserve` and `array.capacity`](../language-reference/types.md#arrays-and-pointers).
+
+`queue<T>` uses a shared ring buffer: dequeue is O(1), enqueue is amortized O(1),
+and growth preserves FIFO order and aliases. The first enqueue into a queue
+with reserved capacity initializes its slots with that item, taking O(capacity)
+work without requiring a default value for `T`. `remove` and `copy_to` visit
+active elements in FIFO order. Removed or cleared values can remain referenced
+in unused slots until overwritten or the storage is reclaimed; this is not
+prompt element destruction.
+
+`HashMap<K, V>` uses cached hashes, buckets and collision chains for lookup and
+insertion. Growth rebuilds the bucket index; equal keys replace their values.
+The public dense key/value order remains insertion order, so removal shifts
+entries and rebuilds the index in O(n). Collisions can still make lookup linear;
+this is not an adversarial-input hash table or a measured throughput guarantee.
+Use map methods to mutate it: direct writes to its public storage fields bypass
+the bucket index and do not preserve the map's invariants. Keys must retain
+stable hash and equality behavior while stored.
+
+The `array-capacity`, `queue-ring` and `hashmap-buckets-scalar` fixtures exercise
+capacity, aliasing, growth, wraparound, collisions, minimum-i64 hashes, removal
+and reuse across all six execution routes. The Matrix queue has matching route
+coverage. The [record-key HashMap and record-queue fixture](../../tests/language/hashmap-buckets.ny)
+also covers all six routes, including collision chains, removal, aliasing, reuse
+and queue elements without a default value. Enum and nested-array storage now has
+its own exact-type, aliasing and lifetime contract above; it does not independently
+qualify every collection method for those elements. Class/reference arrays and
+recursive schemas and `f32` arrays have separate storage proofs. Resizing and
+strided views with ownership rules remain separate work.
 
 ## Stable index ordering
 

@@ -276,6 +276,19 @@ parse_generic_type_name(const std::string &raw_type_name) {
 
 static std::string canonical_nil_type_name(const std::string &raw_type_name) {
   const std::string type_name = trim_type_name(raw_type_name);
+  // Enum multi-payload lists retain their outer parentheses, while every
+  // field uses the same canonical spelling as its concrete storage schema.
+  if (type_name.size() >= 2 && type_name.front() == '(' && type_name.back() == ')') {
+    if (const auto fields = parse_generic_type_name(
+            "tuple<" + type_name.substr(1, type_name.size() - 2) + ">")) {
+      std::string canonical = "(";
+      for (std::size_t index = 0; index < fields->type_args.size(); ++index) {
+        if (index) canonical += ',';
+        canonical += canonical_nil_type_name(fields->type_args[index]);
+      }
+      return canonical + ')';
+    }
+  }
   const auto parsed = parse_generic_type_name(type_name);
   if (!parsed) {
     // NIL uses the language-facing ABI spelling for primitive aliases so an
@@ -625,7 +638,7 @@ resolve_concrete_enum_variant(codegen &cg, nil_module &module,
         return concrete_enum_variant_metadata{
             enum_name,
             variant.associated_type
-                ? *variant.associated_type
+                ? canonical_nil_type_name(*variant.associated_type)
                 : std::string("void")};
     }
     return std::nullopt;
@@ -995,41 +1008,43 @@ builtin_impl_target(const std::string &name) {
   return std::nullopt;
 }
 
+std::string codegen::queue_impl_method_specialization(
+    const std::string &method_name, const std::vector<std::string> &type_args,
+    const ast_impl_decl *impl, const ast_function_decl *method) {
+  const auto &owner = impl->checked_type_owner;
+  std::string label = sanitize_identifier(owner) + "__" + method_name;
+  for (const auto &arg : type_args)
+    label += "__" + sanitize_identifier(arg);
+  pending_impl_specializations_.push_back(
+      {owner, label, method_name, type_args, impl, method});
+  return label;
+}
+
 const ast_impl_decl *
 codegen::lookup_generic_impl(const std::string &target_type,
-                             const std::string &method_name) {
-  const auto find_method_impl = [&](const std::string &lookup_name) {
-    auto found = generic_impl_decls_.find(lookup_name);
-    if (found == generic_impl_decls_.end())
-      return static_cast<const ast_impl_decl *>(nullptr);
-    // Prefer the most recently declared matching impl, preserving the old
-    // behavior when a project deliberately repeats a method.
-    for (auto impl = found->second.rbegin(); impl != found->second.rend();
-         ++impl) {
-      if (lookup_impl_method(*impl, method_name))
-        return *impl;
+                             const std::string &method_name,
+                             const std::string &module) {
+  const auto base = target_type.substr(0, target_type.find('<'));
+  auto found = generic_impl_decls_.end();
+  if (!module.empty() && base.find("::") == std::string::npos)
+    found = generic_impl_decls_.find(module + "::" + base);
+  if (found == generic_impl_decls_.end())
+    found = generic_impl_decls_.find(base);
+  // A short imported spelling can identify one receiver. Never strip an
+  // explicit owner or let registration order break a tie between modules.
+  if (found == generic_impl_decls_.end() && base.find("::") == std::string::npos) {
+    const std::string suffix = "::" + base;
+    for (auto it = generic_impl_decls_.begin(); it != generic_impl_decls_.end(); ++it) {
+      const auto &key = it->first;
+      if (key.size() <= suffix.size() || key.compare(key.size() - suffix.size(), suffix.size(), suffix))
+        continue;
+      if (found != generic_impl_decls_.end()) return nullptr;
+      found = it;
     }
-    return static_cast<const ast_impl_decl *>(nullptr);
-  };
-
-  if (const auto *impl = find_method_impl(target_type))
-    return impl;
-
-  // Try stripping type parameters (e.g., "vec<i32>" -> "vec")
-  std::string base = target_type;
-  size_t lt = base.find('<');
-  if (lt != std::string::npos) {
-    base = base.substr(0, lt);
-    if (const auto *impl = find_method_impl(base))
-      return impl;
   }
-  // Try stripping module qualifier (e.g., "core::vec" -> "vec")
-  size_t colon = base.rfind("::");
-  if (colon != std::string::npos) {
-    std::string unqualified = base.substr(colon + 2);
-    if (const auto *impl = find_method_impl(unqualified))
-      return impl;
-  }
+  if (found == generic_impl_decls_.end()) return nullptr;
+  for (auto impl = found->second.rbegin(); impl != found->second.rend(); ++impl)
+    if (lookup_impl_method(*impl, method_name)) return *impl;
   return nullptr;
 }
 
@@ -1133,6 +1148,7 @@ std::string codegen::materialize_struct_schema(const std::string &raw_type,
     field_substitutions[declaration->generic_params[index].name] = argument;
   }
   concrete_name += ">";
+  specialize_associated_types(field_substitutions);
 
   nil_struct_def definition;
   definition.name = concrete_name;
@@ -1152,7 +1168,8 @@ std::string codegen::materialize_struct_schema(const std::string &raw_type,
 
   // Register before descending so recursive nominal fields are preserved as
   // recursive metadata, not infinitely expanded or replaced with word types.
-  // Native lowering rejects unsupported nested/recursive layouts explicitly.
+  // Native lowering validates each finite nominal schema and independently
+  // proves complete initialization before constructed objects are used.
   module.structs.push_back(definition);
   for (const auto &field : definition.fields)
     materialize_struct_schema(field.second, module, line, depth + 1,
@@ -1262,6 +1279,25 @@ public:
   std::map<const ast_fault_handler *, std::string> fault_bindings;
   void emit_member_receiver(const ast_expr &receiver) {
     emit_expr(receiver);
+  }
+
+  void emit_record_method_receiver(const ast_expr &receiver,
+                                  const std::optional<std::string> &expected) {
+    const auto actual = canonical_nil_type_name(unambiguous_expression_type(receiver));
+    const auto parameter = expected ? parse_generic_type_name(*expected) : std::nullopt;
+    const auto nominal = parse_generic_type_name(actual);
+    const auto base = nominal ? nominal->base_name : actual;
+    emit_expr(receiver);
+    if (parameter && parameter->base_name == "ref" && parameter->type_args.size() == 1 &&
+        canonical_nil_type_name(parameter->type_args.front()) == actual &&
+        cg_.lookup_struct_decl(base) && !cg_.lookup_class_decl(base)) {
+      // A ref<Self> method borrows the receiver's existing object handle.
+      // Materialize that checked wrapper explicitly, including receivers from
+      // fields/calls, instead of relying on pointer-ABI type erasure at CALL.
+      const auto temporary = new_temp("record_receiver");
+      push_instr("STORE_LOCAL", {temporary}, receiver.line);
+      push_instr("REF_LOCAL", {temporary}, receiver.line);
+    }
   }
 
   void emit_checked_reference(const ast_expr &expression,
@@ -1542,6 +1578,55 @@ public:
       push_instr("CAST", {resolved}, line);
   }
 
+  bool declared_array_record(const std::string &type) {
+    const auto parsed = parse_generic_type_name(type);
+    const auto base = parsed ? parsed->base_name : type;
+    return cg_.lookup_struct_decl(base) != nullptr && cg_.lookup_class_decl(base) == nullptr;
+  }
+
+  bool declared_array_object(const std::string &type) {
+    if (contains_binding_cell_type(type)) return false;
+    const auto parsed = parse_generic_type_name(type);
+    if (parsed && parsed->base_name == "ref") {
+      if (parsed->type_args.size() != 1) return false;
+      const auto &referent = parsed->type_args.front();
+      const auto nominal = parse_generic_type_name(referent);
+      const auto base = nominal ? nominal->base_name : referent;
+      return cg_.lookup_struct_decl(base) != nullptr || cg_.lookup_class_decl(base) != nullptr;
+    }
+    return cg_.lookup_class_decl(parsed ? parsed->base_name : type) != nullptr;
+  }
+
+  bool validated_array_element(const std::string &type, unsigned depth = 0) {
+    if (depth >= 64) return false;
+    const auto parsed = parse_generic_type_name(type);
+    if (parsed && parsed->base_name == "array" && parsed->type_args.size() == 1)
+      return validated_array_element(parsed->type_args.front(), depth + 1);
+    const auto scalar = canonical_array_type(type);
+    return scalar == "i32" || scalar == "i64" || scalar == "u8" ||
+        scalar == "bool" || scalar == "f32" || scalar == "f64" || scalar == "text" || scalar == "anything" ||
+        is_array_tuple_type(type) || declared_array_record(type) || declared_array_object(type) ||
+        is_declared_enum_type(cg_, type);
+  }
+
+  void materialize_array_element_schema(const std::string &type, int line,
+                                         unsigned depth = 0) {
+    if (depth >= 64) {
+      cg_.reject_codegen_construct(line, "array element schema exceeds its nesting limit",
+                                   "use a finite supported element schema");
+      return;
+    }
+    if (const auto parsed = parse_generic_type_name(type);
+        parsed && parsed->base_name == "array" && parsed->type_args.size() == 1) {
+      materialize_array_element_schema(parsed->type_args.front(), line, depth + 1);
+      return;
+    }
+    if (is_array_tuple_type(type) || declared_array_record(type) || declared_array_object(type))
+      cg_.materialize_struct_schema(type, mod_, line, 0, true);
+    // Generic enum schemas are materialized after all function bodies and
+    // specializations exist, including empty array instruction metadata.
+  }
+
   bool emit_array_intrinsic(const ast_function_decl &declaration,
                             const std::string &name,
                             const std::vector<std::string> &type_arguments,
@@ -1575,7 +1660,7 @@ public:
     try {
       operands[3] = canonical_array_type(operands[3]);
       operands[4] = canonical_array_type(operands[4]);
-      contract = parse_array_intrinsic(operands);
+      contract = parse_array_intrinsic(operands, validated_array_element(operands[4]));
     } catch (const std::runtime_error &error) {
       return reject(error.what());
     }
@@ -1602,8 +1687,7 @@ public:
       if (actual != expected[index])
         return reject("array intrinsic declaration has an invalid parameter type");
     }
-    if (is_array_tuple_type(contract.element))
-      cg_.materialize_struct_schema(contract.element, mod_, line, 0, true);
+    materialize_array_element_schema(contract.element, line);
     push_instr("INTEROP_CALL", operands, line);
     return true;
   }
@@ -1641,11 +1725,14 @@ public:
             return substitute_nil_type_name(field.type_name, substitutions);
       return std::nullopt;
     }
-    auto field_substitutions = substitutions;
+    // The receiver was already specialized in the caller. Bind its fields
+    // in a fresh scope so an outer T::Item cannot capture this record's T.
+    std::map<std::string, std::string> field_substitutions;
     if (generic && generic->type_args.size() == declaration->generic_params.size()) {
       for (std::size_t index = 0; index < generic->type_args.size(); ++index)
         field_substitutions[declaration->generic_params[index].name] =
             generic->type_args[index];
+      cg_.specialize_associated_types(field_substitutions);
     }
     for (const auto &field : declaration->fields) {
       if (field.name == field_name)
@@ -1704,7 +1791,7 @@ public:
         opcode == "BIT_XOR" || opcode == "SHL" || opcode == "SHR";
     if (type != "i32" && type != "i64" && type != "u8" &&
         type != "u16" && type != "u32" && type != "u64" &&
-        !(type == "f64" && !integer_only)) {
+        !((type == "f32" || type == "f64") && !integer_only)) {
       static const std::set<std::string> scalar_names = {
           "bool", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64",
           "isize", "usize", "f32", "f64"};
@@ -1714,7 +1801,7 @@ public:
                                         : " operands must be numeric scalars");
       cg_.reject_codegen_construct(expression.line,
           diagnostic,
-          "use i32, i64, u8, u16, u32, u64, or f64 arithmetic; cast booleans explicitly");
+          "use i32, i64, u8, u16, u32, u64, f32, or f64 arithmetic; cast booleans explicitly");
       return;
     }
     push_instr(opcode, {type}, expression.line);
@@ -1774,6 +1861,30 @@ public:
       else if (result != type) return "any";
     }
     return result.empty() ? "any" : result;
+  }
+
+  std::optional<std::string> array_literal_context(
+      const ast_expr &expression, const std::string &expected) const {
+    if (expression.kind != ast_node_kind::array_literal_expr_node ||
+        !array_element_type_name(expected))
+      return std::nullopt;
+    const auto actual = unambiguous_expression_type(expression);
+    // Context may fill an empty/partial constructor, but cannot change an
+    // already concrete array ABI when compiling without the type checker.
+    const auto incomplete = [&](const auto &self, const std::string &type,
+                                unsigned depth) -> bool {
+      if (depth >= 64) return false;
+      if (type.empty() || type == "any" || type == "__local" ||
+          type == "<unknown>" || type == "<error>" || type == "$integer")
+        return true;
+      if (const auto parsed = parse_generic_type_name(type))
+        for (const auto &argument : parsed->type_args)
+          if (self(self, argument, depth + 1)) return true;
+      return false;
+    };
+    return canonical_nil_type_name(actual) == canonical_nil_type_name(expected) ||
+        incomplete(incomplete, actual, 0)
+        ? std::optional<std::string>(expected) : std::nullopt;
   }
 
   void emit_switch(const ast_expr_ptr &target,
@@ -2143,6 +2254,11 @@ public:
     }
     case ast_node_kind::while_stmt_node: {
       const auto &while_s = static_cast<const ast_while_stmt &>(s);
+      if (!while_s.invariants.empty() && !while_s.checked_invariants) {
+        cg_.reject_codegen_construct(while_s.invariants.front().line, "Unverified loop invariant",
+                                    "prove the loop invariants before generating NIL");
+        break;
+      }
       std::string start = new_label("L_while_start");
       std::string end = new_label("L_while_end");
       // start label
@@ -2801,10 +2917,12 @@ public:
         return true;
       };
 
-      for (size_t i = 0; i < match_s.arms.size(); ++i) {
+      const std::size_t arm_count = match_s.checked_exhaustive
+          ? match_s.checked_exhaustive_arm + 1 : match_s.arms.size();
+      for (size_t i = 0; i < arm_count; ++i) {
         const auto &arm = match_s.arms[i];
         lexical_scope scope(*this);
-        std::string label_next = (i + 1 < match_s.arms.size())
+        std::string label_next = (i + 1 < arm_count)
                                      ? new_label("L_match_case")
                                      : label_end;
 
@@ -2813,17 +2931,17 @@ public:
               arm.pattern.name.find("::") != std::string::npos ||
               arm.pattern.name.find('.') != std::string::npos;
           const bool supported_payload =
-              arm.pattern.subpatterns.empty() ||
-              (arm.pattern.subpatterns.size() == 1 &&
-               (arm.pattern.subpatterns[0].kind ==
-                    ast_pattern_kind::variable_pattern ||
-                arm.pattern.subpatterns[0].kind ==
-                    ast_pattern_kind::wildcard_pattern));
+              arm.pattern.subpatterns.size() <= 65'536 &&
+              std::all_of(arm.pattern.subpatterns.begin(), arm.pattern.subpatterns.end(),
+                  [](const auto &payload) {
+                    return payload.kind == ast_pattern_kind::variable_pattern ||
+                        payload.kind == ast_pattern_kind::wildcard_pattern;
+                  });
           if (!is_qualified || !supported_payload) {
             cg_.reject_codegen_construct(
                 match_s.line,
                 "match pattern is unavailable: NIL only lowers qualified "
-                "variants with zero payloads or one variable/wildcard payload",
+                "variants with at most 65536 flat variable/wildcard payloads",
                 "split or simplify this constructor pattern until structured "
                 "payload matching is implemented");
             continue;
@@ -2832,11 +2950,15 @@ public:
 
         bool is_wildcard =
             (arm.pattern.kind == ast_pattern_kind::wildcard_pattern);
+        // All earlier arms have failed and semantic checking proved that this
+        // unguarded arm covers every remaining value of the exact target type.
+        const bool final_proven_arm = match_s.checked_exhaustive && i + 1 == arm_count;
 
         // If the pattern is not a simple wildcard, check the matcher
         if (!is_wildcard) {
           switch (arm.pattern.kind) {
           case ast_pattern_kind::literal_pattern: {
+            if (final_proven_arm) break;
             // Load target, push literal, compare for equality
             push_instr("LOAD_LOCAL", {tmp_target}, match_s.line);
             if (arm.pattern.literal_kind == ast_node_kind::number_literal_node) {
@@ -2893,22 +3015,29 @@ public:
             std::string variant_fqn =
                 canonicalize_variant_name(arm.pattern.name);
 
-            push_instr("LOAD_LOCAL", {tmp_target}, match_s.line);
-            emit_is_variant(variant_fqn, match_enum_type, match_s.line);
-            push_instr("JMP_IF_NOT", {label_next}, match_s.line);
-
-            // Bind subpatterns
-            if (!arm.pattern.subpatterns.empty()) {
-              // Assuming single argument for now (e.g. Some(v))
-              const auto &sub = arm.pattern.subpatterns[0];
-              if (sub.kind == ast_pattern_kind::variable_pattern) {
-                push_instr("LOAD_LOCAL", {tmp_target}, match_s.line);
-                emit_unwrap_variant(arm.pattern.subpatterns.size(), variant_fqn,
-                                    match_enum_type, match_s.line);
-                declare_local(sub.name);
-                push_instr("STORE_LOCAL", {sub.name}, match_s.line);
-              }
+            std::vector<std::string> bindings;
+            // Only the pattern KIND decides whether a payload is discarded. A
+            // payload named "_" is not automatically a wildcard: an ordinary
+            // `consider` keeps its historical underscore binding, and its arm
+            // body may read `_` as the value it bound. The new pattern-loop form
+            // converts an unescaped underscore to a wildcard in the parser, so
+            // that form still discards, by kind, where it is written.
+            for (const auto &payload : arm.pattern.subpatterns)
+              bindings.push_back(payload.kind == ast_pattern_kind::wildcard_pattern
+                  ? std::string{} : payload.name);
+            // Exhaustiveness proves which arm remains in source. A NIL
+            // reader still needs the same-local tag check before extracting
+            // a class handle, including one nested inside a record.
+            const bool extracts_payload = std::any_of(bindings.begin(), bindings.end(),
+                [](const auto &name) { return !name.empty(); });
+            if (!final_proven_arm || extracts_payload) {
+              if (final_proven_arm) label_next = new_label("L_match_invalid");
+              push_instr("LOAD_LOCAL", {tmp_target}, match_s.line);
+              emit_is_variant(variant_fqn, match_enum_type, match_s.line);
+              push_instr("JMP_IF_NOT", {label_next}, match_s.line);
             }
+            emit_variant_pattern_bindings(bindings, tmp_target, variant_fqn,
+                                          match_enum_type, match_s.line);
             break;
           }
           default: {
@@ -2933,9 +3062,15 @@ public:
         // After a successful arm, jump to end to skip the rest
         push_instr("JMP", {label_end}, match_s.line);
 
-        // Emit label for next case (if not last)
-        if (i + 1 < match_s.arms.size()) {
+        if (i + 1 < arm_count) {
           push_instr("LABEL", {label_next}, match_s.line);
+        } else if (label_next != label_end) {
+          // An invalid tag cannot fall through an exhaustive match and
+          // bypass the assignments guaranteed by its final arm.
+          push_instr("LABEL", {label_next}, match_s.line);
+          push_instr("PUSH_CONST_STR", {get_or_add_const_string_name(
+              "Invalid enum tag in exhaustive match")}, match_s.line);
+          push_instr("CALL", {"panic", "1"}, match_s.line);
         }
       }
 
@@ -3113,7 +3248,7 @@ public:
       if (!declaration && separator != std::string::npos) {
         const std::string receiver = name.substr(0, separator);
         const std::string method = name.substr(separator + 2);
-        if (const auto *impl = cg_.lookup_generic_impl(receiver, method))
+        if (const auto *impl = cg_.lookup_generic_impl(receiver, method, current_module_))
           declaration = cg_.lookup_impl_method(impl, method);
       }
       if (declaration)
@@ -3127,7 +3262,7 @@ public:
       static const std::set<std::string> void_builtins = {
           "println", "panic", "ny__lang__core__panic", "free", "write_i32",
           "core__print", "console__write", "console__writeln",
-          "console__sys_write", "array__push", "array__set"};
+          "console__sys_write", "array__push", "array__set", "array__reserve"};
       if (void_builtins.count(callee))
         return false;
       static const std::set<std::string> value_builtins = {
@@ -3137,7 +3272,7 @@ public:
           "String__to_lower", "String__trim", "String__contains",
           "String__starts_with", "String__ends_with", "String__find",
           "String__substring", "String__substr", "String__replace",
-          "array__len", "array__length", "array__get"};
+          "array__len", "array__length", "array__get", "array__capacity"};
       if (value_builtins.count(callee))
         return true;
       for (const auto &function : mod_.functions) {
@@ -3204,6 +3339,14 @@ public:
       return;
     }
     emit_expr_impl(e, e.checked_any_box_type ? e.checked_any_box_type : contextual_type);
+    if (e.checked_scalar_destination)
+      emit_scalar_boundary(substitute_nil_type_name(*e.checked_scalar_destination, substitutions), e.line);
+    if (contextual_type && !e.checked_any_box_type) {
+      const auto destination = canonical_nil_type_name(substitute_nil_type_name(*contextual_type, substitutions));
+      const auto source = canonical_nil_type_name(unambiguous_expression_type(e));
+      if (destination == "f32" || (destination == "f64" && source == "f32"))
+        emit_scalar_boundary(destination, e.line);
+    }
     if (e.checked_class_upcast)
       push_instr("CLASS_UPCAST", {*e.checked_class_upcast}, e.line);
     if (e.checked_any_box_type) {
@@ -3392,8 +3535,7 @@ public:
     auto jump = [&](const std::string &name) { instruction("JMP", {name}); };
     auto jump_if_not = [&](const std::string &name) { instruction("JMP_IF_NOT", {name}); };
     auto array = [&](const std::string &slot, const std::string &type) {
-      if (is_array_tuple_type(type))
-        cg_.materialize_struct_schema(type, mod_, line, 0, true);
+      materialize_array_element_schema(type, line);
       instruction("NEW_ARRAY_LITERAL", {"0", type}); store(slot);
     };
     auto at = [&](const std::string &values, const std::string &index) {
@@ -3599,9 +3741,6 @@ public:
       break;
     case ast_node_kind::array_literal_expr_node: {
       const auto &arr = static_cast<const ast_array_literal_expr &>(e);
-      for (const auto &elem : arr.elements) {
-        emit_expr(*elem);
-      }
       std::string element_type = "any";
       if (arr.inferred_type) {
         if (const auto inferred = array_element_type_name(*arr.inferred_type)) {
@@ -3619,10 +3758,18 @@ public:
       // instead of accepting a wildcard handle or trusting the first value.
       if (element_type == "any")
         element_type = unambiguous_array_element_type(arr);
-      // An empty array still exposes its tuple shape through its element
-      // metadata, even when no tuple constructor otherwise emits the schema.
-      if (is_array_tuple_type(element_type))
-        cg_.materialize_struct_schema(element_type, mod_, arr.line, 0, true);
+      // Empty arrays still need a concrete aggregate schema even when no
+      // constructor, parameter or return type otherwise materializes it.
+      materialize_array_element_schema(element_type, arr.line);
+      // Resolve the destination before emitting children: nullary enum
+      // variants and empty nested literals cannot recover this type later.
+      for (const auto &elem : arr.elements) {
+        const auto element_context = element_type == "any" ? std::nullopt
+            : array_element_type_name(element_type)
+                ? array_literal_context(*elem, element_type)
+                : std::optional<std::string>(element_type);
+        emit_expr(*elem, element_context);
+      }
       push_instr("NEW_ARRAY_LITERAL",
                  {std::to_string(arr.elements.size()), element_type}, arr.line);
       break;
@@ -3657,7 +3804,12 @@ public:
       // Check if this identifier refers to a named function used as a value
       // (fn-as-value, e.g. router.get("/ping", ping_handler))
       const auto fqn = resolved_function_name(id);
-      if (cg_.lookup_function_decl(fqn)) {
+      if (const auto *target = cg_.lookup_function_decl(fqn)) {
+        if (!target->preconditions.empty()) {
+          cg_.reject_codegen_construct(id.line, "function with preconditions cannot escape",
+                                       "call it directly or use a total wrapper");
+          break;
+        }
         push_instr("PUSH_FN_PTR", {mangle_fully(fqn)}, id.line);
         break;
       }
@@ -3703,8 +3855,21 @@ public:
         break;
       }
 
+      const bool comparison = bin.op == token_kind::double_equal || bin.op == token_kind::not_equal ||
+          bin.op == token_kind::less || bin.op == token_kind::less_equal ||
+          bin.op == token_kind::greater || bin.op == token_kind::greater_equal;
+      const auto left_type = unambiguous_expression_type(*bin.left);
+      const auto right_type = unambiguous_expression_type(*bin.right);
+      const auto numeric = [](const std::string &type) {
+        return type == "i32" || type == "i64" || type == "u8" || type == "f32" || type == "f64";
+      };
+      const bool f32_comparison = comparison && numeric(left_type) && numeric(right_type) &&
+          (left_type == "f32" || right_type == "f32");
+      const std::string comparison_type = left_type == "f64" || right_type == "f64" ? "f64" : "f32";
       emit_expr(*bin.left);
+      if (f32_comparison) emit_scalar_boundary(comparison_type, bin.line);
       emit_expr(*bin.right);
+      if (f32_comparison) emit_scalar_boundary(comparison_type, bin.line);
       const bool pointer_lhs = bin.left->inferred_type &&
                                bin.left->inferred_type->rfind("ptr<", 0) == 0;
       std::string opname;
@@ -4021,10 +4186,8 @@ public:
                 "provide a matching generic trait implementation");
             break;
           }
-          cg_.queue_impl_method_specialization(base, member.member_name,
-                                               parsed->type_args, impl, method);
-          for (const auto &argument : parsed->type_args)
-            callee_name += "__" + cg_.sanitize_identifier(argument);
+          callee_name = cg_.queue_impl_method_specialization(
+              member.member_name, parsed->type_args, impl, method);
         } else if (!cg_.lookup_function_decl(base + "::" + member.member_name)) {
           cg_.reject_codegen_construct(ce.line,
               "associated trait method has no concrete implementation for '" + receiver + "'",
@@ -4065,11 +4228,12 @@ public:
         const auto &ma =
             static_cast<const ast_member_access_expr &>(*ce.callee);
         if (ma.object &&
-            ma.object->kind == ast_node_kind::identifier_expr_node) {
+            ma.object->kind == ast_node_kind::identifier_expr_node &&
+            !identifier_has_value_binding(static_cast<const ast_identifier_expr &>(*ma.object))) {
           const auto &obj_id =
               static_cast<const ast_identifier_expr &>(*ma.object);
           // Check if this is a known enum
-          if (const auto *enum_decl = cg_.lookup_enum_decl(obj_id.name);
+          if (const auto *enum_decl = constructor_enum(obj_id.name);
               enum_decl && std::any_of(enum_decl->variants.begin(),
                                        enum_decl->variants.end(),
                                        [&](const ast_enum_variant &variant) {
@@ -4086,7 +4250,7 @@ public:
           // Check if this is a generic impl static method call (e.g.,
           // vec::new())
           if (auto *impl =
-                  cg_.lookup_generic_impl(obj_id.name, ma.member_name)) {
+                  cg_.lookup_generic_impl(obj_id.name, ma.member_name, current_module_)) {
             if (auto *method = cg_.lookup_impl_method(impl, ma.member_name)) {
               // Determine type args from explicit type_args or context
               std::vector<std::string> type_args = ce.type_args;
@@ -4127,16 +4291,8 @@ public:
                 // Queue specialization
                 ny::diag_debug("[codegen] Queueing impl specialization for " +
                                obj_id.name + "::" + ma.member_name);
-                cg_.queue_impl_method_specialization(
-                    obj_id.name, ma.member_name, type_args, impl, method);
-
-                // Build mangled call name: type__typeargs___method
-                std::string mangled_name = cg_.sanitize_identifier(obj_id.name);
-                mangled_name += "__" + ma.member_name;
-                for (const auto &arg : type_args) {
-                  mangled_name += "__" + cg_.sanitize_identifier(arg);
-                }
-                // mangled_name += "___" + ma.member_name;
+                const auto mangled_name = cg_.queue_impl_method_specialization(
+                    ma.member_name, type_args, impl, method);
 
                 // Emit args and call (static method, no self)
                 for (const auto &arg : ce.args)
@@ -4164,7 +4320,10 @@ public:
           std::function<std::string(const ast_expr &)> get_type_name_recurse =
               [&](const ast_expr &expr) -> std::string {
             if (expr.kind == ast_node_kind::identifier_expr_node) {
-              return static_cast<const ast_identifier_expr &>(expr).name;
+              const auto &identifier = static_cast<const ast_identifier_expr &>(expr);
+              // A local/global receiver wins over an equally named type,
+              // including the root of a chained field receiver.
+              return identifier_has_value_binding(identifier) ? std::string{} : identifier.name;
             } else if (expr.kind == ast_node_kind::member_access_expr_node) {
               const auto &ma_inner =
                   static_cast<const ast_member_access_expr &>(expr);
@@ -4302,77 +4461,36 @@ public:
           // specialized function is queued and called with a matching mangled
           // name.
           bool dispatched_via_specialization = false;
-          if (receiver_type.find('<') != std::string::npos) {
-            // Parse "module::Base<Arg1,Arg2>" -> base="Base", args=[...]
-            std::string rtype = receiver_type;
-            auto bracket = rtype.find('<');
-            std::string base_part = rtype.substr(0, bracket);
-            std::string args_part = rtype.substr(bracket + 1);
-            if (!args_part.empty() && args_part.back() == '>')
-              args_part.pop_back();
-            // Strip module prefix from base (keep last component)
-            auto colon2 = base_part.rfind("::");
-            if (colon2 != std::string::npos)
-              base_part = base_part.substr(colon2 + 2);
-            // Split type args by comma (handles nested generics via depth)
-            std::vector<std::string> type_args;
-            {
-              std::string cur;
-              int depth = 0;
-              for (char c : args_part) {
-                if (c == '<') {
-                  ++depth;
-                  cur += c;
-                } else if (c == '>') {
-                  --depth;
-                  cur += c;
-                } else if (c == ',' && depth == 0) {
-                  while (!cur.empty() && cur.front() == ' ')
-                    cur.erase(0, 1);
-                  while (!cur.empty() && cur.back() == ' ')
-                    cur.pop_back();
-                  if (!cur.empty())
-                    type_args.push_back(cur);
-                  cur.clear();
-                } else {
-                  cur += c;
-                }
+          if (const auto parsed = parse_generic_type_name(receiver_type)) {
+            if (const auto *impl = cg_.lookup_generic_impl(
+                    parsed->base_name, ma.member_name, current_module_)) {
+              const auto *method = cg_.lookup_impl_method(impl, ma.member_name);
+              if (!method || ce.type_args.size() != method->generic_params.size()) {
+                cg_.reject_codegen_construct(ce.line,
+                    "generic method '" + ma.member_name + "' has no exact type arguments",
+                    "provide explicit method type arguments or enable type checking to infer them");
+                break;
               }
-              while (!cur.empty() && cur.front() == ' ')
-                cur.erase(0, 1);
-              while (!cur.empty() && cur.back() == ' ')
-                cur.pop_back();
-              if (!cur.empty())
-                type_args.push_back(cur);
-            }
-            if (!type_args.empty()) {
-              if (auto *impl =
-                      cg_.lookup_generic_impl(base_part, ma.member_name)) {
-                if (auto *method =
-                        cg_.lookup_impl_method(impl, ma.member_name)) {
-                  cg_.queue_impl_method_specialization(
-                      base_part, ma.member_name, type_args, impl, method);
-                  // Build name using specialization format:
-                  // base__method__typeargs
-                  std::string spec_name = cg_.sanitize_identifier(base_part);
-                  spec_name += "__" + ma.member_name;
-                  for (const auto &ta : type_args)
-                    spec_name += "__" + cg_.sanitize_identifier(ta);
-                  emit_expr(*ma.object);
-                  for (const auto &arg : ce.args)
-                    emit_expr(*arg);
-                  if (ny::is_debug_enabled()) {
-                    std::fprintf(
-                        stderr,
-                        "[codegen] Emit generic method call '%s' -> '%s'\n",
-                        ma.member_name.c_str(), spec_name.c_str());
-                  }
-                  push_instr("CALL",
-                             {spec_name, std::to_string(ce.args.size() + 1)},
-                             ce.line);
-                  dispatched_via_specialization = true;
-                }
-              }
+              // The specialization key uses the checked owner and both sets of
+              // arguments, in receiver-then-method order (e.g. Option<T>.map<U>).
+              auto type_args = parsed->type_args;
+              for (const auto &argument : ce.type_args)
+                type_args.push_back(substitute_nil_type_name(argument, substitutions));
+              const auto label = cg_.queue_impl_method_specialization(
+                  ma.member_name, type_args, impl, method);
+              auto receiver_substitutions = substitutions;
+              receiver_substitutions["Self"] = receiver_type;
+              for (std::size_t index = 0; index < impl->generic_params.size() &&
+                   index < parsed->type_args.size(); ++index)
+                receiver_substitutions[impl->generic_params[index].name] = parsed->type_args[index];
+              const auto expected_receiver = method->params.empty() || !method->params.front().type_name
+                  ? std::nullopt : std::optional<std::string>(substitute_nil_type_name(
+                      *method->params.front().type_name, receiver_substitutions));
+              emit_record_method_receiver(*ma.object, expected_receiver);
+              for (const auto &arg : ce.args)
+                emit_expr(*arg);
+              push_instr("CALL", {label, std::to_string(ce.args.size() + 1)}, ce.line);
+              dispatched_via_specialization = true;
             }
           }
 
@@ -4429,10 +4547,26 @@ public:
             std::string mangled_name = sanitized_type + "__" + ma.member_name;
 
             // Emit receiver (self) as first argument
-            emit_expr(*ma.object);
-            // Emit remaining arguments
-            for (const auto &arg : ce.args)
-              emit_expr(*arg);
+            const auto *method = cg_.lookup_function_decl(base_receiver + "::" + ma.member_name);
+            auto receiver_substitutions = substitutions;
+            receiver_substitutions["Self"] = receiver_type;
+            const auto expected_receiver = !method || method->params.empty() || !method->params.front().type_name
+                ? std::nullopt : std::optional<std::string>(substitute_nil_type_name(
+                    *method->params.front().type_name, receiver_substitutions));
+            emit_record_method_receiver(*ma.object, expected_receiver);
+            // Built-in mutation destinations supply constructor context just
+            // like a typed index assignment. Preserve concrete array handles.
+            const auto array_element = array_element_type_name(receiver_type);
+            for (std::size_t index = 0; index < ce.args.size(); ++index) {
+              std::optional<std::string> argument_context;
+              const bool element_argument =
+                  (ma.member_name == "push" && index == 0) ||
+                  (ma.member_name == "set" && index == 1);
+              if (array_element && element_argument)
+                argument_context = is_declared_enum_type(cg_, *array_element) || *array_element == "f32" || *array_element == "f64"
+                    ? array_element : array_literal_context(*ce.args[index], *array_element);
+              emit_expr(*ce.args[index], argument_context);
+            }
             if (ny::is_debug_enabled()) {
               std::fprintf(stderr, "[codegen] Emit method call '%s' -> '%s'\n",
                            ma.member_name.c_str(), mangled_name.c_str());
@@ -4467,7 +4601,7 @@ public:
           }
 
           // Check if this is a call to a generic impl method (e.g., vec::new())
-          if (auto *impl = cg_.lookup_generic_impl(type_name, method_name)) {
+          if (auto *impl = cg_.lookup_generic_impl(type_name, method_name, current_module_)) {
             if (auto *method = cg_.lookup_impl_method(impl, method_name)) {
               // Determine type args - for now use type_args if provided,
               // otherwise try to infer from context (call expression's inferred
@@ -4513,16 +4647,8 @@ public:
                                  type_name + "::" + method_name +
                                  " args=" + type_args[0]);
                 }
-                cg_.queue_impl_method_specialization(type_name, method_name,
-                                                     type_args, impl, method);
-
-                // Build mangled call name
-                // Build mangled call name: Type__Method__Args
-                std::string mangled_name = cg_.sanitize_identifier(type_name);
-                mangled_name += "__" + method_name;
-                for (const auto &arg : type_args) {
-                  mangled_name += "__" + cg_.sanitize_identifier(arg);
-                }
+                const auto mangled_name = cg_.queue_impl_method_specialization(
+                    method_name, type_args, impl, method);
 
                 // Emit args and call
                 for (const auto &arg : ce.args)
@@ -4556,12 +4682,12 @@ public:
             for (size_t i = 0; i < struct_decl->fields.size(); ++i) {
               const auto field_type = struct_field_type(
                   concrete_type, struct_decl->fields[i].name);
-              // Unit generic variants (Option.None) and nested enum payloads
-              // need their field context before emission. Other arguments
-              // retain their own storage type, including rejected array
-              // element types when compiling with --no-typecheck.
-              emit_expr(*ce.args[i], field_type && is_declared_enum_type(cg_, *field_type)
-                  ? field_type : std::nullopt);
+              // Fresh enum and array constructors need their field context
+              // before emission. A concrete mismatched array keeps its own ABI.
+              const auto argument_context = !field_type ? std::nullopt
+                  : is_declared_enum_type(cg_, *field_type) ? field_type
+                  : array_literal_context(*ce.args[i], *field_type);
+              emit_expr(*ce.args[i], argument_context);
               emit_scalar_boundary(field_type, ce.line);
               push_instr("SET_FIELD", {struct_decl->fields[i].name}, ce.line);
             }
@@ -4661,6 +4787,12 @@ public:
         const auto name = resolved_function_name(id);
         const auto *declaration = cg_.lookup_function_decl(name);
         if (declaration) {
+          if (!declaration->preconditions.empty() &&
+              (!ce.checked_preconditions || !id.resolved_function_name || !declaration->checked_proofs)) {
+            cg_.reject_codegen_construct(ce.line, "unproved call to '" + name + "'",
+                                         "prove its preconditions before generating NIL");
+            break;
+          }
           call_declaration = declaration;
           if (native_dispatch_annotation_count(*declaration) == 1)
             native_call_declaration = declaration;
@@ -4673,18 +4805,19 @@ public:
       }
       const auto emit_call_argument = [&](std::size_t index) {
         std::optional<std::string> argument_context;
-        if (call_declaration && native_dispatch_annotation_count(*call_declaration) == 0 &&
-            index < call_declaration->params.size()) {
+        if (call_declaration && index < call_declaration->params.size()) {
           const auto &parameter = call_declaration->params[index];
           if (parameter.type_name && !parameter.is_variadic) {
             const auto expected = substitute_nil_type_name(
                 *parameter.type_name, call_substitutions);
-            // Only enum construction needs this additional call context.
-            // In particular, a rejected array<i32> argument must retain its
-            // actual element ABI under --no-typecheck, not become array<i64>
-            // merely because that is the callee's declared parameter type.
-            if (is_declared_enum_type(cg_, expected))
+            // Fill fresh enum/array constructors before dispatch, including
+            // generic typed-array intrinsics. A concrete array<i32> argument
+            // must still retain its actual ABI under --no-typecheck when a
+            // callee requires array<i64>.
+            if (is_declared_enum_type(cg_, expected) || expected == "f32" || expected == "f64")
               argument_context = expected;
+            else
+              argument_context = array_literal_context(*ce.args[index], expected);
           }
         }
         std::optional<std::string> scalar_type;
@@ -4716,7 +4849,7 @@ public:
             }
           }
         }
-        // Ordinary functions provide enum construction context without adding
+        // Ordinary functions provide construction context without adding
         // a conversion: their parameter prologue owns scalar boundaries.
         // Native providers retain the narrower conversion contract above.
         emit_expr(*ce.args[index], scalar_type ? scalar_type : argument_context);
@@ -4737,14 +4870,20 @@ public:
             for (size_t i = 0; i < fixed && i < ce.args.size(); ++i)
               emit_call_argument(i);
             size_t nvar = ce.args.size() > fixed ? ce.args.size() - fixed : 0;
-            for (size_t i = fixed; i < ce.args.size(); ++i)
-              emit_expr(*ce.args[i]);
             std::string variadic_element_type = "any";
             if (vdecl->params.back().type_name) {
               if (const auto inferred = array_element_type_name(
-                      *vdecl->params.back().type_name)) {
+                      substitute_nil_type_name(*vdecl->params.back().type_name,
+                                               call_substitutions))) {
                 variadic_element_type = *inferred;
               }
+            }
+            materialize_array_element_schema(variadic_element_type, ce.line);
+            for (size_t i = fixed; i < ce.args.size(); ++i) {
+              const auto argument_context = is_declared_enum_type(cg_, variadic_element_type)
+                  ? std::optional<std::string>(variadic_element_type)
+                  : array_literal_context(*ce.args[i], variadic_element_type);
+              emit_expr(*ce.args[i], argument_context);
             }
             push_instr("NEW_ARRAY_LITERAL",
                        {std::to_string(nvar), variadic_element_type}, ce.line);
@@ -5182,7 +5321,7 @@ public:
                        fname.c_str(), mangled.c_str());
         }
         push_instr("CALL", {mangled, std::to_string(effective_arg_count)},
-                   ce.line);
+                   ce.line, ce.checked_preconditions);
       }
       break;
     }
@@ -5222,7 +5361,7 @@ public:
       // enough runtime type metadata to prove such identity in a CAST opcode.
       // Keep scalar casts: they also canonicalize physical storage widths.
       if (ce.checked_identity && source == target && target != "bool" && target != "i32" &&
-          target != "i64" && target != "u8" && target != "f64" &&
+          target != "i64" && target != "u8" && target != "f32" && target != "f64" &&
           ce.inferred_type.has_value())
         break;
       push_instr("CAST", {target}, ce.line);
@@ -5392,17 +5531,15 @@ public:
           }
 
           if (!variant_fqn.empty()) {
-            bool supported_payload = call.args.size() <= 1;
-            if (supported_payload && !call.args.empty()) {
-              supported_payload =
-                  call.args[0] &&
-                  call.args[0]->kind == ast_node_kind::identifier_expr_node;
-            }
+            const bool supported_payload = call.args.size() <= 65'536 &&
+                std::all_of(call.args.begin(), call.args.end(), [](const auto &argument) {
+                  return argument && argument->kind == ast_node_kind::identifier_expr_node;
+                });
             if (!supported_payload) {
               cg_.reject_codegen_construct(
                   case_item.pattern->line,
                   "match pattern is unavailable: NIL only lowers a variant "
-                  "with zero payloads or one variable/wildcard payload",
+                  "with at most 65536 flat variable/wildcard payloads",
                   "split or simplify this variant pattern until structured "
                   "payload matching is implemented");
               continue;
@@ -5413,37 +5550,13 @@ public:
             emit_is_variant(variant_fqn, match_enum_type, match_e.line);
             push_instr("JMP_IF_NOT", {label_next}, match_e.line);
 
-            // Bind variables if present
-            if (!call.args.empty()) {
-              push_instr("LOAD_LOCAL", {tmp_target}, match_e.line);
-              emit_unwrap_variant(call.args.size(), variant_fqn,
-                                  match_enum_type, match_e.line);
-              for (const auto &arg : call.args) {
-                if (arg->kind == ast_node_kind::identifier_expr_node) {
-                  const auto &arg_id =
-                      static_cast<const ast_identifier_expr &>(*arg);
-                  declare_local(arg_id.name);
-                  push_instr("STORE_LOCAL", {arg_id.name}, match_e.line);
-                } else {
-                  // Wildcard or literal pattern inside variant?
-                  // For now just pop to discard if not identifier
-                  // But UNWRAP pushes distinct values.
-                  // If we don't bind, we should probably POP?
-                  // Or STORE_LOCAL to _ (dummy)?
-                  // Since NIL machine has stack, we must consume the value.
-                  // For wildcards `_`, we can emit `POP`?
-                  // But `ast_identifier_expr` with `_` is handled as wildcard.
-                  // If `const`, we need to check equality?
-                  // Nested patterns not fully supported here yet.
-                  // For MVP, if not identifier, emit POP?
-                  // Actually, let's just assume identifier for now as per
-                  // previous code. But we should emit STORE for valid
-                  // identifiers. If wildcard, we should POP. Code
-                  // simplification: just loop assuming identifiers for this
-                  // fix.
-                }
-              }
+            std::vector<std::string> bindings;
+            for (const auto &argument : call.args) {
+              const auto &name = static_cast<const ast_identifier_expr &>(*argument).name;
+              bindings.push_back(name == "_" ? std::string{} : name);
             }
+            emit_variant_pattern_bindings(bindings, tmp_target, variant_fqn,
+                                          match_enum_type, match_e.line);
 
             emit_arm_value();
             continue;
@@ -5605,11 +5718,12 @@ public:
       const auto &ma = static_cast<const ast_member_access_expr &>(e);
 
       // Check if this is an enum unit variant access: Enum::Variant (no args)
-      if (ma.object && ma.object->kind == ast_node_kind::identifier_expr_node) {
+      if (ma.object && ma.object->kind == ast_node_kind::identifier_expr_node &&
+          !identifier_has_value_binding(static_cast<const ast_identifier_expr &>(*ma.object))) {
         const auto &obj_id =
             static_cast<const ast_identifier_expr &>(*ma.object);
         // Check if this is a known enum
-        if (const auto *enum_decl = cg_.lookup_enum_decl(obj_id.name);
+        if (const auto *enum_decl = constructor_enum(obj_id.name);
             enum_decl &&
             std::any_of(enum_decl->variants.begin(), enum_decl->variants.end(),
                         [&](const ast_enum_variant &variant) {
@@ -5823,8 +5937,8 @@ public:
         push_instr(assertion.method == "true" ? "JMP_IF" : "JMP_IF_NOT", {pass}, e.line);
       } else {
         const bool numeric = types[0] != "String" && types[0] != "text" && types[0] != "bool";
-        const auto common = (types[0] == "f32" || types[0] == "f64" ||
-                             types[1] == "f32" || types[1] == "f64") ? "f64" : "i64";
+        const auto common = types[0] == "f64" || types[1] == "f64" ? "f64" :
+                            types[0] == "f32" || types[1] == "f32" ? "f32" : "i64";
         for (std::size_t index = 0; index < 2; ++index) {
           push_instr("LOAD_LOCAL", {slots[index]}, e.line);
           if (numeric) push_instr("CAST", {common}, e.line);
@@ -5915,6 +6029,13 @@ private:
     if (identifier.resolved_function_name)
       return *identifier.resolved_function_name;
     return cg_.lookup_function_fqn(identifier.name, current_module_);
+  }
+
+  bool identifier_has_value_binding(const ast_identifier_expr &identifier) const {
+    return local_bindings.count(identifier.name) != 0 ||
+        identifier.resolved_global_name.has_value() ||
+        (!identifier.resolved_function_name &&
+         cg_.lookup_global_name(identifier.name, current_module_).has_value());
   }
 
   std::optional<std::string> resolve_global_operand(const ast_identifier_expr &id) const {
@@ -6065,6 +6186,16 @@ private:
           line, "local binding '" + name + "' is outside its lexical scope",
           "declare the value in an enclosing scope before using it");
     }
+  }
+
+  // Check a member-style constructor against its own book first. A later
+  // import may have registered a different enum with the same short name
+  // (e.g. nil.std.ui.EventKind and nilwebview.EventKind).
+  const ast_enum_decl *constructor_enum(const std::string &owner) const {
+    if (!current_module_.empty() && owner.find("::") == std::string::npos)
+      if (auto *local = cg_.lookup_enum_decl(current_module_ + "::" + owner))
+        return local;
+    return cg_.lookup_enum_decl(owner);
   }
 
   std::optional<std::string> enum_type_for_expression(
@@ -6271,6 +6402,47 @@ private:
     push_instr("UNWRAP_VARIANT", arguments, debug_line);
   }
 
+  void emit_variant_pattern_bindings(const std::vector<std::string> &bindings,
+                                     const std::string &target,
+                                     const std::string &variant_name,
+                                     const std::optional<std::string> &enum_type,
+                                     int line) {
+    const auto resolved = resolved_variant_name(variant_name, enum_type, line, true);
+    const auto metadata = enum_type
+        ? resolve_concrete_enum_variant(cg_, mod_, *enum_type, resolved) : std::nullopt;
+    std::vector<std::string> payload_types;
+    if (metadata && metadata->payload_type != "void") {
+      const auto &payload = metadata->payload_type;
+      if (payload.size() >= 2 && payload.front() == '(' && payload.back() == ')') {
+        if (const auto fields = parse_generic_type_name(
+                "tuple<" + payload.substr(1, payload.size() - 2) + ">"))
+          payload_types = fields->type_args;
+      } else payload_types.push_back(payload);
+    }
+    // Match the executable NIL operand-count bound. Multiple fields require
+    // an exact schema even for an all-wildcard arm; no guessed word payloads.
+    if (bindings.size() > 65'536 || (!metadata && bindings.size() > 1) ||
+        (metadata && payload_types.size() != bindings.size())) {
+      cg_.reject_codegen_construct(line, "enum pattern requires its exact payload schema and arity",
+                                   "bind one variable or wildcard for each declared payload field");
+      return;
+    }
+    if (std::all_of(bindings.begin(), bindings.end(), [](const auto &name) { return name.empty(); }))
+      return;
+    push_instr("LOAD_LOCAL", {target}, line);
+    emit_unwrap_variant(bindings.size(), resolved, enum_type, line);
+    // UNWRAP_VARIANT pushes fields in declaration order, leaving the last
+    // field on top. Consume every field, including discarded wildcards.
+    for (std::size_t reverse = 0; reverse < bindings.size(); ++reverse) {
+      const auto index = bindings.size() - reverse - 1;
+      if (bindings[index].empty()) push_instr("POP", {}, line);
+      else {
+        declare_local(bindings[index], metadata ? payload_types[index] : "__local");
+        push_instr("STORE_LOCAL", {bindings[index]}, line);
+      }
+    }
+  }
+
   std::string new_label(const std::string &prefix) {
     std::ostringstream oss;
     oss << out_fn.name << "__" << prefix << "_" << (label_id++);
@@ -6318,7 +6490,7 @@ public:
                                          ? aggregate_fqn
                                          : aggregate_fqn.substr(separator + 2);
     if (cg_.lookup_function_decl(written_name + "::" + member)) return false;
-    if (cg_.lookup_generic_impl(written_name, member)) return false;
+    if (cg_.lookup_generic_impl(written_name, member, current_module_)) return false;
     auto declared = cg_.aggregate_member_names(aggregate_fqn);
     if (declared.empty()) declared = cg_.aggregate_member_names(written_name);
     std::string hint;
@@ -6341,7 +6513,15 @@ public:
   }
   void push_instr(const std::string &op,
                   const std::vector<std::string> &args = {},
-                  int debug_line = 0) {
+                  int debug_line = 0, bool checked_call = false) {
+    // Compiler-generated calls (including protocol adapters) have no source
+    // call site at which to discharge a callee's requirements.
+    if ((op == "CALL" || op == "PUSH_FN_PTR") && !args.empty() && !checked_call &&
+        cg_.direct_only_symbols_.count(args.front())) {
+      cg_.reject_codegen_construct(debug_line, "unproved call to '" + args.front() + "'",
+          "use a total wrapper for callbacks and compiler-generated calls", out_fn.source_file);
+      return;
+    }
     nil_instruction mi;
     mi.opname = op;
     mi.args = args;
@@ -6562,6 +6742,10 @@ codegen::assemble_module(const ast_program &program,
   global_var_names_.clear();
   global_storage_names_.clear();
   declaration_modules_.clear();
+  associated_owners_.clear();
+  generic_impl_decls_.clear();
+  pending_impl_specializations_.clear();
+  direct_only_symbols_.clear();
   auto mod = std::make_unique<nil_module>();
   mod->module_name = "root";
 
@@ -6585,6 +6769,8 @@ codegen::assemble_module(const ast_program &program,
       std::string qualified = current_module.empty()
                                   ? fn_decl.name
                                   : current_module + "::" + fn_decl.name;
+      if (!fn_decl.preconditions.empty())
+        direct_only_symbols_.insert(mangle_fully(qualified));
       // Keep the legacy simple-name alias without overwriting an actual root
       // declaration: its canonical identity is already the bare name. Picking
       // another module's AST here would specialize the wrong function even
@@ -6608,6 +6794,9 @@ codegen::assemble_module(const ast_program &program,
     if (decl && decl->kind == ast_node_kind::impl_decl_node) {
       auto &impl_decl = static_cast<const ast_impl_decl &>(*decl);
 
+      if (!impl_decl.associated_types.empty())
+        associated_owners_[impl_decl.checked_type_owner].push_back(&impl_decl);
+
       // Determine prefix (e.g., "math::vector::vec3")
       std::string base_type = impl_decl.target_type;
 
@@ -6619,7 +6808,7 @@ codegen::assemble_module(const ast_program &program,
       }
 
       if (!impl_decl.generic_params.empty()) {
-        generic_impl_decls_[base_type].push_back(&impl_decl);
+        generic_impl_decls_[impl_decl.checked_type_owner].push_back(&impl_decl);
       }
 
       std::string prefix = base_type;
@@ -6862,7 +7051,7 @@ codegen::assemble_module(const ast_program &program,
           }
         }
 
-        emitter em(fn, *mod, *this, method_substitutions, current_module);
+        emitter em(fn, *mod, *this, method_substitutions, fn_decl->default_origin.value_or(current_module));
         em.register_function_params(*fn_decl);
         // Emit STORE_LOCAL preamble in reverse param order (LIFO) so args
         // pushed by callers are bound into locals.
@@ -6882,9 +7071,15 @@ codegen::assemble_module(const ast_program &program,
       }
     } else if (decl->kind == ast_node_kind::function_decl_node) {
       auto &fn_decl = static_cast<const ast_function_decl &>(*decl);
-      if (!fn_decl.proof_clauses.empty() && !fn_decl.checked_proofs) {
-        reject_codegen_construct(fn_decl.line, "Unverified function property",
-                                 "check the function and prove every property before generating NIL");
+      if (!fn_decl.checked_effects && std::any_of(fn_decl.annotations.begin(), fn_decl.annotations.end(),
+              [](const auto &annotation) { return annotation.has_name("effects"); })) {
+        reject_codegen_construct(fn_decl.line, "Effect limit requires successful type checking",
+                                 "check this function and its callees before lowering");
+        continue;
+      }
+      if (fn_decl.has_contract() && !fn_decl.checked_proofs) {
+        reject_codegen_construct(fn_decl.contract_line(), "Unverified function contract",
+                                 "check the function and prove its contract before generating NIL");
         continue;
       }
       const bool declared_test = std::any_of(fn_decl.annotations.begin(), fn_decl.annotations.end(),
@@ -6940,6 +7135,7 @@ codegen::assemble_module(const ast_program &program,
       fn.is_inline = false;
       fn.is_test = false;
       fn.annotations.clear();
+      if (!fn_decl.preconditions.empty()) fn.annotations.emplace_back(nil_direct_only_annotation);
       for (const auto &ann : fn_decl.annotations) {
         // Build textual representation for the function-level annotations:
         // @name or @name(args)
@@ -7144,38 +7340,44 @@ codegen::assemble_module(const ast_program &program,
             fn.body.push_back(load);
           }
 
-          // INTEROP_CALL "intrinsic" "name" argc ret_type
-          nil_instruction call;
-          call.opname = "INTEROP_CALL";
-          call.args.push_back("intrinsic");
-          call.args.push_back(intrinsic_name);
-          call.args.push_back(std::to_string(fn_decl.params.size()));
+          // Array wrappers share the same exact five-operand contract as
+          // direct intrinsic calls. Their result is a typed handle/scalar,
+          // never an FFI-sized i64 inferred from its physical representation.
+          if (!em.emit_array_intrinsic(fn_decl, intrinsic_name, {},
+                                       fn_decl.params.size(), fn_decl.line)) {
+            // INTEROP_CALL "intrinsic" "name" argc ret_type
+            nil_instruction call;
+            call.opname = "INTEROP_CALL";
+            call.args.push_back("intrinsic");
+            call.args.push_back(intrinsic_name);
+            call.args.push_back(std::to_string(fn_decl.params.size()));
 
-          std::string ret_type_str = "void";
-          if (intrinsic_name.rfind("regex.", 0) == 0 ||
-              intrinsic_name.rfind("nildata.", 0) == 0 ||
-              intrinsic_name.rfind("ui.v1.", 0) == 0 ||
-              intrinsic_name.rfind("game.v1.", 0) == 0 ||
-              intrinsic_name.rfind("webview.v1.", 0) == 0) {
-            ret_type_str = canonical_nil_type_name(fn.return_type);
-          } else if (is_declared_enum_type(*this, fn.return_type)) {
-            ret_type_str = canonical_nil_type_name(fn.return_type);
-          } else if (fn_decl.return_type.has_value()) {
-            ret_type_str = *fn_decl.return_type;
-            size_t sz = get_native_size(
-                *this, ret_type_str); // Need `get_native_size` visibility?
-            // get_native_size might be a static helper not in class.
-            // Previous code at line 1797 used it. It seems available.
-            if (sz > 0 && sz <= 8)
-              ret_type_str = "i64";
-            else if (sz > 8)
-              ret_type_str =
-                  "struct:" + std::to_string(sz) + ":" + ret_type_str;
+            std::string ret_type_str = "void";
+            if (intrinsic_name.rfind("regex.", 0) == 0 ||
+                intrinsic_name.rfind("nildata.", 0) == 0 ||
+                intrinsic_name.rfind("ui.v1.", 0) == 0 ||
+                intrinsic_name.rfind("game.v1.", 0) == 0 ||
+                intrinsic_name.rfind("webview.v1.", 0) == 0) {
+              ret_type_str = canonical_nil_type_name(fn.return_type);
+            } else if (is_declared_enum_type(*this, fn.return_type)) {
+              ret_type_str = canonical_nil_type_name(fn.return_type);
+            } else if (fn_decl.return_type.has_value()) {
+              ret_type_str = *fn_decl.return_type;
+              size_t sz = get_native_size(
+                  *this, ret_type_str); // Need `get_native_size` visibility?
+              // get_native_size might be a static helper not in class.
+              // Previous code at line 1797 used it. It seems available.
+              if (sz > 0 && sz <= 8)
+                ret_type_str = "i64";
+              else if (sz > 8)
+                ret_type_str =
+                    "struct:" + std::to_string(sz) + ":" + ret_type_str;
+            }
+            call.args.push_back(ret_type_str);
+
+            call.debug_line = fn_decl.line;
+            fn.body.push_back(call);
           }
-          call.args.push_back(ret_type_str);
-
-          call.debug_line = fn_decl.line;
-          fn.body.push_back(call);
 
           // RET
           nil_instruction ret;
@@ -7431,7 +7633,7 @@ codegen::assemble_module(const ast_program &program,
         nil_enum_def::variant v;
         v.name = variant.name;
         if (variant.associated_type.has_value()) {
-          v.associated_type = *variant.associated_type;
+          v.associated_type = canonical_nil_type_name(*variant.associated_type);
         }
         def.variants.push_back(v);
       }
@@ -7473,33 +7675,37 @@ codegen::assemble_module(const ast_program &program,
     generate_impl_method_specialization(req, *mod, diags);
   }
 
-  // Preserve the checked storage type on every access, including initializer
-  // stores and accesses in specialized functions. Non-scalar globals retain
-  // their legacy interpreted representation until they have a native ABI.
-  for (auto &function : mod->functions) {
-    for (auto &instruction : function.body) {
-      if ((instruction.opname != "LOAD_GLOBAL" &&
-           instruction.opname != "STORE_GLOBAL") ||
-          instruction.args.size() != 1)
-        continue;
-      const auto declaration = global_var_decls_.find(instruction.args.front());
-      if (declaration == global_var_decls_.end())
-        continue;
-      const auto *variable = declaration->second;
-      auto type = variable->type_name;
-      if (!type && variable->initializer)
-        type = variable->initializer->inferred_type;
-      if (!type)
-        continue;
-      const auto storage_type = canonical_nil_type_name(*type);
-      if (is_typed_global_storage_type(storage_type))
-        instruction.args.push_back(storage_type);
-    }
-  }
-
   // Concrete aggregate types can be reachable through ABI signatures without
   // a literal or variant operation in this module. Materialize those schemas
   // independently of the checker's optional synthetic AST declarations.
+  const auto canonical_enum_signature = [&](const std::string &raw_type) {
+    const auto type = canonical_nil_type_name(raw_type);
+    const auto parsed = parse_generic_type_name(type);
+    if (!parsed || parsed->base_name.find("::") != std::string::npos)
+      return type;
+    const auto base = canonical_builtin_enum_base(parsed->base_name);
+    const ast_enum_decl *declaration = nullptr;
+    std::string owner;
+    const auto suffix = "::" + base;
+    for (const auto &[name, candidate] : enum_decls_) {
+      if (name != base && (name.size() <= suffix.size() ||
+          name.compare(name.size() - suffix.size(), suffix.size(), suffix) != 0))
+        continue;
+      // A leaf spelling can only name one registered declaration. Never pick
+      // an owner by shortest/longest namespace or erase an explicit owner.
+      if (declaration && declaration != candidate)
+        return type;
+      declaration = candidate;
+      if (owner.empty() || name != base)
+        owner = name;
+    }
+    if (!declaration || declaration->variants.empty())
+      return type;
+    const auto qualified = owner + type.substr(type.find('<'));
+    const auto metadata = resolve_concrete_enum_variant(*this, *mod, qualified,
+        owner + "::" + declaration->variants.front().name);
+    return metadata ? metadata->enum_type : type;
+  };
   std::set<std::string> visited_enum_signatures;
   std::function<void(const std::string &, unsigned)> materialize_enum_signature =
       [&](const std::string &raw_type, unsigned depth) {
@@ -7507,9 +7713,7 @@ codegen::assemble_module(const ast_program &program,
     if (depth > 64 || !visited_enum_signatures.insert(type).second)
       return;
     const auto parsed = parse_generic_type_name(type);
-    if (!parsed)
-      return;
-    const auto base = canonical_builtin_enum_base(parsed->base_name);
+    const auto base = canonical_builtin_enum_base(parsed ? parsed->base_name : type);
     const auto *declaration = lookup_enum_decl(lookup_enum_fqn(base));
     if (declaration && !declaration->variants.empty()) {
       const auto metadata = resolve_concrete_enum_variant(
@@ -7523,34 +7727,130 @@ codegen::assemble_module(const ast_program &program,
             for (const auto &variant : schema.variants)
               if (!variant.associated_type.empty())
                 payload_types.push_back(variant.associated_type);
-        for (const auto &payload : payload_types)
-          materialize_enum_signature(payload, depth + 1);
+        for (const auto &payload : payload_types) {
+          if (payload.size() >= 2 && payload.front() == '(' && payload.back() == ')') {
+            if (const auto fields = array_tuple_elements("tuple<" + payload.substr(1, payload.size() - 2) + ">"))
+              for (const auto &field : *fields) {
+                materialize_struct_schema(field, *mod, 0, depth + 1, false);
+                materialize_enum_signature(field, depth + 1);
+              }
+          } else {
+            materialize_struct_schema(payload, *mod, 0, depth + 1, false);
+            materialize_enum_signature(payload, depth + 1);
+          }
+        }
       }
     }
-    for (const auto &argument : parsed->type_args)
-      materialize_enum_signature(argument, depth + 1);
+    if (parsed)
+      for (const auto &argument : parsed->type_args)
+        materialize_enum_signature(argument, depth + 1);
   };
   for (auto &function : mod->functions) {
     // Parameters already use this normalization at serialization. Return
     // types must share the exact schema key: String/text and spacing cannot
     // produce distinct native ABI identities for the same qualified enum.
-    function.return_type = canonical_nil_type_name(function.return_type);
-    for (const auto &instruction : function.body)
+    function.return_type = canonical_enum_signature(function.return_type);
+    for (const auto &instruction : function.body) {
       if ((instruction.opname == "BOX_ANY" || instruction.opname == "UNBOX_ANY" ||
            instruction.opname == "IS_ANY_TYPE") && instruction.args.size() == 1)
         materialize_enum_signature(instruction.args.front(), 0);
+      if (instruction.opname == "NEW_ARRAY_LITERAL" && instruction.args.size() >= 2)
+        materialize_enum_signature(instruction.args[1], 0);
+      if (instruction.opname == "INTEROP_CALL" && instruction.args.size() == 5 &&
+          instruction.args[0] == "intrinsic" && is_array_intrinsic(instruction.args[1])) {
+        materialize_enum_signature(instruction.args[3], 0);
+        materialize_enum_signature(instruction.args[4], 0);
+      }
+    }
     materialize_struct_schema(function.return_type, *mod, function.source_line,
                               0, false);
     materialize_enum_signature(function.return_type, 0);
-    for (const auto &parameter : function.params) {
+    for (auto &parameter : function.params) {
       const auto colon = parameter.find(':');
       if (colon != std::string::npos) {
-        materialize_struct_schema(parameter.substr(colon + 1), *mod,
+        const auto type = canonical_enum_signature(parameter.substr(colon + 1));
+        parameter = parameter.substr(0, colon) + ": " + type;
+        materialize_struct_schema(type, *mod,
                                   function.source_line, 0, false);
-        materialize_enum_signature(parameter.substr(colon + 1), 0);
+        materialize_enum_signature(type, 0);
       }
     }
   }
+  // Empty arrays and enum payloads can make record fields reachable without
+  // constructing either value. Preserve generic enum schemas behind those
+  // fields too; copy fields before materialization grows the schema vectors.
+  for (std::size_t index = 0; index < mod->structs.size(); ++index) {
+    const auto fields = mod->structs[index].fields;
+    for (const auto &field : fields) materialize_enum_signature(field.second, 0);
+  }
+  for (auto &klass : mod->classes) {
+    for (auto &method : klass.methods) {
+      method.return_type = canonical_enum_signature(method.return_type);
+      for (auto &parameter : method.parameter_types)
+        parameter = canonical_enum_signature(parameter);
+    }
+  }
+
+  // Globals need the same concrete schemas as function signatures, even when
+  // initialized through a factory with no literal at the storage declaration.
+  // Preserve exact nominal identities on every access; the interpreter checks
+  // their provenance and native consumers still reject this storage profile.
+  std::map<std::string, std::string> global_storage_types;
+  for (const auto &[storage, variable] : global_var_decls_) {
+    auto type = variable->type_name;
+    if (!type && variable->initializer)
+      type = variable->initializer->inferred_type;
+    if (!type)
+      continue;
+    auto storage_type = canonical_enum_signature(*type);
+    if (is_typed_global_storage_type(storage_type)) {
+      global_storage_types.emplace(storage, storage_type);
+      continue;
+    }
+    if (!has_nominal_global_storage_syntax(storage_type))
+      continue;
+    storage_type = materialize_struct_schema(storage_type, *mod,
+                                            variable->line, 0, true);
+    materialize_enum_signature(storage_type, 0);
+    std::size_t matching_schemas = 0;
+    for (const auto &schema : mod->structs)
+      if (schema.name == storage_type)
+        ++matching_schemas;
+    for (const auto &schema : mod->enums)
+      if (schema.name == storage_type)
+        ++matching_schemas;
+    // A class has one accompanying record layout; do not count its class
+    // dispatch metadata as a second storage schema.
+    if (matching_schemas != 1) {
+      reject_codegen_construct(variable->line,
+          "global '" + storage + "' requires one exact declared storage schema for '" +
+              storage_type + "'",
+          "use a checked concrete record, class, or enum type for this global");
+      continue;
+    }
+    global_storage_types.emplace(storage, storage_type);
+  }
+  for (auto &function : mod->functions) {
+    for (auto &instruction : function.body) {
+      if ((instruction.opname != "LOAD_GLOBAL" &&
+           instruction.opname != "STORE_GLOBAL") ||
+          instruction.args.size() != 1)
+        continue;
+      const auto storage = global_storage_types.find(instruction.args.front());
+      if (storage != global_storage_types.end())
+        instruction.args.push_back(storage->second);
+    }
+  }
+
+  // GET_FIELD derives its proven type from the record layout, including the
+  // layout accompanying a class. Keep that identity equal to the function
+  // signatures above: a checked Option<text> field and its qualified method
+  // parameter cannot describe different enum owners. Run after globals too,
+  // because their declarations can materialize additional concrete records.
+  // Field access instructions name the field rather than repeat its type.
+  for (auto &schema : mod->structs)
+    for (auto &field : schema.fields)
+      field.second = canonical_enum_signature(field.second);
 
   // Add string constants from local mapping
   for (const auto &kv : string_const_map_) {
@@ -7626,7 +7926,7 @@ codegen::assemble_module(const ast_program &program,
       if (instruction.opname != "STORE_LOCAL" || instruction.args.size() != 1 ||
           instruction.args.front() != name) { has_prologue = false; break; }
       if (type == "i32" || type == "i64" || type == "u8" || type == "bool" ||
-          type == "f64") {
+          type == "f32" || type == "f64") {
         conversions.push_back({"LOAD_LOCAL", {name}, function.source_line});
         conversions.push_back({"CAST", {type}, function.source_line});
         conversions.push_back({"STORE_LOCAL", {name}, function.source_line});
@@ -7672,6 +7972,28 @@ void codegen::reject_codegen_construct(int line, std::string message,
       {line, std::move(message), std::move(hint), std::move(source_file)});
 }
 
+// The signature and the body must agree on projected types, including nested
+// occurrences in containers. Only use the receiver chosen by the checker.
+void codegen::specialize_associated_types(std::map<std::string, std::string> &subs) const {
+  if (associated_owners_.empty()) return;
+  std::map<std::string, std::string> projected;
+  for (const auto &[parameter, concrete] : subs) {
+    const auto parts = parse_generic_type_name(concrete);
+    const auto found = associated_owners_.find(parts ? parts->base_name : concrete);
+    if (found == associated_owners_.end()) continue;
+    for (const auto *impl : found->second) {
+      if (impl->generic_params.size() != (parts ? parts->type_args.size() : 0)) continue;
+      std::map<std::string, std::string> args;
+      for (size_t i = 0; i < impl->generic_params.size(); ++i)
+        args[impl->generic_params[i].name] = parts->type_args[i];
+      for (const auto &item : impl->associated_types)
+        if (item.type_name)
+          projected[parameter + "::" + item.name] = substitute_nil_type_name(*item.type_name, args);
+    }
+  }
+  subs.insert(projected.begin(), projected.end());
+}
+
 void codegen::generate_specialization(const specialization_request &req,
                                       nil_module &mod,
                                       std::vector<codegen_diagnostic> *diags) {
@@ -7706,6 +8028,8 @@ void codegen::generate_specialization(const specialization_request &req,
       subs[req.decl_node->generic_params[i].name] = req.type_args[i];
     }
   }
+
+  specialize_associated_types(subs);
 
   // Generic parameters may occur at any depth (`array<T>`, `Result<T, E>`,
   // and so on). Keep the specialized NIL signature concrete all the way to
@@ -7763,13 +8087,7 @@ void codegen::generate_impl_method_specialization(
     return;
   }
 
-  // Build mangled name: target_type__method_name__type_args
-  // e.g., vec__new__i32
-  std::string mangled_name = sanitize_identifier(req.target_type);
-  mangled_name += "__" + req.method_name;
-  for (const auto &arg : req.type_args) {
-    mangled_name += "__" + sanitize_identifier(arg);
-  }
+  const auto &mangled_name = req.label;
 
   // Check if already generated
   if (generated_specializations_.count(mangled_name)) {
@@ -7811,6 +8129,7 @@ void codegen::generate_impl_method_specialization(
     concrete_type_for_self += ">";
   }
   subs["Self"] = concrete_type_for_self;
+  specialize_associated_types(subs);
 
   fn.return_type = substitute_nil_type_name(
       req.method_decl->return_type.value_or("void"), subs);
@@ -7830,7 +8149,7 @@ void codegen::generate_impl_method_specialization(
   }
 
   // Emit body with substitutions
-  emitter em(fn, mod, *this, subs, declaration_modules_[req.method_decl]);
+  emitter em(fn, mod, *this, subs, req.method_decl->default_origin.value_or(declaration_modules_[req.method_decl]));
   em.register_function_params(*req.method_decl);
 
   // Materialize specialized method parameters exactly like ordinary and

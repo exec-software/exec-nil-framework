@@ -365,6 +365,9 @@ struct ast_expr : public ast_node {
   // Proven directional class conversion at an explicitly typed boundary.
   // It must never be inferred from a codegen contextual type alone.
   std::optional<std::string> checked_class_upcast;
+  // A scalar destination is a conversion boundary, not the expression's
+  // evaluation width. Retain it separately for callable/method arguments too.
+  std::optional<std::string> checked_scalar_destination;
   // A typed boundary may box a concrete value without changing the type of
   // its expression. Only the checker may establish this source descriptor.
   std::optional<std::string> checked_any_box_type;
@@ -471,6 +474,13 @@ struct ast_param {
 
 // Declarations
 
+// Input conditions are obligations at calls. Unlike a postcondition guard,
+// they restrict the domain of the whole function.
+struct ast_precondition {
+  ast_expr_ptr predicate;
+  int line = 0;
+};
+
 // A compile-time postcondition. The binder names the returned value inside
 // the predicate only. An absent guard means the predicate is unconditional.
 struct ast_proof_clause {
@@ -481,11 +491,27 @@ struct ast_proof_clause {
   int line = 0;
 };
 
+// A declared upper bound on observable operations in a scalar call graph.
+enum class effect_limit { none, output };
+
 // Function declaration
 struct ast_function_decl : public ast_decl {
+  std::optional<effect_limit> declared_effects;
+  bool checked_effects = false;
+  // Set only on an inherited method. An empty string denotes the root module.
+  std::optional<std::string> default_origin;
   bool checked_ownership = false;
+  std::vector<ast_precondition> preconditions;
+  // Filled by the semantic pass for source reflection, in encounter order.
+  std::vector<std::pair<int, int>> invariant_lines;
   std::vector<ast_proof_clause> proof_clauses;
   bool checked_proofs = false;
+  bool has_contract() const { return !preconditions.empty() || !proof_clauses.empty(); }
+  int contract_line() const {
+    if (!preconditions.empty()) return preconditions.front().line;
+    return proof_clauses.empty() ? line : proof_clauses.front().line;
+  }
+
   std::string name;
   std::vector<ast_param> params;
   std::vector<ast_generic_param> generic_params;
@@ -651,11 +677,19 @@ struct ast_enum_decl : public ast_decl {
   void accept(ast_node::ast_visitor &v) override { v.visit(*this); }
 };
 
+// The trait introduces a name. Each implementation supplies its type.
+struct ast_trait_type {
+  std::string name;
+  std::optional<std::string> type_name;
+  int line;
+};
+
 // Trait declaration
 struct ast_trait_decl : public ast_decl {
   std::string name;
   std::vector<ast_generic_param> generic_params;
-  std::vector<std::shared_ptr<ast_function_decl>> methods; // Signatures only
+  std::vector<std::shared_ptr<ast_function_decl>> methods;
+  std::vector<ast_trait_type> associated_types;
 
   ast_trait_decl(std::string n, std::vector<ast_generic_param> gp = {},
                  std::vector<std::shared_ptr<ast_function_decl>> m = {},
@@ -673,6 +707,9 @@ struct ast_impl_decl : public ast_decl {
   std::string target_type;
   std::vector<ast_generic_param> generic_params;
   std::vector<std::shared_ptr<ast_function_decl>> methods;
+
+  std::vector<ast_trait_type> associated_types;
+  std::string checked_type_owner; // Canonical receiver base for dispatch and associated types.
 
   ast_impl_decl(std::string target,
                 std::optional<std::string> trait = std::nullopt,
@@ -800,6 +837,9 @@ struct ast_if_stmt : public ast_stmt {
 struct ast_while_stmt : public ast_stmt {
   ast_expr_ptr condition;
   std::shared_ptr<ast_stmt> body;
+  // Loop-head predicates are checked at entry and on every back edge.
+  std::vector<ast_precondition> invariants;
+  bool checked_invariants = false;
 
   ast_while_stmt(ast_expr_ptr cond, std::shared_ptr<ast_stmt> b, int l = 0)
       : ast_stmt(ast_node_kind::while_stmt_node, l), condition(std::move(cond)),
@@ -852,6 +892,7 @@ struct ast_for_in_stmt : public ast_stmt {
 // Infinite loop: `loop ... end loop`
 struct ast_loop_stmt : public ast_stmt {
   std::shared_ptr<ast_stmt> body;
+  bool pattern_loop = false; // Preserve the source form after expansion to loop + match.
 
   explicit ast_loop_stmt(std::shared_ptr<ast_stmt> b, int l = 0)
       : ast_stmt(ast_node_kind::loop_stmt_node, l), body(std::move(b)) {}
@@ -1119,6 +1160,7 @@ struct ast_if_expr : public ast_expr {
 };
 
 struct ast_call_expr : public ast_expr {
+  bool checked_preconditions = false;
   // Compiler-owned operations; ordinary user calls never acquire this proof.
   std::optional<std::string> checked_any_type_test;
   std::string ownership_operation;
@@ -1307,6 +1349,9 @@ struct ast_match_arm {
 struct ast_match_stmt : public ast_stmt {
   ast_expr_ptr target;
   std::vector<ast_match_arm> arms;
+  // Semantic proof over the resolved bool/enum/tuple identity, never spelling.
+  bool checked_exhaustive = false;
+  std::size_t checked_exhaustive_arm = 0;
   // A rejected enum pattern cannot safely test a tag or unpack a payload,
   // even when --no-typecheck allows later diagnostics to be collected.
   std::optional<std::string> rejected_pattern;

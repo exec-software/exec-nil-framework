@@ -831,16 +831,15 @@ pub fn byte_at(s: text, index: i64) -> i64
 @intrinsic("text.from_byte")
 pub fn from_byte(code: i64) -> text
 
-# Copy a byte array into interpreter text in one operation. Every byte is
-# preserved, including NUL and invalid UTF-8; no decoding or normalization is
-# performed, and later array mutation does not change the returned text.
-# Interpreter-only, like byte_at/from_byte: native text currently requires
-# NUL-free values, so native compilation rejects this intrinsic explicitly.
+# Copy a byte array into independent text without decoding or normalization.
+# The interpreter preserves every byte. Native execution faults on a NUL
+# anywhere in the array. Use array<u8> for arbitrary binary content.
+# Both routes accept up to 512 MiB per conversion.
 @intrinsic("text.from_bytes")
 pub fn from_bytes(data: array<u8>) -> text
 
-# Copy all bytes from interpreter text into a fresh byte array. Embedded NUL
-# and non-UTF-8 bytes are preserved, including invalid UTF-8 sequences.
-# Like from_bytes, this operation is available on the interpreter route.
+# Copy up to 512 MiB of text into a fresh byte array. Preserve every byte,
+# including non-UTF-8 sequences and any NUL in interpreter text. The array
+# excludes the native text terminator.
 @intrinsic("text.to_bytes")
 pub fn to_bytes(s: text) -> array<u8>

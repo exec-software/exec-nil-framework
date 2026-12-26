@@ -145,7 +145,13 @@ def check_design_records(root: Path) -> List[str]:
     # Limit this to the index and architecture records: prose elsewhere also
     # contains deliberately illustrative paths and generated-output links.
     for path, text in [(index, index_text)] + records:
-        for target in re.findall(r"\]\(([^)]+)\)", text):
+        # Inline code is quoted, not linked. A design record that documents a
+        # notation has to be able to write `![alt](src)` without this reading
+        # `src` as a path it should be able to open -- which is exactly what
+        # NIL-0037 does when it says what Markdown's image syntax cannot
+        # express. Strip code spans first, so only real links are checked.
+        prose = re.sub(r"`+[^`]*`+", "", text)
+        for target in re.findall(r"\]\(([^)]+)\)", prose):
             target = target.split("#", 1)[0]
             if not target or ":" in target:
                 continue

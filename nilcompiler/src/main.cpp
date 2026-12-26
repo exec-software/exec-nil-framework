@@ -8,6 +8,7 @@
 #include "../../common/windows_utf8_manifest.hpp"
 #include "../../common/windows_private_storage.hpp"
 #include "../../common/atomic_file_replace.hpp"
+#include "compiler_features.hpp"
 #include "compiler_module_fingerprint.hpp"
 #ifdef _WIN32
 #include "../../nillinker/process_runner.hpp"
@@ -377,8 +378,10 @@ static void print_usage(std::ostream &out = std::cerr) {
       << "  nilcompiler [options] <input1.ny> [<input2.ny> ...] out.nil\n"
       << "  nilcompiler --analyze [--source-stdin | --workspace-stdin] [-I <root>] <input.ny|matrix>\n"
       << "              [--semantic-index]  Include checked source bindings for editor navigation\n"
+      << "              [--proof-record]    Include replayable obligations for checked disk sources (requires proofs)\n"
       << "              [--completion-at <byte-offset>]  Query visible values at an identifier\n"
       << "              [--signature-at <byte-offset>]   Query a resolved call signature\n"
+      << "              [--reflection-primary]  Reflect only the input source unit, checking all imports\n"
       << "              [--emit-reflection <analysis_snapshot.ny>]\n"
       << "              [--disable-rule <code>] [--warnings-as-errors]\n"
       << "  nilcompiler --list-analysis-rules  List built-in analyzer rules as JSON\n"
@@ -395,6 +398,8 @@ static void print_usage(std::ostream &out = std::cerr) {
       << "  --bundle[=true]                Bundle NIL with nilinterpreter "
          "(default)\n"
       << "  --no-bundle, --bundle=false    Emit a standalone NIL file\n"
+      << "  --interpreter PATH            Select the interpreter embedded in a bundle\n"
+      << "  --bundle-strict-bounds        Embed strict array bounds in a bundled app\n"
       << "  --emit-binary-nil              Emit binary rather than textual "
          "NIL\n"
       << "  --emit-library                 Emit a self-contained NIL library "
@@ -417,8 +422,7 @@ static void print_usage(std::ostream &out = std::cerr) {
          "lookup\n"
       << "  -I, --sdk, --sdk-path <path>   Add an SDK/standard-library search "
          "root\n"
-      << "  --no-typecheck                 Continue after type-checking "
-         "errors except in units with proof obligations\n"
+      << "  --no-typecheck                 Continue after type errors unless proof or feature checks are required\n"
       << "  --to-nildata <path>            Convert strict JSON to NILData 1 on stdout\n"
       << "  --to-json <path>               Convert NILData 1 to strict JSON on stdout\n"
       << "  --import-nydata <path>         Import the legacy library format as NILData 1\n"
@@ -427,6 +431,13 @@ static void print_usage(std::ostream &out = std::cerr) {
       << "  -q, --quiet                    Show errors only\n"
       << "  --version                      Show the compiler version\n"
       << "  -h, --help                     Show this help\n"
+      << "\nLanguage features for compilation and --analyze (enabled by default, last setting wins):\n"
+      << "  --branch-ownership, --no-branch-ownership  Track ownership across branch exits\n"
+      << "  --associated-types, --no-associated-types  Allow trait type declarations and bindings\n"
+      << "  --trait-defaults, --no-trait-defaults      Allow default trait method bodies\n"
+      << "  --effects, --no-effects                    Allow checked scalar effect limits\n"
+      << "  --proofs, --no-proofs                      Allow checked proof obligations\n"
+      << "  --pattern-loops, --no-pattern-loops        Allow pattern matching in loops\n"
       << "\nBy default, a non-native build creates a bundled executable; an "
          "output\n"
       << "ending in .nil loses that extension. Use --no-bundle to retain "
@@ -737,12 +748,15 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
   bool use_jit = false;
   bool no_stdlib = false;
   bool skip_typecheck = false;
+  ny::compiler_features features;
   bool unmanaged = false;
   bool embed_context = false;
   bool no_context_registration = false;
   bool source_debug = false;
   bool bundle_output = true;
   bool explicit_bundle_option = false;
+  std::optional<std::string> bundle_interpreter;
+  bool bundle_strict_bounds = false;
   bool has_program_argument_boundary = false;
   std::vector<std::string> program_args;
   std::vector<std::string> link_libraries;
@@ -822,6 +836,18 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
     } else if (a == "--bundle" || a == "--bundle=true") {
       explicit_bundle_option = true;
       bundle_output = true; // Explicit enable (already default)
+    } else if (a == "--interpreter") {
+      if (bundle_interpreter || i + 1 >= argc || std::string(argv[i + 1]).empty()) {
+        std::cerr << "Error: --interpreter requires exactly one nonempty path or command\n";
+        return 1;
+      }
+      bundle_interpreter = argv[++i];
+    } else if (a == "--bundle-strict-bounds") {
+      if (bundle_strict_bounds) {
+        std::cerr << "Error: --bundle-strict-bounds was provided more than once\n";
+        return 1;
+      }
+      bundle_strict_bounds = true;
     } else if (a == "-l" || a == "--link") {
       if (i + 1 >= argc) {
         std::cerr << "Missing library path after " << a << "\n";
@@ -833,6 +859,8 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
       no_stdlib = true;
     } else if (a == "--no-typecheck") {
       skip_typecheck = true;
+    } else if (ny::parse_compiler_feature(a, features)) {
+      continue;
     } else if (a == "--unmanaged") {
       unmanaged = true;
     } else if (a == "-v") {
@@ -867,12 +895,20 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
     return 1;
   }
   if (list_tests && (!output_path.empty() || use_native || use_jit || emit_binary_nil ||
-                     unmanaged || embed_context || source_debug || no_context_registration || explicit_bundle_option ||
+                     unmanaged || embed_context || source_debug ||
+                     no_context_registration || explicit_bundle_option ||
+                     bundle_interpreter || bundle_strict_bounds ||
                      !link_libraries.empty() || has_program_argument_boundary)) {
     std::cerr << "Error: --test-list is discovery only; output, backend, execution, linking, and artifact options are not accepted\n";
     return 1;
   }
   if (list_tests) g_verbosity_level = 0; // stdout is exclusively the manifest.
+
+  if ((bundle_interpreter || bundle_strict_bounds) &&
+      (!bundle_output || use_native || use_jit || emit_library || analysis || list_tests)) {
+    std::cerr << "Error: --interpreter and --bundle-strict-bounds require bundled executable output\n";
+    return 1;
+  }
 
   if (input_paths.empty() || (output_path.empty() && !list_tests)) {
     std::cerr
@@ -1357,6 +1393,7 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
       configure_preprocessing(parse_options.preproc_options);
       ny::parser parser(src, parse_options);
       prog = parser.parse_program();
+      original_spans_available = parser.has_original_spans();
       if (parser.has_errors()) {
         std::cerr << "Parse errors in " << p << ":\n";
         for (const auto &d : parser.diagnostics()) {
@@ -1413,7 +1450,40 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
     module_to_index[mname] = i;
   }
 
-  if (analysis) {
+  // An import that resolves to no file and to no module any unit declares is
+  // an error, and it is an error in an ORDINARY COMPILE and not only under
+  // --analyze -- EXCEPT under --no-stdlib, where it is expected. This block used to be gated on `analysis`, so the analyzer and
+  // the IDE reported NIL0003 while the compiler said nothing at all: a typo in
+  // a module name was dropped in silence, and the author was handed
+  // "Undefined identifier 'x'" for every name the missing module was supposed
+  // to provide. The cause was never in the error, and the error was never
+  // about the cause.
+  //
+  // The check cannot run inside the resolver, where an import is tried
+  // against the search paths. A unit named directly on the command line is
+  // unresolved there and perfectly fine, so the question is only answerable
+  // once every unit has been parsed and its module name is known -- which is
+  // here.
+  //
+  // --no-stdlib IS EXCLUDED, and that exclusion is the whole reason this
+  // cannot simply be ungated. Under --no-stdlib the standard library is
+  // deliberately absent, so `read ny.lang.core` is deliberately unresolved
+  // and the front end is meant to carry on: most of the Matrix conformance
+  // corpus compiles that way on purpose, to test the front end rather than
+  // the evolving library. Refusing an unresolved import there turns an
+  // intended mode into a hard error. Four suites (matrix.execution,
+  // matrix.samples, ny.sdk-matrix-sources and
+  // ny.routes.reject-unbacked-concurrency) failed exactly this way before
+  // the flag was consulted here, which is how the exclusion was found.
+  //
+  // The exclusion applies to ORDINARY COMPILES ONLY. Under --analyze the
+  // check runs whatever --no-stdlib says, exactly as it did when this block
+  // was gated on `analysis` alone: an editor wants the unresolved import
+  // reported so it can underline it, and suppressing it there broke
+  // nil.analysis and nil.completion, which assert that it is reported. The
+  // analyzer describes what it sees; the compiler decides what to refuse, and
+  // only the second of those is what --no-stdlib is about.
+  if (analysis || !no_stdlib) {
     std::unordered_set<std::string> declared_modules;
     for (const auto &u : units) for (const auto &d : u.program->declarations)
       if (d && d->kind == ny::ast_node_kind::module_decl_node)
@@ -1427,7 +1497,14 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
       const auto alias = import_aliases.find(target);
       if (alias != import_aliases.end()) target = alias->second;
       if (!resolved_import_paths.count(target) && !declared_modules.count(target)) {
-        analysis->add("NIL0003", "error", "Cannot resolve import '" + target + "'", u.path, d->line);
+        if (analysis) {
+          analysis->add("NIL0003", "error", "Cannot resolve import '" + target + "'", u.path, d->line);
+        } else {
+          std::cerr << u.path << ":" << d->line
+                    << ": error NIL0003: Cannot resolve import '" << target << "'\n"
+                    << "  no file for it on any search path, and no unit in this"
+                       " build declares that module\n";
+        }
         unresolved = true;
       }
     }
@@ -1641,7 +1718,9 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
     }
   };
 
-  const bool checked = checker.check(*combined);
+  ny::proof_record proofs;
+  const bool checked = checker.check(*combined,
+      analysis && analysis->proof_requested ? &proofs : nullptr, features);
   if (analysis) {
 #if defined(__linux__)
     // Loaded code is part of the toolchain identity, including libLLVM when
@@ -1694,9 +1773,15 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
     if (checked && !analysis->signature_recovered && analysis->semantic_requested)
       analysis->semantics = checker.get_semantic_index();
     for (const auto &u : units) analysis->reflect(*u.program, u.path);
+    if (analysis->proof_requested && analysis->semantic_checked) {
+      std::vector<ny::proof_source_unit> sources;
+      for (const auto &u : units)
+        sources.push_back({*u.program, u.path, u.original_spans_available});
+      analysis->capture_proofs(proofs, sources);
+    }
     for (const auto &d : checker.get_diagnostics()) {
       std::string path = d.source_file;
-      // Ownership and older contracts do not yet carry file provenance.
+      // Some older contracts do not yet carry file provenance.
       // Never attach their line to an arbitrary editor document.
       if (path.empty() && only_page) path = only_page->path;
       const bool matrix_diagnostic = path.empty() || path == analysis->primary_path
@@ -1710,13 +1795,17 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
                     matrix_diagnostic ? matrix::to_surface_vocabulary(d.hint)
                                       : d.hint);
     }
+    // Ny still reports default rules from expanded includes. The analysis
+    // session omits their offsets and fixes. Matrix needs original spans
+    // before running the shared analyzer on its lowered tree.
     if (checked) for (const auto &u : units)
-      if (u.path == analysis->primary_path && u.original_spans_available)
+      if (u.path == analysis->primary_path &&
+          (analysis->language == "ny" || u.original_spans_available))
         ny::run_default_analyzer(*u.program, *analysis);
     return checked && !analysis->signature_recovered ? 0 : 1;
   }
   if (!checked) {
-    if (!skip_typecheck || checker.requires_proof_check()) {
+    if (!skip_typecheck || checker.requires_proof_check() || checker.requires_feature_check()) {
       report_checker_diagnostics("Type checking failed:");
       return 1;
     } else if (g_verbosity_level >= 1) {
@@ -2009,7 +2098,17 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
   if (bundle_output && !use_native) {
     const auto compiler_path = resolve_executable_path(argv[0]);
     std::filesystem::path interpreter_path;
-    if (compiler_path) {
+    if (bundle_interpreter) {
+      const std::filesystem::path requested(*bundle_interpreter);
+      const auto resolved = requested.has_parent_path()
+          ? existing_executable_path(requested) : find_executable_on_path(requested);
+      if (!resolved) {
+        std::cerr << "Error: cannot execute specified nilinterpreter: "
+                  << *bundle_interpreter << '\n';
+        return 1;
+      }
+      interpreter_path = *resolved;
+    } else if (compiler_path) {
       interpreter_path = compiler_path->parent_path() /
 #ifdef _WIN32
                          "nilinterpreter.exe";
@@ -2017,18 +2116,20 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
                          "nilinterpreter";
 #endif
     }
-    if (auto resolved = existing_executable_path(interpreter_path))
-      interpreter_path = *resolved;
-    else if (auto resolved = find_executable_on_path(
+    if (!bundle_interpreter) {
+      if (auto resolved = existing_executable_path(interpreter_path))
+        interpreter_path = *resolved;
+      else if (auto resolved = find_executable_on_path(
 #ifdef _WIN32
                  "nilinterpreter.exe"
 #else
                  "nilinterpreter"
 #endif
-                 ))
-      interpreter_path = *resolved;
-    else
-      interpreter_path.clear();
+                   ))
+        interpreter_path = *resolved;
+      else
+        interpreter_path.clear();
+    }
 
     if (!interpreter_path.empty()) {
       // Determine output executable path
@@ -2110,8 +2211,12 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
       if (bundle) {
         bundle.write(nil_data.data(),
                      static_cast<std::streamsize>(nil_data.size()));
+        // Version 2 carries execution semantics inside the executable. A
+        // different marker prevents older interpreters from silently running
+        // an edition-2026 application with legacy bounds behavior.
+        if (bundle_strict_bounds) write_u64_little_endian(bundle, 1);
         write_u64_little_endian(bundle, static_cast<uint64_t>(nil_data.size()));
-        bundle.write("NYBUNDLE", 8);
+        bundle.write(bundle_strict_bounds ? "NYBNDL02" : "NYBUNDLE", 8);
         bundle.close();
       }
       if (!bundle) {
@@ -2238,7 +2343,7 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
         // otherwise only ever inline - without it a generated call to printf
         // is an unresolved external.
         const std::vector<std::string> windows_crt_libraries = {
-            "kernel32.lib", "ws2_32.lib", "user32.lib", "gdi32.lib", "msvcrt.lib",
+            "kernel32.lib", "ws2_32.lib", "user32.lib", "gdi32.lib", "advapi32.lib", "msvcrt.lib",
             "ucrt.lib", "vcruntime.lib", "legacy_stdio_definitions.lib"};
         const auto manifest_path = *private_output_workspace / "utf8.manifest";
         const auto manifest_publish = ny::detail::write_file_atomic(
@@ -2309,7 +2414,7 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
             std::vector<std::string> arguments = {
                 driver->u8string(), "-o", link_output_path.u8string(),
                 obj_path.u8string(), native_runtime->u8string(), "ws2_32.lib",
-                "user32.lib", "gdi32.lib",
+                "user32.lib", "gdi32.lib", "advapi32.lib",
                 "-Xlinker", "/MANIFEST:EMBED", "-Xlinker", manifest_argument};
             arguments.insert(arguments.end(), link_libraries.begin(),
                              link_libraries.end());

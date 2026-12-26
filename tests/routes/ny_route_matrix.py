@@ -1102,15 +1102,25 @@ def validate_bundle(path: Path, expected_payload: str) -> Dict[str, Any]:
 
     trailer = data[-8:]
     metadata["trailer"] = trailer.decode("ascii", errors="replace")
-    if trailer != b"NYBUNDLE":
-        errors.append("missing NYBUNDLE trailer")
+    if trailer not in (b"NYBUNDLE", b"NYBNDL02"):
+        errors.append("missing supported NIL bundle trailer")
+        return artifact_result(path, "bundle", False, errors, metadata)
+
+    trailer_size = 24 if trailer == b"NYBNDL02" else 16
+    if len(data) < trailer_size:
+        errors.append("bundle is too short for its versioned trailer")
+        return artifact_result(path, "bundle", False, errors, metadata)
+    flags = int.from_bytes(data[-24:-16], byteorder="little") if trailer_size == 24 else 0
+    metadata["strict_bounds"] = bool(flags & 1)
+    if flags & ~1:
+        errors.append("unsupported bundle execution flags")
         return artifact_result(path, "bundle", False, errors, metadata)
 
     payload_size = int.from_bytes(data[-16:-8], byteorder="little")
-    payload_start = len(data) - 16 - payload_size
+    payload_start = len(data) - trailer_size - payload_size
     metadata["payload_size"] = payload_size
     metadata["payload_offset"] = payload_start
-    if payload_size <= 0 or payload_start < 4:
+    if payload_size <= 0 or payload_size > 256 * 1024 * 1024 or payload_start < 4:
         errors.append("invalid embedded NIL size")
         return artifact_result(path, "bundle", False, errors, metadata)
 

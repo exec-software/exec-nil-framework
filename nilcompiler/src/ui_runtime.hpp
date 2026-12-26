@@ -5,8 +5,10 @@
 #pragma once
 #include <cstdint>
 #include <memory>
+#include <functional>
 #include <string>
 
+namespace ny::webview { class Context; }
 namespace ny::ui {
 struct Result {
   std::int64_t number = 0;
@@ -124,6 +126,10 @@ public:
   Result close(std::int64_t window);
 
 private:
+  friend class ny::webview::Context;
+  // The toolkit pointer is a private, synchronous loan to the WebView
+  // provider. The weak hook expires immediately when the child is closed.
+  Result reserve_webview(std::int64_t parent, std::weak_ptr<std::function<void()>> close, void *&box);
   struct Impl;
   std::shared_ptr<Impl> impl_;
 };

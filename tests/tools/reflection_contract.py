@@ -43,8 +43,10 @@ def main() -> None:
             assert result.returncode == status, (command, result.returncode, result.stdout, result.stderr)
             return result
 
-        def analyze(path, *, destination=None, status=0):
+        def analyze(path, *, destination=None, status=0, primary=False):
             command = [args.compiler, "--analyze", "--no-stdlib", "-I", args.stdlib, path]
+            if primary:
+                command.append("--reflection-primary")
             if destination is not None:
                 command.extend(("--emit-reflection", destination))
             result = run(command, status=status)
@@ -208,12 +210,13 @@ end paragraph
         owner.write_text('module included_owner\n@include "included.ny"\nfn main() -> i32\n return included()\nend fn\n', encoding="utf-8", newline='\n')
         expanded = analyze(owner)["reflection"]
         assert expanded["declarations"] and expanded["annotations"]
+        assert analyze(owner, primary=True)["reflection"] == {**expanded, "scope": "primary"}
         assert all(item["line"] == 0 for item in expanded["declarations"] + expanded["annotations"])
 
         # A short input must not amplify into unbounded retained qualified names.
         large = work / "bounded.ny"
         long_name = "record_" + "x" * 16384
-        large.write_text("pub struct " + long_name + "\n" +
+        large.write_text("module bounded\npub struct " + long_name + "\n" +
                          "".join(f" field_{index}: i32\n" for index in range(128)) +
                          "end struct\n", encoding="utf-8", newline='\n')
         bounded = analyze(large)["reflection"]
@@ -223,6 +226,42 @@ end paragraph
         rejected = work / "truncated_snapshot.ny"
         result = analyze(large, destination=rejected, status=2)
         assert "snapshot exceeds the export limit" in result.stderr and not rejected.exists()
+
+        # Selection precedes budget accounting. Both frontends must keep
+        # local IDs, annotations and dependency evidence even with a large import.
+        for target, directive in ((ny, "import bounded"), (matrix, "read bounded")):
+            original = target.read_text(encoding="utf-8")
+            scoped = work / ("consumer" + target.suffix)
+            header, body = original.split("\n", 1)
+            scoped.write_text(header + "\n" + directive + "\n" + body, encoding="utf-8", newline="\n")
+            whole = analyze(scoped)
+            assert whole["reflection"]["truncated"] and "scope" not in whole["reflection"]
+            selected = analyze(scoped, primary=True, destination=snapshot)
+            assert selected["dependenciesComplete"] and selected["dependencies"] == whole["dependencies"]
+            assert str(large) in {d["path"] for d in selected["dependencies"]}
+            local = selected["reflection"]
+            assert local["scope"] == "primary" and local["semantic_checked"] and not local["truncated"]
+            assert [[item[key] for key in keys] for item in local["declarations"]] == [
+                [item[key] for key in keys] for item in twin]
+            assert [d["id"] for d in local["declarations"]] == list(range(len(twin)))
+            assert all(d["source_path"] == str(scoped) for d in local["declarations"])
+            assert [(a["name"], a["owner_id"]) for a in local["annotations"]] == [("ai_context", 0)]
+            generated = snapshot.read_text(encoding="utf-8")
+            assert "primary source unit only" in generated and long_name not in generated
+            assert "return 5\n" in generated
+
+        assert analyze(large, primary=True)["reflection"]["truncated"]
+        result = analyze(large, primary=True, destination=rejected, status=2)
+        assert "snapshot exceeds the export limit" in result.stderr and not rejected.exists()
+        conflict = run([args.compiler, "--analyze", "--reflection-primary", "--proof-record", ny], status=2)
+        assert "--proof-record" in conflict.stderr and "--reflection-primary" in conflict.stderr
+
+        # The selection must never conceal an imported type error.
+        large.write_text('module bounded\npub fn broken() -> i32\n return "bad"\nend fn\n',
+                         encoding="utf-8", newline="\n")
+        failure = json.loads(analyze(work / "consumer.matrix", primary=True, status=1).stdout)
+        assert not failure["success"] and not failure["reflection"]["semantic_checked"]
+        assert any(d["path"] == str(large) and d["severity"] == "error" for d in failure["diagnostics"])
 
         empty = work / "empty.ny"
         empty.write_text("module empty\n", encoding="utf-8", newline='\n')

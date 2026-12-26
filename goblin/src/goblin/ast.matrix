@@ -1,0 +1,64 @@
+!!! goblin.ast — the tagged node table.
+!!!
+!!! A flat arena, not a tree of records, for one reason that is a language
+!!! fact rather than a preference: a Matrix record cannot hold a field of its
+!!! own type, so `node` cannot carry `children as array of node`.  Children
+!!! are therefore indices into one array and the tree is the index structure.
+!!!
+!!! That turns out to be the shape ADR 0010 wants anyway.  The canonical
+!!! machine form is "explicitly tagged AST nodes", and an arena of tagged
+!!! records with integer edges is already that: it serialises without a
+!!! traversal, it compares without a walk, and two programs are the same
+!!! program when their arenas match.
+!!!
+!!! Copyright MMVIII - MMXXVI Execute Software.  All rights reserved.
+
+book goblin.ast
+
+
+!!! One node.
+!!!
+!!!   kind      the tag.  The closed set is in the table below.
+!!!   content   the payload: a literal's spelling, a name, an argument label.
+!!!   children  indices into the arena, in source order.
+!!!   line/col  where it started, for diagnostics.
+!!!
+!!! The kinds, and what their children are:
+!!!
+!!!   program      the statements
+!!!   version      none; content is "<major>.<minor>"
+!!!   requires     requirement nodes
+!!!   requirement  rite-name nodes; content is the binding name
+!!!   let          one expression; content is the bound name
+!!!   express      one expression (an expression used as a statement)
+!!!   int          none; content is the digits as written
+!!!   text         none; content is the decoded payload
+!!!   bytes        none; content is the decoded payload
+!!!   bool         none; content is "true" or "false"
+!!!   name         none; content is a qualified name
+!!!   call         one args node; content is the qualified name
+!!!   args         argument nodes
+!!!   arg          one expression; content is the label
+!!!   list         element expressions
+!!!   record       field nodes
+!!!   field        one expression; content is the label
+!!!   pipeline     the head, then one stage per "|>"
+!!!   invoke       an args node then an authority node; content is the rite
+!!!   preview      an args node then an authority node; content is the rite
+!!!   commit       one expression then an authority node
+!!!   authority    binding nodes
+!!!   binding      none; content is the binding name
+!!!   try          one expression (the "?" postfix)
+public node begin record
+    field kind as text
+    field content as text
+    field children as array of number
+    field line as number
+    field column as number
+end record
+
+
+public no-children returns array of number begin paragraph
+    variable none as array of number is []
+    give none
+end paragraph
