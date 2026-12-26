@@ -7,7 +7,8 @@ native code through LLVM.
 
 [Build the SDK](#build-the-sdk) · [Ny reference](ny/README.md) ·
 [Matrix guide](matrix/MATRIX-GUIDE.md) · [Standard library](docs/standard-library/index.md) ·
-[Developer tools](docs/tools/index.md)
+[Developer tools](docs/tools/index.md) ·
+[Support Execute Software on Ko-fi](https://ko-fi.com/execsoftware)
 
 ## Two languages, one program
 
@@ -201,7 +202,7 @@ before proposing a language or runtime change. For a bug report, include the
 source, SDK revision and commands needed to reproduce it.
 
 [Documentation](docs/README.md) · [Contributors](CONTRIBUTORS.md) ·
-[Security](SECURITY.md) · [Support on Ko-fi](https://ko-fi.com/execsoftware) ·
+[Security](SECURITY.md) ·
 [Enterprise support](mailto:admin@executesoftware.com)
 
 Execute Software distributes NIL under the [MIT License](LICENSE).
