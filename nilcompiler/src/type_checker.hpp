@@ -260,7 +260,7 @@ private:
   bool type_contains_tuple(const std::string &type);
   bool valid_dynamic_type(const std::string &type, bool allow_anything = false);
   bool type_requires_dynamic_initialization(const std::string &type);
-  bool check_dynamic_enum_payload(ast_call_expr &call, const std::string &type);
+  std::optional<bool> check_enum_constructor(ast_expr &value, const std::string &type);
   bool check_assignment_type(const type_info &expected, const type_info &actual,
                              ast_expr *value);
   bool class_method_is_virtual(const symbol &receiver, const std::string &name);

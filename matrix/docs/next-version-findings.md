@@ -2738,3 +2738,16 @@ its own `T` could change the result of `Output of Meter`. The
 [projection tests](../../tests/tools/trait_projections.py) bind the outer
 parameter to a text source and the alias or record to a numeric one.
 They check typed returns, scalar fields and arrays in both languages.
+
+### F98 — A fresh choice can carry a checked class handle
+
+The Anomalous settings reader returned a class on success and text on
+failure. Checking either arm as `any` rejected the entire paragraph, even
+for the text case. The shared checker now verifies the choice owner, arm,
+arity and payload against the destination. This applies only to construction.
+An existing choice retains its exact static type.
+
+The [paired regression](../../tests/tools/class_result.py) observes the
+same handle after two unwraps and after a nested optional round trip.
+The [loader checks](../../tests/class_vm_tests.cpp) cover both text and
+binary NIL, including a derived object's virtual method through a base view.

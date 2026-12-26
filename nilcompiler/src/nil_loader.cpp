@@ -564,14 +564,24 @@ struct fault_flow_state {
 static std::optional<std::pair<std::vector<std::string>, std::string>>
 fault_callable_signature(const std::string &raw);
 
-bool class_sensitive_type(const std::string &raw, const nil_module &module) {
+// The type and every active payload field travel together in concrete NIL.
+// Use the declared schema to decide which enums require exact class identity.
+static std::vector<std::string> enum_fields(const std::string &payload) {
+  if (payload.empty() || payload == "void") return {};
+  if (payload.front() != '(' || payload.back() != ')') return {payload};
+  const auto fields = array_tuple_elements("tuple<" + payload.substr(1, payload.size() - 2) + ">");
+  return fields.value_or(std::vector<std::string>{});
+}
+
+bool class_sensitive_type(const std::string &raw, const nil_module &module,
+                          bool include_dynamic = true) {
   std::unordered_set<std::string> visited;
   std::vector<std::string> pending{compact_binding_type(raw)};
   while (!pending.empty()) {
     auto type = pending.back(); pending.pop_back();
     if (type.rfind("ref<", 0) == 0 && type.back() == '>') type = type.substr(4, type.size() - 5);
     if (!visited.insert(type).second) continue;
-    if (type == "anything") return true;
+    if (include_dynamic && type == "anything") return true;
     // Compiler-owned binding cells carry stack storage in native code. Use
     // the existing exact-provenance CFG analysis for these handles too, so
     // casts, unknown calls, globals, arrays and raw pointers cannot erase the
@@ -584,13 +594,22 @@ bool class_sensitive_type(const std::string &raw, const nil_module &module) {
     }
     for (const auto &schema : module.structs) if (schema.name == type)
       for (const auto &field : schema.fields) pending.push_back(compact_binding_type(field.second));
+    if (!module.classes.empty())
+      for (const auto &schema : module.enums) if (schema.name == type)
+        for (const auto &variant : schema.variants)
+          for (const auto &field : enum_fields(variant.associated_type))
+            if (field != "anything") pending.push_back(compact_binding_type(field));
   }
   return false;
 }
 
+static bool class_enum(const std::string &type) {
+  return type.rfind("#class-enum:", 0) == 0;
+}
+
 constexpr const char *unproven_class_value = "#class-unproven";
 bool class_provenance_type(const std::string &type, const nil_module &module) {
-  if (type == unproven_class_value || type == "#anything") return true;
+  if (type == unproven_class_value || type == "#anything" || class_enum(type)) return true;
   // An opaque cast of a callable must not disguise a class-returning target
   // as a scalar callback, including through nested callable signatures.
   if (type.rfind("#callable:", 0) == 0)
@@ -679,7 +698,11 @@ std::string fault_stack_type(const std::string &type, const nil_module &module) 
   if (!type.empty() && type.front() != '&' && type.front() != '*' &&
       type.find('[') == std::string::npos && type != "any" && type != "void") {
     for (const auto &schema : module.enums)
-      if (schema.name == type) return "#enum";
+      if (schema.name == type) {
+        if (!module.classes.empty() && class_sensitive_type(type, module, false))
+          return "#class-enum:" + type;
+        return "#enum";
+      }
     return "?";
   }
   return "?";
@@ -861,11 +884,33 @@ nil_fault_analysis analyze_fault_body(const nil_function &function,
       if (checked.rfind("#callable:", 0) == 0 && checked != actual)
         fail("callable argument or storage requires its exact checked signature", pc);
     };
-    const auto opaque_stack_type = [&](const std::string &raw) {
+    const auto opaque_stack_type = [&](const std::string &raw, bool declared_field = false) {
       const auto type = stack_type(raw, module);
+      if (!declared_field && class_enum(type))
+        fail("opaque result metadata cannot establish a class-bearing enum", pc);
       if (type.rfind("#callable:", 0) == 0)
         fail("opaque result metadata cannot establish a checked callable signature", pc);
       return type;
+    };
+    const auto check_variant_schema = [&](const std::string &tag, const std::string &type,
+                                          const std::string &payload) {
+      std::string owner = type.substr(0, type.find('<'));
+      // Standard intrinsics and emitted code share these two runtime tags.
+      if (owner == "nil::std::core::Result") owner = "Result";
+      if (owner == "nil::std::core::Option") owner = "Option";
+      const nil_enum_def *schema = nullptr;
+      for (const auto &candidate : module.enums) if (candidate.name == type) {
+        if (schema) fail("ambiguous class-bearing enum schema", pc);
+        schema = &candidate;
+      }
+      if (!schema) fail("missing class-bearing enum schema", pc);
+      const nil_enum_def::variant *selected = nullptr;
+      for (const auto &variant : schema->variants) if (tag == owner + "::" + variant.name) {
+        if (selected) fail("ambiguous class-bearing enum tag", pc);
+        selected = &variant;
+      }
+      if (!selected || payload != (selected->associated_type.empty() ? "void" : selected->associated_type))
+        fail("enum tag or payload disagrees with its declared class-bearing schema", pc);
     };
     const auto exception_edge = [&](fault_flow_state exceptional) {
       if (exceptional.regions.empty()) return;
@@ -991,7 +1036,7 @@ nil_fault_analysis analyze_fault_body(const nil_function &function,
         for (const auto &schema : module.structs)
           if (schema.name == owner.substr(1))
             for (const auto &field : schema.fields)
-              if (field.first == args[0]) { field_type = opaque_stack_type(field.second); known_field = true; }
+              if (field.first == args[0]) { field_type = opaque_stack_type(field.second, true); known_field = true; }
       if (class_type(owner) && !known_field) fail("class field read requires a declared field", pc);
       state.stack.push_back(field_type); break;
     }
@@ -1065,12 +1110,21 @@ nil_fault_analysis analyze_fault_body(const nil_function &function,
     case Opcode::NEW_VARIANT: {
       const auto count = static_cast<std::size_t>(std::stoull(args[1]));
       if (state.stack.size() < count) fail("enum constructor requires payloads", pc);
-      std::vector<std::string> payloads;
-      if (args.size() == 4 && args[3] != "void") {
-        if (args[3].front() == '(' && args[3].back() == ')') {
-          const auto parts = array_tuple_elements("tuple<" + args[3].substr(1, args[3].size() - 2) + ">");
-          if (parts) payloads = *parts;
-        } else payloads.push_back(args[3]);
+      const auto payloads = args.size() == 4 ? enum_fields(args[3]) : std::vector<std::string>{};
+      const auto exact = args.size() == 4 ? stack_type(args[2], module) : "";
+      if (class_enum(exact)) {
+        check_variant_schema(args[0], args[2], args[3]);
+        if (payloads.size() != count) fail("enum constructor payload count disagrees with schema", pc);
+        for (std::size_t index = 0; index < count; ++index) {
+          const auto &actual = state.stack[state.stack.size() - count + index];
+          const auto expected = stack_type(payloads[index], module);
+          check_class_argument(payloads[index], actual);
+          if (expected == "?" || actual != expected)
+            fail("enum payload requires its declared value type", pc);
+        }
+        pop(count);
+        state.stack.push_back(exact);
+        break;
       }
       if (payloads.size() == count && std::find(payloads.begin(), payloads.end(), "anything") != payloads.end()) {
         for (std::size_t index = 0; index < count; ++index) {
@@ -1090,22 +1144,42 @@ nil_fault_analysis analyze_fault_body(const nil_function &function,
       state.stack.push_back(has_dynamic_operations && !enumeration_type.empty()
           ? stack_type(enumeration_type, module) : "#enum"); break;
     }
-    case Opcode::IS_VARIANT: reject_class_operands(1); pop(1); state.stack.push_back(stack_type("bool", module)); break;
+    case Opcode::IS_VARIANT: {
+      if (state.stack.empty()) fail("enum test requires an operand", pc);
+      const auto exact = args.size() == 3 ? stack_type(args[1], module) : "";
+      if (class_enum(exact)) {
+        if (state.stack.back() != exact) fail("enum test requires its exact class-bearing schema", pc);
+        check_variant_schema(args[0], args[1], args[2]);
+      } else reject_class_operands(1);
+      pop(1); state.stack.push_back(stack_type("bool", module)); break;
+    }
     case Opcode::UNWRAP_VARIANT: {
-      reject_class_operands(1);
-      std::vector<std::string> payloads;
-      if (args.size() == 3 && args[2] != "void") {
-        if (args[2].front() == '(' && args[2].back() == ')') {
-          const auto parts = array_tuple_elements("tuple<" + args[2].substr(1, args[2].size() - 2) + ">");
-          if (parts) payloads = *parts;
-        } else payloads.push_back(args[2]);
+      if (state.stack.empty()) fail("enum unwrap requires an operand", pc);
+      const auto payloads = args.size() == 3 ? enum_fields(args[2]) : std::vector<std::string>{};
+      const auto exact = args.size() == 3 ? stack_type(args[1], module) : "";
+      const bool checked = class_enum(exact);
+      if (checked) {
+        // UNWRAP carries no tag. The compiler reloads the matched local on
+        // the true edge of IS_VARIANT. No label, jump target or intervening
+        // store can occur inside this straight-line proof of the active arm.
+        if (state.stack.back() != exact || pc < 4 ||
+            ops[pc - 4] != Opcode::LOAD_LOCAL || ops[pc - 3] != Opcode::IS_VARIANT ||
+            ops[pc - 2] != Opcode::JMP_IF_NOT || ops[pc - 1] != Opcode::LOAD_LOCAL ||
+            function.body[pc - 4].args != function.body[pc - 1].args)
+          fail("class-bearing enum unwrap requires a checked match on the same local", pc);
+        const auto &guard = function.body[pc - 3].args;
+        if (guard.size() != 3 || guard[1] != args[1] || guard[2] != args[2])
+          fail("enum unwrap disagrees with its checked variant", pc);
+      } else {
+        reject_class_operands(1);
+        for (const auto &payload : payloads)
+          if (payload != "anything" && class_sensitive_type(payload, module))
+            fail("enum payload metadata cannot fabricate class provenance", pc);
       }
-      for (const auto &payload : payloads)
-        if (payload != "anything" && class_sensitive_type(payload, module))
-          fail("enum payload metadata cannot fabricate class provenance", pc);
       pop(1); const auto count = args.empty() ? 0 : std::stoull(args[0]);
       if (args.size() == 3 && payloads.size() != count) fail("enum payload count disagrees with its metadata", pc);
-      for (std::size_t i = 0; i < count; ++i) state.stack.push_back(args.size() == 3 ? opaque_stack_type(payloads[i]) : "?");
+      for (std::size_t i = 0; i < count; ++i)
+        state.stack.push_back(args.size() == 3 ? opaque_stack_type(payloads[i], checked) : "?");
       break;
     }
     case Opcode::CALL: {
@@ -1562,8 +1636,9 @@ void validate_nil_class_provenance(const nil_module &module) {
     for (const auto &enumeration : module.enums)
       if (!related.count(enumeration.name) && std::any_of(enumeration.variants.begin(), enumeration.variants.end(),
           [&](const auto &variant) {
-            return related.count(compact_binding_type(variant.associated_type)) != 0 ||
-                (dynamic_operations && variant.associated_type.find("anything") != std::string::npos);
+            for (const auto &field : enum_fields(variant.associated_type))
+              if (related.count(compact_binding_type(field))) return true;
+            return dynamic_operations && variant.associated_type.find("anything") != std::string::npos;
           }))
         changed = related.insert(enumeration.name).second || changed;
     for (const auto &schema : module.structs)

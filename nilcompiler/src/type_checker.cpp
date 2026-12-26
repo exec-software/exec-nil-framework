@@ -1749,62 +1749,112 @@ bool type_checker::type_requires_dynamic_initialization(const std::string &writt
   return contains(written);
 }
 
-bool type_checker::check_dynamic_enum_payload(ast_call_expr &call, const std::string &written) {
-  if (!call.callee) return true;
-  const auto parts = parse_generic_type_string(resolve_type(written).name);
+// Only a fresh constructor may acquire the destination's generic arguments.
+// nullopt leaves ordinary calls, existing values and unrelated enum inference
+// to the normal compatibility rules. A checked constructor returns its verdict.
+std::optional<bool> type_checker::check_enum_constructor(
+    ast_expr &value, const std::string &target) {
+  auto *call = value.kind == ast_node_kind::call_expr_node
+      ? &static_cast<ast_call_expr &>(value) : nullptr;
+  auto *callee = call ? call->callee.get() : &value;
+  if (!callee || (callee->kind != ast_node_kind::member_access_expr_node &&
+                  callee->kind != ast_node_kind::identifier_expr_node))
+    return std::nullopt;
+  const auto parts = parse_generic_type_string(target);
   const auto *owner = symbols_.lookup_type(parts.base_name);
   if (!owner || !owner->defining_node ||
-      owner->defining_node->kind != ast_node_kind::enum_decl_node) return true;
+      owner->defining_node->kind != ast_node_kind::enum_decl_node) return std::nullopt;
   const auto &declaration = static_cast<const ast_enum_decl &>(*owner->defining_node);
   std::string variant_name;
-  if (call.callee->kind == ast_node_kind::member_access_expr_node) {
-    const auto &member = static_cast<const ast_member_access_expr &>(*call.callee);
-    if (!member.object || member.object->kind != ast_node_kind::identifier_expr_node) return true;
-    const auto object_type = resolve_type(static_cast<const ast_identifier_expr &>(*member.object).name).name;
-    if (parse_generic_type_string(object_type).base_name != parts.base_name) return true;
+  std::string written_owner;
+  if (callee->kind == ast_node_kind::member_access_expr_node) {
+    const auto &member = static_cast<const ast_member_access_expr &>(*callee);
+    if (!member.object || member.object->kind != ast_node_kind::identifier_expr_node)
+      return std::nullopt;
+    written_owner = static_cast<const ast_identifier_expr &>(*member.object).name;
+    if (const auto *binding = symbols_.lookup(written_owner);
+        binding && binding->kind != symbol_kind::type_symbol)
+      return std::nullopt;
     variant_name = member.member_name;
-  } else if (call.callee->kind == ast_node_kind::identifier_expr_node) {
-    const auto &identifier = static_cast<const ast_identifier_expr &>(*call.callee);
-    const auto *function = symbols_.lookup(identifier.name);
-    // Real functions returning this enum are not variant constructors.
-    if (!function || function->defining_node) return true;
-    const auto separator = identifier.name.rfind("::");
-    variant_name = separator == std::string::npos ? identifier.name : identifier.name.substr(separator + 2);
-  } else return true;
-  const auto variant = std::find_if(declaration.variants.begin(), declaration.variants.end(),
-      [&](const ast_enum_variant &candidate) { return candidate.name == variant_name; });
-  if (variant == declaration.variants.end() || !variant->associated_type) return true;
-  std::map<std::string, std::string> substitutions;
-  const auto &arguments = parts.type_args.empty() ? call.type_args : parts.type_args;
-  for (std::size_t i = 0; i < declaration.generic_params.size() && i < arguments.size(); ++i)
-    substitutions[declaration.generic_params[i].name] = arguments[i];
-  auto payload = instantiate_generic_type(*variant->associated_type, substitutions);
-  std::vector<std::string> fields;
-  if (!payload.empty() && payload.front() == '(' && payload.back() == ')')
-    fields = parse_generic_type_string("tuple<" + payload.substr(1, payload.size() - 2) + ">").type_args;
-  else fields.push_back(payload);
-  // Preserve existing generic constructor inference for unrelated payloads.
-  // Dynamic payloads need explicit checked boxing before NIL lowering.
-  bool dynamic = false;
-  for (const auto &field : fields)
-    dynamic = dynamic || resolve_type(field).name.find("anything") != std::string::npos;
-  if (!dynamic) return true;
-  if (fields.size() != call.args.size()) {
-    add_error(call.line, "Enum variant '" + variant_name + "' requires " +
-        std::to_string(fields.size()) + " initialized payload values");
-    call.rejected_dynamic_operation = "Incomplete dynamic enum payload";
-    return false;
-  }
-  bool valid = true;
-  for (std::size_t i = 0; i < fields.size(); ++i) {
-    const auto expected = resolve_type(fields[i]);
-    const auto actual = resolve_type(call.args[i]->inferred_type.value_or("<unknown>"));
-    if (!check_assignment_type(expected, actual, call.args[i].get())) {
-      add_error(call.line, "Enum payload requires '" + expected.name + "', got '" + actual.name + "'");
-      valid = false;
+  } else {
+    const auto &id = static_cast<const ast_identifier_expr &>(*callee);
+    if (id.resolved_function_name) return std::nullopt;
+    const auto separator = id.name.rfind("::");
+    if (separator != std::string::npos) {
+      written_owner = id.name.substr(0, separator);
+      variant_name = id.name.substr(separator + 2);
+    } else {
+      const auto *binding = symbols_.lookup(id.name);
+      if (!binding || binding->defining_node || !binding->type_name ||
+          *binding->type_name != parts.base_name)
+        return std::nullopt;
+      variant_name = id.name;
     }
   }
-  return valid;
+  if (!written_owner.empty()) {
+    const auto *declared = resolve_pattern_type_symbol(written_owner);
+    if (!declared || declared->defining_node != owner->defining_node)
+      return std::nullopt;
+  }
+  const auto variant = std::find_if(declaration.variants.begin(), declaration.variants.end(),
+      [&](const ast_enum_variant &candidate) { return candidate.name == variant_name; });
+  if (variant == declaration.variants.end()) return std::nullopt;
+
+  std::map<std::string, std::string> substitutions;
+  const auto &arguments = parts.type_args.empty() && call ? call->type_args : parts.type_args;
+  for (std::size_t i = 0; i < declaration.generic_params.size() && i < arguments.size(); ++i)
+    substitutions[declaration.generic_params[i].name] = arguments[i];
+  std::vector<std::string> fields;
+  if (variant->associated_type) {
+    const auto &payload = *variant->associated_type;
+    if (!payload.empty() && payload.front() == '(' && payload.back() == ')')
+      fields = parse_generic_type_string("tuple<" + payload.substr(1, payload.size() - 2) + ">").type_args;
+    else
+      fields.push_back(payload);
+    for (auto &field : fields)
+      field = instantiate_generic_type(field, substitutions);
+  }
+  // Check both arms of Result<Class, Error>, including the non-class arm.
+  // Existing containers still require identical types at assignment.
+  const bool class_context = type_contains_class(target);
+  const bool dynamic = std::any_of(fields.begin(), fields.end(), [&](const auto &field) {
+    return resolve_type(field).name.find("anything") != std::string::npos;
+  });
+  if (!class_context && !dynamic) return std::nullopt;
+  if (class_context) {
+    requires_feature_check_ = true;
+    if (declaration.generic_params.size() != parts.type_args.size()) {
+      add_error(value.line, "Class-bearing enum constructor requires a complete destination type");
+      return false;
+    }
+    if (call && !call->type_args.empty()) {
+      bool same = call->type_args.size() == parts.type_args.size();
+      for (std::size_t i = 0; same && i < parts.type_args.size(); ++i)
+        same = resolve_type(call->type_args[i]).name == parts.type_args[i];
+      if (!same) {
+        add_error(value.line, "Enum constructor type arguments disagree with '" + target + "'");
+        return false;
+      }
+    }
+  }
+  if (fields.size() != (call ? call->args.size() : 0U)) {
+    add_error(value.line, "Enum variant '" + variant_name + "' requires " +
+        std::to_string(fields.size()) + " initialized payload values");
+    if (dynamic) value.rejected_dynamic_operation = "Incomplete dynamic enum payload";
+    return false;
+  }
+  for (std::size_t i = 0; i < fields.size(); ++i) {
+    const auto expected = resolve_type(fields[i]);
+    auto &argument = *call->args[i];
+    const auto actual = resolve_type(argument.inferred_type.value_or("<unknown>"));
+    if (!check_assignment_type(expected, actual, &argument)) {
+      add_error(value.line, "Enum payload requires '" + expected.name + "', got '" + actual.name + "'");
+      return false;
+    }
+  }
+  if (!class_context) return std::nullopt;
+  value.inferred_type = target;
+  return true;
 }
 
 bool type_checker::check_assignment_type(const type_info &expected,
@@ -1830,8 +1880,9 @@ bool type_checker::check_assignment_type(const type_info &expected,
     if (value) add_error(value->line, "A callback needs a function value to preserve preconditions");
     return false;
   }
-  if (value && value->kind == ast_node_kind::call_expr_node &&
-      !check_dynamic_enum_payload(static_cast<ast_call_expr &>(*value), target)) return false;
+  if (value) {
+    if (const auto checked = check_enum_constructor(*value, target)) return *checked;
+  }
   if (target == "anything") {
     if (source == "anything") return true;
     if (!value || !valid_dynamic_type(source)) {
@@ -7292,7 +7343,7 @@ void type_checker::visit(ast_call_expr &e) {
   }
   if (last_expr_type_) {
     e.inferred_type = last_expr_type_->name;
-    check_dynamic_enum_payload(e, last_expr_type_->name);
+    check_enum_constructor(e, last_expr_type_->name);
   }
 }
 
