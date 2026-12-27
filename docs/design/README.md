@@ -66,6 +66,7 @@ not assigned architecture identifiers.
 | NIL-0036 | [A multi-payload variant binds a tuple that cannot be read](NIL-0036-multi-payload-variant-patterns.md) | Proposed; nothing shipped |
 | NIL-0038 | [The terminal below the console](NIL-0038-the-terminal-below-the-console.md) | Implemented for POSIX, interpreter-backed; refused on Windows and the refusal names itself |
 | NIL-0093 | [Executable context is artifact self-description](NIL-0093-executable-context.md) | Implemented within the documented inspection profile |
+| NIL-0040 | [Executable notebooks and linked notes](NIL-0040-executable-notebooks.md) | Optional SDK companion, Linux development validation |
 
 ## Retained Ny feature references
 

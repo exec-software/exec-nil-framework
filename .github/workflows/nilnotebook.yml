@@ -1,0 +1,60 @@
+name: NIL notebooks
+
+"on":
+  pull_request:
+    paths:
+      - "nilnotebook/**"
+      - "scripts/build-docs.py"
+      - "scripts/validate-sdk.py"
+      - "docs/tools/nilnotebook.md"
+      - ".github/workflows/nilnotebook.yml"
+  push:
+    branches: [master]
+    paths:
+      - "nilnotebook/**"
+      - "scripts/build-docs.py"
+      - "scripts/validate-sdk.py"
+      - "docs/tools/nilnotebook.md"
+      - ".github/workflows/nilnotebook.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nilnotebook-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  notebook:
+    name: Install and run the SDK notebook kit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
+      - name: Build the compiler and interpreter
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            build-essential cmake ninja-build python3-venv pandoc \
+            libffi-dev libtinfo-dev libx11-dev zlib1g-dev libzstd-dev libsqlite3-dev libpq-dev
+          cmake -S . -B build/notebook -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DNIL_ENABLE_LLVM=OFF -DNIL_ENABLE_PROOFS=OFF -DBUILD_TESTING=OFF
+          cmake --build build/notebook --parallel 2 --target nilcompiler nilinterpreter
+          cp -R nilstd/src build/notebook/bin/nilstd
+      - name: Install from the compiled manual and execute the packaged tests
+        run: |
+          python3 scripts/build-docs.py --repo-root "$PWD" --output build/manual --revision "$GITHUB_SHA"
+          kit=build/manual/downloads/nilnotebook.zip
+          python3 -m venv build/venv
+          . build/venv/bin/activate
+          python -m pip install "$kit" 'pytest>=8' 'nbclient>=0.10,<1' 'nbformat>=5.10,<6'
+          python -m zipfile -e "$kit" build/kit
+          export NIL_SDK="$PWD/build/notebook/bin"
+          python -m pytest -q build/kit/nilnotebook/tests
+          npm --prefix build/kit/nilnotebook/labextension test

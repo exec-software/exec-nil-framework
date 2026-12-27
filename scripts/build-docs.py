@@ -11,6 +11,7 @@ import shutil
 import subprocess
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 
 STYLE = """
@@ -92,7 +93,9 @@ def rewrite_links(
 
         target = (source.parent / unquote(split.path)).resolve()
         mapped: Path | None = None
-        if target == repo_root / "readme.md":
+        if target == repo_root / "nilnotebook" / "README.md":
+            mapped = output_root / "downloads" / "nilnotebook.zip"
+        elif target == repo_root / "readme.md":
             mapped = output_root / "project-overview.html"
         else:
             try:
@@ -126,6 +129,34 @@ def rewrite_links(
         return 'href="{}"'.format(html.escape(github, quote=True))
 
     return pattern.sub(replace, document)
+
+
+def notebook_kit(repo_root: Path, output: Path) -> None:
+    """Ship the optional local tool without making SDK builds run pip or npm."""
+    # Explicit inputs keep local notebooks, virtual environments, generated
+    # assets, runtime records and developer configuration out of the SDK.
+    sources = (
+        "LICENSE", "README.md", "THIRD_PARTY.md", "pyproject.toml", "hatch_build.py",
+        "kernels/nilnotebook/kernel.json",
+        "labextension/package.json", "labextension/package-lock.json",
+        "labextension/index.js", "labextension/catalog.js", "labextension/links.js",
+        "labextension/style.css", "labextension/catalog.test.mjs", "labextension/links.test.mjs",
+        "src/nilnotebook/__init__.py", "src/nilnotebook/__main__.py",
+        "src/nilnotebook/kernel.py", "src/nilnotebook/magics.py", "src/nilnotebook/runner.py",
+        "src/nilnotebook/examples/First experiment.ipynb", "src/nilnotebook/examples/Field notes.md",
+        "tests/test_kernel.py", "tests/test_runner.py",
+    )
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with ZipFile(output, "x") as archive:
+        for name in sorted(sources):
+            source = repo_root / "nilnotebook" / name
+            if not source.is_file() or source.resolve() != source:
+                raise SystemExit(f"missing or linked nilnotebook source: {name}")
+            # A fixed timestamp and mode keep the payload independent of checkout time.
+            info = ZipInfo("nilnotebook/" + name)
+            info.create_system = 3
+            info.external_attr = 0o100644 << 16
+            archive.writestr(info, source.read_bytes(), compress_type=ZIP_DEFLATED)
 
 
 def main() -> int:
@@ -210,6 +241,7 @@ def main() -> int:
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, destination)
 
+    notebook_kit(repo_root, output_root / "downloads" / "nilnotebook.zip")
     print("built {} SDK documentation pages".format(len(sources)))
     return 0
 

@@ -12,6 +12,10 @@ For contract review, the [proof record guide](proof-records.md) covers the
 compiler's `--analyze --proof-record` option and the source checkout's
 `nilproof.py` helper for comparison and independent solver replay.
 
+For interactive work, [nilnotebook](nilnotebook.md) runs Python, Ny,
+Matrix and textual NIL cells and connects them to Markdown notes.
+The SDK manual includes the optional installation kit.
+
 ## SDK contract
 
 A complete SDK has the following top-level shape:

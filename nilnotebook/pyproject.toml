@@ -1,0 +1,33 @@
+[build-system]
+requires = ["hatchling>=1.24", "jupyter-builder>=1.4,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "nilnotebook"
+version = "0.1.0"
+description = "JupyterLab with Ny, Matrix, textual NIL and linked Markdown notes"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE", "THIRD_PARTY.md"]
+requires-python = ">=3.11"
+dependencies = ["ipykernel>=7.4,<8", "ipython>=8,<10", "jupyterlab>=4.7,<5"]
+
+[project.optional-dependencies]
+test = ["pytest>=8", "nbclient>=0.10,<1", "nbformat>=5.10,<6"]
+
+[project.scripts]
+nilnotebook = "nilnotebook.__main__:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/nilnotebook"]
+
+[tool.hatch.build.targets.wheel.shared-data]
+"kernels/nilnotebook" = "share/jupyter/kernels/nilnotebook"
+"build/labextension" = "share/jupyter/labextensions/@exec-software/nilnotebook"
+
+[tool.hatch.build.targets.wheel.hooks.custom]
+path = "hatch_build.py"
+
+[tool.hatch.build.targets.sdist]
+include = ["src", "kernels", "labextension", "tests", "LICENSE", "README.md", "THIRD_PARTY.md", "hatch_build.py", "pyproject.toml"]
+exclude = ["labextension/node_modules"]

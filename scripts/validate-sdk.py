@@ -35,6 +35,7 @@ from sdk_runtime import (STATIC_NAMES, SHARED_NAMES, RUNTIME_PAIRS,
 REQUIRED_TOOLS = TOOLS
 SDK_DIRECTORIES = ("nillib", "nilstd", "docs")
 RELEASE_DOCUMENTATION_FILES = {
+    "docs/downloads/nilnotebook.zip",
     "docs/release/THIRD_PARTY_NOTICES.txt",
     "docs/release/dependency-policy.json",
 }
