@@ -321,6 +321,11 @@ Value callNyForeignFunc(const ny::NyForeignFunc &ff, const std::vector<Value> &a
 
 class VM {
   struct CheckpointState;
+  // Only the notebook host carries data across checked extensions of main.
+  // Ordinary checkpoints remain bound to one VM and one program.
+  friend class NotebookSession;
+  std::shared_ptr<const CheckpointState> saveNotebookBindings();
+  void loadNotebookBindings(const CheckpointState &saved);
 public:
   VM();
   ~VM() noexcept;

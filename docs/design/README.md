@@ -67,6 +67,8 @@ not assigned architecture identifiers.
 | NIL-0038 | [The terminal below the console](NIL-0038-the-terminal-below-the-console.md) | Implemented for POSIX, interpreter-backed; refused on Windows and the refusal names itself |
 | NIL-0039 | [Checked text fields in binary records](NIL-0039-checked-byte-fields.md) | Implemented in the shared source library |
 | NIL-0093 | [Executable context is artifact self-description](NIL-0093-executable-context.md) | Implemented within the documented inspection profile |
+| NIL-0042 | [Executable notebooks and linked notes](NIL-0042-executable-notebooks.md) | Optional SDK companion, Linux development validation |
+| NIL-0043 | [Live notebook state](NIL-0043-live-notebook-state.md) | Ny and Matrix bindings across cells, Linux development validation |
 
 ## Retained Ny feature references
 

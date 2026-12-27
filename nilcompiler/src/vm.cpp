@@ -1420,6 +1420,40 @@ std::shared_ptr<VM::CheckpointState> VM::cloneCheckpointState(
   return result;
 }
 
+std::shared_ptr<const VM::CheckpointState> VM::saveNotebookBindings() {
+  // Only an empty operand stack at a top-level cell boundary is resumable.
+  // No return PC, pending exception or handler may point into the old code.
+  if (call_stack_.size() != 1 || call_stack_.front().fn_name != "main" ||
+      !stack_.empty() || pending_fault_ || !saved_faults_.empty() ||
+      !fault_regions_.empty() || gc_critical_depth_ || requested_exit_code_)
+    throw std::runtime_error("Notebook cell did not finish at a clean main boundary");
+  if (!databases_.empty() || !file_handles_.empty() || !file_locks_.empty() || !resolutions_.empty() ||
+      !socket_handles_.empty() || !keyring_operations_.empty() || !directory_listings_.empty())
+    throw std::runtime_error("Close open resources before the cell ends or run with --fresh");
+  gcCollect();
+  // The candidate will never run again. Exclude the module's constants and
+  // this request's arguments from the retained data budget.
+  constants_.clear();
+  args_.clear();
+  return cloneCheckpointState(*this, 16 * 1024 * 1024);
+}
+
+void VM::loadNotebookBindings(const CheckpointState &saved) {
+  // Clone all roots together. Mutating any alias in a failed cell must not
+  // touch committed values. The new main owns its own instruction range.
+  auto copy = cloneCheckpointState(saved, saved.max_bytes);
+  call_stack_.front().locals.swap(copy->call_stack_.front().locals);
+  globals_.swap(copy->globals_);
+  owned_scopes_.swap(copy->owned_scopes_);
+  heap_.swap(copy->heap_);
+  next_ptr_ = copy->next_ptr_;
+  next_file_handle_ = copy->next_file_handle_;
+  gc_threshold_ = copy->gc_threshold_;
+  alloc_count_ = copy->alloc_count_;
+  total_collections_ = copy->total_collections_;
+  total_allocated_bytes_ = copy->total_allocated_bytes_;
+}
+
 VM::Checkpoint VM::createCheckpoint(size_t max_bytes) const {
   validateCheckpointAdmission();
   return Checkpoint(cloneCheckpointState(*this, max_bytes));
