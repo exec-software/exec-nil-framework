@@ -1,4 +1,4 @@
-# NIL-0040: Hivemind Revision 1
+# NIL-0187: Hivemind Revision 1
 
 **Status:** Implemented in the development SDK. Verified on Linux x86-64.
 

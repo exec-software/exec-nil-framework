@@ -68,7 +68,7 @@ timing and ranks sites by instruction count. The live API accepts
 names and process identifiers out of a report, use
 `nilprofile --read run.json --summary --save totals.json`. Both the file
 and standard output receive just the aggregate export. Review the totals
-before sharing them. See [NIL-0182](../design/NIL-0182-counts-and-profile-summaries.md).
+before sharing them. See [NIL-0189](../design/NIL-0189-counts-and-profile-summaries.md).
 
 `--by-target` groups named Hivemind call sites by target spelling. With
 `--read after.json --compare before.json --by-target` it reports changes

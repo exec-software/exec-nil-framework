@@ -1,4 +1,4 @@
-# NIL-0181: Short-circuit graph conditions and call counts
+# NIL-0188: Short-circuit graph conditions and call counts
 
 **Status:** Implemented in the development SDK. Tested on Linux x86-64.
 
@@ -55,7 +55,7 @@ from 17,799 to 3,124. Total VM instructions fell from 119,534,140 to
 117,952,014. Both frames allocated 90 logical bytes and produced identical
 images. Elapsed times varied across repeated runs.
 
-The [Revision 1 workflow](NIL-0040-hivemind-revision-1.md) still applies
+The [Revision 1 workflow](NIL-0187-hivemind-revision-1.md) still applies
 when a checked edit preserves IDs. The Stillwater sample demonstrates
 both comparison methods. Run the following checks from a configured build.
 
