@@ -1,4 +1,6 @@
-# NIL-0186 — Framework repository addresses
+# NIL-0186: Framework repository addresses
+
+- **Status:** Implemented in SDK documentation and replay checks
 
 ## Context
 
