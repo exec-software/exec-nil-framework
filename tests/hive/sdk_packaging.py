@@ -12,7 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
-from hive_sdk import HIVE_ARCHIVE, HIVE_SOURCES, validate_hive_zip, write_hive_zip
+from hive_sdk import HIVE_ARCHIVE, HIVE_SOURCES, _archive, validate_hive_zip, write_hive_zip
 
 spec = importlib.util.spec_from_file_location("validator", ROOT / "scripts/validate-sdk.py")
 validator = importlib.util.module_from_spec(spec)
@@ -49,6 +49,7 @@ class HivePackagingTests(unittest.TestCase):
                         "graph.py",
                         "hvb.py",
                         "journal.py",
+                        "profile.py",
                         "recover.py",
                         "live.py",
                         "session.py",
@@ -129,8 +130,19 @@ assert _sdk_root() == Path.cwd()
             validator.validate_exact_layout(self.sdk, files, dirs, errors)
             return errors
 
+        profiler = self.sdk / validator.executable_name("nilprofile")
+        self.assertTrue(any("hive.zip" in error for error in check()))
+        previous = _archive({name: (ROOT / path).read_bytes() for name, path in HIVE_SOURCES.items()
+                             if name != "hive/profile.py"})
+        self.archive.write_bytes(previous)
+        self.assertTrue(any("expected Hivemind files" in error for error in check()))
+        profiler.unlink()
+        self.assertEqual(check(), [])
+        self.archive.unlink()
         self.assertEqual(check(), [])
         write_hive_zip(ROOT, self.archive)
+        self.assertTrue(any("expected Hivemind files" in error for error in check()))
+        profiler.touch(mode=0o755)
         self.assertEqual(check(), [])
         self.archive.write_bytes(b"invalid")
         self.assertTrue(any("hive.zip" in error for error in check()))

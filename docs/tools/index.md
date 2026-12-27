@@ -15,7 +15,8 @@ A complete SDK has the following top-level shape:
 ```text
 nilcompiler  nilinterpreter  nilassembler  nillinker
 nillsp       nildebugger     nilschema     nilagent
-nilbuild     aperture        niltest
+nilbuild     aperture        niltest       nilprofile
+hive.zip
 nillib/      nilstd/         docs/         manifest.json
 ```
 
@@ -36,9 +37,29 @@ step, so `nillib` is a source-independent distribution today, not yet a
 zero-recompilation module cache.
 
 Validation continues to accept earlier sealed `nil.sdk.v1` generations with
-the original nine commands, or ten with Aperture. New SDK builds require all
-eleven commands, including `niltest`, with their hashes and tool identities
-checked during packaging. Aperture retains its own preview version.
+nine, ten or eleven commands. New SDKs include twelve commands and a matching
+`hive.zip`. Packaging checks tool identities and hashes. Aperture retains
+its own preview version.
+
+## `nilprofile`
+
+Profile a trusted Hivemind, Ny or Matrix program in the VM. Python 3.8 or
+later must be on PATH. The report identifies Hivemind operations by
+function and stable node ID. Ny and Matrix locations use source lines.
+
+```sh
+nilprofile main.hvb --save run.json --limit 10
+nilprofile --read run.json --sort allocated
+nilprofile --read run.json --sort errors
+```
+
+Only the first command executes the program. Use a new capture file.
+Pass imports with `-I` and program arguments after `--`. The guest runs
+with strict bounds, EOF on standard input and normal file effects.
+The JSON report includes elapsed time between VM instructions, logical
+memory tracked by Aperture and counts of raises, rethrows and terminal
+VM errors. Handled faults are counted too. For the full schema and scope,
+see the **Profile graph nodes** section of `hive/README.md` in `hive.zip`.
 
 ## `aperture`
 

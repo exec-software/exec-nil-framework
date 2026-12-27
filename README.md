@@ -79,6 +79,8 @@ accepted set of sources. The [postcard demo](hive/samples/panel/drive.py)
 checks the same result on screen and at a graph probe. An optional
 [source journal](hive/README.md#recover-a-checked-source-revision) keeps
 accepted revisions available for offline export or a fresh VM.
+The SDK's [node profiler](hive/README.md#profile-graph-nodes) ranks time,
+logical allocations and faults by source location from a single VM run.
 
 ## The framework
 

@@ -333,6 +333,80 @@ The Stillwater experiment in `samples/island.py` uses the renderer's
 existing distance function to change a single edge shared by terrain
 and reflections.
 
+## Profile graph nodes
+
+`nilprofile` runs one trusted program in a separate NIL VM and writes a
+ranked JSON report to standard output. It uses the SDK's `hive.zip` and
+Python 3.8 or later on PATH. Use a new name for the full capture.
+
+```sh
+nilprofile demo.hvb --limit 5 --save run.json
+nilprofile --read run.json --sort allocated --limit 5
+nilprofile --read run.json --sort errors
+nilprofile --read run.json --function polynomial --sort instructions
+```
+
+The first command executes the program. The other three only read the
+capture. They need no source files or running VM. Pass `-I DIR` for imports,
+`--timeout 60` for a deadline in seconds per compile or run (default 180),
+and program arguments after `--`. Programs read EOF on standard input.
+Their output is discarded, and other effects such as file writes still
+occur. Use a private folder for saved profiles. They include file paths,
+function names and call targets. They omit application output, arguments,
+literal payloads, local values and fault messages. Capture files are
+limited to 64 MiB. The tool refuses to overwrite an existing report.
+
+A Hivemind location is `file`, `function`, `id` and `op`. Use the same
+function and ID with `python3 -m hive FILE FUNCTION ID --slice up` to
+inspect its inputs. Ny and Matrix locations retain their source file and
+line. Inline Hivemind keeps the graph file and node ID. Generated work
+without a source file appears as `<vm>`. Check `unresolved_graphs` for
+graphs that changed during capture or could not be indexed. Use
+`--graph-only` to show just resolved nodes.
+
+| Sort key | What the profiler counts |
+| --- | --- |
+| `time` | Elapsed nanoseconds between VM instruction boundaries. Includes blocking calls, scheduling and instrumentation. Excludes compilation. |
+| `instructions` | Executed VM instructions attributed to the site. One graph operation can lower to several instructions. |
+| `allocated`, `objects` | Cumulative logical allocation bytes or object count at the allocating site. |
+| `live`, `peak` | Logical bytes still held before teardown or the maximum held. A retained allocation alone does not establish a leak. |
+| `errors` | Raise events plus explicit rethrows plus terminal VM errors. One fault can produce several events. |
+| `raises`, `rethrows` | Source raises or rethrows separately, including handled faults. |
+
+The default limit is 10 rows. Choose 1 through 128. Memory and error
+rankings omit sites with zero activity. `total` counts matching locations,
+`truncated` signals more matches and `totals` covers the entire run.
+`untimed_instructions` counts the last dispatch when its interval would
+also include teardown and writing the memory report. Times are exclusive
+to the VM location being executed, so callees get their own time.
+
+Aperture tracks typed arrays, raw buffers and iterator payloads in the
+first opted-in VM. Runtime metadata, strings, allocator overhead, parallel
+workers and external libraries fall outside that measurement. Check
+`memory.site_limit_reached` at 4,096 distinct allocation sites and
+`memory.excluded_sessions` for other sessions. When several allocation
+kinds share a site and peak at different times, `peak_bytes` is the lower
+bound and `peak_upper_bytes` is the upper bound. The overall peak comes
+directly from Aperture.
+
+The CLI exits 0 for a successful program and 1 for a nonzero guest exit,
+an unhandled fault or a terminal VM error. Either produces a report.
+`status` is `completed`, `fault` or `error`, and `exit_code` records the
+guest result. Invalid options, compilation failures and capture errors
+exit 2 with a diagnostic on standard error. Offline reads preserve the
+reported program status.
+
+The Python API returns the complete capture for reuse in memory.
+
+```python
+from hive.profile import capture, rank
+
+run = capture("demo.hvb")
+slowest = rank(run, sort="time", graph_only=True, limit=3)
+allocations = rank(run, sort="allocated", limit=3)
+faults = rank(run, sort="errors", limit=3)
+```
+
 ## Wire contract
 
 The authoritative opcode list is `nilcompiler/src/hive_opcodes.def` in
