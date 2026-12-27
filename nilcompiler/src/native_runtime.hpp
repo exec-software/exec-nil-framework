@@ -68,6 +68,10 @@ std::int32_t nyrt_ui_v1_widget(const char *kind, std::int64_t parent, const char
     std::int64_t *value, const char **error) noexcept;
 std::int32_t nyrt_ui_v1_grid_attach(std::int64_t grid, std::int64_t child, std::int64_t column, std::int64_t row, std::int64_t column_span, std::int64_t row_span,
     std::int64_t *value, const char **error) noexcept;
+std::int32_t nyrt_ui_v1_place_widget(std::int64_t area, std::int64_t child, std::int64_t x, std::int64_t y, std::int64_t width, std::int64_t height,
+    std::int64_t *value, const char **error) noexcept;
+std::int32_t nyrt_ui_v1_raise_widget(std::int64_t child,
+    std::int64_t *value, const char **error) noexcept;
 std::int32_t nyrt_ui_v1_set_text(std::int64_t handle, const char *text,
     std::int64_t *value, const char **error) noexcept;
 std::int32_t nyrt_ui_v1_set_image(std::int64_t handle, const char *path,

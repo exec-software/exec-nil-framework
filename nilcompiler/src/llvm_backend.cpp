@@ -9982,6 +9982,8 @@ int NativeCodegen::executeJIT(const std::vector<std::string> &program_args) {
   expose_runtime_symbol("nyrt_ui_v1_window", &nyrt_ui_v1_window);
   expose_runtime_symbol("nyrt_ui_v1_widget", &nyrt_ui_v1_widget);
   expose_runtime_symbol("nyrt_ui_v1_grid_attach", &nyrt_ui_v1_grid_attach);
+  expose_runtime_symbol("nyrt_ui_v1_place_widget", &nyrt_ui_v1_place_widget);
+  expose_runtime_symbol("nyrt_ui_v1_raise_widget", &nyrt_ui_v1_raise_widget);
   expose_runtime_symbol("nyrt_ui_v1_set_text", &nyrt_ui_v1_set_text);
   expose_runtime_symbol("nyrt_ui_v1_set_image", &nyrt_ui_v1_set_image);
   expose_runtime_symbol("nyrt_ui_v1_set_string", &nyrt_ui_v1_set_string);

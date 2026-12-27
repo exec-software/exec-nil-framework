@@ -148,6 +148,35 @@ one cell. `attach-grid` validates the new rectangle against existing child
 rectangles. When rearranging a grid, choose an order that does not temporarily
 overlap another child.
 
+### Overlapping panels on Linux
+
+Use a free area when the application controls each panel's rectangle. The area
+expands in both directions by default. Windows and macOS return a checked
+error for these operations.
+
+| Matrix operation | Ny spelling | Result |
+| --- | --- | --- |
+| `create-free-area(parent)` | `create_free_area` | `Result<Widget,text>` |
+| `place-widget(area, child, x, y, width, height)` | `place_widget` | `Result<boolean,text>` |
+| `raise-widget(child)` | `raise_widget` | `Result<boolean,text>` |
+
+Create each panel directly under the area. A child stays hidden until placed.
+The origin is the top left of the area. Positions range from −65535 through
+65535 and sizes from 1 through 65535 in logical pixels. The area clips its
+children. A panel clips its contents even if a control requests more space.
+After layout, `widget-width` and `widget-height` report the panel frame's size.
+An invalid placement leaves the previous rectangle and visibility intact.
+
+Later children initially appear above earlier ones. Move or resize with another
+placement. Raise a placed child to draw it on top and receive pointer input at
+overlapping points. Neither operation transfers keyboard focus. To mount a
+WebView, place an empty row or column and use it as the dedicated mount slot.
+Use `focus-widget` on that slot when the application wants to transfer focus.
+Hiding and showing a panel preserves its placement.
+
+See the [Ny example](../../tests/ui/gtk_free_area.ny) and
+[design decision](../design/NIL-0047-hosted-free-area.md).
+
 ### Text areas
 
 A text area wraps long lines and scrolls vertically. `widget-text` and change
@@ -209,11 +238,13 @@ moves the value inside it.
 | `create-menu-check(menu, label, shortcut)` | `Result<Widget,text>`; an item with a check mark, which behaves as a checkbox. |
 
 `create-separator` with a menu as its parent divides its items. A shortcut is
-`Ctrl+`, `Shift+` and `Alt+` in that order, then a letter or digit, `F1` to
-`F12` or `Delete`; a letter or digit needs `Ctrl+` or `Alt+`. An empty shortcut
-means none, and two items of one window cannot share one. Menus have no layout:
-only their text, sensitivity, checked state and shortcut can change. Menus
-cannot contain menus.
+made of optional modifiers `Ctrl+`, `Shift+` and `Alt+` in that order, followed
+by a letter, digit, `Left`, `Right`, `F1` to `F12`, `Delete` or `Escape`.
+Letters, digits and arrows require `Ctrl+` or `Alt+`. An empty shortcut means
+none. Two items in one window cannot share a shortcut. GTK gives the window's
+registered commands priority over the focused control, including a WebView.
+Bind only keys the host should handle. Menus support text, sensitivity,
+checked state and shortcuts. They cannot contain menus.
 
 ### Dialogs
 

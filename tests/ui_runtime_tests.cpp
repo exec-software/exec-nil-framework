@@ -299,7 +299,156 @@ void event_overflow_tests(ny::ui::Context &context) {
   ok(context.close(quiet));
 }
 
+template <typename Ready>
+void await_layout(ny::ui::Context &ui, std::int64_t window, Ready ready, const char *message) {
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+  do {
+    require(ok(ui.poll(window)) == 0, "layout changes must not synthesize control events");
+    if (ready()) return;
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  } while (std::chrono::steady_clock::now() < deadline);
+  throw std::runtime_error(message);
+}
+
+void free_area_tests(ny::ui::Context &ui) {
+  const auto window = ok(ui.window("Free area geometry", 480, 320));
+  const auto area = ok(ui.widget("free_area", window, ""));
+  require(ok(ui.read_number(area, "kind")) == 21, "free area kind code");
+  ok(ui.set_number(area, "vexpand", 1));
+  const auto panel = ok(ui.widget("column", area, ""));
+  const auto image = ok(ui.widget("image", panel, "Oversized request"));
+  ok(ui.set_number(image, "request_width", 800));
+  ok(ui.set_number(image, "request_height", 600));
+  const auto sibling = ok(ui.widget("row", area, ""));
+  const auto toggle = ok(ui.widget("checkbox", sibling, "Keep alive"));
+  require(ok(ui.read_number(panel, "parent")) == area, "free area owns its direct child");
+  rejected(ui.set_number(area, "spacing", 2), "spacing");
+  rejected(ui.place_widget(window, area, 0, 0, 10, 10), "free area");
+  rejected(ui.place_widget(area, image, 0, 0, 10, 10), "free area");
+  rejected(ui.raise_widget(image), "free area");
+  ny::ui::Context other;
+  rejected(other.place_widget(area, panel, 0, 0, 10, 10), "foreign");
+  rejected(other.raise_widget(panel), "foreign");
+  for (auto coordinate : {-65536LL, 65536LL, 0x100000001LL}) {
+    rejected(ui.place_widget(area, panel, coordinate, 0, 10, 10), "coordinates");
+    rejected(ui.place_widget(area, panel, 0, coordinate, 10, 10), "coordinates");
+  }
+  for (auto size : {-1LL, 0LL, 65536LL, 0x100000001LL}) {
+    rejected(ui.place_widget(area, panel, 0, 0, size, 10), "coordinates");
+    rejected(ui.place_widget(area, panel, 0, 0, 10, size), "coordinates");
+  }
+  // Exercise the inclusive limits before mapping, without drawing a huge surface.
+  ok(ui.place_widget(area, sibling, -65535, 65535, 1, 65535));
+  ok(ui.place_widget(area, sibling, 65535, -65535, 65535, 1));
+  ok(ui.place_widget(area, sibling, 16, 12, 190, 56));
+  ok(ui.set_number(panel, "visible", 1));
+  ok(ui.set_number(window, "visible", 1));
+  await_layout(ui, window, [&] { return ok(ui.read_number(sibling, "width")) == 190; },
+      "free area did not allocate a placed sibling");
+  require(!ok(ui.read_number(panel, "effective_visible")) && !ok(ui.read_number(image, "effective_visible")),
+      "a failed placement must not expose an unplaced subtree");
+  ok(ui.set_number(panel, "visible", 0));
+  ok(ui.place_widget(area, panel, -7, -5, 174, 89));
+  require(!ok(ui.read_number(panel, "effective_visible")), "placement preserves explicit hiding");
+  ok(ui.set_number(panel, "visible", 1));
+  const auto allocated = [&](int width, int height) {
+    return ok(ui.read_number(panel, "width")) == width && ok(ui.read_number(panel, "height")) == height;
+  };
+  await_layout(ui, window, [&] { return allocated(174, 89); },
+      "a descendant's minimum request must not enlarge a placed panel");
+  ok(ui.place_widget(area, panel, 16, 12, 131, 74));
+  rejected(ui.place_widget(area, panel, 0, 0, 0, 70), "coordinates");
+  await_layout(ui, window, [&] { return allocated(131, 74); },
+      "a rejected placement must preserve the last accepted rectangle");
+  ok(ui.destroy_widget(panel));
+  rejected(ui.raise_widget(panel), "closed");
+  rejected(ui.place_widget(area, panel, 0, 0, 10, 10), "closed");
+  rejected(ui.read_number(image, "width"), "closed");
+  ok(ui.activate(toggle));
+  const auto snapshot = wait_event(ui, window);
+  require(ok(ui.event_number(snapshot, "target")) == toggle, "surviving free-area sibling still dispatches");
+  ok(ui.destroy_widget(area));
+  rejected(ui.release_event(snapshot), "snapshot");
+  rejected(ui.raise_widget(sibling), "closed");
+  ok(ui.close(window));
+}
+
 #ifdef NIL_UI_MOUNT_FIXTURE
+template <typename Function>
+Function gtk_observer_symbol(void *library, const char *name) {
+  const auto symbol = reinterpret_cast<Function>(dlsym(library, name));
+  require(symbol != nullptr, std::string("missing GTK observer symbol ") + name);
+  return symbol;
+}
+
+void mounted_free_area_tests() {
+  ny::ui::Context ui;
+  ny::webview::Context first, second;
+  const auto host = ok(ui.window("Free area mounted focus", 400, 240));
+  const auto area = ok(ui.widget("free_area", host, ""));
+  ok(ui.set_number(area, "vexpand", 1));
+  const auto mount = [&](ny::webview::Context &views, std::int64_t slot) {
+    const auto configured = views.configure(NIL_UI_MOUNT_FIXTURE);
+    require(bool(configured), configured.error);
+    const auto child = views.mount(ui, slot);
+    require(bool(child), child.error);
+    require(bool(views.show(child.number)), "show child mounted under free area");
+    ok(ui.place_widget(area, slot, 10, 10, 220, 64));
+    return child.number;
+  };
+  const auto back = ok(ui.widget("column", area, ""));
+  const auto back_view = mount(first, back);
+  const auto front = ok(ui.widget("column", area, ""));
+  const auto front_view = mount(second, front);
+  ok(ui.set_number(host, "visible", 1));
+  await_layout(ui, host, [&] {
+    return ok(ui.read_number(back, "width")) == 220 && ok(ui.read_number(front, "height")) == 64;
+  }, "overlapping mounted children must receive their requested allocations");
+  ok(ui.set_number(back, "focus", 1));
+
+  // Ask GTK which of the two overlapping entries would receive a pointer
+  // event. No input is injected. Run before other test windows are created.
+  require(UiRegistryObserver().count() == 1, "expected just the mounted test window");
+  std::unique_ptr<void, int (*)(void *)> gtk(dlopen("libgtk-4.so.1", RTLD_NOLOAD | RTLD_NOW), dlclose);
+  require(bool(gtk), "observe the already loaded GTK provider");
+  const auto list = gtk_observer_symbol<void *(*)()>(gtk.get(), "gtk_window_get_toplevels");
+  const auto item = gtk_observer_symbol<void *(*)(void *, unsigned)>(gtk.get(), "g_list_model_get_item");
+  const auto unref = gtk_observer_symbol<void (*)(void *)>(gtk.get(), "g_object_unref");
+  const auto child = gtk_observer_symbol<void *(*)(void *)>(gtk.get(), "gtk_window_get_child");
+  const auto pick = gtk_observer_symbol<void *(*)(void *, double, double, int)>(gtk.get(), "gtk_widget_pick");
+  std::unique_ptr<void, void (*)(void *)> window(item(list(), 0), unref);
+  require(bool(window), "observe mounted test window");
+  const auto target = [&] { return pick(child(window.get()), 50, 24, 0); };
+  const auto initial = target();
+  require(initial != nullptr, "mounted child must accept pointer input");
+  ok(ui.raise_widget(back));
+  ok(ui.raise_widget(back));
+  await_layout(ui, host, [&] {
+    const auto raised = target();
+    return raised && raised != initial;
+  }, "raising the lower mounted child must change the GTK pointer target");
+  require(ok(ui.read_number(back, "focus")) == 1, "raising a focused mount preserves keyboard focus");
+  // A minimum-size entry may extend beyond its narrow frame. It must no
+  // longer win hit testing outside the clip. Re-expanding keeps it on top.
+  ok(ui.place_widget(area, back, 34, 10, 6, 64));
+  await_layout(ui, host, [&] {
+    return ok(ui.read_number(back, "width")) == 6 && target() == initial;
+  }, "a clipped mount must let the underlying child receive outside clicks");
+  ok(ui.place_widget(area, back, 10, 10, 220, 64));
+  await_layout(ui, host, [&] {
+    return ok(ui.read_number(back, "width")) == 220 && target() && target() != initial;
+  }, "resizing a mount must preserve its stacking order");
+  ok(ui.raise_widget(front));
+  await_layout(ui, host, [&] { return target() == initial; },
+      "raising the other child must restore the original GTK pointer target");
+  require(ok(ui.read_number(back, "focus")) == 1, "raising a sibling must not steal focus");
+  ok(ui.destroy_widget(back));
+  require(!first.show(back_view) && bool(second.show(front_view)), "destroying one panel closes only its mounted child");
+  ok(ui.set_number(front, "focus", 1));
+  ok(ui.close(host));
+  require(!second.show(front_view), "closing the window closes the surviving mount");
+}
+
 void mounted_focus_tests() {
   ny::ui::Context ui;
   ny::webview::Context views;
@@ -334,7 +483,11 @@ void mounted_focus_tests() {
 
 void display_tests() {
   require(ny::ui::available(), "GTK 4 provider is required for --display tests");
+#ifdef NIL_UI_MOUNT_FIXTURE
+  mounted_free_area_tests();
+#endif
   ny::ui::Context context;
+  free_area_tests(context);
   auto window = ok(context.window("NIL UI provider contract", 420, 320));
   require(window > 0, "window must have a nonzero handle");
   require(ok(context.read_number(window, "visible")) == 0, "window must start hidden");

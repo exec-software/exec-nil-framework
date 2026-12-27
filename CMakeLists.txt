@@ -975,6 +975,16 @@ if(BUILD_TESTING)
                 --lifecycle-test $<TARGET_FILE:nil_ui_lifecycle_tests>
                 --llvm "${NIL_ENABLE_LLVM}" ${NIL_UI_DISPLAY_CONTROLS_ARGS} ${NIL_UI_DISPLAY_APPKIT_ARGS})
         set_tests_properties(nil.ui-display PROPERTIES LABELS "ui;routes" SKIP_RETURN_CODE 77 TIMEOUT "${NIL_UI_DISPLAY_TIMEOUT}")
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            add_test(NAME nil.ui-free-area
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/ui_free_area_contract.py"
+                    --xvfb "${NIL_UI_XVFB}" --compiler $<TARGET_FILE:nilcompiler>
+                    --interpreter $<TARGET_FILE:nilinterpreter>
+                    --sdk "${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src"
+                    --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/ui/gtk_free_area.ny"
+                    --llvm "${NIL_ENABLE_LLVM}")
+            set_tests_properties(nil.ui-free-area PROPERTIES LABELS "ui;routes" SKIP_RETURN_CODE 77 TIMEOUT 180)
+        endif()
         if(TARGET nil_game_runtime_tests)
             add_test(NAME nil.game-display
                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/game_display_contract.py"

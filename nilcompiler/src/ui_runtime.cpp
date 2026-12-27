@@ -43,7 +43,7 @@ using AsyncCallback = void (*)(void *, GAsyncResult *, void *);
 constexpr unsigned no_position = 0xffffffffu;
 constexpr int accessible_label = 4, purpose_password = 8, modal_with_parent = 3;
 constexpr int message_info = 0, message_question = 2, buttons_ok = 1, buttons_ok_cancel = 5;
-constexpr int response_accept = -3, response_ok = -5, chooser_open = 0, chooser_save = 1, scope_global = 2;
+constexpr int response_accept = -3, response_ok = -5, chooser_open = 0, chooser_save = 1, phase_capture = 1;
 // GtkTextIter is a caller-allocated value of 80 bytes whose fields are private.
 struct GtkTextIter { alignas(16) unsigned char storage[256]; };
 enum GtkOrientation { horizontal = 0, vertical = 1 };
@@ -54,6 +54,9 @@ using TickCallback = int (*)(GtkWidget *, void *, void *);
 enum ConnectFlags { connect_default = 0 };
 enum ScrollPolicy { scroll_automatic = 1, scroll_never = 2, scroll_external = 3 };
 enum WrapMode { wrap_word_char = 3 };
+enum Overflow { overflow_hidden = 1 };
+// GdkRectangle is a public GTK value type, in logical pixels.
+struct Rectangle { int x, y, width, height; };
 
 
 
@@ -149,7 +152,7 @@ struct Api {
   X(GtkWidget *, gtk_popover_menu_bar_new_from_model, (GMenuModel *)) \
   X(void, gtk_popover_menu_bar_set_menu_model, (GtkWidget *, GMenuModel *)) \
   X(GtkEventController *, gtk_shortcut_controller_new, ()) \
-  X(void, gtk_shortcut_controller_set_scope, (GtkEventController *, int)) \
+  X(void, gtk_event_controller_set_propagation_phase, (GtkEventController *, int)) \
   X(void, gtk_shortcut_controller_add_shortcut, (GtkEventController *, GtkShortcut *)) \
   X(GtkShortcut *, gtk_shortcut_new, (void *, void *)) \
   X(void *, gtk_shortcut_trigger_parse_string, (const char *)) \
@@ -201,6 +204,12 @@ struct Api {
   X(GtkWidget *, gtk_overlay_new, ()) \
   X(void, gtk_overlay_set_child, (GtkOverlay *, GtkWidget *)) \
   X(void, gtk_overlay_add_overlay, (GtkOverlay *, GtkWidget *)) \
+  X(void, gtk_overlay_remove_overlay, (GtkOverlay *, GtkWidget *)) \
+  X(void, gtk_widget_set_overflow, (GtkWidget *, Overflow)) \
+  X(void, gtk_widget_queue_allocate, (GtkWidget *)) \
+  X(void, gtk_widget_insert_before, (GtkWidget *, GtkWidget *, GtkWidget *)) \
+  X(void *, g_object_get_data, (void *, const char *)) \
+  X(void, g_object_set_data_full, (void *, const char *, void *, DestroyNotify)) \
   X(void, gtk_text_view_set_left_margin, (GtkTextView *, int)) \
   X(void, gtk_text_view_set_right_margin, (GtkTextView *, int)) \
   X(void, gtk_text_view_set_top_margin, (GtkTextView *, int)) \
@@ -266,12 +275,26 @@ struct Api {
 };
 
 Api &api() { static Api *value = new Api; return *value; }
+
+// Keep allocation data with the GTK frame. Layout may run during teardown
+// as the backing NIL handles and their Context are being retired.
+constexpr auto rectangle_key = "nil-ui-free-rectangle";
+Rectangle *frame_rectangle(GtkWidget *frame) noexcept {
+  return static_cast<Rectangle *>(api().g_object_get_data(frame, rectangle_key));
+}
+int position_frame(GtkOverlay *, GtkWidget *frame, Rectangle *allocation, void *) noexcept {
+  auto *rect = frame_rectangle(frame);
+  if (!rect || !rect->width) return 0;
+  *allocation = *rect;
+  return 1;
+}
 } // namespace
 
 struct Context::Impl : std::enable_shared_from_this<Impl> {
   struct Node {
     Kind kind;
     GtkWidget *object = nullptr;
+    GtkWidget *frame = nullptr; // Direct free area children only. Owned by the GTK tree.
     GtkWidget *root = nullptr; // Auto-column of a window or scroll area, owned by GTK's parent tree.
     GtkWidget *view = nullptr; // A text area's GtkTextView, or an image's GtkPicture, inside the node's object.
     GtkWidget *sizer = nullptr; // An image's empty child which alone determines its size.
@@ -437,7 +460,10 @@ struct Context::Impl : std::enable_shared_from_this<Impl> {
     if (shortcut.shift) result += "<Shift>";
     if (shortcut.alt) result += "<Alt>";
     if (shortcut.key == Shortcut::erase) return result + "Delete";
-    if (shortcut.key > Shortcut::function) return result + "F" + std::to_string(shortcut.key - Shortcut::function);
+    if (shortcut.key == Shortcut::escape) return result + "Escape";
+    if (shortcut.key == Shortcut::left) return result + "Left";
+    if (shortcut.key == Shortcut::right) return result + "Right";
+    if (const int number = shortcut.function_number()) return result + "F" + std::to_string(number);
     const char key = static_cast<char>(shortcut.key);
     return result + (key >= 'A' && key <= 'Z' ? static_cast<char>(key - 'A' + 'a') : key);
   }
@@ -470,7 +496,9 @@ struct Context::Impl : std::enable_shared_from_this<Impl> {
     auto &a = api();
     if (window.shortcuts) a.gtk_widget_remove_controller(window.object, window.shortcuts);
     window.shortcuts = a.gtk_shortcut_controller_new();
-    a.gtk_shortcut_controller_set_scope(window.shortcuts, scope_global);
+    // Capture explicitly registered commands at the owning window before
+    // a focused editor or WebView can treat the same keys as local input.
+    a.gtk_event_controller_set_propagation_phase(window.shortcuts, phase_capture);
     auto *bar = a.g_menu_new();
     for (const auto &[menu_id, menu] : nodes) {
       if (menu.kind != Kind::menu || menu.window != handle) continue;
@@ -813,7 +841,17 @@ Result Context::widget(const std::string &kind, std::int64_t parent, const std::
     node.kind = kind == "column" ? Kind::column : Kind::row;
     node.object = a.gtk_box_new(kind == "column" ? vertical : horizontal, 0);
   } else if (kind == "grid") { node.kind = Kind::grid; node.object = a.gtk_grid_new(); }
-  else if (kind == "label") {
+  else if (named == Kind::free_area) {
+    node.kind = named;
+    node.object = a.gtk_overlay_new();
+    if (node.object) {
+      a.gtk_widget_set_overflow(node.object, overflow_hidden);
+      a.gtk_widget_set_hexpand(node.object, 1);
+      a.gtk_widget_set_vexpand(node.object, 1);
+      a.g_signal_connect_data(node.object, "get-child-position", reinterpret_cast<Callback>(&position_frame),
+                              nullptr, nullptr, connect_default);
+    }
+  } else if (kind == "label") {
     node.kind = Kind::label; node.object = a.gtk_label_new(label.c_str());
     // GTK centers a label in a wide cell; every other provider starts at the edge.
     if (node.object) a.gtk_label_set_xalign(reinterpret_cast<GtkLabel *>(node.object), 0);
@@ -973,7 +1011,20 @@ Result Context::widget(const std::string &kind, std::int64_t parent, const std::
       if (action) a.g_simple_action_set_enabled(reinterpret_cast<GSimpleAction *>(stored.object), impl_->item_enabled(stored));
     } else if (owner->kind == Kind::grid)
       a.gtk_grid_attach(reinterpret_cast<GtkGrid *>(owner->object), stored.object, 0, static_cast<int>(stored.placement.row), 1, 1);
-    else a.gtk_box_append(reinterpret_cast<GtkBox *>(Impl::content(*owner)), stored.object);
+    else if (owner->kind == Kind::free_area) {
+      // Overlay children don't contribute to their parent's minimum. A second
+      // overlay provides an exact clip and hit target even if a control or a
+      // mounted native child needs more space than the allotted rectangle.
+      auto rect = std::make_unique<Rectangle>();
+      stored.frame = a.gtk_overlay_new();
+      if (!stored.frame) throw std::runtime_error("GTK could not create a free area frame");
+      a.g_object_set_data_full(stored.frame, rectangle_key, rect.release(),
+                               [](void *data) { delete static_cast<Rectangle *>(data); });
+      a.gtk_widget_set_visible(stored.frame, 0);
+      a.gtk_widget_set_overflow(stored.frame, overflow_hidden);
+      a.gtk_overlay_add_overlay(reinterpret_cast<GtkOverlay *>(stored.frame), stored.object);
+      a.gtk_overlay_add_overlay(reinterpret_cast<GtkOverlay *>(owner->object), stored.frame);
+    } else a.gtk_box_append(reinterpret_cast<GtkBox *>(Impl::content(*owner)), stored.object);
     impl_->text_bytes += label.size();
   } catch (...) {
     auto found = impl_->nodes.find(handle);
@@ -982,6 +1033,39 @@ Result Context::widget(const std::string &kind, std::int64_t parent, const std::
     return failure("widget allocation failed");
   }
   return success(handle);
+}
+
+Result Context::place_widget(std::int64_t area, std::int64_t child, std::int64_t x,
+                             std::int64_t y, std::int64_t width, std::int64_t height) {
+  if (!impl_) return failure("context allocation failed");
+  if (auto result = impl_->check(); !result) return result;
+  auto *parent = impl_->find(area); auto *node = impl_->find(child);
+  if (!parent || !node) return Impl::bad_handle();
+  if (parent->kind != Kind::free_area || node->parent != area || !node->frame)
+    return failure("place_widget requires a direct child of the specified free area");
+  if (x < -65535 || x > 65535 || y < -65535 || y > 65535 ||
+      width < 1 || width > 65535 || height < 1 || height > 65535)
+    return failure("free area coordinates must be within -65535..65535 and sizes within 1..65535");
+  auto &a = api();
+  *frame_rectangle(node->frame) = {static_cast<int>(x), static_cast<int>(y),
+                                   static_cast<int>(width), static_cast<int>(height)};
+  a.gtk_widget_set_visible(node->frame, a.gtk_widget_get_visible(node->object));
+  a.gtk_widget_queue_allocate(parent->object);
+  return success();
+}
+
+Result Context::raise_widget(std::int64_t child) {
+  if (!impl_) return failure("context allocation failed");
+  if (auto result = impl_->check(); !result) return result;
+  auto *node = impl_->find(child);
+  if (!node) return Impl::bad_handle();
+  if (!node->frame || !frame_rectangle(node->frame)->width)
+    return failure("raise_widget requires a placed direct child of a free area");
+  auto &a = api();
+  // Reorder in place. Removing then re-adding would unmap a focused WebView.
+  if (a.gtk_widget_get_next_sibling(node->frame))
+    a.gtk_widget_insert_before(node->frame, impl_->nodes.at(node->parent).object, nullptr);
+  return success();
 }
 
 Result Context::grid_attach(std::int64_t grid, std::int64_t child, std::int64_t column,
@@ -1282,7 +1366,7 @@ Result Context::set_number(std::int64_t handle, const std::string &property, std
   if (size && (node->kind != Kind::window || value < 1 || value > 16384)) return failure("width and height are window properties between 1 and 16384");
   if (property == "checked" && !has_checked(node->kind)) return failure(checked_error);
   if (property == "checked" && node->kind == Kind::radio && !value) return failure("choose another radio button to clear this one");
-  if (property == "spacing" && !container(node->kind)) return failure(spacing_error);
+  if (property == "spacing" && (!container(node->kind) || node->kind == Kind::free_area)) return failure(spacing_error);
   node->properties[property] = value;
   if (property == "margin")
     for (const auto *side : {"margin_start", "margin_end", "margin_top", "margin_bottom"}) node->properties[side] = value;
@@ -1292,6 +1376,7 @@ Result Context::set_number(std::int64_t handle, const std::string &property, std
     if (value && node->kind == Kind::window) impl_->rebuild_menus(handle, *node);
     if (value && node->kind == Kind::window) a.gtk_window_present(reinterpret_cast<GtkWindow *>(node->object));
     else a.gtk_widget_set_visible(node->object, number);
+    if (node->frame) a.gtk_widget_set_visible(node->frame, number && frame_rectangle(node->frame)->width);
   } else if (property == "sensitive") a.gtk_widget_set_sensitive(node->object, number);
   else if (property == "hexpand") a.gtk_widget_set_hexpand(node->object, number);
   else if (property == "vexpand") a.gtk_widget_set_vexpand(node->object, number);
@@ -1348,7 +1433,8 @@ Result Context::read_number(std::int64_t handle, const std::string &property) {
   }
   if (property == "width" || property == "height") {
     if (node->kind == Kind::window && !a.gtk_widget_get_realized(node->object)) return success(node->properties.at(property));
-    return success(property == "width" ? a.gtk_widget_get_width(node->object) : a.gtk_widget_get_height(node->object));
+    auto *allocation = node->frame ? node->frame : node->object;
+    return success(property == "width" ? a.gtk_widget_get_width(allocation) : a.gtk_widget_get_height(allocation));
   }
   if (property == "spacing" && !container(node->kind)) return failure(spacing_error);
   if (property == "scroll_y" || property == "scroll_max") {
@@ -1475,6 +1561,8 @@ Result Context::destroy_widget(std::int64_t handle) {
         a.g_action_map_remove_action(reinterpret_cast<GActionMap *>(window.actions), Impl::action_name(id).c_str());
   } else if (parent->kind == Kind::grid)
     a.gtk_grid_remove(reinterpret_cast<GtkGrid *>(parent->object), node->object);
+  else if (node->frame)
+    a.gtk_overlay_remove_overlay(reinterpret_cast<GtkOverlay *>(parent->object), node->frame);
   else
     a.gtk_box_remove(reinterpret_cast<GtkBox *>(Impl::content(*parent)), node->object);
   // Each registered node owns a reference independent of the parent tree.
