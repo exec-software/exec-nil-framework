@@ -1,6 +1,6 @@
 # NIL Framework design records
 
-Design records describe the shared framework and its Ny and Matrix front ends.
+Design records describe the shared framework and its Ny, Matrix and Hivemind front ends.
 A design document is not evidence that its command, protocol, or package ships.
 Each record states its implementation status and distinguishes current source
 paths from future work.
@@ -66,6 +66,7 @@ not assigned architecture identifiers.
 | NIL-0036 | [A multi-payload variant binds a tuple that cannot be read](NIL-0036-multi-payload-variant-patterns.md) | Proposed; nothing shipped |
 | NIL-0038 | [The terminal below the console](NIL-0038-the-terminal-below-the-console.md) | Implemented for POSIX, interpreter-backed; refused on Windows and the refusal names itself |
 | NIL-0039 | [Tree matching constructors in the Hivemind authoring library](NIL-0039-tree-matching-constructors.md) | Implemented in `hive/hvb.py`; no wire or compiler change |
+| NIL-0040 | [Hivemind Revision 1](NIL-0040-hivemind-revision-1.md) | Implemented in the development SDK. Live profiling requires a POSIX host. |
 | NIL-0093 | [Executable context is artifact self-description](NIL-0093-executable-context.md) | Implemented within the documented inspection profile |
 | NIL-0180 | [Unsigned scalar widths are first-class](NIL-0180-unsigned-scalar-widths.md) | Implemented for u8, u16, u32 and u64; u64 text above 2^63 is a recorded limit |
 
