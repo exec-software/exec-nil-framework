@@ -9,9 +9,9 @@ Framework `93515c3` passed 87 filesystem checks on Linux and each Mac and
 90 on Windows. The language checks covered eight successful observations,
 four wrong-type refusals, two interpreter byte-text cases and six native
 refusals under the November contract. The LLVM-disabled jobs alone could
-not establish the native result. [Both Macs passed the native campaign](https://github.com/exec-software/exec-nil-framework/actions/runs/43162404951).
+not establish the native result. [Both Macs passed the native campaign](https://github.com/exec-software/exec-nilf/actions/runs/43162404951).
 
-At web `4bcb43f`, the [four-host run](https://github.com/exec-software/exec-nil-framework-web/actions/runs/43162279298)
+At web `4bcb43f`, the [four-host run](https://github.com/exec-software/exec-nilf-web/actions/runs/43162279298)
 recorded 1,128 unit, 16 oracle, 38 wire and 15 static checks per host.
 Byte-exact CSS fixtures required LF checkout. The Windows timeout oracle
 accepted Winsock closure 10053 only within the 19–25 second window after

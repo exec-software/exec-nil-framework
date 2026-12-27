@@ -13,7 +13,7 @@ A separate IPC discovery limit surfaced during a fresh complete run.
 
 Linux `1bdbd3a` passed 636 of 639 local checks. Two PostgreSQL checks and
 one display check skipped. The installed project suite passed 97 checks
-per library form. The [hosted run](https://github.com/exec-software/exec-nil-framework/actions/runs/47267585327)
+per library form. The [hosted run](https://github.com/exec-software/exec-nilf/actions/runs/47267585327)
 passed 639 LLVM-enabled tests, 487 with 145 expected skips without LLVM,
 and 216 editor tests plus the production build. This was a Linux development
 candidate with no change to SDK activation or other platform qualification.

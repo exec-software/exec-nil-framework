@@ -55,8 +55,8 @@ and no exclusions. Editor results using build-tree tools are distinguished from
 results using an installed SDK.
 
 Installed desktop/editor coverage is complete on both Mac architectures:
-[ARM run 43146638765](https://github.com/exec-software/exec-nil-framework/actions/runs/43146638765)
-and [Intel run 43149252918](https://github.com/exec-software/exec-nil-framework/actions/runs/43149252918).
+[ARM run 43146638765](https://github.com/exec-software/exec-nilf/actions/runs/43146638765)
+and [Intel run 43149252918](https://github.com/exec-software/exec-nilf/actions/runs/43149252918).
 The first Intel editor attempt timed out after 25 groups. With task lifecycle
 diagnostics added, all 88 groups pass using unchanged SDK bytes and deadlines;
 the Ny VM project group takes 161.171 seconds of its 180-second allowance.
@@ -85,7 +85,7 @@ bounded allowances that reflect toolchain fingerprinting work. Explicit short
 process/error deadlines remain unchanged. The complete 21-contract campaign at
 `eca43f1` passes on both architectures, including project build/run and tool
 discovery, with four desktop DAP sessions and all 88 editor groups
-([run 43141540789](https://github.com/exec-software/exec-nil-framework/actions/runs/43141540789)).
+([run 43141540789](https://github.com/exec-software/exec-nilf/actions/runs/43141540789)).
 These results supplement the unchanged SDK; the original failed reports remain
 failed. The ELF-only freestanding executable fixture remains an explicit
 format-specific skip. Actual Mach-O archives separately pass import validation.
@@ -93,7 +93,7 @@ format-specific skip. Actual Mach-O archives separately pass import validation.
 The next campaign at `59ffa97` adds mixed-source/native SDK packaging, including
 the destination-access regression: all 22 selected CTests, four desktop DAP
 sessions and all 88 editor groups pass per Mac architecture
-([run 43148956133](https://github.com/exec-software/exec-nil-framework/actions/runs/43148956133)).
+([run 43148956133](https://github.com/exec-software/exec-nilf/actions/runs/43148956133)).
 The exact pinned thirteen-test packaging invocation passes; its original JUnit
 output retains only eight complete result lines because CTest truncates passing
 output at 1,024 bytes. Future runs retain a bounded 64 KiB per SDK/project test.

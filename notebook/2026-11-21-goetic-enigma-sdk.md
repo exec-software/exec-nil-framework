@@ -19,7 +19,7 @@ extending the deadline.
   test discovery and was excluded.
 - Each of four host families ran 18 interpreter contracts and 32 fixture
   routes. Both macOS architectures also completed 88 editor groups.
-  [The macOS campaign](https://github.com/exec-software/exec-nil-framework/actions/runs/44876499033)
+  [The macOS campaign](https://github.com/exec-software/exec-nilf/actions/runs/44876499033)
   tested the integration merge.
 
 The Windows checks at this point verified an explicit unsupported result

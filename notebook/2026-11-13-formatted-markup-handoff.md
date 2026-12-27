@@ -6,7 +6,7 @@ compact rendering, dynamic attribute sets and automatic omission of
 optional attributes remained outside the implementation. Consumers needed
 a matching compiler and standard library.
 
-The [reviewed change](https://github.com/exec-software/exec-nil-framework/pull/38)
+The [reviewed change](https://github.com/exec-software/exec-nilf/pull/38)
 passed 595 LLVM-enabled checks at source `e38145c` and merge `7e0af86`.
 A separate local build passed 593 with two PostgreSQL skips because
 development headers were missing. Adding a database server alone could
@@ -18,7 +18,7 @@ ran 392 markup and 216 formatted-text checks and 88 editor checks each.
 These results describe source qualification. They did not activate a
 new SDK.
 
-The [integration review](https://github.com/exec-software/exec-nil-framework/pull/41)
+The [integration review](https://github.com/exec-software/exec-nilf/pull/41)
 combined the WebView and rooted-file changes with freestanding comparison.
 Two Intel project timeouts and a separate Apple Silicon setup failure
 remained unexplained. Later diagnostics retained child output, the failed

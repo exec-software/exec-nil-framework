@@ -71,6 +71,7 @@ not assigned architecture identifiers.
 | NIL-0183 | [Experimental HTTP server defaults](https://github.com/exec-software/exec-nilf-std/blob/main/docs/design/NIL-0183-default-the-experimental-http-server-to-loopback.md) | Implemented in the standard library |
 | NIL-0184 | [Scalar cast routes](NIL-0184-qualify-scalar-cast-routes.md) | Verified for the interpreter |
 | NIL-0185 | [Goblin lexer identifiers](https://github.com/exec-software/exec-nilf-goblin/blob/main/docs/design/NIL-0185-lexer-escape-byte.md) | Implemented in the Goblin lexer |
+| NIL-0186 | [Framework repository addresses](NIL-0186-framework-repository-addresses.md) | Implemented in SDK documentation and replay checks |
 
 ## Retained Ny feature references
 

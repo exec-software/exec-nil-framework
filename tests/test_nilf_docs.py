@@ -37,9 +37,19 @@ class ManualTests(unittest.TestCase):
 ## Cases
 
 [Library](https://github.com/exec-software/exec-nilf-std/blob/main/docs/standard-library/index.md?q=1&x=2#values)
-[Parent](https://github.com/exec-software/exec-nil-framework/blob/master/docs/README.md)
+[Parent](https://github.com/exec-software/exec-nilf/blob/master/docs/README.md)
+[Pinned guide](https://github.com/exec-software/exec-nil-framework/blob/master/docs/README.md?view=docs#overview)
+[Parent source](../../../tests/cases.cpp)
+[Pinned source](https://github.com/exec-software/exec-nil-framework/blob/master/tests/a%20b.cpp?q=1&x=2#L3)
+[Examples](https://github.com/exec-software/exec-nil-framework/tree/master/examples)
+[Shell](https://github.com/exec-software/exec-nil-framework-shell)
+[Webview](https://github.com/exec-software/exec-nil-framework-webview/blob/123abc/docs/platform-support.md)
 [Source](../../main.cpp)
 [Unrelated](https://example.org/docs/README.md)
+[Different owner](https://github.com/other/exec-nil-framework/blob/master/docs/README.md)
+[Different project](https://github.com/exec-software/exec-nil-framework-other)
+
+`git is "https://github.com/exec-software/exec-nil-framework-webview.git"`
 
 `href="example.md"`
 """)
@@ -77,8 +87,18 @@ class ManualTests(unittest.TestCase):
         self.assertIn('href="tools/testing.html#cases"', home)
         self.assertIn('href="../standard-library/index.html?q=1&amp;x=2#values"', testing)
         self.assertIn('href="../index.html"', testing)
+        self.assertIn('href="../index.html?view=docs#overview"', testing)
+        parent = "https://github.com/exec-software/exec-nilf"
+        self.assertIn(f'href="{parent}/blob/master/tests/cases.cpp"', testing)
+        self.assertIn(f'href="{parent}/blob/master/tests/a%20b.cpp?q=1&amp;x=2#L3"', testing)
+        self.assertIn(f'href="{parent}/tree/master/examples"', testing)
+        self.assertIn(f'href="{parent}-shell"', testing)
+        self.assertIn(f'href="{parent}-webview/blob/123abc/docs/platform-support.md"', testing)
+        self.assertIn(f'git is "{parent}-webview.git"', testing)
         self.assertIn('href="https://github.com/exec-software/exec-nilf-test/blob/main/main.cpp"', testing)
         self.assertIn('href="https://example.org/docs/README.md"', testing)
+        self.assertIn('href="https://github.com/other/exec-nil-framework/blob/master/docs/README.md"', testing)
+        self.assertIn('href="https://github.com/exec-software/exec-nil-framework-other"', testing)
         self.assertIn('<code>href="example.md"</code>', testing)
         self.assertIn('id="values"', library)
         self.assertNotIn("Compatibility page", testing + library)

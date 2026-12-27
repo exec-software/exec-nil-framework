@@ -14,7 +14,7 @@ now expect both source locations.
 ## Final development candidate
 
 At `600a25a`, Linux passed 635 of 638 local registrations with three
-PostgreSQL and display skips. [Hosted source validation](https://github.com/exec-software/exec-nil-framework/actions/runs/45950383679)
+PostgreSQL and display skips. [Hosted source validation](https://github.com/exec-software/exec-nilf/actions/runs/45950383679)
 passed all 638 with LLVM, 486 with 145 expected skips without LLVM, and
 213 editor tests. The sealed development SDK contained 11 tools, 19
 binary library modules, 76 documentation pages and 279 files.

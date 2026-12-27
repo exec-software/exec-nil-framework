@@ -7,7 +7,7 @@ pre-alpha. Its bindings stay with the operating system, leaving NIL
 responsible for emitting a freestanding object with a verifiable entry
 point and import list.
 
-The first change landed in [framework PR 36](https://github.com/exec-software/exec-nil-framework/pull/36).
+The first change landed in [framework PR 36](https://github.com/exec-software/exec-nilf/pull/36).
 Linux recorded 574 registrations with no failures and three environment
 skips. Symbol inspection and execution without the hosted runtime showed
 that the object could meet a bounded consumer contract. Testing a vessel

@@ -134,7 +134,7 @@ jobs:
           repository = os.environ['GITHUB_REPOSITORY']
           assert re.fullmatch('[1-9][0-9]{0,19}', source_run)
           assert re.fullmatch('[0-9a-f]{40}', revision)
-          assert repository == 'exec-software/exec-nil-framework'
+          assert repository == 'exec-software/exec-nilf'
           assert platform.system() == 'Darwin' and platform.machine() == arch
           gh = Path(shutil.which('gh')).resolve(strict=True)
           spec = importlib.util.spec_from_file_location('replay_transport', root / 'tests/tools/ordinary_io_parity_contract.py')

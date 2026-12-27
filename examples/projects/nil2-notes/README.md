@@ -11,7 +11,7 @@ nilbuild run
 nilbuild run --target native
 ```
 
-For tools built from a source checkout, add `--sdk /path/to/exec-nil-framework`
+For tools built from a source checkout, add `--sdk /path/to/exec-nilf`
 and use that checkout's `nilbuild`.
 
 Type a note, press Tab to leave the editor, and activate **Save note**. The

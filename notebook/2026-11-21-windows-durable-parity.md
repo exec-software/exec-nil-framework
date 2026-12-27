@@ -17,8 +17,8 @@ and verified an evidence copy separately. The SDK remained at `b564ef6`.
 
 The rerun passed 16 installed durable executions, 24 ABI and 72 foreign
 library refusals, 184 console checks per library and 16 nominal-global VM
-executions. The [four-host runtime campaign](https://github.com/exec-software/exec-nil-framework/actions/runs/44910080429)
-and [macOS application jobs](https://github.com/exec-software/exec-nil-framework/actions/runs/44910080427)
+executions. The [four-host runtime campaign](https://github.com/exec-software/exec-nilf/actions/runs/44910080429)
+and [macOS application jobs](https://github.com/exec-software/exec-nilf/actions/runs/44910080427)
 provide separate source evidence. No shared SDK activation, desktop
 qualification or power-cut guarantee followed from these results.
 

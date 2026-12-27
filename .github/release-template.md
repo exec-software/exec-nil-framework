@@ -15,5 +15,5 @@ directory and check that the selected archive is listed as successful.
 Use a new directory for extraction. Set `NIL_SDK` to the directory that
 contains `nilcompiler` and `nilinterpreter`, then add it to your `PATH`.
 
-See the [release guide](https://github.com/exec-software/exec-nil-framework/blob/master/release/README.md)
+See the [release guide](https://github.com/exec-software/exec-nilf/blob/master/release/README.md)
 for supported configurations and qualification boundaries.

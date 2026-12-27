@@ -14,8 +14,8 @@ records the ownership and versioning decision.
 ## Get the pinned sources
 
 ```sh
-git clone https://github.com/exec-software/exec-nil-framework.git
-cd exec-nil-framework
+git clone --filter=blob:none https://github.com/exec-software/exec-nilf.git
+cd exec-nilf
 python3 scripts/nilf_units.py list
 python3 scripts/nilf_units.py init
 python3 scripts/nilf_units.py verify
@@ -33,6 +33,14 @@ paths. For an offline SDK build, prepare and verify the Git checkout with all
 its components and build dependencies before disconnecting.
 
 ## Update an existing checkout
+
+If `origin` points to the former `exec-software/exec-nil-framework` repository
+over HTTPS, update its URL from the checkout root. You can keep the directory
+name and your existing SDK paths. Leave fork remotes in place.
+
+```sh
+git remote set-url origin https://github.com/exec-software/exec-nilf.git
+```
 
 Before moving the framework or any component to a new revision, inspect local
 work. A detached HEAD is normal for a pinned submodule. If you made changes

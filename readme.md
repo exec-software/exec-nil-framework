@@ -59,8 +59,8 @@ The [setup guide](docs/getting-started/index.md) lists packages and optional
 providers. Run the following from a clean workspace.
 
 ```sh
-git clone https://github.com/exec-software/exec-nil-framework.git
-cd exec-nil-framework
+git clone --filter=blob:none https://github.com/exec-software/exec-nilf.git
+cd exec-nilf
 python3 scripts/nilf_units.py init
 python3 scripts/nilf_units.py verify
 CMAKE_BUILD_PARALLEL_LEVEL=4 CTEST_PARALLEL_LEVEL=4 ./scripts/build-sdk.sh

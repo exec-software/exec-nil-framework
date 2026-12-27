@@ -24,7 +24,7 @@ from sdk_qualification import source_identity
 GiB = 1024**3
 MAX_ENTRIES = 20000
 TOTAL_SECONDS = 2100
-REPOSITORY = 'exec-software/exec-nil-framework'
+REPOSITORY = 'exec-software/exec-nilf'
 TOOLS = ('nilcompiler', 'nilinterpreter', 'nilassembler', 'nillinker', 'nillsp',
          'nildebugger', 'nilschema', 'nilagent', 'nilbuild', 'aperture', 'niltest')
 

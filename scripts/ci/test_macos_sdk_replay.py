@@ -35,7 +35,7 @@ class ReplayTests(unittest.TestCase):
         self.artifact = self.root / 'artifact'; self.artifact.mkdir()
         self.sdk = self.root / 'SDK space λ'; self.sdk.mkdir()
         self.metadata = {
-            'run': {'id': 42, 'repository': {'full_name': gate.REPOSITORY}, 'head_sha': REVISION,
+            'run': {'id': 42, 'repository': {'full_name': 'exec-software/exec-nilf'}, 'head_sha': REVISION,
                     'status': 'completed', 'conclusion': 'failure', 'run_attempt': 1,
                     'path': '.github/workflows/macos-sdk.yml', 'event': 'workflow_dispatch'},
             'artifact': {'id': 9, 'workflow_run': {'id': 42, 'head_sha': REVISION}, 'expired': False,
@@ -123,6 +123,7 @@ class ReplayTests(unittest.TestCase):
 
     def test_transport_rejects_wrong_source_workflow_attempt_digest_and_size(self):
         for mutate in (lambda x: x['run'].update(head_sha='b'*40),
+                       lambda x: x['run']['repository'].update(full_name='exec-software/exec-nil-framework'),
                        lambda x: x['run'].update(path='.github/workflows/other.yml'),
                        lambda x: x['run'].update(status='in_progress'),
                        lambda x: x['run'].update(run_attempt=2),

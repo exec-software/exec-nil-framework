@@ -12,7 +12,7 @@ Silicon each ran 17 browser groups through textual NIL, binary NIL, AOT
 and JIT. Each also ran four synthetic-provider routes, 209 shared controls
 and 36 JavaScript checks.
 
-The [provider qualification](https://github.com/exec-software/exec-nil-framework-webview/blob/63d3e49d953179c81231402cf07dc7d6dbe17939/docs/platform-support.md)
+The [provider qualification](https://github.com/exec-software/exec-nilf-webview/blob/63d3e49d953179c81231402cf07dc7d6dbe17939/docs/platform-support.md)
 records engine versions and cleanup limits. The result applies to that API
 profile. It did not replace an installed SDK or port every archived feature.
 

@@ -16,6 +16,15 @@ from urllib.parse import quote, unquote, urlsplit
 from nilf_units import UNITS
 
 
+FRAMEWORK = "exec-nilf"
+# Published unit guides retain the GitHub paths in use at their pinned revisions.
+LEGACY_REPOS = {
+    "exec-nil-framework": FRAMEWORK,
+    **{f"exec-nil-framework-{suffix}": f"{FRAMEWORK}-{suffix}"
+       for suffix in ("audio", "displacer", "display", "layout", "mobile", "shell", "web", "webview")},
+}
+
+
 STYLE = """
 :root {
   color-scheme: light dark;
@@ -132,45 +141,58 @@ def rewrite_links(
     pages: dict[Path, Path],
     revision: str,
 ) -> str:
-    # Restrict rewriting to anchors. The markup guide also demonstrates
-    # literal href attributes inside code blocks.
+    # Pinned NILData examples also contain literal Git remotes. Keep these
+    # copyable without resolving code examples as local manual links.
+    document = re.sub(
+        r'(https://github\.com/exec-software/)([\w-]+)(?=\.git(?:&quot;|[<"\s]|$))',
+        lambda m: m[1] + LEGACY_REPOS.get(m[2], m[2]), document,
+    )
+    # Only resolve anchors. The markup guide also demonstrates literal href
+    # attributes inside code blocks.
     pattern = re.compile(r'(<a\b[^>]*?\s)href="([^"]+)"')
     # Component Markdown links to other repositories on GitHub. Resolve
     # these links back into this manual whenever the target is included.
-    repos = {"exec-nil-framework/blob/master": repo_root}
+    repos = {f"{FRAMEWORK}/blob/master": repo_root}
     repos.update({f"{slug}/blob/main": repo_root / unit for unit, slug in UNITS.items()})
 
     def replace(match: re.Match[str]) -> str:
         split = urlsplit(html.unescape(match.group(2)))
         if not split.path:
             return match.group(0)
-        path = unquote(split.path)
+        external = match.group(0)
         remote = bool(split.scheme or split.netloc)
         if remote:
             if split.scheme != "https" or split.netloc != "github.com":
                 return match.group(0)
-            parts = path.split("/", 5)
-            if len(parts) != 6 or parts[1] != "exec-software":
+            parts = split.path.split("/", 5)
+            if len(parts) < 3 or parts[1] != "exec-software":
                 return match.group(0)
+            if parts[2] in LEGACY_REPOS:
+                parts[2] = LEGACY_REPOS[parts[2]]
+                url = split._replace(path="/".join(parts)).geturl()
+                external = match.group(1) + 'href="{}"'.format(html.escape(url, quote=True))
+            if len(parts) != 6:
+                return external
             mount = repos.get("/".join(parts[2:5]))
-            if mount is None or ".." in parts[5].split("/") or parts[5].startswith("/"):
-                return match.group(0)
-            target = mount / parts[5]
+            path = unquote(parts[5])
+            if mount is None or ".." in path.split("/") or path.startswith("/"):
+                return external
+            target = mount / path
         else:
-            target = (source.parent / path).resolve()
+            target = (source.parent / unquote(split.path)).resolve()
 
         suffix = ("?" + split.query if split.query else "") + ("#" + split.fragment if split.fragment else "")
         if target in pages:
             relative = os.path.relpath(pages[target], destination.parent).replace(os.sep, "/")
             return match.group(1) + 'href="{}"'.format(html.escape(quote(relative) + suffix, quote=True))
         if remote:
-            return match.group(0)
+            return external
         try:
             relative = target.relative_to(repo_root).as_posix()
         except ValueError:
             return match.group(0)
         # The parent stores a gitlink. Refer to the repository owning the file.
-        slug, ref = "exec-nil-framework", revision
+        slug, ref = FRAMEWORK, revision
         for unit, name in UNITS.items():
             if relative == unit or relative.startswith(unit + "/"):
                 slug, ref = name, "main"

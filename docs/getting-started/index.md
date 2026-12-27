@@ -45,8 +45,8 @@ no solver calls to a compiled program.
 Clone the framework and the component revisions it selects.
 
 ```sh
-git clone --recurse-submodules https://github.com/exec-software/exec-nil-framework.git
-cd exec-nil-framework
+git clone --filter=blob:none --recurse-submodules --jobs 4 https://github.com/exec-software/exec-nilf.git
+cd exec-nilf
 ```
 
 If you already cloned the framework, run this command from its root after
@@ -91,9 +91,11 @@ publication creates its new symlink with mode `0777` even under a restrictive
 caller umask, restoring that umask before activation; it does not change the
 permissions of existing links or SDK directories.
 
-The framework rebrand changes the checkout folder to `exec-nil-framework`,
-with components such as `nilcompiler`, `nilstd`, `ny`, `matrix`, and `vscode`
-directly beneath it; the former `code/` and `ext/` wrapper directories are removed.
+New clones use `exec-nilf` as the default directory. Existing checkouts can
+keep their names and [update the remote](../source-units.md#update-an-existing-checkout).
+Components such as `nilcompiler`, `nilstd`, `ny`, `matrix`, and `vscode` live
+directly beneath the checkout root. The former `code/` and `ext/` wrapper
+directories are gone.
 The generated SDK is at `<checkout>/sdk`, while build files stay in `build`.
 The rebrand also changes
 commands from `nycompiler`/`nyinterpreter`/etc. to `nilcompiler`/`nilinterpreter`/etc.,

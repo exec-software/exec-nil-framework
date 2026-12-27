@@ -37,7 +37,7 @@ if(_nil_missing)
     list(JOIN _nil_missing ", " _nil_missing_list)
     message(FATAL_ERROR
         "Missing NIL component sources: ${_nil_missing_list}. "
-        "From a Git clone of exec-nil-framework, run "
+        "From a Git clone of exec-nilf, run "
         "'python3 scripts/nilf_units.py init' and configure again. "
         "For offline builds, use a complete source tree including the pinned components.")
 endif()

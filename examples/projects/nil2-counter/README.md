@@ -14,8 +14,8 @@ nilbuild run --target native
 For tools built from a source checkout, supply that checkout as the SDK:
 
 ```sh
-/path/to/exec-nil-framework/build/cmake/bin/nilbuild run --sdk /path/to/exec-nil-framework
-/path/to/exec-nil-framework/build/cmake/bin/nilbuild run --sdk /path/to/exec-nil-framework --target native
+/path/to/exec-nilf/build/cmake/bin/nilbuild run --sdk /path/to/exec-nilf
+/path/to/exec-nilf/build/cmake/bin/nilbuild run --sdk /path/to/exec-nilf --target native
 ```
 
 The host needs an external GTK4 runtime and a working graphical session: X11
