@@ -64,12 +64,31 @@ bodies are callbacks to `branch(test, yes, no)` and `loop(body)`.
 A symbolic value cannot be a Python condition. `select` takes two already
 computed values. Use `choose(test, yes_fn, no_fn)` for lazy evaluation.
 Both callbacks are traced, then NIL evaluates only the selected arm.
-No graph operator short-circuits. Every operand is a binding the graph has
-already evaluated, so `&&` and `||` are rejected in a graph body rather than
-quietly evaluating a guarded operand: a comparison whose operand can fault,
-such as `x != 0 && 100 / x > 0`, divides before the test is consulted. Write
-`select(test, yes, no)` for a strict boolean, or `choose` to keep the operand
-inside the arm that needs it. The tree operators still short-circuit.
+
+Use `all_of` and `any_of` for short-circuit conditions. Pass the first
+condition as a value and each later condition as a zero-argument builder.
+Keep the work you want to skip inside that builder.
+
+```python
+from hive import all_of, any_of, fn
+
+@fn
+def in_range(x) -> bool:
+    return all_of(x != 0, lambda: 100 // x > 1, lambda: x < 30)
+
+@fn
+def zero_or_negative_quotient(x) -> bool:
+    return any_of(x == 0, lambda: 100 // x < 0)
+```
+
+At zero neither division runs. NIL evaluates terms from left to right,
+stopping at the first false term for `all_of` or true term for `any_of`.
+Python traces all builders once. NIL checks every term, including skipped
+ones. A value computed before the helper is already evaluated, even if a
+later callback returns it. The same helpers work on `Graph` instances.
+They emit ordinary graph v1 choices. Binary graph operators `&&` and `||`
+remain invalid because both inputs would already have run.
+
 Use `ret(value)` for an early return in a statement branch or as the last
 operation of an `@fn` body. For example, `ret(42)` and `return 42` emit
 the same graph. A function whose branches all return a value needs no
@@ -353,10 +372,12 @@ Python 3.8 or later on PATH. Use a new name for the full capture.
 nilprofile demo.hvb --limit 5 --save run.json
 nilprofile --read run.json --sort allocated --limit 5
 nilprofile --read run.json --sort errors
+nilprofile --read run.json --sort calls
+nilprofile --read run.json --by-target
 nilprofile --read run.json --function polynomial --sort instructions
 ```
 
-The first command executes the program. The other three only read the
+The first command executes the program. The others only read the
 capture. They need no source files or running VM. Pass `-I DIR` for imports,
 `--timeout 60` for a deadline in seconds per compile or run (default 180),
 and program arguments after `--`. Programs read EOF on standard input.
@@ -378,6 +399,7 @@ graphs that changed during capture or could not be indexed. Use
 | --- | --- |
 | `time` | Elapsed nanoseconds between VM instruction boundaries. Includes blocking calls, scheduling and instrumentation. Excludes compilation. |
 | `instructions` | Executed VM instructions attributed to the site. One graph operation can lower to several instructions. |
+| `calls` | VM dispatches of `CALL`, `CALL_METHOD` and `INTEROP_CALL` at the caller, including attempts that fail. Dedicated intrinsics have separate instructions. |
 | `allocated`, `objects` | Cumulative logical allocation bytes or object count at the allocating site. |
 | `live`, `peak` | Logical bytes still held before teardown or the maximum held. A retained allocation alone does not establish a leak. |
 | `errors` | Raise events plus explicit rethrows plus terminal VM errors. One fault can produce several events. |
@@ -416,6 +438,26 @@ slowest = rank(run, sort="time", graph_only=True, limit=3)
 allocations = rank(run, sort="allocated", limit=3)
 faults = rank(run, sort="errors", limit=3)
 ```
+
+### Count calls after regenerating a graph
+
+Use `--sort calls` to find hot call sites across languages. Use
+`--by-target` to group calls at named Hivemind sites even when regenerating
+a function changes its node IDs. The grouping key is the normalized target
+spelling in the source. Identically named methods and overloads share a
+bucket. Use `--function` to restrict the callers. Group totals include only
+named graph calls within the filter. Operations without a target label,
+such as a print that lowers to a VM call, appear only in site rankings.
+
+```sh
+nilprofile --read after.json --compare before.json --by-target
+```
+
+In Python, use `hive.profile.call_targets(after, before=before)` or omit
+`before` to rank a single capture. Differences are ordered by magnitude.
+The target view requires complete captures with resolved graphs. Older
+v1 captures remain readable for the metrics they recorded. Requesting
+call counts on such a capture asks for a new measurement.
 
 ### Compare live frames
 

@@ -136,6 +136,8 @@ def tuple_(*values): return current().tuple(*values)
 def struct(name, /, **fields): return current().struct(name, **fields)
 def format_text(*parts): return current().format(*parts)
 def select(test, yes, no): return current().select(test, yes, no)
+def all_of(first, *rest): return current().all_of(first, *rest)
+def any_of(first, *rest): return current().any_of(first, *rest)
 def choose(predicate, yes_fn, no_fn): return current().choose(predicate, yes_fn, no_fn)
 def asm(target, template, *inputs, output=None):
     dest = output._slot if isinstance(output, ref) else output

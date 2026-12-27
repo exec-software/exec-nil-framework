@@ -75,10 +75,8 @@ class Value:
     cell: bool = False
 
     def __bool__(self):
-        # `and`, `or`, `not` and `if` all arrive here. Name the lazy form too:
-        # whoever wrote `a and b` wanted the second operand guarded, and select
-        # evaluates both. Reaching for branch alone discards the result.
-        raise TypeError("a graph value is not a host condition; use select(test, yes, no) "
+        raise TypeError("a graph value is not a host condition; use all_of(a, lambda: b) "
+                        "or any_of(a, lambda: b) to short-circuit, select(test, yes, no) "
                         "for a strict choice, choose(test, yes_fn, no_fn) to guard the arms, "
                         "or branch for a statement")
 
@@ -197,10 +195,11 @@ class Graph:
         # 28 and 30 spell && and || but cannot short-circuit here: both operands
         # are bindings the graph has already evaluated. Refuse them by name.
         if op in (28, 30):
+            helper = "all_of" if op == 28 else "any_of"
             raise ValueError(
                 f"graph {'&&' if op == 28 else '||'} cannot short-circuit because both "
-                "operands are already-evaluated bindings; use select(test, yes, no) for "
-                "a strict boolean or choose(test, yes_fn, no_fn) to guard evaluation")
+                f"operands are already-evaluated bindings; use {helper}(a, lambda: b) "
+                "to guard evaluation or select(test, yes, no) for a strict boolean")
         return self._emit("g_binary", bytes([op]), self._use(left), self._use(right))
 
     def unary(self, op, value):
@@ -404,6 +403,39 @@ class Graph:
         yes, _ = self._region(yes_fn, needs_yield=True)
         no, _ = self._region(no_fn, needs_yield=True)
         return self._emit("g_choose", cond, yes, no, effect=True)
+
+    def all_of(self, first, *rest):
+        """Evaluate left to right until false. Terms after the first are builders."""
+        return self._short_circuit(first, rest, False)
+
+    def any_of(self, first, *rest):
+        """Evaluate left to right until true. Terms after the first are builders."""
+        return self._short_circuit(first, rest, True)
+
+    def _short_circuit(self, first, rest, stop):
+        name = "any_of" if stop else "all_of"
+        if not rest or not all(callable(term) for term in rest):
+            raise TypeError(f"{name} requires a condition and one or more zero-argument builders")
+
+        # A balanced tree keeps region depth logarithmic. Only enter the
+        # right subtree when the left subtree has not settled the result.
+        def build(lo, hi):
+            if hi == lo + 1:
+                value = first if lo == 0 else rest[lo - 1]()
+                if not isinstance(value, (Value, bool)):
+                    raise TypeError(f"{name} condition {lo + 1} must be a graph value or bool")
+                return value
+            mid = (lo + hi) // 2
+            left = build(lo, mid)
+
+            def right():
+                return build(mid, hi)
+
+            if stop:
+                return self.choose(left, lambda: True, right)
+            return self.choose(left, right, lambda: False)
+
+        return build(0, len(rest) + 1)
 
     def branch(self, test, yes, no=None):
         cond = self._use(test)

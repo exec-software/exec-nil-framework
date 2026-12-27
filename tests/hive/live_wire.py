@@ -293,14 +293,19 @@ def profile_wire(args, root):
     with session(args, source, b"", profile=True) as (_, event):
         assert event("ready")["live_profile"] is True
         seen = set()
+        retained_calls = 0
         for _ in range(64):
             chunk = event("profile_chunk")
             assert len(chunk["rows"]) == 256
-            for row in chunk["rows"]:
+            assert len(chunk["calls"]) == 256
+            for row, calls in zip(chunk["rows"], chunk["calls"]):
                 assert len(row) == 7 and all(type(n) is int and n >= 0 for n in row)
+                assert type(calls) is int and 0 <= calls <= row[2]
+                retained_calls += calls
                 seen.add((chunk["file"], row[0]))
         assert len(seen) == 16384
-        assert event("profile_end")["truncated"] is True
+        end = event("profile_end")
+        assert end["truncated"] is True and end["calls"] == retained_calls
         event("waiting")
 
 

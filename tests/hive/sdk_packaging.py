@@ -83,7 +83,7 @@ class HivePackagingTests(unittest.TestCase):
         consumer = """
 from pathlib import Path
 import os, sys
-from hive import fn, kernel, unit
+from hive import all_of, any_of, fn, kernel, unit
 from hive.editor import _sdk_root
 from hive.graph import OP
 assert not sys.dont_write_bytecode
@@ -93,6 +93,10 @@ def distance(x):
     return (x < 0).select(-x, x)
 assert unit(distance) == kernel('distance', ['x'], lambda x: (x < 0).select(-x, x))
 assert unit(distance)[0] == OP['function_decl']
+@fn
+def guarded(x) -> bool:
+    return any_of(x == 0, lambda: all_of(x > 0, lambda: 100 // x > 1))
+assert unit(guarded)[0] == OP['function_decl']
 os.environ['NIL_SDK'] = str(Path.cwd())
 assert _sdk_root() == Path.cwd()
 """

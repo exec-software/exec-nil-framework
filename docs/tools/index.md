@@ -51,14 +51,19 @@ function and stable node ID. Ny and Matrix locations use source lines.
 nilprofile main.hvb --save run.json --limit 10
 nilprofile --read run.json --sort allocated
 nilprofile --read run.json --sort errors
+nilprofile --read run.json --sort calls
+nilprofile --read run.json --by-target
 ```
 
 Only the first command executes the program. Use a new capture file.
 Pass imports with `-I` and program arguments after `--`. The guest runs
 with strict bounds, EOF on standard input and normal file effects.
 The JSON report includes elapsed time between VM instructions, logical
-memory tracked by Aperture and counts of raises, rethrows and terminal
-VM errors. Handled faults are counted too. For the full schema and scope,
+memory tracked by Aperture, VM call dispatches and counts of raises,
+rethrows and terminal VM errors. Handled faults are counted too.
+`--by-target` groups named Hivemind call sites by target spelling. With
+`--read after.json --compare before.json --by-target` it reports changes
+in those counts across regenerated graphs. For the full schema and scope,
 see the **Profile graph nodes** section of `hive/README.md` in `hive.zip`.
 
 ## `aperture`

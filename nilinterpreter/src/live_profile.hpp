@@ -2,6 +2,7 @@
 // Optional frame measurements on the VM owner thread. No source values or
 // allocation identities are retained, and no instruction outlives its image.
 #include "live_controls.hpp"
+#include "profile_dispatch.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
@@ -17,7 +18,7 @@ class FrameProfile {
 
   struct Site {
     std::uint64_t ns = 0, instructions = 0, bytes = 0, objects = 0;
-    std::uint64_t raises = 0, rethrows = 0;
+    std::uint64_t calls = 0, raises = 0, rethrows = 0;
   };
   struct Cached {
     size_t pc = SIZE_MAX;
@@ -81,6 +82,7 @@ public:
     pending_ = cached.site;
     if (!pending_) return;
     ++pending_->instructions;
+    if (ny::isProfileCall(ins.op)) ++pending_->calls;
     if (ins.op == ny::Opcode::FAULT_RAISE) ++pending_->raises;
     if (ins.op == ny::Opcode::FAULT_RETHROW) ++pending_->rethrows;
     before_ = vm.liveAllocations();
@@ -107,10 +109,11 @@ public:
     // and its allocations, omitting the interval that includes VM teardown.
     const auto untimed = pending_ ? 1 : 0;
     finish(vm, false);
+    std::uint64_t total_calls = 0;
     for (const auto &[file, lines] : files_) {
       auto it = lines.begin();
       while (it != lines.end()) {
-        auto chunk = Json::map(), rows = Json::list();
+        auto chunk = Json::map(), rows = Json::list(), calls = Json::list();
         chunk.object["file"] = Json::str(file);
         for (; it != lines.end() && rows.array.size() < 256; ++it) {
           const auto &[line, s] = *it;
@@ -119,12 +122,16 @@ public:
                        number(s.bytes), number(s.objects), number(s.raises),
                        number(s.rethrows)};
           rows.array.push_back(std::move(row));
+          calls.array.push_back(number(s.calls));
+          total_calls += s.calls;
         }
         chunk.object["rows"] = std::move(rows);
+        chunk.object["calls"] = std::move(calls);
         if (!send("profile_chunk", std::move(chunk))) return;
       }
     }
     auto end = Json::map();
+    end.object["calls"] = number(total_calls);
     end.object["untimed_instructions"] = number(untimed);
     end.object["truncated"] = Json::flag(truncated_);
     send("profile_end", std::move(end));

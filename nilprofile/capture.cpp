@@ -1,6 +1,7 @@
 // Private nilprofile worker. Only source locations and counters cross the
 // process boundary. Program output never shares the report stream.
 #include "nil_loader.hpp"
+#include "profile_dispatch.hpp"
 #include "vm.hpp"
 #include "../common/strict_json.hpp"
 
@@ -67,7 +68,7 @@ struct Sample {
 };
 
 struct Site : Sample {
-  std::uint64_t raises = 0, rethrows = 0, errors = 0;
+  std::uint64_t calls = 0, raises = 0, rethrows = 0, errors = 0;
 };
 
 void run(ny::VM &vm, std::FILE *file) {
@@ -114,6 +115,7 @@ void run(ny::VM &vm, std::FILE *file) {
     auto &site = sites[{op.source_file, op.line > 0 ? op.line : 0}];
     site.elapsed += sample.elapsed;
     site.instructions += sample.instructions;
+    if (ny::isProfileCall(op.op)) site.calls += sample.instructions;
     const bool error = failed && pc == previous;
     if (error) ++site.errors;
     if (op.op == ny::Opcode::FAULT_RAISE) site.raises += sample.instructions - error;
@@ -128,9 +130,10 @@ void run(ny::VM &vm, std::FILE *file) {
     nil::detail::valid_utf8(source);
     const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(site.elapsed).count();
     std::fprintf(file, "%s{\"file\":%s,\"line\":%d,\"ns\":%lld,\"instructions\":%llu,"
-                       "\"raises\":%llu,\"rethrows\":%llu,\"errors\":%llu}",
+                       "\"calls\":%llu,\"raises\":%llu,\"rethrows\":%llu,\"errors\":%llu}",
                  first ? "" : ",", nil::detail::quote(source).c_str(), line,
                  static_cast<long long>(ns), static_cast<unsigned long long>(site.instructions),
+                 static_cast<unsigned long long>(site.calls),
                  static_cast<unsigned long long>(site.raises),
                  static_cast<unsigned long long>(site.rethrows),
                  static_cast<unsigned long long>(site.errors));

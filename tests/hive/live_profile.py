@@ -11,14 +11,41 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / "scripts")]
 from hive import LiveBuffer, LiveError
-from hive.profile import compare, rank, read, save
+from hive.profile import _Frame, _Sources, call_targets, compare, rank, read, save
 from hive_sdk import write_hive_zip
 from live import cooperative
 from live_rerun import raises
-from profile_nodes import pure, typed
+from profile_nodes import check_call_diff, check_calls, guarded_calls, pure, typed
 
 
 TIMEOUT = 20
+
+
+def transport():
+    # Old VMs and old readers use the same seven-element rows. A partial
+    # extension on a newer connection must never synthesize zero calls.
+    identity = dict(pid=123, generation=1, run=1)
+    chunk = dict(identity, event="profile_chunk", file="", rows=[[0, 100, 2, 0, 0, 0, 0]])
+    end = dict(identity, event="profile_end", untimed_instructions=0, truncated=False)
+
+    def decode(first, last):
+        frame = _Frame(_Sources(Path("demo.hvb"), None, None, None), identity)
+        frame.consume(first)
+        frame.consume(last)
+        return frame.finish(identity)
+
+    old = decode(chunk, end)
+    assert "calls" not in old["totals"] and "calls" not in old["sites"][0]
+    assert rank(old, sort="instructions")["totals"]["instructions"] == 2
+    measured = dict(chunk, calls=[1])
+    assert decode(measured, dict(end, calls=1))["totals"]["calls"] == 1
+    for first, last in [(chunk, dict(end, calls=0)), (measured, end),
+                        (measured, dict(end, calls=2))]:
+        with raises(ValueError):
+            decode(first, last)
+    for bad in (None, [], [0, 0], [-1], [True], [3]):
+        with raises(ValueError):
+            decode(dict(chunk, calls=bad), dict(end, calls=0))
 
 
 def frame(vm, receipt):
@@ -27,7 +54,7 @@ def frame(vm, receipt):
     for key in ("pid", "generation", "run"):
         assert report[key] == receipt[key] == getattr(vm, key)
     assert "activity-must-stay-private" not in json.dumps(report)
-    for field in ("instructions", "ns", "allocated_bytes", "allocated_objects",
+    for field in ("instructions", "calls", "ns", "allocated_bytes", "allocated_objects",
                   "raises", "rethrows", "errors"):
         values = [row[field] for row in report["sites"]]
         assert all(type(n) is int and n >= 0 for n in values)
@@ -108,6 +135,48 @@ def normal(sdk):
         assert json.dumps(original, sort_keys=True) == frozen
 
 
+def calls(sdk):
+    name = "calls.hvb"
+    with LiveBuffer(name, {name: guarded_calls(3)}, sdk=sdk, profile=True,
+                    stdout=subprocess.DEVNULL) as live:
+        vm = live.vm
+        # Warm runs avoid counting the VM's synthetic entry in only one frame.
+        frame(vm, live.wait(timeout=TIMEOUT))
+        before = frame(vm, vm.rerun(timeout=TIMEOUT))
+        check_calls(rank(before, sort="calls", function="main"), 3)
+        # Change only the threshold. The call still exists at node 9, but
+        # none of the five loop iterations should execute it after this edit.
+        candidate = live.source(name).edit("main", {1: 0})
+        assert candidate.node("main", 9)["target"] == "accept"
+        after = frame(vm, live.push(name, candidate, timeout=TIMEOUT))
+        assert (after["pid"], after["generation"]) == (before["pid"], before["generation"] + 1)
+        check_calls(rank(after, sort="calls", function="main"), 0)
+        check_call_diff(compare(before, after, sort="calls"))
+        # Regenerating a graph can renumber or split the same call. The
+        # target view can still answer whether the number of calls changed.
+        split = json.loads(json.dumps(before))
+        site = next(s for s in split["sites"] if s.get("target") == "accept")
+        site.update(id=101, calls=1)
+        split["sites"].append({**site, "id": 102, "calls": 2})
+        split["site_count"] += 1
+        assert call_targets(split, before=before)["targets"] == []
+        assert call_targets(after, before=split)["targets"] == [
+            {"target": "accept", "before": 3, "after": 0, "delta": -3}]
+
+        # A partial report is unusable even when the missing site is outside
+        # the selected function. Other metrics remain available.
+        partial = json.loads(json.dumps(before))
+        callee = next(s for s in partial["sites"] if s["function"] == "accept")
+        for item in (partial["totals"], callee):
+            value = item.pop("calls")
+            assert rank(partial, sort="instructions")["total"] > 0
+            with raises(ValueError):
+                rank(partial, sort="calls", function="main")
+            with raises(ValueError):
+                compare(after, partial, sort="calls")
+            item["calls"] = value
+
+
 def suspended(sdk):
     # The owner is allocated before the first reload point. Subsequent
     # windows retain its storage without charging another allocation.
@@ -152,6 +221,7 @@ def main():
         parser.add_argument("--" + tool, required=True, type=Path)
     parser.add_argument("--llvm", choices=("ON", "OFF"))
     args = parser.parse_args()
+    transport()
     with tempfile.TemporaryDirectory(prefix="live profile ") as folder:
         sdk = Path(folder).resolve() / "flat sdk"
         sdk.mkdir()
@@ -159,6 +229,7 @@ def main():
             (sdk / ("nil" + tool)).symlink_to(getattr(args, tool).resolve(strict=True))
         write_hive_zip(ROOT, sdk / "hive.zip")
         normal(sdk)
+        calls(sdk)
         suspended(sdk)
         growth(sdk)
 

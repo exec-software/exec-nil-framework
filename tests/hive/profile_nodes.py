@@ -63,6 +63,81 @@ def pure():
     return bytes(g)
 
 
+def guarded_calls(limit):
+    accept = Graph("accept", ["candidate"], result="bool")
+    accept.ret(accept.args[0] >= 0)
+    g = Graph()
+    threshold = g(limit)
+    cursor = g.cell(0)
+
+    def step():
+        i = cursor.read()
+        g.break_if(i >= 5)
+        accepted = g.all_of(i < threshold, lambda: g.call("accept", i))
+        g.print(accepted.select(1, 0))
+        cursor.store(i + 1)
+
+    g.loop(step)
+    g.ret(0)
+    return bytes(accept) + bytes(g)
+
+
+def check_calls(ranking, expected):
+    # The print operation dispatches println every trip. The deferred call
+    # dispatches only below the threshold. Exclude the synthetic VM entry.
+    assert ranking["sort"] == "calls"
+    rows = [(s["id"], s["op"], s.get("target"), s["calls"]) for s in ranking["sites"]]
+    calls = [(9, "call", "accept", expected)] if expected else []
+    assert rows == [(17, "print", None, 5), *calls], rows
+
+
+def check_call_diff(diff):
+    assert diff["metric"] == "calls" and diff["delta"] == -3, diff
+    change, = diff["changes"]
+    assert (change["function"], change["id"], change["before"], change["after"],
+            change["delta"]) == ("main", 9, 3, 0, -3), change
+
+
+def offline_calls(profiler, root, env):
+    def run(*args, status=0):
+        result = subprocess.run([profiler, *args], cwd=root, env=env, capture_output=True, timeout=45)
+        assert result.returncode == status, (result.stdout, result.stderr)
+        return json.loads(result.stderr if status else result.stdout)
+
+    source = root / "calls.hvb"
+    before, after = root / "before.json", root / "after.json"
+    options = ("--sort", "calls", "--function", "main")
+    for limit, path in ((3, before), (0, after)):
+        source.write_bytes(guarded_calls(limit))
+        check_calls(run(source, "--save", path, *options), limit)
+        source.unlink()
+        check_calls(run("--read", path, *options), limit)
+    check_call_diff(run("--read", after, "--compare", before, *options))
+    targets = run("--read", before, "--by-target")
+    assert targets["calls"] == 3 and targets["targets"] == [{"target": "accept", "calls": 3}]
+    assert run("--read", before, "--by-target", "--function", "accept")["targets"] == []
+    change, = run("--read", after, "--compare", before, "--by-target")["targets"]
+    assert change == {"target": "accept", "before": 3, "after": 0, "delta": -3}
+    run("--read", before, "--by-target", "--sort", "time", status=2)
+
+    # Earlier v1 captures lack this counter. Existing metrics stay readable,
+    # but a missing measurement must never look like zero executed calls.
+    original = json.loads(before.read_bytes())
+    assert original["schema"] == "nil.profile.v1"
+    assert original["totals"]["calls"] == sum(s["calls"] for s in original["sites"])
+    legacy = root / "legacy.json"
+    del original["totals"]["calls"]
+    for site in original["sites"]:
+        del site["calls"]
+    legacy.write_text(json.dumps(original), encoding="utf-8")
+    assert "call counts" in run("--read", legacy, "--by-target", status=2)["error"]
+    assert run("--read", legacy, "--sort", "instructions")["total"] > 0
+    for inputs in (("--read", legacy), ("--read", after, "--compare", legacy),
+                   ("--read", legacy, "--compare", before)):
+        message = run(*inputs, "--sort", "calls", status=2)["error"]
+        assert "call counts" in message and "new profile" in message, message
+
+
 def main():
     parser = argparse.ArgumentParser()
     for tool in ("compiler", "assembler", "interpreter", "profiler"):
@@ -79,6 +154,7 @@ def main():
         env = {k: v for k, v in os.environ.items()
                if k not in ("NIL_SDK", "NIL_MEMORY_PROFILE", "PYTHONPATH")}
         saved = root / "capture.json"
+        offline_calls(profiler, root, env)
 
         def profile(build, order, limit=5, *, status="completed", save=False):
             inputs = ["--read", saved] if build is None else [paths[build]]
@@ -96,7 +172,7 @@ def main():
             assert len(sites) == min(result["total"], limit)
             assert result["truncated"] == (result["total"] > limit)
             for item in sites:
-                for field in ("ns", "instructions", "raises", "rethrows", "errors", "runtime_errors",
+                for field in ("ns", "instructions", "calls", "raises", "rethrows", "errors", "runtime_errors",
                               "allocated_bytes", "allocated_objects", "peak_bytes", "live_bytes"):
                     assert type(item[field]) is int and item[field] >= 0, item
                 assert item["errors"] == item["raises"] + item["rethrows"] + item["runtime_errors"]
@@ -159,7 +235,8 @@ def main():
             sites = json.loads(run.stdout)["sites"]
             assert any(i["file"] == page.name and i["line"] > 0 and i["id"] is None for i in sites)
             assert any(i["file"] == "parts/graph core.hvb" and i["function"] == "lift"
-                       and i.get("target") == "offset" and i["id"] for i in sites), sites
+                       and i.get("target") == "offset" and i["id"] and i["calls"] == 1
+                       for i in sites), sites
 
         expected = saved.read_bytes()
         compared = subprocess.run([profiler, "--read", saved, "--compare", saved],

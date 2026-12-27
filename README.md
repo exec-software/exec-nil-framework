@@ -80,8 +80,9 @@ checks the same result on screen and at a graph probe. An optional
 [source journal](hive/README.md#recover-a-checked-source-revision) keeps
 accepted revisions available for offline export or a fresh VM.
 The SDK's [node profiler](hive/README.md#profile-graph-nodes) ranks time,
-logical allocations and faults for a run or a live frame. It can compare
-two captures by graph ID even when a source edit shifts the byte offsets.
+calls, logical allocations and faults for a run or a live frame. It can
+compare two captures by graph ID or group calls by target name when
+regenerating a function changes its IDs.
 
 ## The framework
 

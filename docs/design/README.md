@@ -69,6 +69,7 @@ not assigned architecture identifiers.
 | NIL-0040 | [Hivemind Revision 1](NIL-0040-hivemind-revision-1.md) | Implemented in the development SDK. Live profiling requires a POSIX host. |
 | NIL-0093 | [Executable context is artifact self-description](NIL-0093-executable-context.md) | Implemented within the documented inspection profile |
 | NIL-0180 | [Unsigned scalar widths are first-class](NIL-0180-unsigned-scalar-widths.md) | Implemented for u8, u16, u32 and u64; u64 text above 2^63 is a recorded limit |
+| NIL-0181 | [Short-circuit graph conditions and call counts](NIL-0181-graph-conditions-and-call-counts.md) | Implemented in Hivemind, the live VM and `nilprofile` |
 
 ## Retained Ny feature references
 

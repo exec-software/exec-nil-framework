@@ -49,7 +49,7 @@ class Binary:
 
 # No && or ||: a graph instruction's operands are already-evaluated bindings,
 # so the short-circuiting spelled by 28 and 30 cannot happen. The decoder
-# rejects them too. Use a select or choose node to guard an operand.
+# rejects them too. Trace deferred operands with all_of or any_of.
 _BINARY = {"+": 13, "-": 14, "*": 15, "/": 16, "%": 17, "==": 19, "!=": 20,
            "<": 21, ">": 22, "<=": 23, ">=": 24, "<<": 25, ">>": 26, "&": 27,
            "|": 29, "^": 85}
@@ -68,8 +68,8 @@ def _replacement(span, value):
         if op != "g_binary":
             raise TypeError("binary edits require an existing binary operation")
         if value.operator not in _BINARY:
-            extra = (" short-circuiting is unavailable in a graph; guard the operand"
-                     " with a choose node instead" if value.operator in ("&&", "||") else "")
+            extra = (" short-circuiting is unavailable on evaluated inputs; build"
+                     " deferred operands with all_of or any_of" if value.operator in ("&&", "||") else "")
             raise ValueError(f"unsupported graph operator {value.operator!r}.{extra}")
         return instruction(op, key, bytes([_BINARY[value.operator]]),
                            uint(value.left), uint(value.right))

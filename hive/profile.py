@@ -16,7 +16,7 @@ from .editor import Source, _sdk_root
 
 
 SCHEMA = "nil.profile.v1"
-SORTS = {"time": "ns", "instructions": "instructions", "allocated": "allocated_bytes",
+SORTS = {"time": "ns", "instructions": "instructions", "calls": "calls", "allocated": "allocated_bytes",
          "objects": "allocated_objects", "live": "live_bytes", "peak": "peak_bytes",
          "errors": "errors", "raises": "raises", "rethrows": "rethrows"}
 _WORK = ("ns", "instructions", "raises", "rethrows", "runtime_errors", "errors")
@@ -121,18 +121,25 @@ def _merge(raw, memory, sources):
             or memory.get("errors") or memory.get("status") == "profile_error"):
         raise RuntimeError("incomplete Aperture memory capture")
     sites = {}
+    # An older worker omits call counts. Keep that distinct from measured zero.
+    measured = bool(raw["sites"]) and "calls" in raw["sites"][0]
+    work = _WORK + (("calls",) if measured else ())
 
     def site(row):
         location = sources.location(row["file"], row["line"])
         key = (row["file"], location["line"])
         if key not in sites:
-            sites[key] = {**location, **dict.fromkeys(_WORK + _HEAP, 0)}
+            sites[key] = {**location, **dict.fromkeys(work + _HEAP, 0)}
         return sites[key]
 
     for row in raw["sites"]:
         current = site(row)
         for k in ("ns", "instructions", "raises", "rethrows"):
             current[k] += row[k]
+        if ("calls" in row) != measured:
+            raise ValueError("incomplete call counters")
+        if measured:
+            current["calls"] += row["calls"]
         # Typed rethrows lower to FAULT_RAISE, opaque ones to FAULT_RETHROW.
         if current["op"] == "rethrow":
             current["rethrows"] += current["raises"]
@@ -155,7 +162,7 @@ def _merge(raw, memory, sources):
             current.pop("peak_upper_bytes", None)
 
     rows = list(sites.values())
-    totals = {k: sum(row[k] for row in rows) for k in _WORK}
+    totals = {k: sum(row[k] for row in rows) for k in work}
     totals.update(memory["totals"])
     return {"schema": SCHEMA, "status": raw["status"], "exit_code": raw["exit_code"],
             "totals": totals, "untimed_instructions": raw["untimed_instructions"],
@@ -210,15 +217,23 @@ class _Frame:
         self.sites = {}
         self.end = None
         self.count = 0
+        self.measured_calls = None
 
     def consume(self, event):
         if self.end is not None or any(event[k] != v for k, v in self.identity.items()):
             raise ValueError("unexpected live profile sequence")
+        if self.measured_calls is None:
+            self.measured_calls = "calls" in event
+        if self.measured_calls != ("calls" in event):
+            raise ValueError("incomplete live call counters")
         if event["event"] == "profile_end":
             self.end = event
             return
         file = event["file"]
-        for row in event["rows"]:
+        calls = event.get("calls")
+        if self.measured_calls and (not isinstance(calls, list) or len(calls) != len(event["rows"])):
+            raise ValueError("invalid live call counters")
+        for i, row in enumerate(event["rows"]):
             self.count += 1
             if (self.count > 16384 or len(row) != 7 or
                     any(type(v) is not int or v < 0 for v in row)):
@@ -230,6 +245,10 @@ class _Frame:
             site = self.sites[key]
             for name, value in zip(_FRAME_FIELDS, row[1:]):
                 site[name] += value
+            if self.measured_calls:
+                if type(calls[i]) is not int or not 0 <= calls[i] <= row[2]:
+                    raise ValueError("invalid live call counter")
+                site["calls"] = site.get("calls", 0) + calls[i]
 
     def finish(self, waiting):
         if self.end is None or any(waiting[k] != v for k, v in self.identity.items()):
@@ -241,6 +260,10 @@ class _Frame:
                 row["raises"] = 0
             row["errors"] = row["raises"] + row["rethrows"]
         totals = {k: sum(row[k] for row in rows) for k in (*_FRAME_FIELDS, "errors")}
+        if self.measured_calls:
+            totals["calls"] = sum(row["calls"] for row in rows)
+            if type(self.end["calls"]) is not int or self.end["calls"] != totals["calls"]:
+                raise ValueError("live call total does not match its sites")
         return {"schema": FRAME_SCHEMA, **self.identity, "sites": rows,
                 "status": "completed", "exit_code": waiting.get("exitCode", 0),
                 "totals": totals, "untimed_instructions": self.end["untimed_instructions"],
@@ -275,6 +298,9 @@ def _metric(profile, sort, limit):
     _check_report(profile)
     if profile["schema"] == FRAME_SCHEMA and sort in ("peak", "live"):
         raise ValueError("retained and peak bytes require a standalone capture")
+    if sort == "calls" and ("calls" not in profile["totals"] or
+                            any("calls" not in row for row in profile["sites"])):
+        raise ValueError("capture has no complete call counts; record a new profile")
     return SORTS[sort]
 
 
@@ -295,7 +321,7 @@ def _index(profile, metric):
     if (profile.get("truncated") or profile.get("unresolved_graphs") or
             profile.get("site_count", len(rows)) != len(rows) or
             profile.get("memory", {}).get("site_limit_reached")):
-        raise ValueError("comparison requires complete captures with resolved graphs")
+        raise ValueError("expected complete captures with resolved graphs")
     result = {}
     total = 0
     for row in rows:
@@ -320,7 +346,7 @@ def _index(profile, metric):
 def compare(before, after, *, sort="instructions", limit=10, function=None):
     """Rank graph changes by magnitude. Match stable IDs across byte shifts."""
     metric = _metric(before, sort, limit)
-    _check_report(after)
+    _metric(after, sort, limit)
     if before["schema"] != after["schema"]:
         raise ValueError("compare two live frames or two standalone captures")
     old, new = _index(before, metric), _index(after, metric)
@@ -340,6 +366,41 @@ def compare(before, after, *, sort="instructions", limit=10, function=None):
     return {"schema": "nil.profile-diff.v1", "capture": before["schema"], "sort": sort,
             "metric": metric, "before": previous, "after": current, "delta": current - previous,
             "total": len(changes), "truncated": len(changes) > limit, "changes": changes[:limit]}
+
+
+def call_targets(report, *, before=None, function=None, limit=10):
+    """Group VM calls by graph target spelling, even after regeneration changes IDs."""
+    def counts(profile):
+        _metric(profile, "calls", limit)
+        if profile["schema"] != report["schema"]:
+            raise ValueError("compare two live frames or two standalone captures")
+        totals = {}
+        for row in _index(profile, "calls").values():
+            if function is not None and row["function"] != function:
+                continue
+            target = row.get("target")
+            if target and row["calls"]:
+                totals[target] = totals.get(target, 0) + row["calls"]
+        return totals
+
+    new = counts(report)
+    if before is None:
+        rows = [{"target": name, "calls": count} for name, count in new.items()]
+        rows.sort(key=lambda r: (-r["calls"], r["target"]))
+        summary = {"calls": sum(new.values())}
+    else:
+        old = counts(before)
+        rows = []
+        for name in old.keys() | new.keys():
+            previous, current = old.get(name, 0), new.get(name, 0)
+            if previous != current:
+                rows.append({"target": name, "before": previous, "after": current,
+                             "delta": current - previous})
+        rows.sort(key=lambda r: (-abs(r["delta"]), r["target"]))
+        previous, current = sum(old.values()), sum(new.values())
+        summary = {"before": previous, "after": current, "delta": current - previous}
+    return {"schema": "nil.call-targets.v1", "capture": report["schema"], **summary,
+            "total": len(rows), "truncated": len(rows) > limit, "targets": rows[:limit]}
 
 
 def _save(path, report):
@@ -368,6 +429,8 @@ def main(argv=None, *, profiler=None):
     parser.add_argument("--sort", choices=SORTS, help="rank by time (instructions for comparisons)")
     parser.add_argument("--limit", type=int, default=10, help="show 1 to 128 sites (default 10)")
     parser.add_argument("--graph-only", action="store_true", help="only rank sites with graph IDs")
+    parser.add_argument("--by-target", action="store_true",
+                        help="group call counts by the graph's target name, ignoring node IDs")
     parser.add_argument("--function", help="only rank nodes of this graph function")
     parser.add_argument("--timeout", type=float, help="seconds per compile or run (default 180)")
     argv = list(sys.argv[1:] if argv is None else argv)
@@ -379,6 +442,8 @@ def main(argv=None, *, profiler=None):
         parser.error("provide one source entry or --read")
     if opts.compare is not None and opts.read is None:
         parser.error("--compare requires --read AFTER")
+    if opts.by_target and opts.sort not in (None, "calls"):
+        parser.error("--by-target supports only --sort calls")
     try:
         if opts.read is not None:
             if opts.includes or opts.save or opts.timeout is not None or cut < len(argv):
@@ -391,7 +456,10 @@ def main(argv=None, *, profiler=None):
                              args=argv[cut + 1:], timeout=180 if opts.timeout is None else opts.timeout)
             if opts.save is not None:
                 save(opts.save, report)
-        if opts.compare is not None:
+        if opts.by_target:
+            result = call_targets(report, before=read(opts.compare) if opts.compare else None,
+                                  limit=opts.limit, function=opts.function)
+        elif opts.compare is not None:
             result = compare(read(opts.compare), report, sort=opts.sort or "instructions",
                              limit=opts.limit, function=opts.function)
         else:
