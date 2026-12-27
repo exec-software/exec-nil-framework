@@ -1,4 +1,4 @@
-# NIL-0042 · Executable notebooks and linked notes
+# NIL-0042: Executable notebooks and linked notes
 
 **Status** Optional SDK companion. Linux development checks cover real kernels
 and the browser extension. Other hosts require independent qualification.

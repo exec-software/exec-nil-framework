@@ -1,4 +1,4 @@
-# NIL-0043 · Live notebook state
+# NIL-0043: Live notebook state
 
 **Status** Implemented in nilnotebook 0.2 and the matching interpreter.
 Linux development checks cover the kernel, VM and installed source kit.
