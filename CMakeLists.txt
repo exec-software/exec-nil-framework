@@ -2560,7 +2560,14 @@ if(BUILD_TESTING)
                 --routes llvm-jit,llvm-aot
             )
         endforeach()
-        foreach(ny_cast_width IN ITEMS i16 u64)
+        add_ny_route_test(
+            ny.routes.scalar-cast-u64
+            --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/scalar-cast-u64.ny"
+            --expected-stdout "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/scalar-cast-u64.stdout"
+            --expected-exit 0
+            --routes text-interpreter,binary-interpreter,bundle-text,bundle-binary
+        )
+        foreach(ny_cast_width IN ITEMS i8 i16)
             add_ny_route_test(
                 ny.routes.scalar-cast-unsupported-${ny_cast_width}
                 --compiler-arg=--no-typecheck

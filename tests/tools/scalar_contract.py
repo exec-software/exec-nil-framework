@@ -108,7 +108,7 @@ def main() -> None:
                 success(run([*base, "--native", "--output", executable, path]))
                 rejection(run([executable]), diagnostic)
 
-        # ADR 0180 enables unsigned casts in the interpreter. The LLVM
+        # Anomalous decision 0180 enables unsigned casts in the interpreter. The LLVM
         # backend must still refuse these widths without replacing its output.
         for width, value, expected in (("u16", "65537", "1"),
                                        ("u32", "4294967297", "1"),

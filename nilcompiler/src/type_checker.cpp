@@ -71,7 +71,7 @@ static std::optional<std::string> promoted_scalar_join(const std::string &left,
   };
   if (!numeric(left) || !numeric(right))
     return std::nullopt;
-  // Promotion follows the ADR 0180 ladder: f64, then f32, then the widest
+  // Promotion follows Anomalous decision 0180: f64, then f32, then the widest
   // signed type that can represent both operands; then the widest unsigned
   // type.  u64 has no wider signed type, so a u64 operand forces u64 (or a
   // refusal elsewhere) rather than silently narrowing to i64.

@@ -9260,7 +9260,7 @@ void VM::executeInstruction(const Instruction &instr) {
     // the low N bits on every route before the value reaches an array, pointer,
     // or file boundary.  This is what makes a u32 word wrap at 2^32 instead of
     // trapping or sign-extending, which is the behaviour fixed-width crypto
-    // arithmetic depends on (ADR 0180).
+    // arithmetic depends on (Anomalous decision 0180).
     if (target_type == "u8") {
       pushStack(static_cast<int64_t>(static_cast<std::uint8_t>(integer_word())));
     }

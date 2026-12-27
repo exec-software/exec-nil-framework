@@ -1,6 +1,6 @@
 !!! goblin.form — the arena as canonical text.
 !!!
-!!! ADR 0010 requires a deterministic machine form: "a canonical JSON encoding
+!!! Anomalous decision 0010 requires a deterministic machine form: "a canonical JSON encoding
 !!! of explicitly tagged AST nodes", with an eventual compact wire encoding
 !!! that round-trips the same logical tree.  This is not that encoding yet and
 !!! does not claim to be.  It is the tagged s-expression the tests compare
