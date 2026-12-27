@@ -152,7 +152,7 @@ escaped, because the terminator is a line-anchored keyword:
 
 ```matrix
 value banner as text is begin text
-    He said "hi" and the path was C:\Users\me\file.txt
+    He said "hi" and the path was C:\Units\demo\file.txt
       this line keeps its extra indent
 end text
 ```

@@ -19,11 +19,11 @@ scalar contract; the release profile remains a separate qualification decision.
 | `text` / `String` | Text value; not an integer or pointer |
 | `void` | No result from a function |
 
-Other recognized spellings, including `i8`, `i16`, `u16`, `u32`, and `u64`,
-do **not** yet have a consistent cross-route scalar implementation.
-Scalar casts to these targets fail explicitly. Do not use their acceptance in
-a declaration as evidence of supported arithmetic or layout. `char`, general
-references, and arbitrary foreign types also need independent qualification.
+The interpreter supports casts to `u16`, `u32` and `u64`. The native LLVM
+backend rejects those targets. Casts to `i8` and `i16` remain unsupported.
+A declared type alone does not guarantee arithmetic or layout support.
+`char`, general references and arbitrary foreign types need independent
+qualification. See [scalar cast coverage](../design/NIL-0184-qualify-scalar-cast-routes.md).
 
 Decimal integer literals infer `i32` when representable, otherwise `i64`.
 Negated literal boundaries include `-2147483648` (`i32`) and
@@ -197,7 +197,7 @@ identity. Enum values retain their variant when a slot is replaced; contained
 record/array handles remain shared. Nested arrays may be jagged and share child
 handles, including after an outer slot is replaced. Empty nested literals take
 their type from a checked destination. See the [tuple reference](tuples.md) and
-[checked arrays](../standard-library/index.md#checked-arrays). Fresh class-array
+[checked arrays](https://github.com/exec-software/exec-nilf-std/blob/main/docs/standard-library/index.md#checked-arrays). Fresh class-array
 literals can insert checked element upcasts to their declared ancestor type;
 existing `array<Derived>` values cannot become `array<Base>`, and
 `ref<Derived>` cannot become `ref<Base>`. Reference elements alias objects, not

@@ -284,7 +284,7 @@ special handling. Current binary executable NIL v3 preserves function
 annotations, flags, and declaration lines alongside type schemas; legacy v1
 does not. Class-bearing artifacts use v4, and `--debug-info` uses v5 for source
 paths and lexical bindings. Native x86_64 output can separately opt into
-[executable context](../advanced/executable-context.md) with `--embed-context`;
+[executable context](https://github.com/exec-software/exec-nilf-compiler/blob/main/docs/advanced/executable-context.md) with `--embed-context`;
 `--inspect-context` reads retained metadata without executing the artifact.
 Foreign-interface declarations remain experimental and require a built,
 linked provider; their presence in source is not evidence that the function

@@ -9,24 +9,24 @@ fn main() -> i32
     let moved_path = "ny-io-path-file-runtime.moved.txt"
 
     ny::lang::io::write_error("io-stderr\n")
-    println(ny::lang::io::basename("/tmp/archive.tar.gz"))
-    println(ny::lang::io::dirname("/tmp/archive.tar.gz"))
-    println(ny::lang::io::stem("/tmp/archive.tar.gz"))
-    println(ny::lang::io::extension("/tmp/archive.tar.gz"))
-    println(ny::lang::io::extension_no_dot("/tmp/archive.tar.gz"))
-    println(ny::lang::io::with_extension("/tmp/archive.tar.gz", "ny"))
-    println(ny::lang::io::with_prefix("/tmp/file.ny", "pre-"))
-    println(ny::lang::io::with_suffix("/tmp/file.ny", ".bak"))
+    println(ny::lang::io::basename("/sample/archive.tar.gz"))
+    println(ny::lang::io::dirname("/sample/archive.tar.gz"))
+    println(ny::lang::io::stem("/sample/archive.tar.gz"))
+    println(ny::lang::io::extension("/sample/archive.tar.gz"))
+    println(ny::lang::io::extension_no_dot("/sample/archive.tar.gz"))
+    println(ny::lang::io::with_extension("/sample/archive.tar.gz", "ny"))
+    println(ny::lang::io::with_prefix("/sample/file.ny", "pre-"))
+    println(ny::lang::io::with_suffix("/sample/file.ny", ".bak"))
     println(ny::lang::io::normalize("alpha/./beta/../gamma"))
-    println(ny::lang::io::relative("/tmp/one", "/tmp/two/file"))
+    println(ny::lang::io::relative("/sample/one", "/sample/two/file"))
     let mut parts: vec<text> = vec<text>.new()
-    parts.push("/tmp")
+    parts.push("/sample")
     parts.push("ny")
     parts.push("file")
     println(ny::lang::io::join(parts))
     if not ny::lang::io::has_extension("file.ny") then return 9 end if
     if ny::lang::io::has_extension("README") then return 9 end if
-    if ny::lang::io::ends_with("/tmp/archive.tar.gz", ".tar.gz") then
+    if ny::lang::io::ends_with("/sample/archive.tar.gz", ".tar.gz") then
         println("suffix-match")
     else
         return 10

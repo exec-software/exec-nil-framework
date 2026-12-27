@@ -13,7 +13,7 @@ import subprocess
 import sys
 import tempfile
 
-GIT = ['git', '-c', 'user.name=Contract', '-c', 'user.email=contract@example.com',
+GIT = ['git', '-c', 'user.name=Contract', '-c', 'user.email=contract@example.invalid',
        '-c', 'init.defaultBranch=main', '-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false']
 FAILURES = []
 
@@ -218,7 +218,7 @@ def main():
         # Manifest validation needs no download.
         for label, entry, wording in [
             ('unencrypted locations are refused', {'name': 'x', 'git': 'http://example.com/x.git', 'tag': 'v1'}, 'unencrypted'),
-            ('git transports are refused', {'name': 'x', 'git': 'ext::sh -c touch% /tmp/x', 'tag': 'v1'}, 'not an accepted git location'),
+            ('git transports are refused', {'name': 'x', 'git': 'ext::unsupported-transport', 'tag': 'v1'}, 'not an accepted git location'),
             ('option-like locations are refused', {'name': 'x', 'git': '--upload-pack=touch', 'tag': 'v1'}, 'not an accepted git location'),
             ('tag and commit are exclusive', {'name': 'x', 'git': '../greet', 'tag': 'v1', 'commit': first}, 'exactly one of tag or commit'),
             ('short commits are refused', {'name': 'x', 'git': '../greet', 'commit': first[:12]}, 'full 40-character'),

@@ -83,7 +83,7 @@ provenance, or fabricated runtime builtin signatures. Unsupported contexts
 currently have no signature help. Those capabilities require explicit contracts
 rather than broadening the meaning of a successful response.
 
-The [analysis API](../analysis-api.md) defines the wire fields. The signature
+The [analysis API](https://github.com/exec-software/exec-nilf-compiler/blob/main/docs/analysis-api.md) defines the wire fields. The signature
 contract tests exercise both frontends, all input routes, UTF-8 offsets,
 source-order and nested arguments, callback shadowing, methods, imported
 visibility, incomplete Matrix calls, and invalid requests.

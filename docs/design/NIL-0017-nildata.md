@@ -36,7 +36,7 @@ The serialization engine uses JSON as an internal representation and interchange
 format. NILData's public grammar is independent; JSON's punctuation does not
 appear in object and array declarations. Strings use explicit quoting and
 escapes so text can contain whitespace, newlines and closing-marker words
-without ambiguity. The [format and API contract](../standard-library/nildata.md)
+without ambiguity. The [format and API contract](https://github.com/exec-software/exec-nilf-std/blob/main/docs/standard-library/nildata.md)
 defines the exact grammar and limits.
 
 ## Compatibility

@@ -7,8 +7,8 @@ not supply placeholder values.
 
 `collect query ... end query` produces a typed array from a source array,
 with optional filtering, stable ordering and pagination before projection.
-See [collected queries](../standard-library/queries.md) for both Ny and Matrix
-syntax and evaluation rules. Named [text patterns](../standard-library/text-patterns.md)
+See [collected queries](https://github.com/exec-software/exec-nilf-std/blob/main/docs/standard-library/queries.md) for both Ny and Matrix
+syntax and evaluation rules. Named [text patterns](https://github.com/exec-software/exec-nilf-std/blob/main/docs/standard-library/text-patterns.md)
 are immutable text-source declarations consumed by the shared pattern library.
 
 ## Literals
@@ -323,7 +323,7 @@ loops or conversions; they do not splice or omit attributes automatically.
 A whole URL hole uses a limited executable-scheme filter, while a component
 hole needs a fixed safe URL prefix. Directives inside URL attribute values and
 ordinary holes in code-bearing or URL-list attributes are rejected. See the
-[`nil.std.markup` escaping contract](../standard-library/markup.md) for the
+[`nil.std.markup` escaping contract](https://github.com/exec-software/exec-nilf-std/blob/main/docs/standard-library/markup.md) for the
 exact policy. `{raw ...}` explicitly trusts its input and bypasses escaping;
 it is not a sanitizer.
 

@@ -199,7 +199,7 @@
       "reference_route": "nil-text",
       "oracle": {
         "schema": "ny.3d.reference.v1",
-        "image": "/Incubator/Execute/Validation/ny-3d-validation/work/runs/20261003T181534Z-pagnizop/renderer/nil-text/frame-001.ppm",
+        "image": "work/runs/20261003T181534Z-pagnizop/renderer/nil-text/frame-001.ppm",
         "reference": "Independent Python float64 geometry, shading, integer packing and row hashes",
         "width": 128,
         "height": 96,
@@ -217,7 +217,7 @@
       "reference_route": "nil-text",
       "oracle": {
         "schema": "ny.3d.mesh-reference.v1",
-        "image": "/Incubator/Execute/Validation/ny-3d-validation/work/runs/20261003T181534Z-pagnizop/mesh-renderer/nil-text/frame-001.ppm",
+        "image": "work/runs/20261003T181534Z-pagnizop/mesh-renderer/nil-text/frame-001.ppm",
         "reference": "Independent Python integer geometry, triangle coverage, depth, shading, packing and row hashes",
         "width": 128,
         "height": 96,
@@ -240,7 +240,7 @@
       "reference_route": "nil-text",
       "oracle": {
         "schema": "ny.3d.scene-player-reference.v1",
-        "image": "/Incubator/Execute/Validation/ny-3d-validation/work/runs/20261003T181534Z-pagnizop/scene-player/nil-text/frame-001.ppm",
+        "image": "work/runs/20261003T181534Z-pagnizop/scene-player/nil-text/frame-001.ppm",
         "reference": "Independent Python animated geometry, integer raster, row/frame hashes and struct/zlib binary checkpoint",
         "status": "PASS",
         "errors": [],
@@ -387,7 +387,7 @@
         "expected_fragments": 3250,
         "checkpoint_metadata_matches": true,
         "checkpoint": {
-          "path": "/Incubator/Execute/Validation/ny-3d-validation/work/runs/20261003T181534Z-pagnizop/scene-player/nil-text/scene-state.bin",
+          "path": "work/runs/20261003T181534Z-pagnizop/scene-player/nil-text/scene-state.bin",
           "expected_bytes": 3944,
           "expected_sha256": "db6dcfb200c29da357f5d6c210cf9f066bf062203baa0c2f110022588fad7cb4",
           "expected_crc32": 3020396047,
@@ -437,7 +437,7 @@
     ],
     "oracle": {
       "schema": "ny.3d.scene-player-reference.v1",
-      "image": "/Incubator/Execute/Validation/ny-3d-validation/work/runs/20261003T181534Z-fpra0dic/scene-player/nil-text/frame-001.ppm",
+      "image": "work/runs/20261003T181534Z-fpra0dic/scene-player/nil-text/frame-001.ppm",
       "reference": "Independent Python animated geometry, integer raster, row/frame hashes and struct/zlib binary checkpoint",
       "status": "PASS",
       "errors": [],
@@ -1664,7 +1664,7 @@
       "expected_fragments": 13170,
       "checkpoint_metadata_matches": true,
       "checkpoint": {
-        "path": "/Incubator/Execute/Validation/ny-3d-validation/work/runs/20261003T181534Z-fpra0dic/scene-player/nil-text/scene-state.bin",
+        "path": "work/runs/20261003T181534Z-fpra0dic/scene-player/nil-text/scene-state.bin",
         "expected_bytes": 5240,
         "expected_sha256": "2d0f65f249021fc5c2e9a2c11e19f97d910cee5936d8a5f14c66a5c8fcadebcd",
         "expected_crc32": 1567309668,
@@ -1705,7 +1705,7 @@
           {
             "name": "scene-state.bin",
             "iteration": 1,
-            "path": "/Incubator/Execute/Validation/ny-3d-validation/work/runs/20261003T181534Z-fpra0dic/scene-player/nil-text/frame-001-scene-state.bin",
+            "path": "work/runs/20261003T181534Z-fpra0dic/scene-player/nil-text/frame-001-scene-state.bin",
             "bytes": 5240,
             "sha256": "2d0f65f249021fc5c2e9a2c11e19f97d910cee5936d8a5f14c66a5c8fcadebcd",
             "pre_run_sentinel_sha256": "1599a5917be06394366e16a325ae4400868afeeb83ab86ba881eb45a330a15c0",
@@ -1720,7 +1720,7 @@
           {
             "name": "scene-state.bin",
             "iteration": 1,
-            "path": "/Incubator/Execute/Validation/ny-3d-validation/work/runs/20261003T181534Z-fpra0dic/scene-player/aot/frame-001-scene-state.bin",
+            "path": "work/runs/20261003T181534Z-fpra0dic/scene-player/aot/frame-001-scene-state.bin",
             "bytes": 5240,
             "sha256": "2d0f65f249021fc5c2e9a2c11e19f97d910cee5936d8a5f14c66a5c8fcadebcd",
             "pre_run_sentinel_sha256": "1ca4dadfc44222b09f59a36ae1d46c84190dc8b6e355af66cf010c042e1b356a",

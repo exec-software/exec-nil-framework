@@ -64,7 +64,7 @@ This includes `join` with only one component; an empty join returns `""`.
 ```ny
 combine("/tmp", "file.ny")           # "/tmp/file.ny" on every host
 normalize("alpha/./beta/../gamma")   # "alpha/gamma" on every host
-dirname("C:\\users\\sample\\a.ny")   # "C:/users/sample" on Windows
+dirname("C:\\work\\sample\\a.ny")   # "C:/work/sample" on Windows
 ```
 
 This is a separator contract, not emulation of another host's filesystem.
@@ -107,7 +107,7 @@ native runtime is embedded in an executable without a UTF-8 process manifest.
 This is a contract for these two language APIs, not a claim about every STL
 file operation. Internal C++ host-path helpers retain their existing native
 path / legacy narrow-string behavior. Parent-directory containment, ACLs and
-durability limitations remain documented in the [standard library](standard-library/index.md).
+durability limitations remain documented in the [standard library](https://github.com/exec-software/exec-nilf-std/blob/main/docs/standard-library/index.md).
 
 ## Known differences
 

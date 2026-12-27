@@ -47,25 +47,25 @@ jobs:
       tag: ${{ steps.version.outputs.tag }}
       is_tag: ${{ github.ref_type == 'tag' && github.event_name == 'push' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Initialize pinned NIL components
+        run: python3 -B scripts/nilf_units.py init
 
       - name: Validate VERSION
         id: version
         run: |
-          version="$(tr -d '\n' < VERSION)"
-          if [[ "$version" != v* ]]; then
-            echo "::error::VERSION must start with 'v' for releases (got: $version)"
+          product="$(cat VERSION)"
+          if [[ ! "$product" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$ ]]; then
+            echo "::error::Expected the framework product version in VERSION"
             exit 1
           fi
-          if [[ "${{ github.ref_type }}" == "tag" ]]; then
-            tag_name="${GITHUB_REF_NAME}"
-            if [[ "$tag_name" != "$version" ]]; then
-              echo "::error::Tag '$tag_name' does not match VERSION '$version'"
-              exit 1
-            fi
+          version="v$product"
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "$version" ]]; then
+            echo "::error::The tag must match the framework version"
+            exit 1
           fi
           revision="$(git rev-parse HEAD)"
           echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -85,10 +85,12 @@ jobs:
       NIL_RUN_TESTS: "ON"
       NIL_ALLOW_DIRTY_SOURCE: "OFF"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Initialize pinned NIL components
+        run: python3 -B scripts/nilf_units.py init
 
       - name: Install build dependencies
         run: |
@@ -116,11 +118,15 @@ jobs:
             --notices release/THIRD_PARTY_NOTICES.txt \
             --output "build/releases"
 
+      - name: Recheck component sources before upload
+        run: python3 -B scripts/nilf_units.py verify
+
       - name: Upload release artifacts
         uses: actions/upload-artifact@v4
         with:
           name: nil-sdk-linux-x86_64
-          path: build/releases/nil-*/**/*
+          path: build/releases/*
+          if-no-files-found: error
 
   build-macos-arm64:
     name: macOS ARM64 SDK
@@ -136,10 +142,12 @@ jobs:
       HOMEBREW_NO_INSTALL_CLEANUP: "1"
       ZERO_AR_DATE: "1"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Initialize pinned NIL components
+        run: python3 -B scripts/nilf_units.py init
 
       - name: Record identity
         timeout-minutes: 2
@@ -155,6 +163,9 @@ jobs:
           NIL_SDK_DIR="$PWD/build/macos-sdk-arm64/sdk" \
           NIL_BUILD_EXPERIMENTAL_TOOLS="ON" \
           ./scripts/build-sdk.sh
+
+      - name: Recheck component sources before upload
+        run: python3 -B scripts/nilf_units.py verify
 
       - name: Upload release artifacts
         uses: actions/upload-artifact@v4
@@ -176,10 +187,12 @@ jobs:
       HOMEBREW_NO_INSTALL_CLEANUP: "1"
       ZERO_AR_DATE: "1"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Initialize pinned NIL components
+        run: python3 -B scripts/nilf_units.py init
 
       - name: Record identity
         timeout-minutes: 2
@@ -195,6 +208,9 @@ jobs:
           NIL_SDK_DIR="$PWD/build/macos-sdk-x86_64/sdk" \
           NIL_BUILD_EXPERIMENTAL_TOOLS="ON" \
           ./scripts/build-sdk.sh
+
+      - name: Recheck component sources before upload
+        run: python3 -B scripts/nilf_units.py verify
 
       - name: Upload release artifacts
         uses: actions/upload-artifact@v4
@@ -218,6 +234,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
+      - name: Read the release template and source inventory at the selected revision
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ needs.prepare.outputs.revision }}
+          persist-credentials: false
+          sparse-checkout: |
+            .github/release-template.md
+            nilf.units.json
+          sparse-checkout-cone-mode: false
       - name: Download all artifacts
         uses: actions/download-artifact@v4
         with:
@@ -234,20 +259,15 @@ jobs:
         run: |
           mkdir -p build/release-assets
           version="${{ needs.prepare.outputs.version }}"
-          
-          # Linux SDK (assembled by assemble-release.py)
-          find build/artifacts -name "nil-*.tar.gz" -exec cp {} build/release-assets/ \;
-          find build/artifacts -name "release-manifest.json" -exec cp {} build/release-assets/ \;
-          find build/artifacts -name "SHA256SUMS" -exec cp {} build/release-assets/ \;
-          
-          # macOS SDKs
-          #
-          # A MISSING ARTIFACT IS A FAILURE, not a smaller release. This was an
-          # `if [ -d ]` with no else, so a build that did not produce its SDK --
-          # or a download layout that did not match, which is what was actually
-          # happening -- took the release down to Linux and said nothing. A
-          # release that silently ships less than it advertises is worse than one
-          # that does not ship.
+
+          # Trust only the artifacts emitted by this workflow’s qualification jobs.
+          linux=build/artifacts/nil-sdk-linux-x86_64
+          (cd "$linux" && sha256sum -c SHA256SUMS)
+          cp "$linux/nil-sdk-${version#v}-linux-x86_64.tar.gz" build/release-assets/
+          for asset in release-manifest.json runtime-requirements.json dependency-policy.json THIRD_PARTY_NOTICES.txt; do
+            cp "$linux/$asset" build/release-assets/
+          done
+          cp nilf.units.json build/release-assets/
           for arch in arm64 x86_64; do
             macos_sdk="build/artifacts/nil-sdk-macos-$arch"
             if [ ! -d "$macos_sdk" ]; then
@@ -259,9 +279,7 @@ jobs:
             tar czf "build/release-assets/nil-sdk-$version-macos-$arch.tar.gz" -C "$macos_sdk" .
           done
 
-          # SHA256SUMS for all assets
           cd build/release-assets
-          sha256sum * > SHA256SUMS
 
           # Release provenance
           cat > release-provenance.json << EOFPROVENANCE
@@ -272,6 +290,7 @@ jobs:
             "built_at": "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           }
           EOFPROVENANCE
+          sha256sum -- *.tar.gz *.json *.txt > SHA256SUMS
 
       - name: Create GitHub Release
         # Pinned by COMMIT SHA, not by tag. This line read
@@ -286,6 +305,7 @@ jobs:
           name: "NIL Framework SDK ${{ needs.prepare.outputs.version }}"
           tag_name: "${{ needs.prepare.outputs.version }}"
           body_path: .github/release-template.md
+          fail_on_unmatched_files: true
           files: build/release-assets/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

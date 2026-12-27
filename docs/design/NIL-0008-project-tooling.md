@@ -5,7 +5,7 @@
 - **Date:** 2026-10-18
 
 The initial behavior below is extended by
-[NIL-0022](NIL-0022-incremental-project-builds.md), which adds project references,
+[NIL-0022](https://github.com/exec-software/exec-nilf-build/blob/main/docs/design/NIL-0022-incremental-project-builds.md), which adds project references,
 incremental and parallel builds, and NILData as the preferred manifest format.
 
 ## Context
@@ -42,6 +42,6 @@ increments, not implied features of the manifest. The project driver currently
 executes on Linux. Compiler/runtime artifact formats and the product version are
 unchanged.
 
-The [project reference](../tools/projects.md) defines the supported command and
+The [project reference](https://github.com/exec-software/exec-nilf-build/blob/main/docs/tools/projects.md) defines the supported command and
 configuration surface; the [developer-tooling plan](../developer-tooling.md)
 records the sequence toward workspace-wide language services.

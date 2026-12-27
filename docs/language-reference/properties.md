@@ -219,7 +219,7 @@ with `--no-typecheck`.
 
 ## Review a contract change
 
-Use [proof records](../tools/proof-records.md) to compare the promises
+Use [proof records](https://github.com/exec-software/exec-nilf-compiler/blob/main/docs/tools/proof-records.md) to compare the promises
 made by two revisions. For example, changing `answer == x` to `answer >= x`
 weakens the guarantee even if the function still returns `x`. The comparison
 keeps the result free to detect this difference. Replay separately checks
@@ -276,5 +276,5 @@ Proof recording remains an explicit analysis request.
 This is a check of the typed source body. Its trusted components include
 the frontend, the translation to constraints and Z3. The checker neither
 certifies the emitted instructions nor removes runtime checks. See
-[the design record](../design/NIL-0033-checked-properties.md) for limits
+[the design record](https://github.com/exec-software/exec-nilf-compiler/blob/main/docs/design/NIL-0033-checked-properties.md) for limits
 and the difference between a checked property and an executable test.

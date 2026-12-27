@@ -62,7 +62,7 @@ main returns number begin paragraph
     value same is ((first_match with pattern being conventional,
                     input being "price: 12 USD").unwrap with nothing).unwrap with nothing
     say (capture_named with found being same, name being "amount").unwrap with nothing
-    value page is page-shell with title being "Home & Away", signed-in being true, who being "<Nathan>"
+    value page is page-shell with title being "Home & Away", signed-in being true, who being "<Reader>"
     say nil.std.markup::render with doc being page
     give 0
 end paragraph

@@ -63,7 +63,7 @@ accept text and the formatted-text scalar types; a document splices only into
 element content. Arrays and optional values need an explicit loop or
 conversion. The original tree and renderer proposals are retained in §3.4–3.5
 as design history, not available APIs. The library reference records the
-[current escaping policy](../standard-library/markup.md).
+[current escaping policy](https://github.com/exec-software/exec-nilf-std/blob/main/docs/standard-library/markup.md).
 
 All three use the hole lexer NIL-0014 already built, which emits an expression's
 tokens with their original byte offsets rather than re-lexing decoded text.
@@ -292,7 +292,7 @@ The first was a limitation at the time of that decision: a `node` record holding
 failed at run time. An arena of parallel scalar and text arrays worked on both
 routes. Those storage restrictions are now historical: native arrays support
 records, choices, classes and nested arrays, including initialized finite
-recursive schemas under the [checked-array contract](../standard-library/index.md#checked-arrays).
+recursive schemas under the [checked-array contract](https://github.com/exec-software/exec-nilf-std/blob/main/docs/standard-library/index.md#checked-arrays).
 This newer storage support does not change markup's compiled-serialization
 representation or add a runtime document tree.
 

@@ -199,7 +199,7 @@
       "reference_route": "nil-text",
       "oracle": {
         "schema": "ny.3d.reference.v1",
-        "image": "/Incubator/Execute/Validation/ny-3d-validation/work/runs/20261003T175721Z-zxha9fxy/renderer/nil-text/frame-001.ppm",
+        "image": "work/runs/20261003T175721Z-zxha9fxy/renderer/nil-text/frame-001.ppm",
         "reference": "Independent Python float64 geometry, shading, integer packing and row hashes",
         "width": 128,
         "height": 96,
@@ -217,7 +217,7 @@
       "reference_route": "nil-text",
       "oracle": {
         "schema": "ny.3d.mesh-reference.v1",
-        "image": "/Incubator/Execute/Validation/ny-3d-validation/work/runs/20261003T175721Z-zxha9fxy/mesh-renderer/nil-text/frame-001.ppm",
+        "image": "work/runs/20261003T175721Z-zxha9fxy/mesh-renderer/nil-text/frame-001.ppm",
         "reference": "Independent Python integer geometry, triangle coverage, depth, shading, packing and row hashes",
         "width": 128,
         "height": 96,
@@ -252,7 +252,7 @@
       ],
       "oracle": {
         "schema": "ny.3d.reference.v1",
-        "image": "/Incubator/Execute/Validation/ny-3d-validation/work/runs/20261003T172517Z-d2hhltcr/renderer/nil-text/frame-001.ppm",
+        "image": "work/runs/20261003T172517Z-d2hhltcr/renderer/nil-text/frame-001.ppm",
         "reference": "Independent Python float64 geometry, shading, integer packing and row hashes",
         "width": 512,
         "height": 384,
@@ -280,7 +280,7 @@
       ],
       "oracle": {
         "schema": "ny.3d.mesh-reference.v1",
-        "image": "/Incubator/Execute/Validation/ny-3d-validation/work/runs/20261003T175356Z-hroaiuu6/mesh-renderer/nil-text/frame-001.ppm",
+        "image": "work/runs/20261003T175356Z-hroaiuu6/mesh-renderer/nil-text/frame-001.ppm",
         "reference": "Independent Python integer geometry, triangle coverage, depth, shading, packing and row hashes",
         "width": 512,
         "height": 384,

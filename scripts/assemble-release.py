@@ -91,6 +91,12 @@ def capture(command: list[str], *, cwd: Path | None = None, timeout: int = 30) -
 def source_identity(repo: Path, expected_revision: str) -> tuple[str, int]:
     if REVISION.fullmatch(expected_revision) is None:
         raise ReleaseError("expected revision must be a full lowercase Git object id")
+    if (repo / "nilf.units.json").exists() or (repo / ".gitmodules").exists():
+        from nilf_units import verify
+        try:
+            verify(repo)
+        except (OSError, ValueError, subprocess.CalledProcessError) as error:
+            raise ReleaseError(f"Cannot verify framework source units: {error}") from error
     if capture(["git", "status", "--porcelain=v1", "--untracked-files=all"], cwd=repo).strip():
         raise ReleaseError("release assembly requires a clean NIL Framework checkout")
     revision = capture(["git", "rev-parse", "HEAD"], cwd=repo).strip()

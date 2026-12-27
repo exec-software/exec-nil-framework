@@ -171,13 +171,19 @@ class CandidateTests(unittest.TestCase):
                 self.assertFalse((root / "pandoc").exists())
 
     def test_negative_loader_accepts_observed_darwin_malformed_slice_message(self):
-        # Exact stderr retained from native ARM SDK run 41962386089.
-        observed = """dyld[32048]: Library not loaded: @rpath/libnil.dylib
-  Referenced from: <17526956-40FD-367E-A2D4-6C7741B31789> /Users/runner/work/_temp/nil-macos-sdk-5yu1dfaa/loader-probe/shared-consumer
-  Reason: tried: '/Users/runner/work/_temp/nil-macos-sdk-5yu1dfaa/loader-probe/nillib/native/libnil.dylib' (no such file), '/Users/runner/work/_temp/nil-macos-sdk-5yu1dfaa/loader-probe/libnil.dylib' (no such file), '/Users/runner/work/_temp/nil-macos-sdk-5yu1dfaa/loader-probe/../lib/libnil.dylib' (slice is not valid mach-o file), '/Users/runner/work/_temp/nil-macos-sdk-5yu1dfaa/loader-probe/nillib/native/libnil.dylib' (no such file), '/Users/runner/work/_temp/nil-macos-sdk-5yu1dfaa/loader-probe/libnil.dylib' (no such file), '/Users/runner/work/_temp/nil-macos-sdk-5yu1dfaa/loader-probe/../lib/libnil.dylib' (slice is not valid mach-o file)
+        # Preserve the Darwin search order and diagnostic wording with synthetic paths.
+        probe = "/fixture/sdk/loader-probe"
+        attempts = (
+            f"'{probe}/nillib/native/libnil.dylib' (no such file)",
+            f"'{probe}/libnil.dylib' (no such file)",
+            f"'{probe}/../lib/libnil.dylib' (slice is not valid mach-o file)",
+        )
+        observed = f"""dyld[1234]: Library not loaded: @rpath/libnil.dylib
+  Referenced from: <12345678-1234-4321-ABCD-123456789ABC> {probe}/shared-consumer
+  Reason: tried: {", ".join(attempts * 2)}
 """
         self.assertEqual(hashlib.sha256(observed.encode()).hexdigest(),
-                         "a72e36b02efccdda53dc8c69dfb4387a7a5d6e150eca598f609a451b38e6d5d8")
+                         "401a3a023260e75f19cdee262b90d13a17362b2d91bc97116d10cb61dfe37b1e")
         self.assertTrue(sdk.malformed_macho_diagnostic(observed))
         for reason in ("not a mach-o", "file too short"):
             self.assertTrue(sdk.malformed_macho_diagnostic(

@@ -153,7 +153,7 @@ main returns number begin paragraph
     say "he said " plus quote plus "hi" plus quote
     say "one" plus newline plus "two"
     value banner as text is begin text
-        He said "hi" and the path was C:\Users\me\file.txt
+        He said "hi" and the path was C:\Units\demo\file.txt
           this line keeps its extra indent
     end text
     say banner
@@ -240,7 +240,7 @@ main returns number begin paragraph
     value encoded is apply encode-sample across pixels
     say encoded at 0
 
-    value who as text is "Nathan"
+    value who as text is "Reader"
     value tally as number is 3
     say formatted "Count: {tally plus 1}; who: {who}"
     say formatted "Result: {choose with first being "one", second being "two"}"

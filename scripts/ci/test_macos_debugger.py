@@ -28,11 +28,11 @@ class EnvironmentTests(unittest.TestCase):
             'CFLAGS', 'CXXFLAGS', 'MACOSX_DEPLOYMENT_TARGET', 'DEVELOPER_DIR', 'TOOLCHAINS',
             'COMPILER_PATH', 'GCC_EXEC_PREFIX', 'CCC_OVERRIDE_OPTIONS', 'DYLD_FRAMEWORK_PATH',
             'DYLD_FALLBACK_LIBRARY_PATH', 'LD_PRELOAD', 'NIL_SDK', 'NY_IMPORT_PATH', 'CPATH')}
-        variables.update(HOME='/home/control', TMPDIR='/tmp/control', PATH='/bad', ORDINARY='keep')
+        variables.update(HOME='/fixture/home', TMPDIR='/fixture/temp', PATH='/bad', ORDINARY='keep')
         with mock.patch.dict(os.environ, variables, clear=True), mock.patch.object(consumer.sys, 'platform', 'darwin'):
             actual = consumer.clean_env()
             self.assertEqual(dict(os.environ), variables)
-        self.assertEqual(actual, {'HOME': '/home/control', 'TMPDIR': '/tmp/control', 'PATH': '/usr/bin:/bin:/usr/sbin:/sbin',
+        self.assertEqual(actual, {'HOME': '/fixture/home', 'TMPDIR': '/fixture/temp', 'PATH': '/usr/bin:/bin:/usr/sbin:/sbin',
                                   'ORDINARY': 'keep', 'LC_ALL': 'C'})
 
     def test_linux_environment_policy_unchanged(self):

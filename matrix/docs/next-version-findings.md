@@ -43,7 +43,7 @@ present and usable. Preserve the separate historical Validation SDK.
 **Status:** Confirmed interoperability boundary; design decision remains open
 for richer Matrix import resolution.
 
-**Evidence:** [Matrix name resolution](../../nilcompiler/src/matrix_parser.cpp)
+**Evidence:** [Matrix name resolution](https://github.com/exec-software/exec-nilf-compiler/blob/main/src/matrix_parser.cpp)
 folds references against declarations collected from the current page. An
 imported or qualified name retains its written case, with hyphens lowered to
 underscores. A direct compiler probe on 2026-10-15 exported `Fetch-Value` from
@@ -63,7 +63,7 @@ to lowercase snake_case Ny calls.
 **Status:** Open limitation.
 
 **Evidence:** The compiler dispatches direct `.MATRIX`/`.MAT` inputs correctly,
-and packaging accepts them, but [source import lookup](../../nilcompiler/src/main.cpp)
+and packaging accepts them, but [source import lookup](https://github.com/exec-software/exec-nilf-compiler/blob/main/src/main.cpp)
 constructs candidates ending in lowercase `.ny`, `.matrix`, and `.mat`.
 On the case-sensitive development filesystem, renaming `demo/api.matrix` to
 `demo/api.MATRIX` caused its previously compiling consumer to fail with an
@@ -86,7 +86,7 @@ and its expected output preserve zero/default reads and ignored writes outside
 the array for the exercised scalar cases. That can conceal a caller's bounds
 error when a result does not distinguish failure from a legitimate zero.
 
-[The new Matrix library](../../nilstd/src/collections/array_checked.matrix)
+[The new Matrix library](https://github.com/exec-software/exec-nilf-std/blob/main/src/collections/array_checked.matrix)
 adds `try_get`, `try_set`, `try_fill_range`, and `try_copy_range`, spelled with
 hyphens in Matrix. Invalid arguments return `None` or `false` before mutation;
 empty endpoint windows succeed. Subtraction-based bounds checks avoid signed
@@ -240,7 +240,7 @@ project queries or platform SDKs.
 **Evidence:** Matrix source breakpoints work, but Locals displays `local_count`
 for a source binding named `local-count`; Watch requires `local_count`, and the
 original hyphenated spelling does not resolve. This is recorded in the
-[extension debugger limitations](../../vscode/README.md#source-debugging).
+[extension debugger limitations](https://github.com/exec-software/exec-nilf-vscode/blob/main/README.md#source-debugging).
 Compiler source maps and debugger expression-name mapping are separate issues.
 
 **Next step / acceptance:** Preserve source spelling in debug metadata and
@@ -255,7 +255,7 @@ or breaking Ny watches.
 **Evidence:** Matrix completion, hover, definitions, and outline now use a
 tolerant local declaration index. Imported books/STL symbols, whole-project
 inference, signature help, and named-argument assistance are not implemented.
-See [the current LSP scope](../../vscode/README.md#current-language-server-limits)
+See [the current LSP scope](https://github.com/exec-software/exec-nilf-vscode/blob/main/README.md#current-language-server-limits)
 and [the protocol tests](../../tests/lsp_matrix_protocol.py), including the
 unknown-import receiver case. Local completion success does not prove imported
 generic APIs such as `try-get` can be discovered or explained by the editor.
@@ -271,7 +271,7 @@ help during an incomplete named call.
 **Status:** Authoring observation; no syntax change proposed yet.
 
 **Evidence:** `try-copy-range` in
-[the checked-array source](../../nilstd/src/collections/array_checked.matrix)
+[the checked-array source](https://github.com/exec-software/exec-nilf-std/blob/main/src/collections/array_checked.matrix)
 has five named parameters and a long declaration line. Bounds expressions and
 fully named calls likewise become wide. The LSP currently has no formatter;
 existing multiline highlighting/indexing tests establish only those editing
@@ -324,14 +324,14 @@ other language changes.
 **Evidence:** `.matrix` and `.mat` now participate in the language server,
 compiler/native/interpreter tasks, Problems, and F5. Matrix declarations retain
 source metadata for debugging. **Nine**
-[TextMate/Oniguruma checks](../../vscode/src/test/matrixGrammar.test.ts)
+[TextMate/Oniguruma checks](https://github.com/exec-software/exec-nilf-vscode/blob/main/src/test/matrixGrammar.test.ts)
 cover case, complete hyphenated names, declarations/parameters, raw text,
 multiline recovery, indentation, and snippets. **Fifteen**
 [Matrix LSP protocol checks](../../tests/lsp_matrix_protocol.py) cover local
 completion/navigation and tolerant editing. The preceding pass also passed
 **13 real VS Code host checks** for both suffixes, saved/untitled documents,
 commands, diagnostics, and debugger entry/cleanup using
-[the host suite](../../vscode/test/suite.cjs).
+[the host suite](https://github.com/exec-software/exec-nilf-vscode/blob/main/test/suite.cjs).
 
 **Next step / acceptance:** Preserve these baselines while adding imported
 completion, formatting, and original debugger names. Add a focused token or
@@ -359,7 +359,7 @@ real type mismatches continue to report their differing types.
 **Evidence:** `nilcompiler --help` still prints
 `<input1.ny> [<input2.ny> ...]` in its usage examples even though the driver
 accepts `.ny`, `.matrix`, and `.mat` together. The
-[driver help text](../../nilcompiler/src/main.cpp) confirms the omission.
+[driver help text](https://github.com/exec-software/exec-nilf-compiler/blob/main/src/main.cpp) confirms the omission.
 
 **Next step / acceptance:** Show language-neutral input placeholders and list
 the supported source suffixes. Verify the displayed examples work for both
@@ -374,7 +374,7 @@ passed. Per-diagnostic source provenance remains open.
 found two Ny rejection fixtures whose diagnostics changed to Matrix style and
 type vocabulary. They still rejected the same invalid programs, returned an
 error, and emitted no artifact. The
-[driver](../../nilcompiler/src/main.cpp) previously selected Matrix rendering
+[driver](https://github.com/exec-software/exec-nilf-compiler/blob/main/src/main.cpp) previously selected Matrix rendering
 when *any* parsed unit used Matrix, including transitive standard-library
 dependencies. A Ny caller importing a newly Matrix-authored implementation
 therefore changed diagnostic language without changing its own source.
@@ -409,7 +409,7 @@ This attribution work is separate from F13's unsupported-layout wording.
 the six exercised scalar gather element types.
 
 **Evidence:** The existing
-[sorting library](../../nilstd/src/core/sorting.ny) sorts or returns
+[sorting library](https://github.com/exec-software/exec-nilf-std/blob/main/src/core/sorting.ny) sorts or returns
 scalar values. It does not return their original positions. Sorting a depth
 array alone therefore cannot reorder parallel position, object-ID, color, or
 other attribute arrays while preserving the association between their rows.
@@ -420,7 +420,7 @@ keys retain their original relative order. Descending order should be
 
 The focused addition is `stable_sort_indices_i32(keys, descending)` and
 `stable_sort_indices_f64(keys, descending)` in the Matrix
-[index-ordering module](../../nilstd/src/core/sorting_indices.matrix)
+[index-ordering module](https://github.com/exec-software/exec-nilf-std/blob/main/src/core/sorting_indices.matrix)
 under `ny.lang.core`, returning fresh
 `array<i32>` index permutations without changing the keys. Equal keys are
 stable; positive and negative zero compare equally. Floating NaNs sort last
@@ -429,7 +429,7 @@ policy initially belonged to the new API; F17 separately tracks its deliberate
 adoption by the existing numeric value-ordering APIs.
 
 `try_gather<T>(items, indices) -> Option<array<T>>` in
-[the checked-array module](../../nilstd/src/collections/array_checked.matrix)
+[the checked-array module](https://github.com/exec-software/exec-nilf-std/blob/main/src/collections/array_checked.matrix)
 applies an index order to any supported element type. Duplicates and subsets
 are valid. Any invalid index yields `None`; the entire index array is checked
 before result storage is created. Empty indices yield `Some` containing a
@@ -471,8 +471,8 @@ behavior; installed-SDK checks are a separate verification scope.
 
 **Evidence:** A 2026-10-15 temporary consumer created a NaN with the `math.sqrt`
 intrinsic applied to `-1.0` and used the then-existing
-[comparison](../../nilstd/src/core/ordering.ny) and
-[sorting](../../nilstd/src/core/sorting.ny) functions. The same
+[comparison](https://github.com/exec-software/exec-nilf-std/blob/main/src/core/ordering.ny) and
+[sorting](https://github.com/exec-software/exec-nilf-std/blob/main/src/core/sorting.ny) functions. The same
 results were reproduced on the VM, LLVM JIT, and LLVM AOT before the numeric
 value-ordering change:
 
@@ -531,7 +531,7 @@ source-route evidence does not by itself certify those installed artifacts.
 checks passed. The subsequent text-sort extension is recorded under F19.
 
 **Historical evidence:** In the earlier
-[sorting library](../../nilstd/src/core/sorting.ny),
+[sorting library](https://github.com/exec-software/exec-nilf-std/blob/main/src/core/sorting.ny),
 `sort_i32` and `sort_f64` selected quicksort when the input length exceeded 16.
 For an all-equal numeric input, every partition comparison `arr[j] <= pivot`
 succeeded, placing the pivot at `high`. The recursive call therefore processed
@@ -592,7 +592,7 @@ F17's floating policy, and report installed-SDK evidence separately.
 **Status:** Stable text implementation and native ordered comparisons are
 implemented and source-verified. Installed-SDK checks are a separate scope.
 
-**Historical evidence:** [The text sorting functions](../../nilstd/src/core/sorting.ny)
+**Historical evidence:** [The text sorting functions](https://github.com/exec-software/exec-nilf-std/blob/main/src/core/sorting.ny)
 selected `quicksort_text_range` for more than 16 elements. Its `<= pivot`
 partition had the same all-equal `n - 1` recursive reduction described in F18,
 implying quadratic key comparisons and linear recursive depth by inspection.
@@ -652,7 +652,7 @@ diagnostics for other unsupported Ny escapes remain an open follow-up.
 
 **Evidence:** Ny's source lexer decoded `\t`, `\n`, and `\r`, but discarded
 the backslash from `\f`, `\v`, and `\q`, producing `f`, `v`, and `q` without
-a diagnostic. The existing [whitespace helpers](../../nilstd/src/text/string_utils.ny)
+a diagnostic. The existing [whitespace helpers](https://github.com/exec-software/exec-nilf-std/blob/main/src/text/string_utils.ny)
 use `\f` and `\v`, so a VM probe reported `is_whitespace("f")` and
 `is_whitespace("v")` as true while rejecting actual form-feed and vertical-tab
 bytes. `split_whitespace("five velvet")` produced `i`, `e`, `el`, `et`.
@@ -666,9 +666,9 @@ Matrix quoted literals deliberately have
 two bytes there, while named `newline` and `tab` produce control characters.
 That documented difference is not a Matrix decoder defect.
 
-**Current resolution:** The [Ny lexer](../../nilcompiler/src/lexer.cpp)
-now decodes `\f` and `\v`. The [NIL writer](../../nilcompiler/src/codegen.cpp)
-escapes those bytes, and the [textual NIL reader](../../nilcompiler/src/nil_loader.cpp)
+**Current resolution:** The [Ny lexer](https://github.com/exec-software/exec-nilf-compiler/blob/main/src/lexer.cpp)
+now decodes `\f` and `\v`. The [NIL writer](https://github.com/exec-software/exec-nilf-compiler/blob/main/src/codegen.cpp)
+escapes those bytes, and the [textual NIL reader](https://github.com/exec-software/exec-nilf-compiler/blob/main/src/nil_loader.cpp)
 decodes them. Binary NIL already stores the raw string bytes. Matrix's lexer
 and raw-string semantics are unchanged.
 
@@ -720,10 +720,10 @@ on the native routes. The ordering below favors the 3D validation consumer.
 | Priority | Gap | Evidence and proposed scope |
 | --- | --- | --- |
 | 1 | Native application-data storage | F07 now implements exact declared non-class records, enum/choice elements and nested arrays with finite supported schemas, including concrete generics and shared child identities. Class/reference elements and initialized recursive nominal schemas now have separate F07 storage contracts. `f32` now has scalar conversion/arithmetic and four-byte native array storage contracts; foreign ABI and other opt-in numeric boundaries remain separate. |
-| 2 | Predictable buffers | [`vec.with_capacity`](../../nilstd/src/collections/vector.ny) now reserves real backing storage without changing logical length; `capacity()` reports reserved slots. Resizing, fresh clone/subrange and append-range operations, and checked slices/views remain gaps. A type-checker recognition of `resize` is not an implemented library contract. |
-| 3 | Collections that scale | [`HashMap`](../../nilstd/src/collections/hash_map.ny) now uses buckets and collision chains; [`queue`](../../nilstd/src/collections/queue.ny) uses a ring buffer with O(1) dequeue and amortized O(1) enqueue. Focused fixtures cover growth, collisions, wraparound and aliases. [`map`](../../nilstd/src/collections/map.ny) still uses linear storage; a deque API and measured performance benchmarks remain work. HashMap removal remains O(n), and collisions can make lookup linear. |
+| 2 | Predictable buffers | [`vec.with_capacity`](https://github.com/exec-software/exec-nilf-std/blob/main/src/collections/vector.ny) now reserves real backing storage without changing logical length; `capacity()` reports reserved slots. Resizing, fresh clone/subrange and append-range operations, and checked slices/views remain gaps. A type-checker recognition of `resize` is not an implemented library contract. |
+| 3 | Collections that scale | [`HashMap`](https://github.com/exec-software/exec-nilf-std/blob/main/src/collections/hash_map.ny) now uses buckets and collision chains; [`queue`](https://github.com/exec-software/exec-nilf-std/blob/main/src/collections/queue.ny) uses a ring buffer with O(1) dequeue and amortized O(1) enqueue. Focused fixtures cover growth, collisions, wraparound and aliases. [`map`](https://github.com/exec-software/exec-nilf-std/blob/main/src/collections/map.ny) still uses linear storage; a deque API and measured performance benchmarks remain work. HashMap removal remains O(n), and collisions can make lookup linear. |
 | 4 | Strict serialization | The former NyData parser could return partially parsed objects/lists at EOF, skip child errors, and return a first value without validating the remaining input. Add checked parsing, source locations, input/depth limits, and malformed-input fixtures. The old experimental JSON module also lacked Unicode correctness. Superseded by F67 and the shared NILData engine. |
-| 5 | Numerically robust math | F27 adds scaled norms, checked normalization, and finite-value helpers to [`vec2`/`vec3`](../../nilstd/src/math/vector.ny). Interpolation and relative-plus-absolute comparison remain gaps; existing `approx_eq` uses absolute tolerance. Dot/cross products and squared lengths still use ordinary arithmetic. |
+| 5 | Numerically robust math | F27 adds scaled norms, checked normalization, and finite-value helpers to [`vec2`/`vec3`](https://github.com/exec-software/exec-nilf-std/blob/main/src/math/vector.ny). Interpolation and relative-plus-absolute comparison remain gaps; existing `approx_eq` uses absolute tolerance. Dot/cross products and squared lengths still use ordinary arithmetic. |
 | 6 | Reusable sequence algorithms | `vec.map`, `vec.filter`, and container-specific iterators exist. A common iterator contract, sequence zip/fold/chunks/windows, and comparator/key-based sorting remain gaps. Existing stable numeric/text sorts and checked copy/fill/gather should be reused. |
 | 7 | Asset binary and text utilities | Extend checked integer binary helpers with floating-point encoding and cursor readers. Add an efficient text builder, formatting, and explicitly defined UTF-8 operations; current text utilities are predominantly byte/ASCII based. The experimental builder currently concatenates on append, so promotion alone would not provide amortized growth. |
 | 8 | IO and independent state | Complete buffered/exact stream helpers, directory/metadata/temp-file operations and native IO parity. Add independent seeded RNG instances alongside the current global generator. Existing secure whole-file byte APIs already have narrow native evidence. |
@@ -1824,7 +1824,7 @@ payload bytes. Neither represents process RSS. Full call stacks, retention
 graphs, allocation lifetimes, parallel-session aggregation, CPU sampling and
 debugger snapshots need separate contracts. The first capture owns one runtime
 session; restarting a paused VM must mark its old capture abandoned rather than
-silently combining executions. See the [Aperture design](../../aperture/docs/DESIGN.md).
+silently combining executions. See the [Aperture design](https://github.com/exec-software/exec-nilf-aperture/blob/main/docs/DESIGN.md).
 
 ### F54 — Native system-call arguments and console input needed route parity
 

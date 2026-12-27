@@ -28,10 +28,14 @@ jobs:
       NIL_TEST_POSTGRES_BIN: /usr/lib/postgresql/16/bin
       NIL_TEST_POSTGRES_SHARE: /usr/share/postgresql/16
     steps:
-      # Official v4 tag commits verified through GitHub's git/refs API.
+      # Validate component URLs before fetching any child repository.
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
+      - name: Initialize pinned NIL components
+        run: python3 -B scripts/nilf_units.py init
+      - name: Verify component revisions and versions
+        run: python3 -B scripts/nilf_units.py verify
       - name: Install build and test dependencies
         run: |
           sudo apt-get update
@@ -46,6 +50,9 @@ jobs:
           fi
           test -x "$NIL_TEST_POSTGRES_BIN/initdb"
           test -f "$NIL_TEST_POSTGRES_SHARE/postgres.bki"
+      - name: Test component verification and manual assembly
+        if: matrix.llvm == 'OFF'
+        run: python3 -B -m unittest discover -s tests -p 'test_nilf_*.py'
       - name: Configure Release
         run: |
           cvc5 --version
@@ -102,6 +109,9 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
+      - name: Initialize pinned NIL components
+        working-directory: .
+        run: python3 -B scripts/nilf_units.py init
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"

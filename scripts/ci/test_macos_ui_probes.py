@@ -164,7 +164,7 @@ class ProbeControls(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Incomplete'): gate.dependency_result(raw, packages)
 
     def test_environment_drops_inherited_loader_and_compiler_overrides(self):
-        with mock.patch.dict(os.environ, {'HOME': '/home/known', 'DYLD_LIBRARY_PATH': '/bad',
+        with mock.patch.dict(os.environ, {'HOME': '/fixture/home', 'DYLD_LIBRARY_PATH': '/bad',
             'LD_PRELOAD': '/bad', 'PKG_CONFIG_PATH': '/bad', 'CXXFLAGS': '-bad', 'PATH': '/bad'}, clear=True):
             result = gate.environment(self.base, Path('/declared'))
             self.assertNotIn('DYLD_LIBRARY_PATH', result)

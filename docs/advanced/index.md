@@ -48,7 +48,7 @@ function annotations in v3, with class ancestry and method metadata added in
 class-bearing v4 artifacts. Legacy v1 inputs still fail
 explicitly when their omitted metadata is required.
 
-[Freestanding native targets](freestanding-targets.md) records the boundary a
+[Freestanding native targets](https://github.com/exec-software/exec-nilf-runtime-freestanding/blob/main/docs/advanced/freestanding-targets.md) records the boundary a
 consumer with no C library links against: `nilassembler --freestanding` emits
 `__ny_entry()` and no C `main`, `--no-red-zone` and `--emit-llvm` are separate
 options answering separate questions, and `nilruntime_freestanding` supplies
@@ -56,7 +56,7 @@ the runtime hooks without libc, a kernel or a heap of its own. Memory is the
 host's: it installs a region and the runtime bumps through it. Freestanding
 targets are a capability and not a qualified release target.
 
-The first [native register assembly](inline-assembly.md) profile has explicit
+The first [native register assembly](https://github.com/exec-software/exec-nilf-compiler/blob/main/docs/advanced/inline-assembly.md) profile has explicit
 x86_64 targeting, checked `i64` operands, preserved NIL instructions, and a
 bounded straight-line instruction set. It is native-only; interpreter routes
 reject it rather than omitting the code. General-purpose inline assembly is
@@ -156,7 +156,7 @@ and incompatible providers without a desktop.
   actual runtime state, and program stdout is kept in framed output events.
 - Function-level `@ai_context` annotations are retained by the parser; debug
   and test code generation contains metadata-registration hooks.
-- [Executable context](executable-context.md) provides read-only JSON
+- [Executable context](https://github.com/exec-software/exec-nilf-compiler/blob/main/docs/advanced/executable-context.md) provides read-only JSON
   inspection and opt-in native context embedding in x86_64 ELF/PE and thin
   x86_64/arm64 Mach-O. Both native macOS architectures passed embedding,
   inspection and dead-strip retention checks at `7e53828`; see the

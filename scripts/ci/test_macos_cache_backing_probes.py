@@ -52,7 +52,7 @@ def native_events():
         for uuid, address, slide, origin, path, flags, kind in (
                 (DYLD_UUID, BASE + SLIDE + 3072, SLIDE, 'own-task-loader', '/usr/lib/dyld', 0x80000000, 7),
                 (LIB_UUID, BASE + SLIDE + 3328, SLIDE, 'public-callback', '/usr/lib/libfixture.dylib', 0x80000000, 6),
-                (MAIN_UUID, 0x500000000, 0x400000000, 'public-callback', '/work/probe', 0, 2)):
+                (MAIN_UUID, 0x500000000, 0x400000000, 'public-callback', '/fixture/probe', 0, 2)):
             rows.append({'event': 'header', 'round': number, 'origin': origin, 'address': address,
                          'slide': slide, 'text_address': address - slide, 'text_size': 128, 'cpu': 0x100000c,
                          'flags': flags, 'kind': kind, 'uuid': uuid, 'valid': True, 'path': path, 'dladdr_base': address})
@@ -154,7 +154,7 @@ class Classification(unittest.TestCase):
         self.assertEqual([row['kind'] for row in rows], ['cache', 'cache', 'ordinary'])
         self.assertEqual(rows[0]['file_offset'], 3072)
         self.assertTrue(rows[0]['loader'])
-        self.assertEqual(rows[2]['path'], '/work/probe')
+        self.assertEqual(rows[2]['path'], '/fixture/probe')
 
     def test_copied_same_name_uuid_outside_cache_stays_ordinary(self):
         header = self.observation['headers'][1]; previous = header['address']

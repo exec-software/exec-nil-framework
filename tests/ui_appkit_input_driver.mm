@@ -156,11 +156,12 @@ static NilAppKitInputDriver *active_driver;
 @end
 
 __attribute__((constructor)) static void nil_appkit_input_start() {
+  constexpr char lowercase_hex_digits[] = "0123456789abcdef";
   const char *token = std::getenv("NIL_TEST_APPKIT_INPUT_TOKEN");
   if (!token) return;
   const char *directory = std::getenv("NIL_TEST_APPKIT_INPUT_DIRECTORY");
   const char *route = std::getenv("NIL_TEST_APPKIT_INPUT_ROUTE");
-  if (std::strlen(token) != 32 || std::strspn(token, "0123456789abcdef") != 32 ||
+  if (std::strlen(token) != 32 || std::strspn(token, lowercase_hex_digits) != 32 ||
       !directory || *directory != '/' || !route || (std::strcmp(route, "vm") && std::strcmp(route, "native"))) _exit(85);
   @autoreleasepool {
     NilAppKitInputDriver *driver = [[NilAppKitInputDriver alloc] init];

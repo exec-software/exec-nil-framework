@@ -55,6 +55,8 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: Initialize pinned NIL components
+        run: python3 -B scripts/nilf_units.py init
       - name: Check replay and debugger controls
         timeout-minutes: 2
         run: |

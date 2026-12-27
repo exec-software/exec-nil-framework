@@ -8,7 +8,7 @@ Commands below use the installed SDK path from `./scripts/build-sdk.sh`. Add
 `sdk` to `PATH`, or prefix each command with that directory. SDK commands
 live directly at the SDK root.
 
-For contract review, the [proof record guide](proof-records.md) covers the
+For contract review, the [proof record guide](https://github.com/exec-software/exec-nilf-compiler/blob/main/docs/tools/proof-records.md) covers the
 compiler's `--analyze --proof-record` option and the source checkout's
 `nilproof.py` helper for comparison and independent solver replay.
 
@@ -58,11 +58,11 @@ Windows VM/native recording passed in the paired `5630388` development SDK
 baseline documented in [platform support](../platform-support.md).
 Saved-report inspection does not execute the target. Heap snapshots,
 CPU tracing, code exploration and debugger integration remain planned. See the
-[Aperture overview](../../aperture/README.md) for options and limitations.
+[Aperture overview](https://github.com/exec-software/exec-nilf-aperture/blob/main/README.md) for options and limitations.
 
 ## `nilbuild`
 
-The [project driver](projects.md) provides `init`, `convert`, `describe`, `check`,
+The [project driver](https://github.com/exec-software/exec-nilf-build/blob/main/docs/tools/projects.md) provides `init`, `convert`, `describe`, `check`,
 `build`, `run` and `test` over a `nil.project.nildata` file. It shares compiler
 analysis and project settings with the VS Code extension. The default `vm`
 target produces a bundled interpreted executable; `--target native` selects
@@ -72,7 +72,7 @@ scheduling. Incremental reuse requires complete
 source and toolchain identities. Both Mac architectures now pass real VM/native
 reuse and invalidation, including loaded images and shared-cache backing files;
 unsupported dependency profiles rebuild. See the
-[incremental build contract](projects.md#incremental-and-parallel-builds).
+[incremental build contract](https://github.com/exec-software/exec-nilf-build/blob/main/docs/tools/projects.md#incremental-and-parallel-builds).
 Project process execution has recorded Linux, Windows and both Mac architecture
 development acceptance; [platform support](../platform-support.md) records exact
 source and SDK revisions separately from release qualification.
@@ -82,7 +82,7 @@ source and SDK revisions separately from release qualification.
 `niltest list` discovers compiler-checked Ny and Matrix tests. `niltest run`
 executes selected cases in isolated interpreter or native processes with
 bounded execution and structured reports. `nilbuild test` and the VS Code
-Testing view use this runner. See the [testing guide](testing.md) for syntax,
+Testing view use this runner. See the [testing guide](https://github.com/exec-software/exec-nilf-test/blob/main/docs/tools/testing.md) for syntax,
 selection, limits and supported routes.
 
 ## `nilcompiler`
@@ -104,8 +104,8 @@ The features below are **on by default** in both Ny and Matrix.
 The last setting for each feature wins. The same options work with
 `--analyze` and apply to the whole compilation, including imported source
 and the checked interfaces embedded in NIL libraries.
-[Project commands](projects.md#language-features) and the
-[test runner](testing.md) accept the same switches. Settings are local to
+[Project commands](https://github.com/exec-software/exec-nilf-build/blob/main/docs/tools/projects.md#language-features) and the
+[test runner](https://github.com/exec-software/exec-nilf-test/blob/main/docs/tools/testing.md) accept the same switches. Settings are local to
 each invocation. Project builds also track them in the cache key.
 
 | Enable | Disable | Behavior when disabled |
@@ -124,7 +124,7 @@ nilcompiler --analyze --no-proofs examples/ownership/branches.matrix
 
 The diagnostic recovery option `--no-typecheck` cannot override these
 restrictions. Proof checking needs a build with Z3. Passing `--proofs`
-cannot add a missing solver. [Recording proof evidence](proof-records.md)
+cannot add a missing solver. [Recording proof evidence](https://github.com/exec-software/exec-nilf-compiler/blob/main/docs/tools/proof-records.md)
 requires an explicit `--analyze --proof-record` and is incompatible with
 `--no-proofs`. Neither normal compilation nor analysis writes a proof file.
 
@@ -173,7 +173,7 @@ semantics. This tracing system is separate from explicit [owned buffers](../adva
 
 | Option | Current behavior |
 | --- | --- |
-| `--analyze --reflection-primary` | [Reflect the input unit](../analysis-api.md#primary-source-reflection) while checking all imports. |
+| `--analyze --reflection-primary` | [Reflect the input unit](https://github.com/exec-software/exec-nilf-compiler/blob/main/docs/analysis-api.md#primary-source-reflection) while checking all imports. |
 | `--no-stdlib` | Do not try to add first-party library sources automatically. |
 | `-I`, `--sdk`, `--sdk-path <path>` | Add a source or SDK search root for imports and library discovery. An SDK root selects its `nilstd` tree. Repeat as needed. |
 | `--no-typecheck` | Continue after type-check diagnostics. Intended for compiler development, not normal builds. |
@@ -193,14 +193,14 @@ nilcompiler --import-nydata-compiler <legacy-compiler.nydata>
 They write a complete converted document to standard output, preserving scalar
 types and exact number tokens. Malformed input fails without partial output.
 Legacy imports are explicit; `--to-nydata` is retired. See the
-[NILData format and API](../standard-library/nildata.md) for grammar, bounds,
+[NILData format and API](https://github.com/exec-software/exec-nilf-std/blob/main/docs/standard-library/nildata.md) for grammar, bounds,
 array semantics and migration rules.
 
 `nilcompiler --inspect-context <artifact>` is a separate, read-only operation
 that prints context JSON from textual/binary NIL or an ELF, PE/COFF or supported
 Mach-O artifact containing embedded metadata. It never runs the artifact and
 cannot be mixed with compilation options. See
-[executable context](../advanced/executable-context.md) for container profiles,
+[executable context](https://github.com/exec-software/exec-nilf-compiler/blob/main/docs/advanced/executable-context.md) for container profiles,
 disclosure limits, platform evidence and the standalone assembler/linker workflow.
 
 The compiler does **not** currently implement the older documented flags
@@ -298,7 +298,7 @@ termination. Unmapped artifacts explicitly reject source-debug launch.
 `--debug-info` retains source paths and is therefore opt-in; binary artifacts
 use NIL v5. Source paths are metadata, not authenticated file identities.
 
-Install/build [the VS Code extension](../../vscode/README.md), configure
+Install/build [the VS Code extension](https://github.com/exec-software/exec-nilf-vscode/blob/main/README.md), configure
 `ny.sdkPath`, open a saved `.ny`, `.matrix`, or `.mat` file and use F5. The extension compiles with
 `--debug-info` into its own temporary directory and starts the SDK's root-level
 `nildebugger`; a launch configuration may instead point at precompiled debug
@@ -340,12 +340,12 @@ rename, formatting, and TCP transport remain unimplemented. Unknown receivers
 produce no guessed member list. The first-party VS Code integration is available
 as source and a locally packaged VSIX (`npm run package` in `vscode`). Matrix
 has a separate tolerant declaration index, including document-local inherited
-members. See the [extension README](../../vscode/README.md) for the supported
+members. See the [extension README](https://github.com/exec-software/exec-nilf-vscode/blob/main/README.md) for the supported
 completion and navigation scope of each frontend.
 
 Configure an editor's generic LSP client to launch the absolute `nillsp` path.
 Visual Studio Code users can use the first-party integration under
-[`vscode`](../../vscode), which also contributes SDK discovery and Ny/Matrix
+[`vscode`](https://github.com/exec-software/exec-nilf-vscode/tree/main/.), which also contributes SDK discovery and Ny/Matrix
 compile/run tasks.
 
 ## Native pipeline commands
@@ -488,6 +488,6 @@ the utility's incomplete desktop-automation features. See the
 ## Components without shipped commands
 
 - `nilaix` is an experimental source tree, not an SDK command.
-- `nypm` is a package-manager proposal; there is no `nypm` executable yet. `nilbuild` resolves source packages from git; see [packages](packages.md).
+- `nypm` is a package-manager proposal; there is no `nypm` executable yet. `nilbuild` resolves source packages from git; see [packages](https://github.com/exec-software/exec-nilf-build/blob/main/docs/tools/packages.md).
 - The AI context extractor exists as C++ implementation code under
   `nilcompiler/src`, but it is not currently built as a standalone CLI.

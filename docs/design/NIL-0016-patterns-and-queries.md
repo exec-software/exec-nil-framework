@@ -30,7 +30,7 @@ not the compiler's variable namespace. Matrix lowercases ASCII capture labels
 and translates hyphens to underscores; the runtime's capture-name lookup remains
 case-sensitive. Conventional regex names are preserved exactly.
 
-[The pattern contract](../standard-library/text-patterns.md) defines syntax,
+[The pattern contract](https://github.com/exec-software/exec-nilf-std/blob/main/docs/standard-library/text-patterns.md) defines syntax,
 limits, captures and iteration. Unsupported dialect features fail explicitly;
 PCRE, ECMAScript, POSIX and RE2 compatibility are not claimed.
 
@@ -62,7 +62,7 @@ Projection runs once per selected row after pagination. This avoids duplicated
 side effects and gives equal-key rows a deterministic order. The standard
 library adds terminals over the resulting array.
 
-[The query contract](../standard-library/queries.md) defines exact syntax and
+[The query contract](https://github.com/exec-software/exec-nilf-std/blob/main/docs/standard-library/queries.md) defines exact syntax and
 execution order. A query is not a deferred iterator, SQL translation, a captured
 closure or an implicit conversion from a database connection. Future grouping,
 joins, multiple ordering keys and provider translation require separate contracts.

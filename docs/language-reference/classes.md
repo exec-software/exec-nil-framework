@@ -121,7 +121,7 @@ Generic class execution, generic method execution, first-class bound methods,
 trait objects, dynamic loading, ownership/borrowing, automatic destructors and
 native aggregate globals are not supplied by this contract. Class arrays and
 exact `ref<Class>` arrays preserve checked static views and shared object
-identity under the [checked-array contract](../standard-library/index.md#checked-arrays).
+identity under the [checked-array contract](https://github.com/exec-software/exec-nilf-std/blob/main/docs/standard-library/index.md#checked-arrays).
 The `class-polymorphism` pipeline fixture checks ordinary and reference
 receivers, aliases, typed boundaries, multiple inheritance, collection and
 faults alongside targeted source and malformed-NIL tests.

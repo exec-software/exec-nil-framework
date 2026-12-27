@@ -126,6 +126,6 @@ symbol editing, parameter editing and lexical visibility ranges still require
 broader contracts. [NIL-0011](NIL-0011-completion-queries.md) supplies a separate
 initial identifier-completion query, including unresolved prefixes.
 
-The [analysis API](../analysis-api.md) defines the schema and failure behavior.
+The [analysis API](https://github.com/exec-software/exec-nilf-compiler/blob/main/docs/analysis-api.md) defines the schema and failure behavior.
 The [developer-tooling plan](../developer-tooling.md) records the remaining
 work, and [NIL-0009](NIL-0009-workspace-analysis.md) defines workspace inputs.

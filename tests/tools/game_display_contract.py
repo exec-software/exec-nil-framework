@@ -51,7 +51,9 @@ def main():
         root = pathlib.Path(directory)
         (root / 'picture.png').write_bytes(png(4, 3))
         reading, writing = os.pipe()
-        display = subprocess.Popen([server, '-displayfd', str(writing), '-screen', '0', '800x600x24', '-nolisten', 'tcp'],
+        # Keep this disposable display alive between close and reopen. An X server
+        # reset on last disconnect can race the next window in the same test.
+        display = subprocess.Popen([server, '-noreset', '-displayfd', str(writing), '-screen', '0', '800x600x24', '-nolisten', 'tcp'],
                                    pass_fds=[writing], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         os.close(writing)
         try:

@@ -92,7 +92,7 @@ binding may still require arguments or a different
 surrounding expression to type-check. Broader completion and project-wide
 rename need separate coverage and identity contracts.
 
-The [analysis API](../analysis-api.md) specifies the request and result fields.
+The [analysis API](https://github.com/exec-software/exec-nilf-compiler/blob/main/docs/analysis-api.md) specifies the request and result fields.
 The compiler contract tests exercise unresolved prefixes, lexical boundaries,
 mixed-language imports, Matrix spellings, replacement ranges, failure cases,
 input routes, and independent query budgets.

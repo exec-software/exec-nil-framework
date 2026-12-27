@@ -34,12 +34,13 @@ int main(int argc, char **argv) {
   const char *compiler = setting("NIL_TEST_APPKIT_INPUT_COMPILER");
   const char *driver = setting("NIL_TEST_APPKIT_INPUT_DRIVER");
   const char *injection = setting("DYLD_INSERT_LIBRARIES");
+  constexpr char lowercase_hex_digits[] = "0123456789abcdef";
   const char *token = setting("NIL_TEST_APPKIT_INPUT_TOKEN");
   const char *directory = setting("NIL_TEST_APPKIT_INPUT_DIRECTORY");
   const char *route = setting("NIL_TEST_APPKIT_INPUT_ROUTE");
   if (!regular_absolute(compiler) || !regular_absolute(driver)) return fail("declared compiler and input driver must be absolute regular files");
   if (!injection || std::strcmp(injection, driver)) return fail("injection does not match the declared fixture driver");
-  if (!token || std::strlen(token) != 32 || std::strspn(token, "0123456789abcdef") != 32 ||
+  if (!token || std::strlen(token) != 32 || std::strspn(token, lowercase_hex_digits) != 32 ||
       !route || (std::strcmp(route, "vm") && std::strcmp(route, "native"))) return fail("invalid fixture token or route");
   std::error_code error;
   if (!directory || !fs::path(directory).is_absolute() || !fs::is_directory(directory, error) || error)

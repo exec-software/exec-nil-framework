@@ -15,6 +15,33 @@ option(NIL_BUILD_EXPERIMENTAL_TOOLS
        "Build experimental schema-extractor and agent tools"
        ON)
 
+# Parent-only archives omit the contents of Git submodules. Report all missing
+# build inputs before add_subdirectory or install can fail piecemeal.
+set(_nil_components nilcompiler nilinterpreter nillsp nildebugger nilassembler
+    nillinker nilbuild niltest aperture)
+if(NIL_BUILD_EXPERIMENTAL_TOOLS)
+    list(APPEND _nil_components nilschema nilagent)
+endif()
+set(_nil_inputs nilruntime-freestanding/freestanding_runtime.cpp nilstd/src/prelude.ny)
+foreach(_nil_component IN LISTS _nil_components)
+    list(APPEND _nil_inputs "${_nil_component}/CMakeLists.txt")
+endforeach()
+set(_nil_missing)
+foreach(_nil_input IN LISTS _nil_inputs)
+    if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${_nil_input}" OR
+       IS_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/${_nil_input}")
+        list(APPEND _nil_missing "${_nil_input}")
+    endif()
+endforeach()
+if(_nil_missing)
+    list(JOIN _nil_missing ", " _nil_missing_list)
+    message(FATAL_ERROR
+        "Missing NIL component sources: ${_nil_missing_list}. "
+        "From a Git clone of exec-nil-framework, run "
+        "'python3 scripts/nilf_units.py init' and configure again. "
+        "For offline builds, use a complete source tree including the pinned components.")
+endif()
+
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -2560,17 +2587,23 @@ if(BUILD_TESTING)
                 --routes llvm-jit,llvm-aot
             )
         endforeach()
-        foreach(ny_cast_width IN ITEMS i16 u64)
-            add_ny_route_test(
-                ny.routes.scalar-cast-unsupported-${ny_cast_width}
-                --compiler-arg=--no-typecheck
-                --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/scalar-cast-unsupported-${ny_cast_width}.ny"
-                --expected-stdout "${CMAKE_CURRENT_SOURCE_DIR}/tests/routes/empty.stdout"
-                --expected-stderr "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/scalar-cast-unsupported-${ny_cast_width}.runtime.stderr"
-                --expected-exit 1
-                --routes text-interpreter,binary-interpreter,bundle-text,bundle-binary
-            )
-        endforeach()
+        add_ny_route_test(
+            ny.routes.scalar-cast-unsupported-i16
+            --compiler-arg=--no-typecheck
+            --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/scalar-cast-unsupported-i16.ny"
+            --expected-stdout "${CMAKE_CURRENT_SOURCE_DIR}/tests/routes/empty.stdout"
+            --expected-stderr "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/scalar-cast-unsupported-i16.runtime.stderr"
+            --expected-exit 1
+            --routes text-interpreter,binary-interpreter,bundle-text,bundle-binary
+        )
+        add_ny_route_test(
+            ny.routes.scalar-cast-u64-interpreter
+            --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/scalar-cast-u64-interpreter.ny"
+            --expected-stdout "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/scalar-cast-u64-interpreter.stdout"
+            --expected-stderr "${CMAKE_CURRENT_SOURCE_DIR}/tests/routes/empty.stdout"
+            --expected-exit 0
+            --routes text-interpreter,binary-interpreter,bundle-text,bundle-binary
+        )
         add_ny_route_test(
             ny.routes.smoke
             --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/routes/route_smoke.ny"

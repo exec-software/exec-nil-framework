@@ -5,12 +5,15 @@ from __future__ import annotations
 
 import argparse
 import html
+import json
 import os
 import re
 import shutil
 import subprocess
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
+
+from nilf_units import UNITS
 
 
 STYLE = """
@@ -73,57 +76,109 @@ def output_for(source: Path, repo_root: Path, docs_root: Path, output: Path) -> 
     return output / relative
 
 
+def guide_sources(repo_root: Path) -> dict[Path, Path]:
+    """Map public manual paths to checked-out sources before replacing any output."""
+    docs = repo_root / "docs"
+    marker = "<!-- nilf-guide-redirect -->"
+
+    def read(path: Path) -> str:
+        if not path.is_file() or path.resolve() != path:
+            raise SystemExit(f"missing or unsafe documentation source: {path}")
+        return path.read_text(encoding="utf-8")
+
+    def unique(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise SystemExit(f"duplicate manual path in docs/unit-guides.json: {key}")
+            result[key] = value
+        return result
+
+    try:
+        guides = json.loads(read(docs / "unit-guides.json"), object_pairs_hook=unique)
+    except json.JSONDecodeError as error:
+        raise SystemExit(f"invalid docs/unit-guides.json: {error}") from error
+    if not isinstance(guides, dict):
+        raise SystemExit("docs/unit-guides.json must be an object")
+
+    overview = repo_root / "readme.md"
+    read(overview)
+    sources = {overview: overview}
+    redirects = set()
+    for public in sorted(docs.rglob("*.md")):
+        sources[public] = public
+        if marker in read(public).splitlines():
+            redirects.add(public.relative_to(repo_root).as_posix())
+    # Keys must be discovered redirects. Each value must be that exact path
+    # under a known mount, never an arbitrary file supplied in JSON.
+    if redirects != guides.keys():
+        raise SystemExit("docs/unit-guides.json differs from the guide redirects: "
+                         + ", ".join(sorted(redirects.symmetric_difference(guides))))
+    for public, source in guides.items():
+        if not isinstance(source, str) or not any(source == f"{unit}/{public}" for unit in UNITS):
+            raise SystemExit(f"invalid unit guide for {public}: {source}")
+        actual = repo_root / source
+        if marker in read(actual).splitlines():
+            raise SystemExit(f"expected a complete unit guide: {actual}")
+        sources[repo_root / public] = actual
+    return sources
+
+
 def rewrite_links(
     document: str,
     source: Path,
     destination: Path,
     repo_root: Path,
-    docs_root: Path,
-    output_root: Path,
+    pages: dict[Path, Path],
     revision: str,
 ) -> str:
-    pattern = re.compile(r'href="([^"]+)"')
+    # Restrict rewriting to anchors. The markup guide also demonstrates
+    # literal href attributes inside code blocks.
+    pattern = re.compile(r'(<a\b[^>]*?\s)href="([^"]+)"')
+    # Component Markdown links to other repositories on GitHub. Resolve
+    # these links back into this manual whenever the target is included.
+    repos = {"exec-nil-framework/blob/master": repo_root}
+    repos.update({f"{slug}/blob/main": repo_root / unit for unit, slug in UNITS.items()})
 
     def replace(match: re.Match[str]) -> str:
-        raw = html.unescape(match.group(1))
-        split = urlsplit(raw)
-        if split.scheme or split.netloc or not split.path:
+        split = urlsplit(html.unescape(match.group(2)))
+        if not split.path:
             return match.group(0)
-
-        target = (source.parent / unquote(split.path)).resolve()
-        mapped: Path | None = None
-        if target == repo_root / "readme.md":
-            mapped = output_root / "project-overview.html"
+        path = unquote(split.path)
+        remote = bool(split.scheme or split.netloc)
+        if remote:
+            if split.scheme != "https" or split.netloc != "github.com":
+                return match.group(0)
+            parts = path.split("/", 5)
+            if len(parts) != 6 or parts[1] != "exec-software":
+                return match.group(0)
+            mount = repos.get("/".join(parts[2:5]))
+            if mount is None or ".." in parts[5].split("/") or parts[5].startswith("/"):
+                return match.group(0)
+            target = mount / parts[5]
         else:
-            try:
-                target.relative_to(docs_root)
-                if target.suffix == ".md" and target.is_file():
-                    mapped = output_for(target, repo_root, docs_root, output_root)
-            except ValueError:
-                pass
+            target = (source.parent / path).resolve()
 
-        suffix = ""
-        if split.query:
-            suffix += "?" + split.query
-        if split.fragment:
-            suffix += "#" + split.fragment
-
-        if mapped is not None:
-            rewritten = os.path.relpath(mapped, destination.parent).replace(os.sep, "/")
-            return 'href="{}{}"'.format(html.escape(rewritten, quote=True), suffix)
-
+        suffix = ("?" + split.query if split.query else "") + ("#" + split.fragment if split.fragment else "")
+        if target in pages:
+            relative = os.path.relpath(pages[target], destination.parent).replace(os.sep, "/")
+            return match.group(1) + 'href="{}"'.format(html.escape(quote(relative) + suffix, quote=True))
+        if remote:
+            return match.group(0)
         try:
-            repo_relative = target.relative_to(repo_root).as_posix()
+            relative = target.relative_to(repo_root).as_posix()
         except ValueError:
             return match.group(0)
-        github = (
-            "https://github.com/exec-software/exec-nil-framework/blob/"
-            + revision
-            + "/"
-            + repo_relative
-            + suffix
-        )
-        return 'href="{}"'.format(html.escape(github, quote=True))
+        # The parent stores a gitlink. Refer to the repository owning the file.
+        slug, ref = "exec-nil-framework", revision
+        for unit, name in UNITS.items():
+            if relative == unit or relative.startswith(unit + "/"):
+                slug, ref = name, "main"
+                relative = relative[len(unit):].lstrip("/")
+                break
+        kind = "tree" if target.is_dir() else "blob"
+        url = f"https://github.com/exec-software/{slug}/{kind}/{ref}/{quote(relative)}"
+        return match.group(1) + 'href="{}"'.format(html.escape(url + suffix, quote=True))
 
     return pattern.sub(replace, document)
 
@@ -154,13 +209,20 @@ def main() -> int:
     if not docs_root.is_dir():
         raise SystemExit("documentation source directory is missing: {}".format(docs_root))
 
+    sources = guide_sources(repo_root)
+    pages = {}
+    for public, source in sources.items():
+        destination = output_for(public, repo_root, docs_root, output_root)
+        if output_root in source.parents or output_root in public.parents:
+            raise SystemExit(f"documentation output would overwrite a source: {output_root}")
+        pages[public] = pages[source] = destination
+
     if output_root.exists():
         shutil.rmtree(output_root)
     output_root.mkdir(parents=True)
 
-    sources = [repo_root / "readme.md", *sorted(docs_root.rglob("*.md"))]
-    for source in sources:
-        destination = output_for(source, repo_root, docs_root, output_root)
+    for source in sources.values():
+        destination = pages[source]
         destination.parent.mkdir(parents=True, exist_ok=True)
         process = subprocess.run(
             [
@@ -194,8 +256,7 @@ def main() -> int:
             source,
             destination,
             repo_root,
-            docs_root,
-            output_root,
+            pages,
             args.revision,
         )
         destination.write_text(document, encoding="utf-8")

@@ -1,0 +1,29 @@
+nildata 1
+object
+  schema is "djinn.project.v1"
+  name is "nil-framework"
+  version is "v1.0.0"
+  build is an object
+    driver is "cmake"
+    units is an array
+      item is "nilcompiler"
+      item is "nilassembler"
+      item is "nilinterpreter"
+      item is "nillinker"
+      item is "nildebugger"
+      item is "nillsp"
+      item is "nilbuild"
+      item is "niltest"
+      item is "nilagent"
+      item is "nilschema"
+      item is "nilstd"
+      item is "nilruntime-freestanding"
+      item is "aperture"
+      item is "framework/nilcheck"
+      item is "goblin"
+      item is "sdkinstaller"
+      item is "vscode"
+      item is "nilaix"
+    end array
+  end object
+end object

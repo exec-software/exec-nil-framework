@@ -30,7 +30,7 @@ older programs containing redundant void-call `POP` instructions.
 Libraries are not independently linkable native objects. The assembler rejects
 libraries of either version; a native executable is currently compiled as one resolved module.
 Retaining `@ai_context` in NIL is independent of opt-in native
-[executable context](executable-context.md) embedding. Neither annotation
+[executable context](https://github.com/exec-software/exec-nilf-compiler/blob/main/docs/advanced/executable-context.md) embedding. Neither annotation
 retention nor that section implements source-level debugger maps.
 
 Tuples use ordinary typed record schemas with canonical `tuple<T1,T2,...>`

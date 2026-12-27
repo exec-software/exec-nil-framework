@@ -9,7 +9,7 @@ C:\dir\file.txt
 he said "hi"
 one
 two
-He said "hi" and the path was C:\Users\me\file.txt
+He said "hi" and the path was C:\Units\demo\file.txt
   this line keeps its extra indent
 100
 7
@@ -47,7 +47,7 @@ cleanup
 255
 255
 3
-Count: 4; who: Nathan
+Count: 4; who: Reader
 Result: one
 {literal braces} and 3
 <html>

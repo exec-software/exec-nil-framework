@@ -2,11 +2,12 @@
 
 This guide builds the shared Ny/Matrix SDK and exercises its compiler and
 interpreter. The [release profile](../release/v1-profile.md) and
-[standard-library reference](../standard-library/index.md) describe the supported
+[standard-library reference](https://github.com/exec-software/exec-nilf-std/blob/main/docs/standard-library/index.md) describe the supported
 native routes and API boundaries as the framework approaches v1.
 
 ## Prerequisites
 
+- Git with submodule support
 - CMake 3.21 or newer (SDK test reporting uses CTest's `--output-junit`)
 - a C++17 compiler for the SDK itself
 - Make, Ninja, or another CMake-supported build tool
@@ -22,15 +23,14 @@ On Ubuntu, install the development dependencies with:
 
 ```bash
 sudo apt update
-sudo apt install build-essential cmake ninja-build python3 pandoc llvm-dev \
+sudo apt install git build-essential cmake ninja-build python3 pandoc llvm-dev \
   zlib1g-dev libzstd-dev libx11-dev libsqlite3-dev libpq-dev libz3-dev
 ```
 
 `libsqlite3-dev` and `libpq-dev` enable the optional SQLite and PostgreSQL
 providers; they are not required for the core language. The October 2026
-development workstation uses Ubuntu 26.04,
-GCC 15.2 and LLVM 21.1.8. This development setup is separate from the published
-[release profile](../release/v1-profile.md), which targets Ubuntu 24.04 and LLVM 18.
+development build used Ubuntu 26.04, GCC 15.2 and LLVM 21.1.8. The published
+[release profile](../release/v1-profile.md) targets Ubuntu 24.04 and LLVM 18.
 
 For a development SDK that must check properties, run
 `NIL_ENABLE_PROOFS=ON ./scripts/build-sdk.sh` or configure CMake with
@@ -39,6 +39,25 @@ checker when it finds both the Z3 headers and library. With `OFF` the
 compiler rejects any proof clause. A dynamically linked proof-enabled
 compiler needs the Z3 shared library on its host. Proof checking adds
 no solver calls to a compiled program.
+
+## Check out the framework
+
+Clone the framework and the component revisions it selects.
+
+```sh
+git clone --recurse-submodules https://github.com/exec-software/exec-nil-framework.git
+cd exec-nil-framework
+```
+
+If you already cloned the framework, run this command from its root after
+switching revisions or pulling updates.
+
+```sh
+git submodule update --init --recursive
+```
+
+The compiler, runtime, standard library and tools include their own guides.
+The SDK build uses these local checkouts to assemble one offline manual.
 
 ## Build the SDK
 
@@ -149,8 +168,8 @@ available to the Windows loader; SQLite is not included in the SDK. The
 PostgreSQL provider also supports Windows numeric loopback/network addresses
 with bounded connection deadlines. Its optional build requires `libpq-fe.h`
 and a matching libpq runtime deployment; neither PostgreSQL nor GTK is bundled
-in the SDK. See the [database](../standard-library/database.md) and
-[desktop UI](../standard-library/ui.md) provider contracts.
+in the SDK. See the [database](https://github.com/exec-software/exec-nilf-std/blob/main/docs/standard-library/database.md) and
+[desktop UI](https://github.com/exec-software/exec-nilf-std/blob/main/docs/standard-library/ui.md) provider contracts.
 
 Known MSVC issue: the reference VM's optional `vctip.exe` telemetry uploader
 remained unsignaled after termination was requested, so native linking correctly
@@ -269,7 +288,7 @@ combine it with an adjacent `nilinterpreter` executable.
 
 For an application with imports, use a `nil.project.nildata` manifest and
 `nilbuild check`, `nilbuild build` or `nilbuild run`. The
-[project guide](../tools/projects.md) includes the format and both execution
+[project guide](https://github.com/exec-software/exec-nilf-build/blob/main/docs/tools/projects.md) includes the format and both execution
 targets. The same project context is used by the VS Code extension.
 
 ## Optional LLVM path
@@ -297,10 +316,10 @@ language conformance suite. See [tests/README.md](../../tests/README.md).
 ## Editor integration
 
 The first-party Visual Studio Code extension is maintained under
-[`vscode`](../../vscode). It provides syntax highlighting, snippets,
+[`vscode`](https://github.com/exec-software/exec-nilf-vscode/tree/main/.). It provides syntax highlighting, snippets,
 SDK discovery, a stdio client for `nillsp`, and commands and tasks for compiling,
 running, native builds, SDK builds, and CTest. Build and development directions
-are in the extension's [README](../../vscode/README.md).
+are in the extension's [README](https://github.com/exec-software/exec-nilf-vscode/blob/main/README.md).
 
 For other editors, `nillsp` is a stdio LSP server. Configure a generic LSP client
 to start the absolute path to `sdk/nillsp`. Its semantic features are
@@ -310,5 +329,5 @@ still limited and experimental.
 
 - [Tool reference](../tools/index.md)
 - [Examples](../../examples/README.md)
-- [Standard-library status](../standard-library/index.md)
+- [Standard-library status](https://github.com/exec-software/exec-nilf-std/blob/main/docs/standard-library/index.md)
 - [Language reference](../language-reference/lexical-structure.md)

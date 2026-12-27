@@ -129,8 +129,8 @@ class ElfTests(unittest.TestCase):
     def test_wrong_architecture_interpreter_and_search_path(self):
         for report in (ELF_REPORT.replace("X86-64", "ARM"),
                        ELF_REPORT.replace("ELF64", "ELF32"),
-                       ELF_REPORT.replace("/lib64/ld-linux-x86-64.so.2", "/tmp/custom-ld"),
-                       ELF_REPORT + "0x00001 (RUNPATH) Library runpath: [/home/builder/lib]\n",
+                       ELF_REPORT.replace("/lib64/ld-linux-x86-64.so.2", "/fixture/custom-ld"),
+                       ELF_REPORT + "0x00001 (RUNPATH) Library runpath: [/fixture/builder/lib]\n",
                        ELF_REPORT.replace("File: libc.so.6", "File: libother.so.6")):
             with self.subTest(report=report), self.assertRaises(release.ReleaseError):
                 release.parse_elf_report(report, "nilcompiler")

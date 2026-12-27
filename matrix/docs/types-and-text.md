@@ -173,7 +173,7 @@ say "name" plus tab plus "value"
 
 ```text
 value banner as text is begin text
-    He said "hi" and the path was C:\Users\me\file.txt
+    He said "hi" and the path was C:\Units\demo\file.txt
       this line keeps its extra indent
     {"json": "works too", "escaped": "nothing \n needed"}
 end text

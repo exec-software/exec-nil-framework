@@ -59,6 +59,7 @@ def iter_repository_files(root: Path):
             name
             for name in directories
             if not skipped(relative_parent / name)
+            and not (relative_parent.name == ".execute" and name == "djinn-void")
             and relative_parent / name not in GENERATED_VALIDATION_DIRECTORIES
         ]
         for name in filenames:

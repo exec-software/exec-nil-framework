@@ -429,7 +429,10 @@ end test
 
         # Keep the published Matrix recovery example executable, including the
         # generic Result spelling and the returned payload's ordinary binding.
-        guide = (repository / 'docs/tools/testing.md').read_text(encoding='utf-8')
+        # Exercise the guide packaged in the SDK, not its parent checkout link.
+        guides = json.loads((repository / 'docs/unit-guides.json').read_text(encoding='utf-8'))
+        assert guides['docs/tools/testing.md'] == 'niltest/docs/tools/testing.md', guides
+        guide = (repository / 'niltest/docs/tools/testing.md').read_text(encoding='utf-8')
         recovery_examples = [example for example in re.findall(r'```matrix\n(.*?)\n```', guide, re.S)
                              if 'recover_values begin test' in example]
         assert len(recovery_examples) == 1, recovery_examples

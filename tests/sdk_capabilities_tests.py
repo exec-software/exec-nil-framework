@@ -260,7 +260,7 @@ class CapabilityTests(unittest.TestCase):
         # Model Windows Path equality on every host without changing os.name
         # or attempting Windows filesystem I/O on a POSIX test machine.
         proof = next(proof for proof in self.catalog["proofs"] if proof["stdlib"])
-        repo, build = PureWindowsPath("C:/src/exec-nil-framework"), PureWindowsPath("C:/src/build")
+        repo, build = PureWindowsPath("C:/fixture/framework"), PureWindowsPath("C:/fixture/build")
         inputs = capabilities.expected_inputs(ROOT, self.build, proof)
         inputs.update(
             compiler=str(build / "bin/nilcompiler.exe"),
@@ -282,8 +282,8 @@ class CapabilityTests(unittest.TestCase):
                 patch.object(capabilities, "expected_inputs", side_effect=lambda *_: deepcopy(inputs)):
             item = capabilities.contract(repo, build, proof, argv, with_hashes=False)
             self.assertEqual(item["command"], argv)
-            self.assertEqual(item["inputs"]["compiler_args"], ["--sdk-path", "C:/src/exec-nil-framework/nilstd/src"])
-            self.assertEqual(item["inputs"]["compiler"], r"C:\src\build\bin\nilcompiler.exe")
+            self.assertEqual(item["inputs"]["compiler_args"], ["--sdk-path", "C:/fixture/framework/nilstd/src"])
+            self.assertEqual(item["inputs"]["compiler"], r"C:\fixture\build\bin\nilcompiler.exe")
             for option in ("--compiler", "--interpreter", "--source", "--expected-stdout",
                            "--work-dir", "--report-json", "--expected-exit", "--routes"):
                 with self.subTest(option=option):

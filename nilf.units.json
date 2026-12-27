@@ -1,0 +1,92 @@
+{
+  "aperture": {
+    "repository": "exec-nilf-aperture",
+    "revision": "5b9b6a0dd35704ce965ddbc590f594328ad92f00",
+    "version": "v1-rc.1"
+  },
+  "framework/nilcheck": {
+    "repository": "exec-nilf-check",
+    "revision": "c2fd364b369ffcf3cea8de85060aee7ce60a4385",
+    "version": "v1-rc.1"
+  },
+  "goblin": {
+    "repository": "exec-nilf-goblin",
+    "revision": "d873685dddf7699a819bb64319b38d2f68dab985",
+    "version": "v1-rc.1"
+  },
+  "nilagent": {
+    "repository": "exec-nilf-agent",
+    "revision": "c41c78ead57c460d8c616a4bab1be61e2f09e3ff",
+    "version": "v1-rc.1"
+  },
+  "nilaix": {
+    "repository": "exec-nilf-aix",
+    "revision": "bb11898dbbcb20ad9e34a8fd2836d25a0805dcf5",
+    "version": "v1-rc.1"
+  },
+  "nilassembler": {
+    "repository": "exec-nilf-assembler",
+    "revision": "be7aa9c00f334840d8d2d893afbc7dbdbf1e2ac0",
+    "version": "v1-rc.1"
+  },
+  "nilbuild": {
+    "repository": "exec-nilf-build",
+    "revision": "46c28a0f3f51835150a5e1121b15c1615b84c000",
+    "version": "v1-rc.1"
+  },
+  "nilcompiler": {
+    "repository": "exec-nilf-compiler",
+    "revision": "3acffe0d8b470d202b518913904ed94beaa48821",
+    "version": "v1-rc.1"
+  },
+  "nildebugger": {
+    "repository": "exec-nilf-debugger",
+    "revision": "04ef1476ae33ce2380e99b9147bcae172ee5cf42",
+    "version": "v1-rc.1"
+  },
+  "nilinterpreter": {
+    "repository": "exec-nilf-interpreter",
+    "revision": "2f3677e39f3dcc65c0a6a5ce1b155b71c9d9392a",
+    "version": "v1-rc.1"
+  },
+  "nillinker": {
+    "repository": "exec-nilf-linker",
+    "revision": "53d062f872c97c1659eb2c81a2991457900e0d8f",
+    "version": "v1-rc.1"
+  },
+  "nillsp": {
+    "repository": "exec-nilf-lsp",
+    "revision": "0ac41dd50276a73fc95e6f4bc6cc3f53b99949ba",
+    "version": "v1-rc.1"
+  },
+  "nilruntime-freestanding": {
+    "repository": "exec-nilf-runtime-freestanding",
+    "revision": "dfa3a5abaca0db09328dd6185a3633ffe91c02cf",
+    "version": "v1-rc.1"
+  },
+  "nilschema": {
+    "repository": "exec-nilf-schema",
+    "revision": "55785ac5d3e3b407bdd22b04f68f225c3cd2935d",
+    "version": "v1-rc.1"
+  },
+  "nilstd": {
+    "repository": "exec-nilf-std",
+    "revision": "6afe197dac01098cc50836116551c41141476415",
+    "version": "v1-rc.1"
+  },
+  "niltest": {
+    "repository": "exec-nilf-test",
+    "revision": "8fcab1af797e5713b71906ef198ddda185a49443",
+    "version": "v1-rc.1"
+  },
+  "sdkinstaller": {
+    "repository": "exec-nilf-sdk-installer",
+    "revision": "0b99436e8a30cf714d50827c2f65052187ddd356",
+    "version": "v1-rc.1"
+  },
+  "vscode": {
+    "repository": "exec-nilf-vscode",
+    "revision": "b322b6305b256528ee6f9c81be3e7f7b563e03c1",
+    "version": "v1-rc.1"
+  }
+}

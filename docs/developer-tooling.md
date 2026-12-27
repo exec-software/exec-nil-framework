@@ -12,14 +12,14 @@ reflection, and a built-in analyzer with stable rule codes. `nilbuild` supplies
 an explicit local project configuration and requires checking before building
 or running. VS Code consumes that configuration for live analysis and project
 tasks, displays matching imported-file diagnostics, and offers guarded style
-fixes. See [projects](tools/projects.md) and the [analysis API](analysis-api.md).
+fixes. See [projects](https://github.com/exec-software/exec-nilf-build/blob/main/docs/tools/projects.md) and the [analysis API](https://github.com/exec-software/exec-nilf-compiler/blob/main/docs/analysis-api.md).
 
 `niltest` now uses compiler-backed discovery and isolated per-case execution for
 Ny and Matrix. `nilbuild test` shares the project entrypoint and import settings,
 and VS Code's Testing view provides interpreter/native run profiles for saved
 sources in trusted workspaces. Colocated and inline lexical test blocks are
 excluded from production compilation. Assertions and `nil.std.testing` helpers
-supply the initial checked test API. See the [testing guide](tools/testing.md)
+supply the initial checked test API. See the [testing guide](https://github.com/exec-software/exec-nilf-test/blob/main/docs/tools/testing.md)
 for syntax, reports, process limits, and the current scope; property generators,
 coverage, and test-debug profiles remain future work.
 
@@ -32,7 +32,7 @@ invocation still performs fresh analysis. Darwin now hashes admitted loaded
 images, shared-cache backing files and native linker inputs; actual VM/native
 reuse and invalidation pass on both Mac architectures. Unsupported profiles
 rebuild, preserving source protection checks. See the
-[incremental build contract](tools/projects.md#incremental-and-parallel-builds).
+[incremental build contract](https://github.com/exec-software/exec-nilf-build/blob/main/docs/tools/projects.md#incremental-and-parallel-builds).
 A single executable remains one compiler job over its complete import graph.
 
 Source debugging is implemented through `nildebugger --dap` and VS Code launch

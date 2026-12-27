@@ -4,6 +4,15 @@ Ny and Matrix are separate frontends over one compiler framework. Changes to
 shared behavior belong in the common semantic/runtime layer where practical;
 changes to surface syntax belong in the corresponding frontend.
 
+## Source ownership
+
+Run `python3 scripts/nilf_units.py init` after cloning. For a component change,
+open a review in the [owning repository](docs/source-units.md#repository-map)
+and include the design decision there. Update its Git pin and version in a
+separate framework review. Keep shared tests, SDK policy and cross-component
+decisions here. The [upgrade procedure](docs/source-units.md#review-a-component-upgrade)
+covers both reviews.
+
 ## Local workflow
 
 1. Build and run the checks described in [the SDK build instructions](readme.md#build-the-sdk).

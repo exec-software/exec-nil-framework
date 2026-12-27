@@ -144,7 +144,7 @@ its annotation entry, rather than the annotated declaration.
 `nilcompiler --inspect-context` reads retained `ai_context` metadata without
 executing the artifact. Native context embedding remains an explicit
 `--embed-context` operation; see
-[executable context](../advanced/executable-context.md) for format and route
+[executable context](https://github.com/exec-software/exec-nilf-compiler/blob/main/docs/advanced/executable-context.md) for format and route
 limits.
 
 The VS Code extension highlights annotation names and properties, offers

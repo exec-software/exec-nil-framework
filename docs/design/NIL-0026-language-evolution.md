@@ -79,11 +79,10 @@ the same thing". That is too narrow. The surface we must not break by accident:
 5. the shape of artifacts a program writes;
 6. the serialized forms: `.nil`, `nildata`, `nycrash/1`.
 
-Items 3 and 6 are the ones that get forgotten. Today's crash reporter reuses
-the existing `nycrash/1` format rather than inventing a better one, and
-distinguishes itself with a new `source = interpreter_self` value instead of a
-new format version — so the Enigma `parse_nycrash` reader keeps working
-without being taught anything.
+Diagnostics and serialized output are part of the compatibility contract.
+The crash reporter, for example, writes the existing `nycrash/1` format.
+The new `source = interpreter_self` value identifies the writer while
+preserving compatibility with existing readers.
 
 ## 4. Proposed: editions in the project manifest
 
@@ -126,11 +125,9 @@ With these rules:
 - `nilbuild` reports the edition in `describe`, and records it in build
   artifacts, so a measurement can state which semantics produced it.
 
-This is Rust's model rather than Python's. Nathan's instinct was Python's
-`from __future__ import`, which is the right idea at the wrong scope: a
-per-file pragma means one project can hold two meanings of the same syntax at
-once, and the NIL manifest already gives us a project-wide place that a `.py`
-file never had.
+A project-wide edition keeps syntax consistent across files. A per-file
+directive such as Python's `from __future__ import` would let two files
+in a project interpret the same expression differently.
 
 ## 5. What this would change about today's work
 

@@ -49,6 +49,11 @@ def command(arguments: list[str], cwd: Path | None = None) -> str:
 
 
 def source_identity(repo: Path) -> dict[str, Any]:
+    # A root commit binds the gitlinks. Refuse to qualify missing or modified
+    # child trees, which an ordinary parent diff cannot fully describe.
+    if (repo / "nilf.units.json").exists() or (repo / ".gitmodules").exists():
+        from nilf_units import verify
+        verify(repo)
     revision = command(["git", "rev-parse", "--verify", "HEAD"], repo)
     status = command(["git", "status", "--porcelain=v1", "--untracked-files=all"], repo)
     # Include uncommitted contents, not just a dirty boolean, so development

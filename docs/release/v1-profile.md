@@ -68,14 +68,14 @@ The database provider loads host SQLite and PostgreSQL client libraries at
 runtime. They are optional dependencies and their absence is reported by the
 capability API. The current development tests cover SQLite and an isolated
 PostgreSQL server; a binary release still needs its client-library and target
-host combination qualified. See the [database contract](../standard-library/database.md).
+host combination qualified. See the [database contract](https://github.com/exec-software/exec-nilf-std/blob/main/docs/standard-library/database.md).
 
 The VSIX requires VS Code 1.95 or later and a trusted local workspace for tool
 execution. It supports Ny and Matrix syntax, document-local completion,
 compiler-backed checking of saved and unsaved buffers, and guarded formatting
 fixes. Native debugging, project-wide completion/type inference, and
 remote/virtual workspace integration are not claimed. The
-[analysis API](../analysis-api.md) documents declaration reflection, diagnostic
+[analysis API](https://github.com/exec-software/exec-nilf-compiler/blob/main/docs/analysis-api.md) documents declaration reflection, diagnostic
 locations, and the limits of custom analyzer integration.
 
 ## Supported language and tools
@@ -94,10 +94,10 @@ parallel map, and sleep. The manuals define their precise limits:
 - [Structured concurrency](../advanced/structured-concurrency.md): bounded
   isolated scalar workers, copied inputs, ordered results and mandatory join;
   not shared-memory tasks, async I/O, cancellation, or nested parallelism.
-- [Inline assembly](../advanced/inline-assembly.md): bounded x86_64 integer
+- [Inline assembly](https://github.com/exec-software/exec-nilf-compiler/blob/main/docs/advanced/inline-assembly.md): bounded x86_64 integer
   register operations on native routes; rejected by the interpreter. Pointer
   operands and SIMD remain future work.
-- [Executable context](../advanced/executable-context.md): opt-in inspection
+- [Executable context](https://github.com/exec-software/exec-nilf-compiler/blob/main/docs/advanced/executable-context.md): opt-in inspection
   without executing NIL/native artifacts; embedding context can disclose it.
 - [Debugger/tool reference](../tools/index.md): source-level NIL DAP/F5 and
   machine-readable inspection. Native DWARF/attach and worker-thread stepping
@@ -109,12 +109,12 @@ frontend mode. Use `println("")` for a blank line.
 Current development SDKs package eleven commands: `nilcompiler`, `nilinterpreter`,
 `nilassembler`, `nillinker`, `nildebugger`, `nillsp`, `nilbuild`, `niltest`,
 `nilschema`, `nilagent`, and `aperture`. `niltest` supplies the implemented
-[co-located test profile](../tools/testing.md); adding a tool to development
+[co-located test profile](https://github.com/exec-software/exec-nilf-test/blob/main/docs/tools/testing.md); adding a tool to development
 packages does not qualify new release binaries.
 `nilschema` and `nilagent` are experimental utilities, not v1 language guarantees.
 Aperture is a separately versioned analysis/debugging preview; packaging it does
 not extend the v1 language or debugger guarantees. The LSP has a deliberately
-limited capability set. `nilbuild` supports the [local-project profile](../tools/projects.md),
+limited capability set. `nilbuild` supports the [local-project profile](https://github.com/exec-software/exec-nilf-build/blob/main/docs/tools/projects.md),
 with development execution checks on Linux, Windows and both Mac architectures;
 the reviewed binary release profile remains Linux. `nypm` and `nilaix` are not part of this release.
 
@@ -122,7 +122,7 @@ Current development SDKs strictly compile and package nineteen logical
 standard-library modules, including `prelude` and `nil.std.markup`. Public imports
 use `nil.std.*`, with `ny.lang.*` retained as aliases. Both frontends share the flat module-family
 layout. Runtime support
-is API-specific, as described in the [library status](../standard-library/index.md).
+is API-specific, as described in the [library status](https://github.com/exec-software/exec-nilf-std/blob/main/docs/standard-library/index.md).
 `nil.std.reflection` provides declaration/annotation snapshots, and `nil.std.db`
 provides bounded SQLite/PostgreSQL text/NULL operations through shared VM/native
 providers. Bounded TCP sockets and OS entropy are implemented for the interpreter;

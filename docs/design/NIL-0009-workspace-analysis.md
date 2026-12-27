@@ -43,5 +43,5 @@ locations. Semantic indexing needs precise name spans and retained resolution
 identities in both frontends and the checker; overlays alone do not establish
 references, rename or semantic completion.
 
-The [analysis API](../analysis-api.md) defines the request and bounds. The
+The [analysis API](https://github.com/exec-software/exec-nilf-compiler/blob/main/docs/analysis-api.md) defines the request and bounds. The
 [developer-tooling plan](../developer-tooling.md) records the remaining stages.

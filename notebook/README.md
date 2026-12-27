@@ -1,103 +1,77 @@
-# Ny engineering notebook
+# NIL Framework engineering notebook
 
-This directory is Ny's project-local engineering notebook. It records what the
-implementation actually does, why architectural decisions were made, and which
-experiments are safe to build next. It is intentionally versioned with the
-compiler so notes cannot silently drift away from the code they describe.
+This notebook records decisions shared by Ny, Matrix and the NIL toolchain.
+Use the [language notes](../NOTES.md) for a quick introduction and the
+[design index](../docs/design/README.md) for current decision status.
+A dated result describes the named revision and execution routes. Check
+the current release documentation before choosing a deployment target.
 
-Ny is designed for human and AI collaborators. Notebook entries should
-therefore be useful to both: concise enough to scan, precise enough to automate,
-and explicit about evidence, uncertainty, and implementation status.
+## Component notebooks
 
-## Contents
+The links below open the initial component notebooks at their source tags.
+In a verified framework checkout, open the notebook under each component
+path to see the history for the currently selected revision.
 
-- [Rattle and NIL](2026-12-21-rattle-and-nil.md) — which verification and
-  language features transfer to both front ends, the first implementation
-  and the limits of the current guarantees.
-- [`2026-11-26-language-library-hardening.md`](2026-11-26-language-library-hardening.md) —
-  compiler correctness, real collection storage, native array capability,
-  binary32 contracts and the sequence before mainline consolidation.
-- [`2026-11-21-goetic-enigma-sdk.md`](2026-11-21-goetic-enigma-sdk.md) —
-  compiler/editor and durable-I/O integration, installed consumer qualification,
-  and the explicit POSIX boundary for Goetic's Enigma migration.
-- [`2026-11-20-compiler-correctness.md`](2026-11-20-compiler-correctness.md) —
-  module identity, checked conversion schemas and editor source ownership.
-- [`2026-11-13-formatted-markup-handoff.md`](2026-11-13-formatted-markup-handoff.md) —
-  multiline text and structured markup completion review, route checks and SDK handoff.
-- [`2026-11-12-matrix-webview.md`](2026-11-12-matrix-webview.md) — checked
-  browser providers, asynchronous operation identity and honest message provenance.
-- [`2026-11-12-web-server-boundaries.md`](2026-11-12-web-server-boundaries.md) —
-  application-driven file snapshots, protocol boundaries, binary values and
-  the checked provider boundary needed by the planned WebView rewrite.
-- [`2026-11-11-web-runtime-parity.md`](2026-11-11-web-runtime-parity.md) —
-  current-source and installed-SDK platform evidence for the web runtime.
-- [`2026-11-04-macos-parity-plan.md`](2026-11-04-macos-parity-plan.md) — initial
-  Darwin/Apple Silicon gap audit, hosted and VM testing options, and the
-  Windows-first sequence for establishing macOS parity.
-- [`2026-11-02-windows-port.md`](2026-11-02-windows-port.md) — recovery of the
-  native Windows port, cross-platform route evidence, and an isolated
-  development-SDK workflow without release promotion.
-- [`2026-09-09-recovery-baseline.md`](2026-09-09-recovery-baseline.md) — the
-  first verified snapshot after the repository cleanup.
-- [`2026-09-13-toolchain-debugger-milestone.md`](2026-09-13-toolchain-debugger-milestone.md)
-  — real serialized-NIL/object/link stages, VM-owned debugging, the hardened
-  debugger artifact boundary, and the SDK integrity contract that keeps those
-  claims reproducible after installation.
-- [`decisions/NIL-0001-production-apps-are-conformance.md`](decisions/NIL-0001-production-apps-are-conformance.md)
-  — why executable applications drive language stabilization.
-- [`decisions/NIL-0002-nilinterpreter-is-the-runtime-command.md`](decisions/NIL-0002-nilinterpreter-is-the-runtime-command.md)
-  — the canonical name and boundary of Ny's NIL interpreter.
-- [`decisions/NIL-0003-serialized-nil-is-a-toolchain-boundary.md`](decisions/NIL-0003-serialized-nil-is-a-toolchain-boundary.md)
-  — why assembler/linker stages emit real host artifacts and make serialized
-  NIL a tested backend boundary.
-- [`decisions/NIL-0004-debugger-state-belongs-to-the-vm.md`](decisions/NIL-0004-debugger-state-belongs-to-the-vm.md)
-  — why debugging and AI inspection must view the interpreter's one canonical
-  runtime state instead of maintaining shadow frames.
-- [`decisions/NIL-0005-generated-nonvoid-fallthrough-is-explicit.md`](decisions/NIL-0005-generated-nonvoid-fallthrough-is-explicit.md)
-  — why a defensive return after branching control flow is serialized as an
-  explicit fail-closed path instead of an ordinary value-less `RET`.
-- [`design/ai-native-runtime.md`](design/ai-native-runtime.md) — candidate
-  systems for executable context, structured traces, diagnostics, and replay.
-- [`design/executable-context-manifest.md`](design/executable-context-manifest.md)
-  — opt-in annotation disclosure, bounded native records, read-only inspection
-  and artifact parity contracts.
-- [`design/fault-execution-contract.md`](design/fault-execution-contract.md)
-  — implemented synchronous fault contract: exact payloads, cleanup, GC roots
-  and cross-route tests; linked follow-up records qualification.
-- [`design/polymorphic-class-execution.md`](design/polymorphic-class-execution.md)
-  — class identity, static views, inherited receiver adaptation and shared
-  serialized validation boundaries.
-- [`design/standard-library-capability-ledger.md`](design/standard-library-capability-ledger.md)
-  — a route-scoped evidence model for standard-library and optional-provider
-  support.
+- [NIL Compiler](https://github.com/exec-software/exec-nilf-compiler/blob/v1-rc.1/notebook/README.md)
+- [NIL Assembler](https://github.com/exec-software/exec-nilf-assembler/blob/v1-rc.1/notebook/README.md)
+- [NIL Interpreter](https://github.com/exec-software/exec-nilf-interpreter/blob/v1-rc.1/notebook/README.md)
+- [NIL Linker](https://github.com/exec-software/exec-nilf-linker/blob/v1-rc.1/notebook/README.md)
+- [NIL Debugger](https://github.com/exec-software/exec-nilf-debugger/blob/v1-rc.1/notebook/README.md)
+- [NIL Build](https://github.com/exec-software/exec-nilf-build/blob/v1-rc.1/notebook/README.md)
+- [NIL Test](https://github.com/exec-software/exec-nilf-test/blob/v1-rc.1/notebook/README.md)
+- [NIL Agent](https://github.com/exec-software/exec-nilf-agent/blob/v1-rc.1/notebook/README.md)
+- [NIL Standard Library](https://github.com/exec-software/exec-nilf-std/blob/v1-rc.1/notebook/README.md)
+- [NIL Freestanding Runtime](https://github.com/exec-software/exec-nilf-runtime-freestanding/blob/v1-rc.1/notebook/README.md)
+- [Aperture](https://github.com/exec-software/exec-nilf-aperture/blob/v1-rc.1/notebook/README.md)
+- [NIL for Visual Studio Code](https://github.com/exec-software/exec-nilf-vscode/blob/v1-rc.1/notebook/README.md)
 
-## Entry contract
+## Integration and platform history
 
-Every substantial entry should include:
+- 2026-12-21 · [Checked contracts in Ny and Matrix](2026-12-21-rattle-and-nil.md)
+- 2026-12-03 · [Bundled project defaults](2026-12-03-bundled-project-defaults.md)
+- 2026-11-26 · [Language and standard library qualification](2026-11-26-language-library-hardening.md)
+- 2026-11-21 · [Windows durable I/O qualification](2026-11-21-windows-durable-parity.md)
+- 2026-11-21 · [Combining compiler fixes and durable I/O](2026-11-21-goetic-enigma-sdk.md)
+- 2026-11-20 · [Compiler and SDK qualification](2026-11-20-compiler-correctness.md)
+- 2026-11-13 · [Formatted text and structured markup](2026-11-13-formatted-markup-handoff.md)
+- 2026-11-12 · [Web server boundary tests](2026-11-12-web-server-boundaries.md)
+- 2026-11-12 · [Matrix WebView qualification](2026-11-12-matrix-webview.md)
+- 2026-11-11 · [Web runtime and installed SDK validation](2026-11-11-web-runtime-parity.md)
+- 2026-11-09 · [A freestanding target for Anomalous](2026-11-09-anomalous-abi.md)
+- 2026-11-04 · [macOS platform validation](2026-11-04-macos-parity-plan.md)
+- 2026-11-02 · [Windows platform validation](2026-11-02-windows-port.md)
+- 2026-09-13 · [Executable toolchain checkpoint](2026-09-13-toolchain-debugger-milestone.md)
+- 2026-09-09 · [Recovery baseline](2026-09-09-recovery-baseline.md)
 
-1. **Status** — observed, proposed, experimental, implemented, or verified.
-2. **Question** — the behavior or design decision under investigation.
-3. **Evidence** — source paths, commands, output, or a reproducible test.
-4. **Decision** — what Ny will do now, including deliberate non-decisions.
-5. **Follow-up** — a small next action with a measurable completion condition.
+## Architecture decisions and shared designs
 
-Use ISO dates for audit and work-log filenames. Architecture decisions belong
-in `decisions/` and use the `NIL-`, `NY-`, or `MAT-` identifiers defined in the
-[design index](../docs/design/README.md); open-ended ideas belong in `design/`.
+- [NIL-0001: Production applications are executable conformance specifications](decisions/NIL-0001-production-apps-are-conformance.md)
+- [NIL-0002: `nilinterpreter` is the runtime command](decisions/NIL-0002-nilinterpreter-is-the-runtime-command.md)
+- [NIL-0003: serialized NIL is a toolchain boundary](decisions/NIL-0003-serialized-nil-is-a-toolchain-boundary.md)
+- [NIL-0004: debugger state belongs to the VM](decisions/NIL-0004-debugger-state-belongs-to-the-vm.md)
+- [NIL-0005: generated non-void fallthrough is explicit](decisions/NIL-0005-generated-nonvoid-fallthrough-is-explicit.md)
+- [AI-native runtime and executable context](design/ai-native-runtime.md)
+- [Opt-in executable context manifest](design/executable-context-manifest.md)
+- [Fault execution and recovery contract](design/fault-execution-contract.md)
+- [Polymorphic class execution contract](design/polymorphic-class-execution.md)
 
-## Execution evidence
+## Focused records
 
-When a feature is claimed to work, record which route proved it:
+- [Standard-library capability ledger](https://github.com/exec-software/exec-nilf-std/blob/v1-rc.1/notebook/design/standard-library-capability-ledger.md)
+- [Reflection for a single source unit](https://github.com/exec-software/exec-nilf-compiler/blob/v1-rc.1/notebook/2026-12-26-primary-reflection.md)
+- [Byte conversions after restoring class payloads](https://github.com/exec-software/exec-nilf-compiler/blob/v1-rc.1/notebook/2026-12-26-native-byte-conversions.md)
+- [Class handles in Result and Option](https://github.com/exec-software/exec-nilf-compiler/blob/v1-rc.1/notebook/2026-12-26-class-payloads.md)
+- [Editor glob compatibility · 21 November 2026](https://github.com/exec-software/exec-nilf-vscode/blob/v1-rc.1/notebook/2026-11-21-editor-minimatch.md)
 
-```text
-Ny source
-  -> frontend/type checker
-  -> textual NIL -> nilinterpreter
-  -> binary NIL  -> nilinterpreter
-  -> bundled NIL executable
-  -> LLVM JIT
-  -> native object/link/run
-```
+## Recording a result
 
-A route that silently ignores an instruction is a failure. A test passes only
-when it checks exit status, stdout/stderr, and the intended side effect.
+Use an ISO date for a work log. State the question, status, source revision,
+evidence, decision and next measurable check. Keep shared decisions in the
+[scoped design index](../docs/design/README.md). File implementation notes
+with the component that owns the behavior.
+
+Distinguish source checking, textual and binary NIL, bundled programs, LLVM
+JIT and linked native execution. Record expected output, diagnostics, exit
+status and side effects. An ignored instruction fails the route. Treat a
+skipped test, an interrupted run and a missing artifact separately from a
+pass. Keep machine-specific setup details and raw logs outside public notes.

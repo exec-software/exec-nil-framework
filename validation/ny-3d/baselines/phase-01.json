@@ -35,7 +35,7 @@
   },
   "default_renderer": {
     "schema": "ny.3d.reference.v1",
-    "image": "/Incubator/Execute/Validation/ny-3d-validation/work/runs/20261003T172943Z-pxphj7vo/renderer/nil-text/frame-001.ppm",
+    "image": "work/runs/20261003T172943Z-pxphj7vo/renderer/nil-text/frame-001.ppm",
     "reference": "Independent Python float64 geometry, shading, integer packing and row hashes",
     "width": 128,
     "height": 96,
@@ -61,7 +61,7 @@
     ],
     "oracle": {
       "schema": "ny.3d.reference.v1",
-      "image": "/Incubator/Execute/Validation/ny-3d-validation/work/runs/20261003T172517Z-d2hhltcr/renderer/nil-text/frame-001.ppm",
+      "image": "work/runs/20261003T172517Z-d2hhltcr/renderer/nil-text/frame-001.ppm",
       "reference": "Independent Python float64 geometry, shading, integer packing and row hashes",
       "width": 512,
       "height": 384,

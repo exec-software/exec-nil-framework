@@ -65,3 +65,6 @@ vscode/node_modules/
 vscode/dist/
 vscode/out-test/
 vscode/*.vsix
+
+# Local Djinn packages and build trees
+/.execute/djinn-void/

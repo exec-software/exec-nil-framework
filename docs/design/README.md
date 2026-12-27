@@ -48,24 +48,29 @@ not assigned architecture identifiers.
 | NIL-0019 | [Explicit binding-reference parameters](NIL-0019-binding-reference-parameters.md) | Accepted; initial scalar/text implementation |
 | NIL-0020 | [Declaration annotations as shared metadata](NIL-0020-declaration-annotations.md) | Accepted; initial scalar metadata profile |
 | NIL-0021 | [Switch statements and expressions with automatic fallthrough](NIL-0021-fallthrough-switch.md) | Accepted; initial literal and payload-free enum selector profile |
-| NIL-0022 | [Incremental project builds and NILData configuration](NIL-0022-incremental-project-builds.md) | Implemented initial local project graph and target scheduling profile |
+| NIL-0022 | [Incremental project builds and NILData configuration](https://github.com/exec-software/exec-nilf-build/blob/main/docs/design/NIL-0022-incremental-project-builds.md) | Implemented initial local project graph and target scheduling profile |
 | NIL-0023 | [Dynamic values and Boolean vocabulary](NIL-0023-dynamic-values-and-booleans.md) | Implemented |
-| NIL-0024 | [Tests alongside source](NIL-0024-colocated-testing.md) | Implemented initial unit/integration profile |
-| NIL-0025 | [Matrix desktop UI](NIL-0025-matrix-desktop-ui.md) | Implemented GTK4 on Linux, Win32 on Windows and AppKit on Intel/Apple Silicon macOS; release qualification remains separate |
+| NIL-0024 | [Tests alongside source](https://github.com/exec-software/exec-nilf-test/blob/main/docs/design/NIL-0024-colocated-testing.md) | Implemented initial unit/integration profile |
+| NIL-0025 | [Matrix desktop UI](https://github.com/exec-software/exec-nilf-std/blob/main/docs/design/NIL-0025-matrix-desktop-ui.md) | Implemented GTK4 on Linux, Win32 on Windows and AppKit on Intel/Apple Silicon macOS; release qualification remains separate |
 | NIL-0026 | [Evolving the language without breaking what is written](NIL-0026-language-evolution.md) | Editions implemented in the project manifest |
 | NIL-0027 | [Multiline formatted text and structured markup literals](NIL-0027-structured-markup.md) | Implemented initial multiline text and structural markup profile for Ny and Matrix; installed SDK evidence is recorded separately |
-| NIL-0028 | [Durable publication and context-owned file locks](NIL-0028-durable-files-and-locks.md) | Implemented POSIX and Windows providers; local-NTFS Windows source and installed development checks pass; stable-release qualification separate |
-| NIL-0029 | [Private directory creation, metadata verdicts, and content digests](NIL-0029-private-entries-and-digests.md) | Implemented POSIX ownership/mode and Windows owner-ACL profiles, with a portable digest; Windows source and installed development checks pass |
-| NIL-0030 | [Reading a line without faulting at end of input](NIL-0030-end-of-input.md) | Implemented additive surface on every execution route; installed/release SDK qualification separate |
-| NIL-0031 | [Games](NIL-0031-games.md) | Implemented for Linux and Windows; installed/release SDK qualification separate |
-| NIL-0032 | [Source packages](NIL-0032-source-packages.md) | Implemented in `nilbuild` for source packages; native package artifacts are future work |
-| NIL-0033 | [Checked function properties](NIL-0033-checked-properties.md) | Implemented for scalar Ny and Matrix functions in compilers built with Z3 |
-| NIL-0037 | [NILMarkup, and rendering that never executes](NIL-0037-nilmarkup.md) | Proposed; no parser, library or tool exists yet |
-| NIL-0034 | [A vector field whose element is not a scalar, on the native route](NIL-0034-native-vectors-of-structs.md) | Proposed; nothing shipped |
-| NIL-0035 | [Disambiguating a name two modules both export](NIL-0035-disambiguating-imported-names.md) | Proposed; nothing shipped |
-| NIL-0036 | [A multi-payload variant binds a tuple that cannot be read](NIL-0036-multi-payload-variant-patterns.md) | Proposed; nothing shipped |
-| NIL-0038 | [The terminal below the console](NIL-0038-the-terminal-below-the-console.md) | Implemented for POSIX, interpreter-backed; refused on Windows and the refusal names itself |
-| NIL-0093 | [Executable context is artifact self-description](NIL-0093-executable-context.md) | Implemented within the documented inspection profile |
+| NIL-0028 | [Durable publication and context-owned file locks](https://github.com/exec-software/exec-nilf-std/blob/main/docs/design/NIL-0028-durable-files-and-locks.md) | Implemented POSIX and Windows providers; local-NTFS Windows source and installed development checks pass; stable-release qualification separate |
+| NIL-0029 | [Private directory creation, metadata verdicts, and content digests](https://github.com/exec-software/exec-nilf-std/blob/main/docs/design/NIL-0029-private-entries-and-digests.md) | Implemented POSIX ownership/mode and Windows owner-ACL profiles, with a portable digest; Windows source and installed development checks pass |
+| NIL-0030 | [Reading a line without faulting at end of input](https://github.com/exec-software/exec-nilf-std/blob/main/docs/design/NIL-0030-end-of-input.md) | Implemented additive surface on every execution route; installed/release SDK qualification separate |
+| NIL-0031 | [Games](https://github.com/exec-software/exec-nilf-std/blob/main/docs/design/NIL-0031-games.md) | Implemented for Linux and Windows; installed/release SDK qualification separate |
+| NIL-0032 | [Source packages](https://github.com/exec-software/exec-nilf-build/blob/main/docs/design/NIL-0032-source-packages.md) | Implemented in `nilbuild` for source packages; native package artifacts are future work |
+| NIL-0033 | [Checked function properties](https://github.com/exec-software/exec-nilf-compiler/blob/main/docs/design/NIL-0033-checked-properties.md) | Implemented for scalar Ny and Matrix functions in compilers built with Z3 |
+| NIL-0034 | [A vector field whose element is not a scalar, on the native route](https://github.com/exec-software/exec-nilf-compiler/blob/main/docs/design/NIL-0034-native-vectors-of-structs.md) | Proposed; nothing shipped |
+| NIL-0035 | [Disambiguating a name two modules both export](https://github.com/exec-software/exec-nilf-compiler/blob/main/docs/design/NIL-0035-disambiguating-imported-names.md) | Proposed; nothing shipped |
+| NIL-0036 | [A multi-payload variant binds a tuple that cannot be read](https://github.com/exec-software/exec-nilf-compiler/blob/main/docs/design/NIL-0036-multi-payload-variant-patterns.md) | Proposed; nothing shipped |
+| NIL-0037 | [NILMarkup, and rendering that never executes](NIL-0037-nilmarkup.md) | Proposed. The standard library can parse and render text. Execution and HTML rendering remain open. |
+| NIL-0038 | [The terminal below the console](https://github.com/exec-software/exec-nilf-std/blob/main/docs/design/NIL-0038-the-terminal-below-the-console.md) | Implemented for POSIX, interpreter-backed; refused on Windows and the refusal names itself |
+| NIL-0093 | [Executable context is artifact self-description](https://github.com/exec-software/exec-nilf-compiler/blob/main/docs/design/NIL-0093-executable-context.md) | Implemented within the documented inspection profile |
+| NIL-0181 | [Version framework source units](NIL-0181-version-framework-source-units.md) | Implemented for source integration |
+| NIL-0182 | [Public source snapshots](NIL-0182-public-source-snapshots.md) | Implemented for the first source units |
+| NIL-0183 | [Experimental HTTP server defaults](https://github.com/exec-software/exec-nilf-std/blob/main/docs/design/NIL-0183-default-the-experimental-http-server-to-loopback.md) | Implemented in the standard library |
+| NIL-0184 | [Scalar cast routes](NIL-0184-qualify-scalar-cast-routes.md) | Verified for the interpreter |
+| NIL-0185 | [Goblin lexer identifiers](https://github.com/exec-software/exec-nilf-goblin/blob/main/docs/design/NIL-0185-lexer-escape-byte.md) | Implemented in the Goblin lexer |
 
 ## Retained Ny feature references
 
@@ -75,17 +80,17 @@ that retains each reference. They do not expand the supported release profile.
 
 | Identifier | Subject | Implementation |
 | --- | --- | --- |
-| NY-001 | Scalar annotations and return-boundary lowering | [Code generator](../../nilcompiler/src/codegen.cpp) |
-| NY-002 | Method dispatch from declared types when checking is disabled | [Code generator](../../nilcompiler/src/codegen.cpp) |
-| NY-003 | Floating-point text formatting | [VM](../../nilcompiler/src/vm.cpp) |
-| NY-020 | Iterator protocol for `for-in` loops | [VM](../../nilcompiler/src/vm.cpp) |
-| NY-050 | Constant declarations | [Parser](../../nilcompiler/src/parser.cpp), [AST](../../nilcompiler/src/ast.hpp) |
+| NY-001 | Scalar annotations and return-boundary lowering | [Code generator](https://github.com/exec-software/exec-nilf-compiler/blob/main/src/codegen.cpp) |
+| NY-002 | Method dispatch from declared types when checking is disabled | [Code generator](https://github.com/exec-software/exec-nilf-compiler/blob/main/src/codegen.cpp) |
+| NY-003 | Floating-point text formatting | [VM](https://github.com/exec-software/exec-nilf-compiler/blob/main/src/vm.cpp) |
+| NY-020 | Iterator protocol for `for-in` loops | [VM](https://github.com/exec-software/exec-nilf-compiler/blob/main/src/vm.cpp) |
+| NY-050 | Constant declarations | [Parser](https://github.com/exec-software/exec-nilf-compiler/blob/main/src/parser.cpp), [AST](https://github.com/exec-software/exec-nilf-compiler/blob/main/src/ast.hpp) |
 
 ## Other design work
 
 - [Matrix design and status](../../matrix/README.md), including the current
   [front-end plan](../../matrix/docs/front-end-plan.md).
-- [nypm package-manager proposal](nypm.md); no `nypm` command is built. `nilbuild` implements its first three milestones as [source packages](NIL-0032-source-packages.md).
+- [nypm package-manager proposal](https://github.com/exec-software/exec-nilf-build/blob/main/docs/design/nypm.md); no `nypm` command is built. `nilbuild` implements its first three milestones as [source packages](https://github.com/exec-software/exec-nilf-build/blob/main/docs/design/NIL-0032-source-packages.md).
 - [Research notebook](../../notebook/README.md) for dated implementation evidence
   and proposals that have not been assigned architecture identifiers.
 
