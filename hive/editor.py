@@ -6,6 +6,7 @@ An edit returns a separate snapshot. Nothing is published on a failed check.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from itertools import islice
 import json
 import os
 from pathlib import Path
@@ -202,17 +203,31 @@ class Source:
         return tuple({k: tuple(v) if isinstance(v, list) else v for k, v in record.items()}
                      for record in self._graph(function).values())
 
-    def listing(self, function, *, limit=None):
-        """One function as ordered [id, op, detail...] rows, the slice row shape.
+    def listing(self, function=None, *, limit=None, skip=0):
+        """Page through definitions or one function's slice-style rows.
 
-        Reading a function should not cost one query per node. A bare opcode
-        column cannot distinguish 25 binaries or name the target of a call,
-        so the same detail a slice carries belongs here.
+        Skip counts rows in the snapshot. IDs can be sparse and out of order.
+        Only decode operation details for the requested window.
         """
-        rows = [self._row(n) for n in self.nodes(function)]
-        truncated = limit is not None and 0 <= limit < len(rows)
-        return {"function": function, "total": len(rows), "truncated": truncated,
-                "nodes": rows[:limit] if truncated else rows}
+        if limit is not None and (type(limit) is not int or limit < 0):
+            raise ValueError("listing limit must be a nonnegative integer")
+        if type(skip) is not int or skip < 0:
+            raise ValueError("listing skip must be a nonnegative integer")
+        if function is None:
+            rows = self.functions()
+            total = len(rows)
+        else:
+            records = self._graph(function)
+            total = len(records)
+        start = min(skip, total)
+        end = total if limit is None else min(start + limit, total)
+        result = {"total": total, "truncated": end < total}
+        if function is None:
+            result["functions"] = rows[start:end]
+        else:
+            result["function"] = function
+            result["nodes"] = [self._row(n) for n in islice(records.values(), start, end)]
+        return result
 
     def users(self, function, key):
         """Immediate consumers, including the effect edge."""

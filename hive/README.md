@@ -280,7 +280,15 @@ targets without a query for each node.
 ```sh
 python3 -m hive hive/samples/05-points.hvb
 python3 -m hive hive/samples/05-points.hvb main --limit 12
+python3 -m hive hive/samples/05-points.hvb main --skip 12 --limit 12
 ```
+
+Page through a module's functions or a function's nodes with `--skip N` and
+`--limit N`. Both take nonnegative row counts. Pass `--limit 0` to ask for
+just the total. In Python use `source.listing(limit=4)` for the module or
+`source.listing("main", skip=12, limit=12)` for a function. On the same
+snapshot, advance by the number of rows returned while `truncated` is true.
+Node IDs can arrive out of order. Start over after editing the source.
 
 A slice returns `[id, op, optional_detail]` rows and `[from, to, slot]`
 edges. Numeric slots index the encoded, nonzero data operands from zero.
