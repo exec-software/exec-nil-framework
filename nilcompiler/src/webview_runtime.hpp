@@ -27,6 +27,7 @@ public:
   Result window(const std::string &title, std::int64_t width, std::int64_t height);
   // A checked, exclusive child of a UI row or column in this execution.
   Result mount(ui::Context &ui, std::int64_t parent);
+  Result browser(std::int64_t window, std::int64_t command);
   Result show(std::int64_t window);
   Result navigate(std::int64_t window, const std::string &url);
   Result load_html(std::int64_t window, const std::string &html);

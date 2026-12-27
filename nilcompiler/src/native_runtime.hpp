@@ -116,6 +116,7 @@ std::int32_t nyrt_display_v1(const char *operation, const char *text,
 std::int32_t nyrt_webview_v1_configure(const char *path, std::int64_t *value, const char **error) noexcept;
 std::int32_t nyrt_webview_v1_window(const char *title, std::int64_t width, std::int64_t height, std::int64_t *value, const char **error) noexcept;
 std::int32_t nyrt_webview_v1_mount(std::int64_t parent, std::int64_t *value, const char **error) noexcept;
+std::int32_t nyrt_webview_v1_browser(std::int64_t handle, std::int64_t command, const char **value, const char **error) noexcept;
 std::int32_t nyrt_webview_v1_show(std::int64_t handle, std::int64_t *value, const char **error) noexcept;
 std::int32_t nyrt_webview_v1_poll(std::int64_t handle, std::int64_t *value, const char **error) noexcept;
 std::int32_t nyrt_webview_v1_release_event(std::int64_t handle, std::int64_t *value, const char **error) noexcept;

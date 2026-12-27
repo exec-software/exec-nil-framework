@@ -1,0 +1,51 @@
+# NIL-0044 — Engine navigation in mounted WebViews
+
+**Status** Implemented for Linux with a matching GTK4 provider. Optional across the v1 ABI.
+
+## Problem
+
+Embedded applications decide what to do with a requested URL. A browser needs
+the engine to follow a link, submit a form, follow redirects and maintain
+history. Turning every URL callback into a host GET loses the request method
+and body. A frame request can also be mistaken for a change of the top page.
+
+## Decision
+
+Expose one checked operation, `webview.v1.browser(i64, i64) -> Result<text,text>`.
+The runtime resolves the [optional symbol](../../common/webview_browser_v1.h)
+on the configured provider after checking the execution, owner thread, live
+window and command. The base v1 table and event kinds stay unchanged. The
+provider owns the mode on each mounted view. Only a ready, idle child can opt
+in. Closing the child ends the mode.
+
+The external `nilwebview.browser` book exposes typed actions, history queries,
+the main URI and a separate poll for main-view load and URI notifications.
+The original poll still drives the UI and delivers host operation completions.
+WebKit manages same-view HTTP(S) requests including child frames. Only the
+main view supplies the displayed URI. No permission, popup or message-origin
+policy is relaxed. A displayed URI cannot authenticate a sender.
+
+## Tradeoffs
+
+Older providers can still host applications. Using the new book requires a
+compiler and runtime that know the operation. Unsupported hosts and absent
+extensions return a checked error. The second queue requires draining and
+has bounded storage. It distinguishes observations from operation results
+even when a page navigates itself. The runtime checks reply shapes and copies
+provider-owned text before returning it. A single digit identifies a nonempty
+event packet, leaving the rest of the URI intact without delimiter escaping.
+
+## Verification
+
+Build `nilcompiler`, `nilinterpreter`, `nilassembler`, `nillinker` and
+`nil_webview_runtime_tests` with testing enabled. From the build directory run
+
+```sh
+ctest --output-on-failure -R '^nil[.](webview-(runtime|intrinsic-contract)|ui-intrinsic-contract)$'
+```
+
+The fixtures distinguish an old library, an incompatible provider and an
+extension provider. They check handle lifetime, commands, reply validation and
+ABI rejection. Enable LLVM to exercise native, JIT and explicit assembly as
+well as both NIL encodings and bundles. Run the companion WebView GTK browser
+test separately for actual links, POST bodies, history, frames and redirects.

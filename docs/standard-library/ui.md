@@ -259,6 +259,31 @@ events for the enclosing window separately. Closing the child makes its
 slot reusable. Destroying a parent retires the mounted view and invalidates
 pending operations and retained browser events.
 
+### Browser navigation in a mounted view
+
+For browser applications, also read the external book `nilwebview.browser`.
+After the mounted child reports `Ready`, call `enable-browser` while it is
+idle. This opts in only that child until close. Ordinary applications keep
+their existing host-controlled navigation. The Linux GTK4 extension lets
+WebKit handle HTTP(S) links, form submissions, frames, redirects and history.
+It grants no additional page permissions or new windows.
+
+Keep pumping both the host UI and WebView `poll-event`. Drain
+`poll-browser-event` until it returns `Option.None` for main-view load and
+URI changes. Use `browser-uri` for the current address and `browser-can-back`
+and `browser-can-forward` to update navigation controls. The actions are
+`browser-back`, `browser-forward`, `browser-reload` and `browser-stop`.
+Only the original WebView queue completes operations submitted by the host.
+Do not infer the sender of a page message from the address bar.
+
+The [optional browser extension](../../common/webview_browser_v1.h) uses
+`webview.v1.browser(i64, i64) -> Result<text,text>`. A missing extension or
+unsupported platform returns an error. The runtime maps successful actions
+to `"1"`, history queries to `"0"` or `"1"`, and a URI query to the address
+(which can initially be empty). An empty poll returns empty text. Otherwise
+the first ASCII digit identifies the event kind and the remainder is its URI.
+The book decodes this as a typed event. See [NIL-0044](../design/NIL-0044-mounted-browser-navigation.md).
+
 ## Events
 
 `poll-event(surface)` returns `Result<Option<Event>,text>`. The public

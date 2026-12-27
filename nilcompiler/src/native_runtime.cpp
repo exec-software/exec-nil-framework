@@ -919,6 +919,9 @@ std::int32_t nyrt_webview_v1_window(const char *title, std::int64_t width, std::
 std::int32_t nyrt_webview_v1_mount(std::int64_t parent, std::int64_t *value, const char **error) noexcept {
   return webview_number_result(value, error, [&] { return context.webview.mount(context.ui, parent); });
 }
+std::int32_t nyrt_webview_v1_browser(std::int64_t handle, std::int64_t command, const char **value, const char **error) noexcept {
+  return webview_text_result(value, error, [&] { return context.webview.browser(handle, command); });
+}
 std::int32_t nyrt_webview_v1_show(std::int64_t handle, std::int64_t *value, const char **error) noexcept {
   return webview_number_result(value, error, [&] { return context.webview.show(handle); });
 }
