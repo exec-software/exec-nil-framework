@@ -4,6 +4,7 @@
 #include <memory>
 #include <string>
 
+namespace ny::ui { class Context; }
 namespace ny::webview {
 struct Result {
   std::int64_t number = 0;
@@ -24,6 +25,8 @@ public:
   void clear() noexcept;
   Result configure(const std::string &absolute_provider_path);
   Result window(const std::string &title, std::int64_t width, std::int64_t height);
+  // A checked, exclusive child of a UI row or column in this execution.
+  Result mount(ui::Context &ui, std::int64_t parent);
   Result show(std::int64_t window);
   Result navigate(std::int64_t window, const std::string &url);
   Result load_html(std::int64_t window, const std::string &html);

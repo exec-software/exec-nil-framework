@@ -279,6 +279,15 @@ def main() -> int:
         r"\bNY" + r"[DGL]-[0-9]+\b|\bA" + r"DR[ -]+[0-9]+\b"
     )
     retired_decision_path = re.compile(r"decisions/0[0-9]{3}-")
+    # A unit that cites another project's decision records keeps that
+    # project's spelling. This follows the Djinn standards profile, where a
+    # rule states both what it appliesTo and its exemptions, each with a
+    # reason: an exemption is declared and justified here rather than implied
+    # by weakening the rule for everybody. The retired-path rule below stays
+    # enforced, because it describes this repository's own former layout.
+    retired_design_id_exemptions = {
+        "goblin": "cites exec-anomalous ADR records, where ADR is current",
+    }
     for relative, path in iter_repository_files(root):
         relative_text = relative.as_posix().lower()
         for fragment, description in forbidden_text.items():
@@ -292,8 +301,14 @@ def main() -> int:
         if relative.as_posix() == "docs/design/README.md":
             # The dated crosswalk is the only intentional historical spelling.
             design_text = text.split("## Identifier migration", 1)[0]
+        posix = relative.as_posix()
+        foreign_records = any(
+            posix == unit or posix.startswith(unit + "/")
+            for unit in retired_design_id_exemptions
+        )
         for line_number, line in enumerate(design_text.splitlines(), start=1):
-            if retired_design_id.search(line) or retired_decision_path.search(line):
+            if (not foreign_records and retired_design_id.search(line)) or \
+                    retired_decision_path.search(line):
                 violations.append(
                     f"{relative}:{line_number}: use a scoped NIL-, NY-, or MAT- design reference"
                 )

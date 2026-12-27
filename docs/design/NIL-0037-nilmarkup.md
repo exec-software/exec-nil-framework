@@ -1,6 +1,10 @@
 # NIL-0037: NILMarkup, and rendering that never executes
 
-- **Status:** Proposed. No parser, library or tool exists yet.
+- **Status:** Proposed. **A reader exists**: `nil.std.nilmarkup` parses
+  documents, reports result staleness and renders to text, under
+  `nil.nilmarkup-routes`. No executor, no NILHTML rendering, and no tool
+  renders a project's pages yet. A record stays Proposed until the whole of it
+  ships.
 - **Scope:** A document notation for the framework, its standard library
   surface `nil.std.nilmarkup`, and its relationship to NILData and NILHTML.
 
@@ -82,6 +86,27 @@ grammar invented here. This is the central structural decision: one value
 model, one set of escaping rules, one implementation to get right. Literal text
 uses the `begin text` form already in the language, so code and output can
 contain braces, quotes and closing-marker words without ambiguity.
+
+**Correction, found by implementing this.** `begin text` is *Matrix's* form.
+NILData does not have it and refuses it:
+
+```text
+nildata 1
+object
+  source begin text
+print("hello")
+  end text
+end object
+
+  -> expected 'is' followed by a value at line 4
+```
+
+while the quoted spelling of the same value loads and round-trips. The reader
+therefore lifts `begin text` spans itself and re-encodes each as a quoted
+NILData string before handing the body to `loads`, so NILData remains the only
+value model and the only escaping implementation for values and nilmarkup
+handles only the literal-block *spelling*. Whether NILData should gain the form
+instead is open question 6.
 
 ### Rendering never executes
 
@@ -174,6 +199,18 @@ rendering is not.
    prose; whether numbering is authored or assigned at render time is open.
 4. **The executor itself**, including its sandbox, is deliberately out of scope
    here and needs its own record before any execution ships.
+6. **Whether NILData should gain `begin text`.** This record assumed it had the
+   form; it does not, and the reader works around that by lifting literals and
+   re-encoding them. The workaround is small and keeps one value model, but it
+   does mean a literal's *spelling* is nilmarkup's business while its *value*
+   is NILData's, which is one more seam than the "one implementation to get
+   right" decision wanted. Giving NILData the form would remove the seam and
+   would change NIL-0017's notation, so it needs that record's agreement.
+7. **Whether an unknown block should be refused.** The reader refuses one,
+   because rendering it as prose would silently turn structure into text. That
+   makes every future block kind a breaking change for documents that use it,
+   which is the usual cost of a closed set and is worth stating rather than
+   discovering.
 5. **Whether shell belongs in the starting language set.** Found by writing the
    first document in this notation: the commonest thing a document does is show
    a tool's own output, and a tool is invoked as a command, which NIL and
@@ -198,3 +235,46 @@ rendering is not.
   solve the figure and executable-output problems. Rejected because both execute
   at build time by design, and because the framework's notations are meant to
   share one value model and one implementation.
+
+8. **Whether a block header needs a sigil.** This record describes a block as
+   a name at column 0, closed by the same name. Converting a real page found
+   the ambiguity that leaves: **prose wraps**, and a continuation line whose
+   first word happens to be `run` or `figure` is, by that description, a block
+   header. In this repository's own standards pages, a paragraph reading
+
+       Put the cheap check first: a tripwire that fails loudly, an
+       instrumented self-check, a small probe
+       run against the real thing.
+
+   failed to parse, because the author's text editor broke the line before the
+   word "run". Where a paragraph wraps decided whether the document was valid.
+
+   The reader now resolves it without a sigil: a known block word opens a
+   block only when the document closes it by name, or when indented fields
+   follow it. The second arm is what keeps an *unclosed* block an error rather
+   than silent prose, and it rests on a block having fields. A legal block
+   with no fields at all and no closer is still indistinguishable from prose,
+   and the reader treats it as prose, because nothing in the document says
+   otherwise.
+
+   A sigil on the header -- some mark no prose line would start with -- would
+   remove the ambiguity outright rather than inferring past it. Against that:
+   every mark costs the plainness the notation is for, and the inference has
+   so far cost nothing on real documents. Worth deciding before the dialect is
+   fixed, because it is not a change that can be made later without breaking
+   every document.
+
+9. **Whether the dialect needs a block for tabular data.** NILMarkup 1 has
+   prose, `figure`, `run` and `result`, and nothing for a table. The case that
+   exposed it is this template's company roster: it is the canonical list of
+   people and the roles they are credited under, every project's
+   `contributors.md` is supposed to render from it, and it is three Markdown
+   tables that no tool can read. Converting the page to NILMarkup left them as
+   prose, so the conversion bought a single source of truth for the words and
+   nothing at all for the data -- the part a tool actually needs.
+
+   The shape is already in the notation. A `run` block carries a NILData field
+   body, and so would a `data` block; the reader parses those bodies today.
+   The question is not how, it is whether the dialect should own rendering a
+   table, or whether tabular data belongs in a NILData document beside the
+   page with the page citing it.

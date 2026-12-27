@@ -734,6 +734,73 @@ void test_integer_literal_ranges_and_unchecked_arrays() {
   }
 }
 
+void test_later_guarded_and_tuple_match_arms() {
+  const auto parsed_match = [](const std::string &source) {
+    ny::parser parser("fn inspect(value: i32) -> i32\n" + source +
+                      "\nreturn 0\nend fn\n");
+    const auto program = parser.parse_program();
+    check(program && !parser.has_errors(), "later guarded/tuple match arm fixture parses");
+    if (!program || parser.has_errors() || program->declarations.size() != 1)
+      return std::shared_ptr<ny::ast_match_stmt>{};
+    const auto function = std::dynamic_pointer_cast<ny::ast_function_decl>(program->declarations[0]);
+    const auto body = function ? std::dynamic_pointer_cast<ny::ast_block_stmt>(function->body) : nullptr;
+    return body && !body->statements.empty()
+        ? std::dynamic_pointer_cast<ny::ast_match_stmt>(body->statements.front()) : nullptr;
+  };
+
+  const auto guarded = parsed_match(
+      "match value\n0 -> return 10\n"
+      "-1 when value < 0 -> return 20\n"
+      "selected when selected > 0 -> return 30\n"
+      "_ when true -> return 40\nend match");
+  check(guarded && guarded->arms.size() == 4 && !guarded->arms[0].guard &&
+            guarded->arms[1].guard && guarded->arms[2].guard && guarded->arms[3].guard &&
+            guarded->arms[1].pattern.literal_value == "-1",
+        "later signed, binding, and wildcard arms retain their guards");
+  if (guarded && guarded->arms.size() == 4) {
+    const auto first = std::dynamic_pointer_cast<ny::ast_return_stmt>(guarded->arms[0].body);
+    check(first && first->value && first->value->kind == ny::ast_node_kind::number_literal_node,
+          "a guarded negative pattern is not subtracted from the preceding return");
+  }
+
+  const auto constructor = parsed_match(
+      "match value {\nChoice.Idle -> return 0\n"
+      "Choice.Ready(amount) when amount > 0 -> return amount\n"
+      "_ -> return -1\n}");
+  check(constructor && constructor->arms.size() == 3 && constructor->arms[1].guard &&
+            constructor->arms[1].pattern.name == "Choice.Ready" &&
+            constructor->arms[1].pattern.subpatterns.size() == 1,
+        "later qualified constructor guards work in brace-delimited matches");
+
+  const auto tuples = parsed_match(
+      "match value\n(0, (0, 0)) -> println(0)\n"
+      "((value + 2))\nprintln((value + 3))\n"
+      "(first, (second, third)) when first > 0 -> return second\n"
+      "(_, (_, _)) -> return 3\nend match");
+  check(tuples && tuples->arms.size() == 3 && tuples->arms[1].guard &&
+            tuples->arms[1].pattern.name.empty() &&
+            tuples->arms[1].pattern.subpatterns.size() == 2 &&
+            tuples->arms[1].pattern.subpatterns[1].subpatterns.size() == 2 &&
+            !tuples->arms[2].guard,
+        "later nested tuple patterns are recognized with and without guards");
+  if (tuples && tuples->arms.size() == 3) {
+    const auto body = std::dynamic_pointer_cast<ny::ast_block_stmt>(tuples->arms[0].body);
+    const auto grouped = body && body->statements.size() == 3
+        ? std::dynamic_pointer_cast<ny::ast_expr_stmt>(body->statements[1]) : nullptr;
+    const auto sum = grouped
+        ? std::dynamic_pointer_cast<ny::ast_binary_expr>(grouped->expression) : nullptr;
+    check(sum && sum->op == ny::token_kind::plus,
+          "ordinary grouped expressions and calls remain in the preceding arm body");
+  }
+
+  for (const auto *invalid_guard : {"_ when -> return 1", "_ when true return 1"}) {
+    ny::parser parser("fn main() -> i32\nmatch 0\n0 -> return 0\n" +
+                      std::string(invalid_guard) + "\nend match\nreturn 0\nend fn\n");
+    parser.parse_program();
+    check(parser.has_errors(), "guard lookahead does not accept malformed guards or missing arrows");
+  }
+}
+
 void test_matrix_generic_parameter_separators() {
   matrix::parser parser(
       "book parameter-types\n"
@@ -763,11 +830,95 @@ void test_matrix_generic_parameter_separators() {
         "a variadic parameter follows a generic parameter type");
 }
 
+
+void test_matrix_lexical_name_scopes() {
+  const std::string source =
+      "book lexical-scopes\nread nil.std.core.result\n"
+      "answer returns Result of number, text begin paragraph\n"
+      "give Result.Error holding \"failure\"\nend paragraph\n"
+      "later receives result as number returns number begin paragraph\n"
+      "give RESULT\nend paragraph\n"
+      "first receives Mixed-Arg as number returns number begin paragraph\n"
+      "give mixedarg\nend paragraph\n"
+      "second receives mixed_arg as number returns number begin paragraph\n"
+      "give MIXED-ARG\nend paragraph\n"
+      "main returns number begin paragraph\n"
+      "variable Outer-Name as number is 20\n"
+      "when yes then\nvalue outer_name as number is OUTERNAME plus 1\n"
+      "say outername\notherwise\nsay OUTER_NAME\nend when\n"
+      "say OUTER-NAME\n"
+      "repeat for outer_name from OuterName to 22\nsay OUTERNAME\nend repeat\n"
+      "say Outer_Name\n"
+      "consider answer with nothing\n"
+      "when Result.Error holding Message-Text then\nsay MESSAGETEXT\n"
+      "when Result.Ok holding message_text then\nsay MESSAGE-TEXT\nend consider\n"
+      "say later_function with nothing\nsay GLOBALCOUNT\ngive 0\nend paragraph\n"
+      "later-function returns number begin paragraph\ngive 31\nend paragraph\n"
+      "constant Global-Count as number is 32\n";
+  matrix::parser parser(source);
+  const auto program = parser.parse_program();
+  check(program && !parser.has_errors(), "Matrix local folding must use lexical scopes");
+  if (!program || parser.has_errors()) {
+    for (const auto &diagnostic : parser.diagnostics()) std::cerr << diagnostic.message << '\n';
+    return;
+  }
+  const auto resolve = [&](const std::string &context, const std::string &written,
+                           const std::string &expected) {
+    const auto beginning = source.find(context);
+    const auto within = context.find(written);
+    check(beginning != std::string::npos && within != std::string::npos,
+          "lexical completion fixture context: " + context);
+    if (beginning != std::string::npos && within != std::string::npos)
+      check(parser.resolve_completion_name(written, beginning + within) == expected,
+            "lexical resolution at " + context + " must select " + expected);
+  };
+  resolve("give Result.Error", "Result", "Result");
+  resolve("give RESULT", "RESULT", "result");
+  resolve("give mixedarg", "mixedarg", "Mixed_Arg");
+  resolve("give MIXED-ARG", "MIXED-ARG", "mixed_arg");
+  resolve("is OUTERNAME plus", "OUTERNAME", "Outer_Name");
+  resolve("say outername", "outername", "outer_name");
+  resolve("say OUTER_NAME", "OUTER_NAME", "Outer_Name");
+  resolve("say OUTER-NAME", "OUTER-NAME", "Outer_Name");
+  resolve("from OuterName to", "OuterName", "Outer_Name");
+  resolve("say OUTERNAME", "OUTERNAME", "outer_name");
+  resolve("say Outer_Name", "Outer_Name", "Outer_Name");
+  resolve("say MESSAGETEXT", "MESSAGETEXT", "Message_Text");
+  resolve("say MESSAGE-TEXT", "MESSAGE-TEXT", "message_text");
+  resolve("say later_function", "later_function", "later_function");
+  resolve("say GLOBALCOUNT", "GLOBALCOUNT", "Global_Count");
+
+  // Verify actual lowering as well as the completion projection: the original
+  // defect type-checked but emitted an unresolved plain call instead of Result.
+  const auto answer = std::dynamic_pointer_cast<ny::ast_function_decl>(program->declarations.at(2));
+  const auto body = answer ? std::dynamic_pointer_cast<ny::ast_block_stmt>(answer->body) : nullptr;
+  const auto statement = body ? std::dynamic_pointer_cast<ny::ast_return_stmt>(body->statements.at(0)) : nullptr;
+  const auto call = statement ? std::dynamic_pointer_cast<ny::ast_call_expr>(statement->value) : nullptr;
+  const auto member = call ? std::dynamic_pointer_cast<ny::ast_member_access_expr>(call->callee) : nullptr;
+  const auto owner = member ? std::dynamic_pointer_cast<ny::ast_identifier_expr>(member->object) : nullptr;
+  check(owner && owner->name == "Result" && member->member_name == "Error",
+        "an unrelated result parameter must not rename the imported choice constructor");
+
+  matrix::parser collision("book collision\nmain begin paragraph\n"
+      "value First-Name is 1\nvalue first_name is 2\nend paragraph\n");
+  collision.parse_program();
+  check(collision.has_errors(), "case/separator collisions in one local scope are diagnosed");
+
+  const std::string unfinished = "book unfinished\nmain begin paragraph\n"
+      "value Sample-Value is 1\nsay SAM";
+  matrix::parser partial(unfinished);
+  partial.parse_program();
+  check(partial.has_errors(), "unfinished paragraph retains its normal parser error");
+  check(partial.resolve_completion_name("SAMPLEVALUE", unfinished.find("say SAM") + 4) == "Sample_Value",
+        "partial-buffer resolution retains known locals without requiring a clean parse");
+}
+
 } // namespace
 
 int main() {
   test_leading_method_annotations();
   test_matrix_generic_parameter_separators();
+  test_matrix_lexical_name_scopes();
   test_variable_visibility_and_source_lines();
   test_decoded_string_quotes_are_content();
   test_bitwise_complement_precedence();
@@ -781,6 +932,7 @@ int main() {
   test_scientific_numeric_literals();
   test_floating_literal_environment();
   test_integer_literal_ranges_and_unchecked_arrays();
+  test_later_guarded_and_tuple_match_arms();
   if (failures != 0)
     return 1;
 

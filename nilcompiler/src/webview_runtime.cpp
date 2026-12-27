@@ -1,6 +1,8 @@
 /* Copyright (C) 2026 Execute Software. SPDX-License-Identifier: MIT */
 #include "webview_runtime.hpp"
+#include "ui_runtime.hpp"
 #include "../../common/webview_provider_v1.h"
+#include "../../common/webview_gtk4_v1.h"
 #include "../../common/webview_json_v1.hpp"
 #include <algorithm>
 #include <array>
@@ -91,7 +93,11 @@ struct Context::Impl {
   const nilwv_api_v1 *api = nullptr;
   nilwv_context_v1 *context = nullptr;
   std::string path, fault;
-  std::map<std::int64_t, std::int64_t> windows;
+  struct Window {
+    std::int64_t native;
+    std::shared_ptr<std::function<void()>> on_remove;
+  };
+  std::map<std::int64_t, Window> windows;
   struct Event { std::array<std::int64_t, 8> numbers{}; std::array<std::string, 4> texts; std::size_t bytes = 0; };
   std::map<std::int64_t, Event> events;
   std::size_t event_bytes = 0;
@@ -116,7 +122,15 @@ struct Context::Impl {
     return {result.number, std::move(text), {}};
   }
   std::int64_t native_window(std::int64_t window) const {
-    auto item = windows.find(window); return item == windows.end() ? 0 : item->second;
+    auto item = windows.find(window); return item == windows.end() ? 0 : item->second.native;
+  }
+  Result adopt(Result result, std::int64_t handle, std::shared_ptr<std::function<void()>> close = {}) {
+    if (!result) return result;
+    if (result.number <= 0 || std::any_of(windows.begin(), windows.end(),
+        [&](const auto &entry) { return entry.second.native == result.number; })) return protocol();
+    try { windows.emplace(handle, Window{result.number, std::move(close)}); }
+    catch (...) { call([&](auto *out) { api->close(context, result.number, out); }); throw; }
+    return success(handle);
   }
   template <typename Invoke> Result window_call(std::int64_t window, Invoke invoke, bool operation = false) {
     if (auto state = check(); !state) return state;
@@ -167,15 +181,46 @@ Result Context::window(const std::string &title, std::int64_t width, std::int64_
   if (!valid_text(title) || width < 1 || width > 16384 || height < 1 || height > 16384)
     return failure("window requires valid text and dimensions from 1 to 16384");
   if (impl_->windows.size() >= NILWV_MAX_WINDOWS) return failure("window limit reached");
-  auto result = impl_->call([&](auto *out) { impl_->api->window(impl_->context, view(title), width, height, out); });
-  if (!result) return result;
-  if (result.number <= 0 || std::any_of(impl_->windows.begin(), impl_->windows.end(),
-      [&](const auto &entry) { return entry.second == result.number; })) return impl_->protocol();
   const auto handle = fresh_handle();
-  if (!handle) { impl_->call([&](auto *out) { impl_->api->close(impl_->context, result.number, out); }); return failure("handle space exhausted"); }
-  try { impl_->windows.emplace(handle, result.number); }
-  catch (...) { impl_->call([&](auto *out) { impl_->api->close(impl_->context, result.number, out); }); throw; }
-  return success(handle);
+  if (!handle) return failure("handle space exhausted");
+  auto result = impl_->call([&](auto *out) { impl_->api->window(impl_->context, view(title), width, height, out); });
+  return impl_->adopt(std::move(result), handle);
+}
+Result Context::mount(ui::Context &ui, std::int64_t parent) {
+  if (auto state = impl_->check(); !state) return state;
+#ifdef __linux__
+  if (impl_->windows.size() >= NILWV_MAX_WINDOWS) return failure("window limit reached");
+  // Look up the optional entry only on the exact library configured by
+  // this execution. No change to the v1 table or oldest supported provider.
+  void *module = nullptr;
+  {
+    auto &cache = registry();
+    std::lock_guard<std::mutex> lock(cache.mutex);
+    const auto entry = cache.libraries.find(impl_->path);
+    if (entry != cache.libraries.end()) module = entry->second.module;
+  }
+  const auto attach = module ? reinterpret_cast<nilwv_mount_gtk4_v1_fn>(
+      dlsym(module, "nilwebview_provider_v1_mount_gtk4")) : nullptr;
+  if (!attach) return failure("this provider does not support GTK4 child views");
+  const auto handle = fresh_handle();
+  if (!handle) return failure("handle space exhausted");
+  // Only this window retains the hook. Its UI owner keeps a weak reference,
+  // so closing the child first or clearing this context retires the hook.
+  auto cleanup = std::make_shared<std::function<void()>>([this, handle]() noexcept {
+    // A protocol/queue fault forbids ordinary operations. Still retire
+    // provider state before GTK detaches this parent, even on a failed close.
+    try { if (close(handle)) return; } catch (...) {}
+    clear();
+  });
+  void *box = nullptr;
+  auto reserved = ui.reserve_webview(parent, cleanup, box);
+  if (!reserved) return failure(reserved.error);
+  auto result = impl_->call([&](auto *out) { attach(impl_->context, box, out); });
+  return impl_->adopt(std::move(result), handle, std::move(cleanup));
+#else
+  (void)ui; (void)parent;
+  return failure("mounted WebViews are unavailable on this platform");
+#endif
 }
 Result Context::show(std::int64_t window) {
   return impl_->window_call(window, [&](auto native, auto *out) { impl_->api->show(impl_->context, native, out); });

@@ -105,5 +105,18 @@ fn main() -> i32
     require(char_at(alias, 6) == "" and char_at(alias, 9223372036854775807) == "", "legacy missing character remains empty")
     absent(try_substring(alias, 1, 9223372036854775807), "checked span rejects legacy clamped request")
     println("legacy text clamping remains compatible at full-width bounds")
+
+    let empty_bytes: array<u8> = []
+    require(try_from_bytes(empty_bytes).unwrap() == "", "empty bytes produce empty text")
+    let mut field: array<u8> = [65 as u8, 255 as u8, 66 as u8]
+    let copied_field = try_from_bytes(field).unwrap()
+    require(byte_at(copied_field, 1) == 255, "non-UTF-8 byte preserved")
+    field[1] = 0
+    require(try_from_bytes(field).is_error(), "embedded NUL is a checked error")
+    require(field[1] == (0 as u8) and byte_at(copied_field, 1) == 255, "checked copy is independent")
+    require(try_from_bytes([0 as u8, 65 as u8]).is_error(), "leading NUL")
+    require(try_from_bytes([65 as u8, 0 as u8]).is_error(), "trailing NUL")
+    require(try_from_bytes([65 as u8]).unwrap() == "A", "conversion continues after errors")
+    println("checked byte conversion rejects NUL on every route")
     return 0
 end fn

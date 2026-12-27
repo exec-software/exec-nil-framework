@@ -1,0 +1,144 @@
+!!! goblin — the Anomalous shell, front end.
+!!!
+!!! What exists today is the front end: a lexer, a parser and a canonical
+!!! rendering of the tagged tree.  There is no evaluator, so this tool reads
+!!! and checks programs and prints their structure.  It does not run them, and
+!!! it says so rather than implying otherwise -- a tool that names a stage it
+!!! cannot perform is the failure `docs/agents.md` rule 5 exists to prevent.
+!!!
+!!! Copyright MMVIII - MMXXVI Execute Software.  All rights reserved.
+
+book goblin.main
+
+read nil.std.core
+read nil.std.io
+read everything from nil.std.system
+read everything from goblin.lexer
+read everything from goblin.parser
+read everything from goblin.ast
+read everything from goblin.form
+
+
+constant goblin-version as text is "0.1.0-dev"
+
+
+usage returns number begin paragraph
+    say "goblin — the Anomalous shell (front end only)"
+    say ""
+    say "usage: goblin <command> [file]"
+    say ""
+    say "commands:"
+    say "  check <file>     parse a .goblin program; report the first fault"
+    say "  form <file>      print the canonical tagged tree"
+    say "  tokens <file>    print the token stream"
+    say "  version          print the version"
+    say "  help             this"
+    say ""
+    say "exit codes: 0 ok, 1 usage error, 2 the program has a fault,"
+    say "            3 the file could not be read"
+    say ""
+    say "There is no evaluator yet.  goblin parses and checks; it does not run"
+    say "programs.  See goblin/README.md for what is built and what is not."
+    give 0
+end paragraph
+
+
+!!! --- Read a file, keeping the reason it could not be read.
+!!!
+!!! An empty file is a valid empty program, so "nothing came back" and "it
+!!! failed" must not be the same answer -- which is exactly what returning ""
+!!! for both would make them.
+
+source-read begin record
+    field ok as boolean
+    field content as text
+    field complaint as text
+end record
+
+
+read-source receives path as text returns source-read begin paragraph
+    value outcome is nil.std.io::read_text with path being path
+    consider outcome
+        when Result.Ok holding body then
+            give build source-read with ok being true, content being body, complaint being ""
+        when Result.Error holding why then
+            give build source-read with ok being false, content being "", complaint being why
+        otherwise
+            give build source-read with ok being false, content being "",
+                complaint being "the read gave no answer"
+    end consider
+end paragraph
+
+
+report-fault receives path as text, parsed as parse-result returns number begin paragraph
+    evaluate write_error with s being (path plus ":"
+        plus (parsed.line becomes text) plus ":" plus (parsed.column becomes text)
+        plus ": " plus parsed.complaint plus newline)
+    give 2
+end paragraph
+
+
+main returns number begin paragraph
+    value count is arg_count with nothing
+    when count is less than 1 then
+        give usage with nothing
+    end when
+
+    value command is arg with index being 0
+
+    when command equals "version" or command equals "--version" then
+        say "goblin " plus goblin-version
+        give 0
+    end when
+
+    when command equals "help" or command equals "--help" or command equals "-h" then
+        give usage with nothing
+    end when
+
+    value wants-file is command equals "check" or command equals "form" or command equals "tokens"
+    when not wants-file then
+        evaluate write_error with s being ("goblin: unknown command "
+            plus quote plus command plus quote plus " (try 'goblin help')" plus newline)
+        give 1
+    end when
+
+    when count is less than 2 then
+        evaluate write_error with s being ("goblin " plus command
+            plus ": name a file to read" plus newline)
+        give 1
+    end when
+
+    value path is arg with index being 1
+    value reading is read-source with path being path
+    when not reading.ok then
+        evaluate write_error with s being ("goblin: could not read " plus path
+            plus ": " plus reading.complaint plus newline)
+        give 3
+    end when
+    value source is reading.content
+
+    when command equals "tokens" then
+        repeat for each one-token in (scan with source being source)
+            say one-token.kind plus " " plus (one-token.line becomes text) plus ":"
+                plus (one-token.column becomes text)
+                plus (when one-token.content equals "" give "" otherwise give " " plus one-token.content end when)
+        end repeat
+        give 0
+    end when
+
+    value parsed is parse with source being source
+    when not parsed.ok then
+        give report-fault with path being path, parsed being parsed
+    end when
+
+    when command equals "form" then
+        say render with nodes being parsed.nodes, which being parsed.root
+        give 0
+    end when
+
+    say path plus ": parses, "
+        plus ((the length of (parsed.nodes at parsed.root).children) becomes text)
+        plus " top-level statement(s), "
+        plus ((the length of parsed.nodes) becomes text) plus " nodes"
+    give 0
+end paragraph

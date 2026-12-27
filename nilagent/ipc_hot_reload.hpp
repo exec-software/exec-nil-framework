@@ -71,7 +71,7 @@ inline std::vector<int> find_server_pids() {
     struct search_handle { HANDLE value; ~search_handle() { if (value != INVALID_HANDLE_VALUE) FindClose(value); } }
         search{FindFirstFileW(L"\\\\.\\pipe\\*", &entry)};
     if (search.value == INVALID_HANDLE_VALUE) return pids;
-    for (unsigned count = 0; count < 4096 && std::chrono::steady_clock::now() < deadline; ++count) {
+    for (; pids.size() < 4096 && std::chrono::steady_clock::now() < deadline;) {
         std::string name;
         for (const wchar_t* p = entry.cFileName; *p && *p <= 127; ++p) name += static_cast<char>(*p);
         if (name.size() == std::wcslen(entry.cFileName)) {
@@ -84,7 +84,9 @@ inline std::vector<int> find_server_pids() {
     struct directory_closer { void operator()(DIR* value) const { closedir(value); } };
     std::unique_ptr<DIR, directory_closer> directory(opendir("/tmp"));
     if (!directory) return pids;
-    for (unsigned count = 0; count < 4096 && std::chrono::steady_clock::now() < deadline; ++count) {
+    // Bound advertised endpoints, not unrelated temporary files. The deadline
+    // still bounds enumeration when the shared directory is crowded.
+    for (; pids.size() < 4096 && std::chrono::steady_clock::now() < deadline;) {
         const auto* entry = readdir(directory.get());
         if (!entry) break;
         const int pid = pid_from_endpoint_name(entry->d_name);

@@ -38,7 +38,7 @@ jobs:
           sudo apt-get install --no-install-recommends -y \
             build-essential cmake ninja-build python3 pandoc \
             libffi-dev libtinfo-dev libx11-dev zlib1g-dev libzstd-dev \
-            libsqlite3-dev libpq-dev postgresql-16 libz3-dev \
+            libsqlite3-dev libpq-dev postgresql-16 libz3-dev cvc5 \
             libgtk-4-1 xvfb xauth libxtst6 dbus-daemon \
             libegl1 libegl-mesa0 libgl1-mesa-dri
           if [ "$NIL_CI_LLVM" = ON ]; then
@@ -48,7 +48,8 @@ jobs:
           test -f "$NIL_TEST_POSTGRES_SHARE/postgres.bki"
       - name: Configure Release
         run: |
-          nil_cmake_args=()
+          cvc5 --version
+          nil_cmake_args=("-DNIL_CVC5_EXECUTABLE=$(command -v cvc5)")
           if [ "$NIL_CI_LLVM" = ON ]; then
             nil_cmake_args+=("-DLLVM_DIR=$(llvm-config-18 --cmakedir)")
           fi

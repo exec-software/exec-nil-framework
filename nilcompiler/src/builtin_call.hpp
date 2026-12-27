@@ -44,14 +44,16 @@ builtin_call_arity(const std::string &name) {
       name == "String__to_uppercase" || name == "String__to_upper" ||
       name == "String__to_lowercase" || name == "String__to_lower" ||
       name == "String__trim" || name == "array__len" ||
-      name == "array__length" || name == "__ritual_len" ||
+      name == "array__length" || name == "array__capacity" ||
+      name == "__ritual_len" ||
       name == "__ritual_iter" || name == "__ritual_next" ||
       name == "__ritual_is_done" || name == "__ritual_value") {
     return BuiltinCallArity{1, 1};
   }
   if (name == "String__contains" || name == "String__starts_with" ||
       name == "String__ends_with" || name == "array__push" ||
-      name == "array__get" || name == "__ritual_index" ||
+      name == "array__get" || name == "array__reserve" ||
+      name == "__ritual_index" ||
       name == "__ritual_tuple_get") {
     return BuiltinCallArity{2, 2};
   }
@@ -71,10 +73,12 @@ native_builtin_arity(const std::string &name) {
   if (name == "println" || name == "alloc" || name == "free" ||
       name == "read_i32" || name == "panic" || name == "ny__lang__core__panic" ||
       name == "array__len" || name == "array__length" ||
+      name == "array__capacity" ||
       name == "String__len" || name == "String__length") {
     return 1;
   }
-  if (name == "write_i32" || name == "array__push" || name == "array__get")
+  if (name == "write_i32" || name == "array__push" || name == "array__get" ||
+      name == "array__reserve")
     return 2;
   if (name == "array__set" || name == "String__substr")
     return 3;

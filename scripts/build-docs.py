@@ -11,6 +11,7 @@ import shutil
 import subprocess
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 
 STYLE = """
@@ -63,7 +64,7 @@ def title_for(source: Path) -> str:
 
 
 def output_for(source: Path, repo_root: Path, docs_root: Path, output: Path) -> Path:
-    if source == repo_root / "README.md":
+    if source == repo_root / "readme.md":
         return output / "project-overview.html"
     relative = source.relative_to(docs_root)
     if relative.name == "README.md":
@@ -92,7 +93,9 @@ def rewrite_links(
 
         target = (source.parent / unquote(split.path)).resolve()
         mapped: Path | None = None
-        if target == repo_root / "README.md":
+        if target == repo_root / "nilnotebook" / "README.md":
+            mapped = output_root / "downloads" / "nilnotebook.zip"
+        elif target == repo_root / "readme.md":
             mapped = output_root / "project-overview.html"
         else:
             try:
@@ -128,6 +131,36 @@ def rewrite_links(
     return pattern.sub(replace, document)
 
 
+def notebook_kit(repo_root: Path, output: Path) -> None:
+    """Ship the optional local tool without making SDK builds run pip or npm."""
+    # Explicit inputs keep local notebooks, virtual environments, generated
+    # assets, runtime records and developer configuration out of the SDK.
+    sources = (
+        "LICENSE", "README.md", "THIRD_PARTY.md", "pyproject.toml", "hatch_build.py",
+        "kernels/nilnotebook/kernel.json",
+        "labextension/package.json", "labextension/package-lock.json",
+        "labextension/index.js", "labextension/catalog.js", "labextension/links.js",
+        "labextension/style.css", "labextension/catalog.test.mjs", "labextension/links.test.mjs",
+        "src/nilnotebook/__init__.py", "src/nilnotebook/__main__.py",
+        "src/nilnotebook/kernel.py", "src/nilnotebook/magics.py", "src/nilnotebook/runner.py",
+        "src/nilnotebook/session.py",
+        "src/nilnotebook/examples/First experiment.ipynb", "src/nilnotebook/examples/Field notes.md",
+        "src/nilnotebook/examples/Live objects.ipynb",
+        "tests/test_kernel.py", "tests/test_runner.py", "tests/test_session.py",
+    )
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with ZipFile(output, "x") as archive:
+        for name in sorted(sources):
+            source = repo_root / "nilnotebook" / name
+            if not source.is_file() or source.resolve() != source:
+                raise SystemExit(f"missing or linked nilnotebook source: {name}")
+            # A fixed timestamp and mode keep the payload independent of checkout time.
+            info = ZipInfo("nilnotebook/" + name)
+            info.create_system = 3
+            info.external_attr = 0o100644 << 16
+            archive.writestr(info, source.read_bytes(), compress_type=ZIP_DEFLATED)
+
+
 def main() -> int:
     args = arguments()
     repo_root = args.repo_root.resolve(strict=True)
@@ -158,7 +191,7 @@ def main() -> int:
         shutil.rmtree(output_root)
     output_root.mkdir(parents=True)
 
-    sources = [repo_root / "README.md", *sorted(docs_root.rglob("*.md"))]
+    sources = [repo_root / "readme.md", *sorted(docs_root.rglob("*.md"))]
     for source in sources:
         destination = output_for(source, repo_root, docs_root, output_root)
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -166,6 +199,10 @@ def main() -> int:
             [
                 pandoc,
                 "--from=gfm",
+                # The project overview includes the two renderer outputs.
+                # Keep those images available when the manual is read offline.
+                *(["--self-contained", "--resource-path", str(repo_root)]
+                  if source == repo_root / "readme.md" else []),
                 "--to=html5",
                 "--standalone",
                 "--toc",
@@ -206,6 +243,7 @@ def main() -> int:
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, destination)
 
+    notebook_kit(repo_root, output_root / "downloads" / "nilnotebook.zip")
     print("built {} SDK documentation pages".format(len(sources)))
     return 0
 

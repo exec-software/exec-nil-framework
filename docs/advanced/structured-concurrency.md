@@ -34,6 +34,11 @@ casts, local variables, branches, loops, and direct calls to other isolated
 scalar helpers. Helpers may also return `void`. The complete transitive call
 graph is checked, including instructions in branches that happen not to run.
 
+A worker may declare [`@effects(none)`](../language-reference/effects.md).
+A worker cannot call a helper declared `@effects(output)`, even when that
+helper is silent in the current build. An effect declaration by itself never
+registers a function as a worker.
+
 Workers cannot access globals, pointers, owned allocations, loans, aggregate
 handles, arrays, text, class methods, nested `parallel_map`, inline assembly,
 FFI, console or file I/O, process operations, clocks, sleeps, or Ny fault

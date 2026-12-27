@@ -3,11 +3,11 @@
 
 module nil.std.datetime
 
-@interop("std_time")
+@intrinsic("time.now")
 pub fn now() -> i64
 end fn
 
-@interop("std_time")
+@intrinsic("time.sleep")
 pub fn sleep(ms: i32)
 end fn
 

@@ -1,0 +1,114 @@
+(* Goblin — the implemented grammar.
+ *
+ * This is what goblin/src/goblin/parser.matrix accepts today, not the whole
+ * of the planned language. It is ADR 0010's "minimum parser slice", adopted
+ * for Goblin by execute/docs/adr/0002, with the version keyword changed and
+ * one conflict in that record resolved -- see ARGUMENTS below.
+ *
+ * Status: implemented and tested. 86 checks in goblin/tests.
+ * Not here yet: functions, pattern matching, modules, imports, bounded
+ * concurrency, and the type and effect checkers. Those were always planned to
+ * follow without changing the authority forms.
+ *
+ * Copyright MMVIII - MMXXVI Execute Software.  All rights reserved. *)
+
+program             = [ version ], { statement } ;
+version             = "goblin", integer, ".", integer, terminator ;
+
+statement           = let_statement | requires_block | expression_statement ;
+let_statement       = "let", identifier, "=", expression ;
+expression_statement= expression ;
+
+(* A requires block declares the sigil bindings a program expects and the
+ * rites it may present them to. There is deliberately nowhere in this shape
+ * for a value to appear: it declares authority, it does not acquire any. *)
+requires_block      = "requires", "{", { requirement }, "}" ;
+requirement         = identifier, ":", "[", [ rite_names ], "]", [ "," ] ;
+rite_names          = rite_name, { ",", rite_name }, [ "," ] ;
+
+expression          = pipeline, [ "?" ] ;
+
+(* A stage must be a call. Piping into a bare name looks like it ought to mean
+ * "call it with one argument", and that is precisely the implicit conversion
+ * ADR 0010 refuses: a stage names the parameter it is receiving, or it is not
+ * a stage. *)
+pipeline            = primary, { "|>", call } ;
+
+primary             = integer | string | bytes | boolean
+                    | call | name
+                    | list | record
+                    | invoke | preview | commit
+                    | "(", expression, ")" ;
+
+name                = qualified_name ;
+call                = qualified_name, "(", [ arguments ], ")" ;
+invoke              = "invoke", rite_name, "(", [ arguments ], ")", authority ;
+preview             = "preview", rite_name, "(", [ arguments ], ")", authority ;
+commit              = "commit", "(", expression, ")", authority ;
+
+(* Never optional. "this presents no authority" and "somebody forgot the
+ * clause" must not look the same in source. *)
+authority           = "with", "[", [ identifiers ], "]" ;
+
+list                = "[", [ expression, { ",", expression }, [ "," ] ], "]" ;
+record              = "{", [ field, { ",", field }, [ "," ] ], "}" ;
+field               = identifier, ":", expression ;
+
+(* ARGUMENTS, and the one place this departs from ADR 0010.
+ *
+ * That record's EBNF says `argument = identifier, ":", expression` with no
+ * positional form, while its own prose writes path("./src"),
+ * duration("250ms") and byte_size("8 MiB"). Both cannot be right, and the
+ * examples are the part people copy.
+ *
+ * The rule implemented here: a call may take ONE positional argument, and
+ * only when it is the only argument. A validating constructor's name already
+ * says what its single value means, so path(of: "./src") adds a label that
+ * carries no information. With two arguments a reader cannot tell them apart
+ * by position, so every argument must be named again.
+ *
+ * This is a correction owed back to exec-anomalous ADR 0010. *)
+arguments           = sole_positional | named_arguments ;
+sole_positional     = expression ;
+named_arguments     = argument, { ",", argument }, [ "," ] ;
+argument            = identifier, ":", expression ;
+
+identifiers         = identifier, { ",", identifier }, [ "," ] ;
+qualified_name      = identifier, { ".", identifier } ;
+rite_name           = qualified_name ;
+
+(* LEXIS *)
+
+identifier          = ( lower | "_" ), { lower | digit | "_" } ;
+lower               = "a" .. "z" ;
+digit               = "0" .. "9" ;
+integer             = digit, { digit } ;
+boolean             = "true" | "false" ;
+
+(* A string is inert. No $name, no ${expression}, no backtick, no command
+ * substitution. It is never split on whitespace, expanded as a glob, treated
+ * as an option, or parsed again. The lexer is where that is true or false,
+ * so it is stated here and tested there. *)
+string              = '"', { string_char | escape }, '"' ;
+bytes               = 'b"', { string_char | escape | "\0" }, '"' ;
+escape              = "\\" | '\"' | "\n" | "\r" | "\t" | unicode_escape ;
+unicode_escape      = "\u{", hex_digit, { hex_digit }, "}" ;   (* <= 6 digits,
+                        <= 10FFFF, and a surrogate half is refused *)
+
+(* "\0" is a byte, not a character: a NUL inside a text value is the classic
+ * truncation bug against any C consumer downstream. Text refuses it; bytes
+ * allows it. *)
+
+comment             = "//", { ? any byte but a line break ? } ;
+
+(* A newline terminates a statement, except directly before or after an infix
+ * operator that still needs an operand -- which today means a pipeline
+ * written down the page continues across its line breaks. Inside brackets,
+ * braces and parentheses a newline is layout. A semicolon terminates
+ * explicitly. *)
+terminator          = newline | ";" ;
+
+(* Reserved words. Closed deliberately: a rite is a qualified name resolved by
+ * the registry, so adding a rite never adds a keyword. *)
+keyword             = "goblin" | "let" | "invoke" | "preview" | "commit"
+                    | "with" | "requires" | "true" | "false" ;

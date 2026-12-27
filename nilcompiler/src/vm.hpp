@@ -19,6 +19,7 @@
 #include "ui_runtime.hpp"
 #include "game_runtime.hpp"
 #include "webview_runtime.hpp"
+#include "display_runtime.hpp"
 #include "memory_profile.hpp"
 #include "secure_file_io.hpp"
 
@@ -320,6 +321,11 @@ Value callNyForeignFunc(const ny::NyForeignFunc &ff, const std::vector<Value> &a
 
 class VM {
   struct CheckpointState;
+  // Only the notebook host carries data across checked extensions of main.
+  // Ordinary checkpoints remain bound to one VM and one program.
+  friend class NotebookSession;
+  std::shared_ptr<const CheckpointState> saveNotebookBindings();
+  void loadNotebookBindings(const CheckpointState &saved);
 public:
   VM();
   ~VM() noexcept;
@@ -574,6 +580,7 @@ private:
 
   std::vector<Instruction> program_;
   std::shared_ptr<const nil_module> class_metadata_;
+  std::unordered_map<std::string, bool> provenance_type_cache_;
   std::unordered_map<std::string, Value> constants_;
   // A simple call frame description stored on the call stack. It keeps the
   // return program-counter and the local variable map for the function.
@@ -646,6 +653,7 @@ private:
   game::Context game_;
   std::unordered_set<std::string> game_schemas_;
   webview::Context webview_;
+  display::Context display_;
   struct HeapBlock {
     std::string type_name;
     // Logical element metadata for type_name == "array". Textual and binary

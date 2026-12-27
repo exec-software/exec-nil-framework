@@ -129,7 +129,10 @@ inner loop, because the switch completes with a result.
 Each case has its own lexical scope. A local declared in one case is not
 visible in a later case, even when execution falls through. Declare shared
 mutable state outside the switch. Local owners and borrows are cleaned up
-when their case ends or exits. Moving an owner from an enclosing scope across
-switch paths is conservatively rejected in this initial implementation.
+when their case ends or exits. In a statement switch, moving an outer owner
+and returning leaves it available on other paths. Falling through after the
+move rules out reading it in the next case. Breaking after the move rules
+out reading it after the switch. A switch expression still cannot move an
+outer owner. See [moves across branches](../advanced/owned-buffers.md#moves-across-branches).
 
 See [NIL-0021](../design/NIL-0021-fallthrough-switch.md) for the shared design.

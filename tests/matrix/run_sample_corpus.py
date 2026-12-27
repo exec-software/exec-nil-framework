@@ -27,6 +27,10 @@ import tempfile
 # and an Ny module can share one program, so a chain may mix extensions.
 COMPANIONS = {
     "11-books.matrix": ["11-books-pricing.matrix"],
+    # A library page cites books, and a cited book has to be in the compile
+    # for the citation to resolve. Before NIL0003 was reported in an ordinary
+    # compile, this page resolved nothing and nobody noticed.
+    "12-library.matrix": ["11-books-pricing.matrix"],
     "14-cross-language-app.matrix": ["14-cross-language.matrix",
                                      "14-cross-language-helper.ny"],
 }

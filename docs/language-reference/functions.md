@@ -25,11 +25,40 @@ end of a non-void function without returning fails; it does not supply an
 implicit result. Void calls and assignments produce no placeholder value.
 The arrow-body shorthand `fn square(x) -> i32 => x * x` is not implemented.
 
+## Effect limits
+
+Use [`@effects(none)` or `@effects(output)`](effects.md) above a scalar
+function to restrict operations in its body and direct callees. An unannotated
+helper is checked under the limit of the caller that uses it. A declaration
+can also carry a property when the body fits both checks.
+
 ## Compile-time properties
 
-Use [checked properties](properties.md) to prove a condition about a scalar
-function's result. Ny places `assert property` after the signature. Matrix
-uses `giving … always …` before `begin paragraph`.
+Use [checked properties](properties.md) to prove facts about pure functions
+with scalar results. Place input requirements after the signature and before
+any result claims. Each kind of clause can stand alone.
+
+| Clause | Ny | Matrix |
+| --- | --- | --- |
+| Input required at every call | `where (condition)` | `requires condition` |
+| Result guarantee | `assert property(r, claim)` | `giving r always claim` |
+| Guard on one guarantee | `when condition` | `provided condition` |
+
+The compiler checks requirements in order. A later requirement can rely on
+an earlier one. A guard limits one result claim and imposes no caller duty.
+
+Checked functions can call other checked functions directly. The compiler
+uses the callee's body to prove the caller's result. Outside a checked
+function, a call to a helper with input requirements needs arguments the
+compiler can prove from literals alone. For runtime inputs, use a checked
+wrapper that handles every value, as in the packet examples in
+[Ny](../../examples/proofs/calls.ny) and [Matrix](../../examples/proofs/calls.matrix).
+
+A checked function can also take a read-only `array<i64>` parameter
+(`array of number` in Matrix). The compiler reasons about its length and
+indexed reads. To verify a scan, put [loop invariants](statements.md#loop-invariants)
+inside a top-level `while` in a function with at least one input requirement
+or result claim.
 
 ## Parameters
 
@@ -46,16 +75,17 @@ fn factorial(value: i32) -> i32
 end fn
 ```
 
-Supported native function boundaries currently include integer and boolean
-words, `f64`, named/concrete generic enums, text, `array<i32/i64/u8/bool/f64/text>`,
-arrays of supported structural tuples, `ptr<i32/i64/u8/bool>`, and validated
-concrete struct layouts. Generic struct
-schemas are materialized for supported field layouts, including `f64`/`u8`
-fields, nested struct handles and `ref<Struct>`. These references preserve shared object identity;
-they are not references to the caller's variable binding. The explicit scalar
-binding-reference parameter mode below has a separate, nonescaping contract.
-Slices, unsupported scalar widths, and recursive layouts remain fail-closed in
-the native backend.
+Supported native function boundaries include `i32`, `i64`, `u8`, `bool`,
+`f32`, `f64`, text, named/concrete generic enums, validated struct/class handles
+and arrays of the [supported element types](types.md#arrays-and-pointers).
+Raw pointer support remains limited to `ptr<i32/i64/u8/bool>`. Generic struct
+schemas are materialized for supported field layouts, including nested object
+handles and exact `ref<Struct>` / `ref<Class>` handles. These references preserve
+shared object identity; they are not references to the caller's variable binding.
+Finite recursive schemas use the same handles and still require initialized
+fields before values escape. The explicit scalar binding-reference parameter
+mode below has a separate, nonescaping contract. Slices, unsupported scalar widths
+and unsupported field layouts remain fail-closed in the native backend.
 
 ### Mutable parameters
 

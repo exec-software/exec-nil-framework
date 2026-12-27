@@ -527,6 +527,7 @@ private:
 
   // Map of function declarations for lookup during specialization
   std::map<std::string, const ast_function_decl *> function_decls_;
+  std::set<std::string> direct_only_symbols_;
 
   // Map of enum declarations for lookup during variant construction
   std::map<std::string, const ast_enum_decl *> enum_decls_;
@@ -560,6 +561,9 @@ private:
   std::map<std::string, std::vector<const ast_impl_decl *>>
       generic_impl_decls_;
 
+  std::map<std::string, std::vector<const ast_impl_decl *>> associated_owners_;
+  void specialize_associated_types(std::map<std::string, std::string> &substitutions) const;
+
   // Generics support
   struct specialization_request {
     std::string generic_fn_name;
@@ -569,7 +573,8 @@ private:
 
   // Impl method specialization request
   struct impl_method_specialization_request {
-    std::string target_type;        // e.g., "vec"
+    std::string target_type;        // canonical base, e.g., "core::vec"
+    std::string label;
     std::string method_name;        // e.g., "new"
     std::vector<std::string> type_args;  // e.g., ["i32"]
     const ast_impl_decl *impl_decl;
@@ -601,19 +606,14 @@ public:
     pending_specializations_.push_back({generic_fn_name, type_args, decl_node});
   }
 
-  // Queue an impl method specialization
-  void queue_impl_method_specialization(const std::string &target_type,
-                                        const std::string &method_name,
-                                        const std::vector<std::string> &type_args,
-                                        const ast_impl_decl *impl_decl,
-                                        const ast_function_decl *method_decl) {
-    pending_impl_specializations_.push_back({target_type, method_name, type_args, impl_decl, method_decl});
-  }
+  // Build the call label and queue its definition from the same receiver.
+  std::string queue_impl_method_specialization(
+      const std::string &method_name, const std::vector<std::string> &type_args,
+      const ast_impl_decl *impl_decl, const ast_function_decl *method_decl);
 
-  // Look up the generic impl that owns a method on a target type.
   const ast_impl_decl *lookup_generic_impl(const std::string &target_type,
-                                           const std::string &method_name);
-
+                                          const std::string &method_name,
+                                          const std::string &module = {});
   // Look up a method in a generic impl
   const ast_function_decl* lookup_impl_method(const ast_impl_decl *impl, const std::string &method_name);
 };

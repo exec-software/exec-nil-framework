@@ -53,9 +53,9 @@ not assigned architecture identifiers.
 | NIL-0024 | [Tests alongside source](NIL-0024-colocated-testing.md) | Implemented initial unit/integration profile |
 | NIL-0025 | [Matrix desktop UI](NIL-0025-matrix-desktop-ui.md) | Implemented GTK4 on Linux, Win32 on Windows and AppKit on Intel/Apple Silicon macOS; release qualification remains separate |
 | NIL-0026 | [Evolving the language without breaking what is written](NIL-0026-language-evolution.md) | Editions implemented in the project manifest |
-| NIL-0027 | [Multiline formatted text and structured markup literals](NIL-0027-structured-markup.md) | Proposed; staged, nothing shipped |
-| NIL-0028 | [Durable publication and context-owned file locks](NIL-0028-durable-files-and-locks.md) | Implemented additive POSIX source-runtime profile; installed/release SDK qualification separate |
-| NIL-0029 | [Private directory creation, metadata verdicts, and content digests](NIL-0029-private-entries-and-digests.md) | Implemented additive POSIX source-runtime profile with a portable digest; installed/release SDK qualification separate |
+| NIL-0027 | [Multiline formatted text and structured markup literals](NIL-0027-structured-markup.md) | Implemented initial multiline text and structural markup profile for Ny and Matrix; installed SDK evidence is recorded separately |
+| NIL-0028 | [Durable publication and context-owned file locks](NIL-0028-durable-files-and-locks.md) | Implemented POSIX and Windows providers; local-NTFS Windows source and installed development checks pass; stable-release qualification separate |
+| NIL-0029 | [Private directory creation, metadata verdicts, and content digests](NIL-0029-private-entries-and-digests.md) | Implemented POSIX ownership/mode and Windows owner-ACL profiles, with a portable digest; Windows source and installed development checks pass |
 | NIL-0030 | [Reading a line without faulting at end of input](NIL-0030-end-of-input.md) | Implemented additive surface on every execution route; installed/release SDK qualification separate |
 | NIL-0031 | [Games](NIL-0031-games.md) | Implemented for Linux and Windows; installed/release SDK qualification separate |
 | NIL-0032 | [Source packages](NIL-0032-source-packages.md) | Implemented in `nilbuild` for source packages; native package artifacts are future work |
@@ -65,8 +65,11 @@ not assigned architecture identifiers.
 | NIL-0035 | [Disambiguating a name two modules both export](NIL-0035-disambiguating-imported-names.md) | Proposed; nothing shipped |
 | NIL-0036 | [A multi-payload variant binds a tuple that cannot be read](NIL-0036-multi-payload-variant-patterns.md) | Proposed; nothing shipped |
 | NIL-0038 | [The terminal below the console](NIL-0038-the-terminal-below-the-console.md) | Implemented for POSIX, interpreter-backed; refused on Windows and the refusal names itself |
-| NIL-0039 | [Tree matching constructors in the Hivemind authoring library](NIL-0039-tree-matching-constructors.md) | Implemented in `hive/hvb.py`; no wire or compiler change |
+| NIL-0039 | [Checked text fields in binary records](NIL-0039-checked-byte-fields.md) | Implemented in the shared source library |
 | NIL-0040 | [A host call takes a typed pointer, and freestanding allocation uses the host's region](NIL-0040-host-calls-take-a-typed-pointer.md) | Implemented for `ptr<T>` arguments and freestanding `allocate`/`deallocate`; a pointer result stays refused |
+| NIL-0041 | [Tree matching constructors in the Hivemind authoring library](NIL-0041-tree-matching-constructors.md) | Implemented in `hive/hvb.py`; no wire or compiler change |
+| NIL-0042 | [Executable notebooks and linked notes](NIL-0042-executable-notebooks.md) | Optional SDK companion, Linux development validation |
+| NIL-0043 | [Live notebook state](NIL-0043-live-notebook-state.md) | Ny and Matrix bindings across cells, Linux development validation |
 | NIL-0093 | [Executable context is artifact self-description](NIL-0093-executable-context.md) | Implemented within the documented inspection profile |
 | NIL-0180 | [Unsigned scalar widths are first-class](NIL-0180-unsigned-scalar-widths.md) | Implemented for u8, u16, u32 and u64; u64 text above 2^63 is a recorded limit |
 | NIL-0187 | [Hivemind Revision 1](NIL-0187-hivemind-revision-1.md) | Implemented in the development SDK. Live profiling requires a POSIX host. |

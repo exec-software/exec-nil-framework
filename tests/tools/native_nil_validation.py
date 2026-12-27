@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -19,7 +20,13 @@ def main() -> int:
     sentinel = b"previous object must survive rejected NIL\n"
 
     def module(body: str, signature: str = "main() -> i32") -> str:
-        return f"module native_validation\nfunction {signature}:\n{body}\nend function\n"
+        # NIL parameters also arrive on the operand stack. Consume their
+        # generated prologue so malformed fixtures reach their intended check
+        # when a provenance-sensitive signature activates loader validation.
+        parameters = signature[signature.index("(") + 1:signature.rindex(")")]
+        names = re.findall(r"(?:^|,)\s*([A-Za-z_]\w*)\s*:", parameters)
+        prologue = "".join(f"STORE_LOCAL {name}\n" for name in reversed(names))
+        return f"module native_validation\nfunction {signature}:\n{prologue}{body}\nend function\n"
 
     enum_schema = "enum Example\nSome: text\nOther: i64\nPair: (i64,text)\nNone\nend enum\n"
     floating_enum_schema = (
@@ -125,8 +132,8 @@ def main() -> int:
         "incomplete-reference-call": (
             aggregate_schema +
             module("LOAD_LOCAL value\nGET_FIELD value\nRET", "read(value: ref<Left>) -> i64") +
-            "function main() -> i32:\nNEW_STRUCT Left\nCALL read 1\nRET\nend function\n",
-            "uninitialized on an incoming path",
+            "function main() -> i32:\nNEW_STRUCT Left\nSTORE_LOCAL item\nREF_LOCAL item\nCALL read 1\nRET\nend function\n",
+            "before all fields are initialized",
         ),
         "incomplete-aggregate-return": (
             aggregate_schema +
@@ -204,7 +211,7 @@ def main() -> int:
             module("LOAD_LOCAL value\nGET_FIELD value\nRET", "read(value: ref<Right>) -> i64") +
             "function main() -> i32:\nNEW_STRUCT Left\nPUSH_CONST 1\n"
             "SET_FIELD value\nSTORE_LOCAL item\nREF_LOCAL item\nCALL read 1\nRET\nend function\n",
-            "to aggregate parameter 'value' of type 'ref<Right>'",
+            "requires its exact checked static view",
         ),
         "reference-return-nominal-mismatch": (
             aggregate_schema +
@@ -212,7 +219,7 @@ def main() -> int:
             "function main() -> i32:\nNEW_STRUCT Left\nPUSH_CONST 1\n"
             "SET_FIELD value\nSTORE_LOCAL item\nREF_LOCAL item\nCALL echo 1\n"
             "POP\nPUSH_CONST 0\nRET\nend function\n",
-            "requires aggregate type 'ref<Right>'",
+            "requires its exact checked static view",
         ),
         "nested-generic-field-mismatch": (
             "struct Box<i32>\nvalue: i32\nend struct\n"
@@ -222,11 +229,11 @@ def main() -> int:
                    "SET_FIELD value\nSET_FIELD item\nPOP\nPUSH_CONST 0\nRET"),
             "expects aggregate type 'box<i32>', got 'box<i64>'",
         ),
-        "mutually-recursive-reference-fields": (
+        "incomplete-mutually-recursive-reference-fields": (
             "struct Left\nnext: ref<Right>\nend struct\n"
             "struct Right\nnext: ref<Left>\nend struct\n" +
             module("NEW_STRUCT Left\nPOP\nPUSH_CONST 0\nRET"),
-            "is a recursive aggregate",
+            "before all fields are initialized",
         ),
         "primitive-reference-local": (
             module("PUSH_CONST 7\nSTORE_LOCAL item\nREF_LOCAL item\nPOP\nPUSH_CONST 0\nRET"),
@@ -293,7 +300,16 @@ def main() -> int:
         "extra-return-value": (module("PUSH_CONST 1\nPUSH_CONST 2\nRET"), "invalid RET stack"),
         "void-return-value": (module("PUSH_CONST 1\nRET", "main() -> void"), "invalid RET stack"),
         "missing-return": (module("PUSH_CONST 0"), "falls through without RET"),
-        "conditional-fallthrough": (module("PUSH_CONST 1\nJMP_IF_NOT last\nPUSH_CONST 0\nRET\nLABEL last"), "falls through without RET"),
+        "conditional-fallthrough": (
+            module("LOAD_LOCAL flag\nJMP_IF_NOT last\nPUSH_CONST 0\nRET\nLABEL last",
+                   "helper(flag: i32) -> i32") +
+            "function main() -> i32:\nPUSH_CONST 1\nCALL helper 1\nRET\nend function\n",
+            "falls through without RET",
+        ),
+        "constant-reachable-fallthrough": (
+            module("PUSH_CONST 0\nJMP_IF_NOT last\nPUSH_CONST 0\nRET\nLABEL last"),
+            "falls through without RET",
+        ),
         "scalar-helper-return": (
             module("RET", "helper() -> i32")
             + "function main() -> i32:\nCALL helper 0\nRET\nend function\n",
@@ -481,6 +497,9 @@ def main() -> int:
             if process.returncode:
                 raise AssertionError(f"{name}: valid scalar field was rejected: {process.stderr}")
         for name, body in {
+            "constant-unreachable-fallthrough": (
+                "PUSH_CONST 1\nJMP_IF_NOT last\nPUSH_CONST 0\nRET\nLABEL last"
+            ),
             "explicit-float-to-integer-store": (
                 "PUSH_CONST 0\nCAST i32\nSTORE_LOCAL value\n"
                 "PUSH_CONST 7.5\nCAST i32\nSTORE_LOCAL value\nLOAD_LOCAL value\nRET"
@@ -662,7 +681,9 @@ def main() -> int:
             process = subprocess.run(
                 [str(executable)], capture_output=True, text=True, timeout=30, check=False,
             )
-            if process.returncode or process.stdout != "42\nenum payload\n" or process.stderr:
+            # UNWRAP pushes declaration order, matching the VM: the last
+            # payload is printed first when the consumer pops immediately.
+            if process.returncode or process.stdout != "enum payload\n42\n" or process.stderr:
                 raise AssertionError(f"tuple-payload: invalid runtime result: {process}")
 
         print(f"native NIL validation: {len(invalid)} rejected cases, "

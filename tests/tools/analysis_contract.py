@@ -437,6 +437,13 @@ end paragraph
         shared_functions = [item for item in data['reflection']['declarations']
                             if item['kind'] == 'function' and item['name'] == 'shared_value']
         assert len(shared_functions) == 1 and Path(shared_functions[0]['source_path']) == shared.resolve(), data
+        selected = workspace(diamond + [(shared, shared_source)],
+                             extra=('--semantic-index', '--reflection-primary'))
+        assert selected['reflection']['scope'] == 'primary' and not selected['reflection']['truncated']
+        assert [d['name'] for d in selected['reflection']['declarations']] == ['main']
+        # The primary-only view cannot prune cross-file bindings or change diagnostics.
+        assert {k: v for k, v in data.items() if k != 'reflection'} == {
+            k: v for k, v in selected.items() if k != 'reflection'}
         assert shared.read_text() == 'invalid shared leaf on disk'
 
         # Each request observes its current buffers and disk. A cached import

@@ -46,7 +46,10 @@ def main():
         if not report["success"]:
             raise AssertionError(report)
         output = run(tools.builder, "run", *vm)
-        if output != "7\n" or not (root / "build" / "demo.nil").is_file():
+        # A VM run writes the bundle the builder calls vmOutput. The name
+        # `<project>.nil` now belongs to nilOutput, a separate artifact, so
+        # this checks what `run` actually produces.
+        if output != "7\n" or not (root / "build" / "demo").is_file():
             raise AssertionError(f"unexpected VM output or missing artifact: {output!r}")
 
         manifest = json.loads(run(tools.tester, "list", *compiler, "--format", "json", source))

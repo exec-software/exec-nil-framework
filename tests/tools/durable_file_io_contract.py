@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Public Ny/Matrix durable-file and lock routes with a host filesystem oracle.
 
-This qualifies local POSIX source-runtime behavior, not storage hardware power
-loss or an installed/release SDK. Each execution has its own private directory.
+This qualifies local POSIX or Windows NTFS source-runtime behavior, not storage
+hardware power loss or an installed/release SDK. Each execution has its own
+private directory and an independent host filesystem oracle.
 """
 from __future__ import annotations
 
@@ -11,11 +12,15 @@ import json
 import os
 from pathlib import Path
 import stat
+import struct
 import sys
 import tempfile
 import time
 
 import ordinary_io_parity_contract as support
+
+if os.name == "nt":
+    import windows_durable_oracle as windows_oracle
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests"))
@@ -25,7 +30,65 @@ EXPECTED_STDOUT = b"durable-write-ok\nlocks-ok\nmetadata-ok\n"
 EXPECTED_BYTES = bytes((255, 0, 1))
 
 
+def foreign_library_nil(operation: str, binary: bool, schema: bool) -> bytes:
+    """Exercise the VM dispatch boundary with valid operands and a foreign library."""
+    payload = "i64" if operation == "file.acquire_file_lock" else (
+        "text" if operation == "checksum.sha256_hex" else "bool")
+    result = "nil::std::core::Result<" + payload + ",text>"
+    target = {"file.write_bytes_durable": "existing.bin",
+              "file.acquire_file_lock": "must-not-exist.lock",
+              "file.create_private_directory": "must-not-exist.dir",
+              "file.is_private_regular_file": "existing.bin"}.get(operation, ".")
+    if operation == "file.write_bytes_durable":
+        arguments = [("PUSH_CONST_STR", ["target"]), ("NEW_ARRAY_LITERAL", ["0", "u8"]),
+                     ("PUSH_CONST", ["1"])]
+    elif operation == "file.acquire_file_lock":
+        arguments = [("PUSH_CONST_STR", ["target"]), ("PUSH_CONST", ["1"])]
+    elif operation in ("file.release_file_lock", "file.file_lock_is_held"):
+        arguments = [("PUSH_CONST", ["0"])]
+    elif operation == "checksum.sha256_hex":
+        arguments = [("NEW_ARRAY_LITERAL", ["0", "u8"])]
+    else:
+        arguments = [("PUSH_CONST_STR", ["target"])]
+    body = arguments + [("INTEROP_CALL", ["nil_contract_foreign", operation, str(len(arguments)), result]),
+                        ("POP", []), ("PUSH_CONST", ["0"]), ("RET", [])]
+    if not binary:
+        lines = ["module durable_library_operand", "const target = " + json.dumps(target)]
+        if schema:
+            lines += ["enum " + result, "Ok: " + payload, "Error: text", "end enum"]
+        lines += ["function main() -> i32:"]
+        lines += [" ".join([opcode, *(json.dumps(value) for value in values)]) for opcode, values in body]
+        return ("\n".join(lines + ["end function", ""])).encode()
+
+    def u32(value: int) -> bytes:
+        return struct.pack("<I", value)
+
+    def string(value: str) -> bytes:
+        data = value.encode()
+        return u32(len(data)) + data
+
+    types = u32(0) + u32(int(schema))
+    if schema:
+        types += string(result) + u32(2) + string("Ok") + string(payload)
+        types += string("Error") + string("text") + u32(0)
+    code = u32(1) + string("main") + u32(0) + u32(0) + string("i32")
+    code += u32(0) + u32(0) + u32(0) + u32(len(body))
+    for opcode, values in body:
+        code += string(opcode) + u32(len(values)) + b"".join(map(string, values)) + u32(0)
+    sections = [(1, types), (2, code), (3, u32(1) + string("target") + string(target)),
+                (4, u32(0)), (5, string("durable_library_operand") + u32(0))]
+    offset = 16 + 20 * len(sections)
+    table = b""
+    for kind, data in sections:
+        table += struct.pack("<IQQ", kind, offset, len(data))
+        offset += len(data)
+    return b"NIL\0" + struct.pack("<III", 3, 2, len(sections)) + table + b"".join(data for _, data in sections)
+
+
 def host_oracle(directory: Path) -> dict:
+    if os.name == "nt":
+        return windows_oracle.host_oracle(directory, {
+            "checkpoint.bin": EXPECTED_BYTES, "empty.bin": b"", "writer.lock": b""})
     import fcntl
 
     expected = {"checkpoint.bin": EXPECTED_BYTES, "empty.bin": b"", "writer.lock": b""}
@@ -77,13 +140,16 @@ def main() -> int:
     logs = output / "logs"
     logs.mkdir()
     report = {"schema": "nil.durable-file-io.v1", "status": "FAIL", "commands": [],
-              "executions": [], "negative_abi": [], "llvm_enabled": args.llvm == "ON",
-              "scope": "POSIX_SOURCE_RUNTIME_NOT_RELEASE_OR_POWER_CUT_QUALIFICATION"}
-    if os.name != "posix":
-        report.update(status="SKIP", reason="POSIX implementation only; unsupported-host checks are separate")
+              "executions": [], "negative_abi": [], "negative_library": [],
+              "llvm_enabled": args.llvm == "ON",
+              "scope": ("WINDOWS_NTFS_SOURCE_RUNTIME_NOT_RELEASE_OR_POWER_CUT_QUALIFICATION"
+                        if os.name == "nt" else
+                        "POSIX_SOURCE_RUNTIME_NOT_RELEASE_OR_POWER_CUT_QUALIFICATION")}
+    if os.name not in ("posix", "nt"):
+        report.update(status="FAIL", error="unsupported host platform: " + os.name)
         support.save_new(output / "report.json", report)
-        print("SKIP: " + str(output / "report.json"))
-        return 0
+        print("FAIL: " + str(output / "report.json"))
+        return 1
 
     ownership = support.load_ownership(ROOT)
     compiler = args.compiler.resolve(strict=True)
@@ -104,10 +170,16 @@ def main() -> int:
               **sources, **{name: row[0] for name, row in invalid.items()}}
     if runtime:
         inputs["runtime"] = runtime
+    if os.name == "nt":
+        inputs["windows_oracle"] = Path(windows_oracle.__file__).resolve()
     report["inputs_before"] = {name: support.file_record(path) for name, path in inputs.items()}
     environment = {key: value for key, value in os.environ.items()
                    if not key.startswith(("NIL_", "NY_"))}
     environment["NIL_STRICT_BOUNDS"] = "1"
+    # Rejected NIL may produce an optional .nycrash diagnostic in its cwd.
+    # Keep that diagnostic side effect out of the exact filesystem oracle;
+    # stderr and the harness's retained command logs still record each error.
+    environment["NIL_CRASH_REPORT"] = "0"
     deadline = time.monotonic() + 240
     base = [compiler, "--quiet", "--no-stdlib", "--sdk-path", nilstd]
 
@@ -134,7 +206,10 @@ def main() -> int:
         working = output / name
         working.mkdir()
         data = working / "data-café 日本語 🦊"
-        data.mkdir(mode=0o700)
+        if os.name == "nt":
+            windows_oracle.create_private_directory(data)
+        else:
+            data.mkdir(mode=0o700)
         run(name, [*command, data], working, EXPECTED_STDOUT)
         report["executions"].append({"route": name, "language": language,
                                      "status": "PASS", "oracle": host_oracle(data)})
@@ -185,6 +260,48 @@ def main() -> int:
                 if native_output_path(executable).exists() or (output / "must-not-exist.lock").exists():
                     raise AssertionError("rejected ABI published an artifact or lock")
                 report["negative_abi"].append({"case": name, "route": "llvm-aot", "status": "PASS"})
+        # Library identity must be checked before any durable/checksum handler,
+        # even if a forged NIL module also omits its Result schema. Keep a real
+        # destination as an independent oracle against writes, creates, or modes.
+        operations = ("file.write_bytes_durable", "file.sync_directory", "file.acquire_file_lock",
+                      "file.release_file_lock", "file.file_lock_is_held", "file.create_private_directory",
+                      "file.is_private_regular_file", "file.is_private_directory", "checksum.sha256_hex")
+        for operation in operations:
+            for encoding in ("text", "binary"):
+                for schema in (True, False):
+                    name = "foreign-" + operation + "-" + encoding + ("-schema" if schema else "-no-schema")
+                    working = output / name
+                    if os.name == "nt":
+                        windows_oracle.create_private_directory(working)
+                    else:
+                        working.mkdir(mode=0o700)
+                    existing = working / "existing.bin"
+                    existing.write_bytes(EXPECTED_BYTES)
+                    existing.chmod(0o600)
+                    before = (existing.read_bytes(), existing.lstat().st_ino,
+                              stat.S_IMODE(existing.lstat().st_mode), stat.S_IMODE(working.stat().st_mode))
+                    before_acl = ({"file": windows_oracle.security_hash(existing),
+                                   "directory": windows_oracle.security_hash(working)}
+                                  if os.name == "nt" else None)
+                    artifact = output / (name + ".nil")
+                    artifact.write_bytes(foreign_library_nil(operation, encoding == "binary", schema))
+                    run(name, [interpreter, "--no-ai", artifact], working,
+                        rejection=(operation + ": requires the intrinsic library").encode())
+                    after = (existing.read_bytes(), existing.lstat().st_ino,
+                             stat.S_IMODE(existing.lstat().st_mode), stat.S_IMODE(working.stat().st_mode))
+                    after_acl = ({"file": windows_oracle.security_hash(existing),
+                                  "directory": windows_oracle.security_hash(working)}
+                                 if os.name == "nt" else None)
+                    if ({p.name for p in working.iterdir()} != {"existing.bin"} or after != before
+                            or after_acl != before_acl):
+                        raise AssertionError(name + ": rejected library operand changed the filesystem")
+                    row = {"operation": operation, "route": encoding + "-vm",
+                           "schema": "present" if schema else "absent", "status": "PASS", "filesystem": "unchanged"}
+                    if os.name == "nt":
+                        row["windows_acl_sha256"] = before_acl
+                    report["negative_library"].append(row)
+        if len(report["negative_library"]) != 36:
+            raise AssertionError("library rejection matrix incomplete")
         expected_count = 8 if args.llvm == "ON" else 4
         if len(report["executions"]) != expected_count:
             raise AssertionError("route matrix incomplete")

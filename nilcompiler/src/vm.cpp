@@ -8,6 +8,8 @@
 #include "nil_import.hpp"
 #include "builtin_call.hpp"
 #include "array_intrinsic.hpp"
+#include "binary32.hpp"
+#include "binding_reference.hpp"
 #include "matrix_hag_bridge.hpp"
 #include "nil_contract.hpp"
 #include "dynamic_type.hpp"
@@ -15,6 +17,7 @@
 #include "game_intrinsic.hpp"
 #include "ordinary_io_intrinsic.hpp"
 #include "webview_intrinsic.hpp"
+#include "display_intrinsic.hpp"
 #include "numeric_literal.hpp"
 #include "scalar_text.hpp"
 #include "integer_conversion.hpp"
@@ -319,23 +322,37 @@ static Value scalar_arithmetic(const Instruction &instruction,
                (!unary && std::holds_alternative<double>(right)) ? "f64" : "i64";
   if (type != "i32" && type != "i64" && type != "u8" &&
       type != "u16" && type != "u32" && type != "u64" &&
-      !(type == "f64" && !bitwise))
+      !((type == "f64" || type == "f32") && !bitwise))
     throw std::runtime_error("Unsupported scalar arithmetic type '" + type + "'");
-  if (type == "f64") {
+  if (type == "f64" || type == "f32") {
+    const auto operand = [&](const Value &value, double &result) {
+      if (type != "f32") return numeric_value(value, result);
+      if (const auto *integer = std::get_if<int64_t>(&value)) {
+        result = binary32_round_i64(*integer);
+        return true;
+      }
+      if (const auto *floating = std::get_if<double>(&value)) {
+        result = binary32_round(*floating);
+        return true;
+      }
+      return false;
+    };
     double a = 0.0, b = 0.0;
-    if (!numeric_value(left, a) || (!unary && !numeric_value(right, b)))
+    if (!operand(left, a) || (!unary && !operand(right, b)))
       throw std::runtime_error("Arithmetic operands must be numeric scalars");
     if ((op == Opcode::DIV || op == Opcode::MOD) && b == 0.0)
       throw std::runtime_error(op == Opcode::DIV ? "Division by zero" : "Modulo by zero");
+    double result = 0.0;
     switch (op) {
-    case Opcode::ADD: return a + b;
-    case Opcode::SUB: return a - b;
-    case Opcode::MUL: return a * b;
-    case Opcode::DIV: return a / b;
-    case Opcode::MOD: return std::fmod(a, b);
-    case Opcode::NEG: return -a;
+    case Opcode::ADD: result = a + b; break;
+    case Opcode::SUB: result = a - b; break;
+    case Opcode::MUL: result = a * b; break;
+    case Opcode::DIV: result = a / b; break;
+    case Opcode::MOD: result = std::fmod(a, b); break;
+    case Opcode::NEG: result = -a; break;
     default: throw std::runtime_error("Invalid floating arithmetic operation");
     }
+    return type == "f32" ? binary32_round(result) : result;
   }
   if (!std::holds_alternative<int64_t>(left) ||
       (!unary && !std::holds_alternative<int64_t>(right)))
@@ -725,6 +742,7 @@ bool VM::finishMemoryProfile(const char *status, bool completed) noexcept {
   game_.reset();
   file_locks_.clear();
   webview_.clear();
+  display_.clear();
   cancelKeyringOperations();
   closeOpenSockets();
   resolutions_.clear();
@@ -821,6 +839,7 @@ void VM::loadProgram(const std::vector<Instruction> &program,
   endLiveSession();
   program_ = program;
   class_metadata_ = program.empty() ? nullptr : program.front().module_metadata;
+  provenance_type_cache_.clear();
   constants_ = constants;
   labels_.clear();
   functions_.clear();
@@ -1144,7 +1163,12 @@ void VM::validateCheckpointAdmission() const {
       throw std::runtime_error(
           "VM checkpoint profile excludes interop, console, time, native and parallel instructions");
     case Opcode::CALL:
-      if (instruction.args.empty() || !hasFunction(instruction.args.front()))
+      // These two builtins only inspect/change VM-owned array storage, which
+      // is copied below. Other builtins still require an explicit effect review.
+      if (instruction.args.empty() ||
+          (!hasFunction(instruction.args.front()) &&
+           instruction.args.front() != "array__capacity" &&
+           instruction.args.front() != "array__reserve"))
         throw std::runtime_error(
             "VM checkpoint profile excludes builtin and dynamic CALL targets");
       break;
@@ -1350,8 +1374,12 @@ std::shared_ptr<VM::CheckpointState> VM::cloneCheckpointState(
     copied.element_type = clone.text(block.element_type);
     copied.element_count = block.element_count;
     copied.marked = block.marked;
-    clone.items(block.data.size(), sizeof(Value));
-    copied.data.reserve(block.data.size());
+    // Array capacity is observable language state. Preserve reservations when
+    // snapshotting/restoring, and charge their storage before allocating it.
+    const auto copied_capacity = block.type_name == "array"
+        ? block.data.capacity() : block.data.size();
+    clone.items(copied_capacity, sizeof(Value));
+    copied.data.reserve(copied_capacity);
     for (const auto &value : block.data)
       copied.data.push_back(clone.value(value));
     clone.charge(block.byte_data.size());
@@ -1360,6 +1388,40 @@ std::shared_ptr<VM::CheckpointState> VM::cloneCheckpointState(
   }
   result->bytes = clone.bytes();
   return result;
+}
+
+std::shared_ptr<const VM::CheckpointState> VM::saveNotebookBindings() {
+  // Only an empty operand stack at a top-level cell boundary is resumable.
+  // No return PC, pending exception or handler may point into the old code.
+  if (call_stack_.size() != 1 || call_stack_.front().fn_name != "main" ||
+      !stack_.empty() || pending_fault_ || !saved_faults_.empty() ||
+      !fault_regions_.empty() || gc_critical_depth_ || requested_exit_code_)
+    throw std::runtime_error("Notebook cell did not finish at a clean main boundary");
+  if (!databases_.empty() || !file_handles_.empty() || !file_locks_.empty() || !resolutions_.empty() ||
+      !socket_handles_.empty() || !keyring_operations_.empty() || !directory_listings_.empty())
+    throw std::runtime_error("Close open resources before the cell ends or run with --fresh");
+  gcCollect();
+  // The candidate will never run again. Exclude the module's constants and
+  // this request's arguments from the retained data budget.
+  constants_.clear();
+  args_.clear();
+  return cloneCheckpointState(*this, 16 * 1024 * 1024);
+}
+
+void VM::loadNotebookBindings(const CheckpointState &saved) {
+  // Clone all roots together. Mutating any alias in a failed cell must not
+  // touch committed values. The new main owns its own instruction range.
+  auto copy = cloneCheckpointState(saved, saved.max_bytes);
+  call_stack_.front().locals.swap(copy->call_stack_.front().locals);
+  globals_.swap(copy->globals_);
+  owned_scopes_.swap(copy->owned_scopes_);
+  heap_.swap(copy->heap_);
+  next_ptr_ = copy->next_ptr_;
+  next_file_handle_ = copy->next_file_handle_;
+  gc_threshold_ = copy->gc_threshold_;
+  alloc_count_ = copy->alloc_count_;
+  total_collections_ = copy->total_collections_;
+  total_allocated_bytes_ = copy->total_allocated_bytes_;
 }
 
 VM::Checkpoint VM::createCheckpoint(size_t max_bytes) const {
@@ -1560,21 +1622,93 @@ void VM::executeInstruction(const Instruction &instr) {
       message << ", so the valid indices are 0 to " << (length - 1);
     throw std::runtime_error(message.str());
   };
-  const auto array_default_value = [](const HeapBlock &block) -> Value {
+  const auto record_array_schema = [&](const std::string &type) -> const nil_struct_def * {
+    if (!class_metadata_ || type == "$integer" || type.rfind("fn(", 0) == 0 ||
+        is_array_storage_type(type) ||
+        is_array_tuple_type(type)) return nullptr;
+    const auto expected = canonical_array_type(type);
+    const auto scalar = canonical_array_scalar(expected);
+    if (scalar == "i8" || scalar == "i16" || scalar == "i32" || scalar == "i64" ||
+        scalar == "u8" || scalar == "u16" || scalar == "u32" || scalar == "u64" ||
+        scalar == "f32" || scalar == "f64" || scalar == "bool" || scalar == "char" ||
+        scalar == "text" || scalar == "anything" || scalar == "any" ||
+        expected.rfind("array<", 0) == 0 || expected.rfind("ptr<", 0) == 0 ||
+        expected.rfind("ref<", 0) == 0)
+      return nullptr;
+    if (find_nil_class(*class_metadata_, expected)) return nullptr;
+    const nil_struct_def *schema = nullptr;
+    for (const auto &candidate : class_metadata_->structs) {
+      if (canonical_array_type(candidate.name) != expected) continue;
+      if (schema)
+        throw std::runtime_error("record array requires one exact declared element schema");
+      schema = &candidate;
+    }
+    return schema;
+  };
+  const auto enum_array_schema = [&](const std::string &type) -> const nil_enum_def * {
+    if (!class_metadata_ || type == "$integer" || type.rfind("fn(", 0) == 0 ||
+        is_array_storage_type(type) || is_array_tuple_type(type)) return nullptr;
+    const auto expected = canonical_array_type(type);
+    const auto scalar = canonical_array_scalar(expected);
+    if (scalar == "i8" || scalar == "i16" || scalar == "i32" || scalar == "i64" ||
+        scalar == "u8" || scalar == "u16" || scalar == "u32" || scalar == "u64" ||
+        scalar == "f32" || scalar == "f64" || scalar == "bool" || scalar == "char" ||
+        scalar == "text" || scalar == "anything" || scalar == "any" ||
+        expected.rfind("ptr<", 0) == 0 || expected.rfind("ref<", 0) == 0)
+      return nullptr;
+    const nil_enum_def *schema = nullptr;
+    for (const auto &candidate : class_metadata_->enums) {
+      if (canonical_array_type(candidate.name) != expected) continue;
+      if (schema)
+        throw std::runtime_error("enum array requires one exact declared element schema");
+      schema = &candidate;
+    }
+    if (schema)
+      for (const auto &record : class_metadata_->structs)
+        if (canonical_array_type(record.name) == expected)
+          throw std::runtime_error("enum array requires one exact declared element schema");
+    return schema;
+  };
+  const auto object_array_schema = [&](const std::string &type) -> const nil_struct_def * {
+    if (!class_metadata_ || contains_binding_cell_type(type)) return nullptr;
+    const auto expected = canonical_array_type(type);
+    const bool reference = expected.rfind("ref<", 0) == 0 && expected.back() == '>';
+    const auto nominal = reference ? expected.substr(4, expected.size() - 5) : expected;
+    if (is_array_tuple_type(nominal) ||
+        (!reference && !find_nil_class(*class_metadata_, nominal))) return nullptr;
+    const nil_struct_def *schema = nullptr;
+    for (const auto &candidate : class_metadata_->structs) {
+      if (canonical_array_type(candidate.name) != nominal) continue;
+      if (schema) throw std::runtime_error("object array requires one exact declared element schema");
+      schema = &candidate;
+    }
+    if (schema)
+      for (const auto &candidate : class_metadata_->enums)
+        if (canonical_array_type(candidate.name) == nominal)
+          throw std::runtime_error("object array requires one exact declared element schema");
+    return schema;
+  };
+  const auto array_default_value = [&](const HeapBlock &block) -> Value {
     if (block.element_type == "anything")
       throw std::runtime_error("anything array read is out of bounds or uninitialized");
     if (is_array_tuple_type(block.element_type))
       throw std::runtime_error("tuple array read is out of bounds or has an invalid handle");
+    if (record_array_schema(block.element_type))
+      throw std::runtime_error("record array read is out of bounds or uninitialized");
+    if (enum_array_schema(block.element_type))
+      throw std::runtime_error("enum array read is out of bounds or uninitialized");
+    if (object_array_schema(block.element_type))
+      throw std::runtime_error("object array read is out of bounds or uninitialized");
+    if (is_array_storage_type(block.element_type))
+      throw std::runtime_error("nested array read is out of bounds or uninitialized");
     // Match intrinsic metadata normalization for supported scalar types.
     // Keep the original block metadata intact: nominal aggregate names are
     // case-sensitive even though built-in scalar aliases are normalized here.
     const auto element = canonical_array_scalar(block.element_type);
     if (element == "text")
       return std::string{};
-    if (element == "f64")
+    if (element == "f64" || element == "f32")
       return 0.0;
-    if (is_array_storage_type(block.element_type))
-      return ArrayHandle{};
     return int64_t(0);
   };
   const auto validate_tuple_schema = [&](const auto &self, const std::string &type,
@@ -1604,6 +1738,63 @@ void VM::executeInstruction(const Instruction &instr) {
     }
     return schema;
   };
+  // A zero-length literal still establishes a typed mutable array. Prove its
+  // declared element schema without requiring a fabricated record value. Keep
+  // the interpreter's wider reference/class surface independent from the
+  // native element ABI; enums and nested arrays share exact metadata checks.
+  const auto validate_array_element_schema = [&](const auto &self,
+      const std::string &written, const std::string &operation, unsigned depth) -> void {
+    const auto reject = [&]() {
+      throw std::runtime_error(operation +
+          ": array element requires one exact declared schema for '" + written + "'");
+    };
+    if (depth >= 64) reject();
+    const auto compact = canonical_dynamic_type(written);
+    if (compact == "$integer" || compact == "any") return;
+    if (compact.size() > 2 && compact.compare(compact.size() - 2, 2, "[]") == 0) {
+      self(self, compact.substr(0, compact.size() - 2), operation, depth + 1);
+      return;
+    }
+    // Callable storage retains its existing signature/provenance validation.
+    if (compact.rfind("fn(", 0) == 0) return;
+    const auto type = canonical_array_type(compact);
+    const auto scalar = canonical_array_scalar(type);
+    if (scalar == "i8" || scalar == "i16" || scalar == "i32" || scalar == "i64" ||
+        scalar == "u8" || scalar == "u16" || scalar == "u32" || scalar == "u64" ||
+        scalar == "isize" || scalar == "usize" || scalar == "f32" || scalar == "f64" ||
+        scalar == "bool" || scalar == "char" || scalar == "text" || scalar == "anything")
+      return;
+    if (const auto elements = array_tuple_elements(type)) {
+      (void)validate_tuple_schema(validate_tuple_schema, type, operation, depth);
+      for (const auto &element : *elements)
+        self(self, element, operation + " tuple element", depth + 1);
+      return;
+    }
+    const auto open = type.find('<');
+    if (open != std::string::npos) {
+      const auto container = type.substr(0, open);
+      if (container == "array" || container == "ptr" || container == "ref" ||
+          container == "mut_ref" || container == "slice" || container == "owned") {
+        const auto arguments = array_tuple_elements("tuple<" +
+            type.substr(open + 1, type.size() - open - 2) + ">");
+        if (!arguments || arguments->size() != 1) reject();
+        if (container == "ref") {
+          if (!object_array_schema(type)) reject();
+          return;
+        }
+        if (container != "ptr" || arguments->front() != "void")
+          self(self, arguments->front(), operation, depth + 1);
+        return;
+      }
+    }
+    if (!class_metadata_) reject();
+    std::size_t matches = 0;
+    for (const auto &schema : class_metadata_->structs)
+      matches += canonical_array_type(schema.name) == type;
+    for (const auto &schema : class_metadata_->enums)
+      matches += canonical_array_type(schema.name) == type;
+    if (matches != 1) reject();
+  };
   const auto resolve_storage_schema = [&](const auto &definitions, const std::string &type) {
     using Definition = typename std::decay_t<decltype(definitions)>::value_type;
     const Definition *match = nullptr;
@@ -1624,7 +1815,8 @@ void VM::executeInstruction(const Instruction &instr) {
     }
     return match;
   };
-  std::unordered_set<const StructData *> validated_storage_objects;
+  std::unordered_map<const StructData *, std::unordered_set<const nil_struct_def *>>
+      validated_storage_objects;
   const auto validate_tuple_value = [&](const auto &self, const Value &value,
                                          const std::string &type,
                                          const std::string &operation,
@@ -1658,8 +1850,9 @@ void VM::executeInstruction(const Instruction &instr) {
       if (!std::holds_alternative<std::string>(value)) reject();
       return;
     }
-    if (expected == "f64") {
-      if (!std::holds_alternative<double>(value)) reject();
+    if (expected == "f64" || expected == "f32") {
+      const auto *floating = std::get_if<double>(&value);
+      if (!floating || (expected == "f32" && !binary32_is_canonical(*floating))) reject();
       return;
     }
     if (expected == "i32" || expected == "i64" || expected == "u8" || expected == "bool") {
@@ -1749,13 +1942,15 @@ void VM::executeInstruction(const Instruction &instr) {
     if (!schema || !object || !object->data) reject();
     const auto *actual_schema = resolve_storage_schema(class_metadata_->structs, object->type_name);
     if (find_nil_class(*class_metadata_, nominal)) {
-      validateClassValue(value, nominal);
+      validateClassValue(value, expected);
       if (!actual_schema) reject();
       schema = actual_schema;
     } else if (actual_schema != schema) reject();
-    // Repeated record references preserve aliasing, and recursive interpreter
-    // records must not recurse forever during this storage-boundary check.
-    if (!validated_storage_objects.insert(object->data.get()).second) return;
+    // Repeated references to the same object and schema preserve aliasing and
+    // terminate recursion. An embedding caller can present the same backing
+    // data through different nominal wrappers; each schema must be checked.
+    // Class ancestor views resolve to the actual schema above.
+    if (!validated_storage_objects[object->data.get()].insert(schema).second) return;
     const auto &data = *object->data;
     if (data.fields.size() + data.array_fields.size() + data.string_fields.size() +
         data.double_fields.size() + data.struct_fields.size() + data.enum_fields.size() +
@@ -1781,15 +1976,45 @@ void VM::executeInstruction(const Instruction &instr) {
   const auto canonical_pointer_value =
       [&](const HeapBlock &block, const Value &value,
          const std::string &operation) -> Value {
-    if (block.type_name == "array" && (is_array_tuple_type(block.element_type) || block.element_type == "anything")) {
-      validate_tuple_value(validate_tuple_value, value, block.element_type, operation, 0);
+    const auto *record_schema = block.type_name == "array"
+        ? record_array_schema(block.element_type) : nullptr;
+    const auto *enum_schema = block.type_name == "array"
+        ? enum_array_schema(block.element_type) : nullptr;
+    const auto *object_schema = block.type_name == "array"
+        ? object_array_schema(block.element_type) : nullptr;
+    const bool nested = block.type_name == "array" && is_array_storage_type(block.element_type);
+    if (block.type_name == "array" && (is_array_tuple_type(block.element_type) ||
+        block.element_type == "anything" || record_schema || enum_schema || object_schema || nested)) {
+      if (record_schema) {
+        const auto *object = std::get_if<StructValue>(&value);
+        if (!object || record_array_schema(object->type_name) != record_schema)
+          throw std::runtime_error(operation + ": record array requires its exact declared element type");
+      }
+      if (enum_schema) {
+        const auto *variant = std::get_if<EnumValue>(&value);
+        auto actual = variant ? variant->type_name : std::string{};
+        if (variant && actual.empty()) {
+          const auto tag = canonical_variant_name(variant->variant_name);
+          const auto separator = tag.rfind("::");
+          if (separator != std::string::npos) actual = tag.substr(0, separator);
+        }
+        if (!variant || actual.empty() || enum_array_schema(actual) != enum_schema)
+          throw std::runtime_error(operation + ": enum array requires its exact declared element type");
+      }
+      auto expected = block.element_type;
+      // Preserve legacy postfix metadata while storing a checked ArrayHandle.
+      if (nested && expected.size() > 2 && expected.compare(expected.size() - 2, 2, "[]") == 0)
+        expected = "array<" + expected.substr(0, expected.size() - 2) + ">";
+      validate_tuple_value(validate_tuple_value, value, expected, operation, 0);
       return value;
     }
     const std::string storage_type = canonical_array_scalar(
         block.type_name == "array" ? block.element_type : block.type_name);
-    if (storage_type == "f64") {
-      if (!std::holds_alternative<double>(value))
-        throw std::runtime_error(operation + ": expected an f64 value");
+    if (storage_type == "f64" || storage_type == "f32") {
+      const auto *floating = std::get_if<double>(&value);
+      if (!floating || (storage_type == "f32" && !binary32_is_canonical(*floating)))
+        throw std::runtime_error(operation + (storage_type == "f64"
+            ? ": expected an f64 value" : ": expected an exact f32 value"));
       return value;
     }
     if (storage_type == "text") {
@@ -1825,13 +2050,30 @@ void VM::executeInstruction(const Instruction &instr) {
     if (instr.args.size() != 2)
       return;
     const auto &type = instr.args[1];
-    if (type == "anything") {
+    if (type == "anything" || has_nominal_global_storage_syntax(type)) {
+      if (type != "anything") {
+        if (!class_metadata_)
+          throw std::runtime_error("global storage requires exact module type metadata");
+        // Nominal globals are an interpreter contract. Their serialized
+        // spelling must identify a declared schema, never infer one from a
+        // suffix, an opaque integer, or a borrowed storage handle.
+        validate_nil_dynamic_type(*class_metadata_, type, true);
+        const auto exact = canonical_dynamic_type(type);
+        const auto structures = std::count_if(class_metadata_->structs.begin(), class_metadata_->structs.end(),
+            [&](const auto &schema) { return canonical_dynamic_type(schema.name) == exact; });
+        const auto enumerations = std::count_if(class_metadata_->enums.begin(), class_metadata_->enums.end(),
+            [&](const auto &schema) { return canonical_dynamic_type(schema.name) == exact; });
+        if (structures + enumerations != 1)
+          throw std::runtime_error("global storage requires one exact declared nominal schema");
+      }
       validate_tuple_value(validate_tuple_value, value, type, "global storage", 0);
       return;
     }
     const auto *integer = std::get_if<int64_t>(&value);
     bool valid = type == "text" ? std::holds_alternative<std::string>(value)
                  : type == "f64" ? std::holds_alternative<double>(value)
+                 : type == "f32" ? (std::holds_alternative<double>(value) &&
+                                      binary32_is_canonical(std::get<double>(value)))
                  : integer != nullptr;
     if (valid && integer) {
       valid = (type != "bool" || (*integer == 0 || *integer == 1)) &&
@@ -1841,6 +2083,58 @@ void VM::executeInstruction(const Instruction &instr) {
     if (!valid)
       throw std::runtime_error("Global '" + instr.args[0] +
                                "' value does not match storage type '" + type + "'");
+  };
+  const auto enum_payload_types = [](const std::string &raw) {
+    const auto type = canonical_dynamic_type(raw);
+    if (type.empty() || type == "void") return std::vector<std::string>{};
+    if (type.front() == '(' && type.back() == ')') {
+      const auto parts = array_tuple_elements("tuple<" + type.substr(1, type.size() - 2) + ">");
+      if (!parts) throw std::runtime_error("enum operation has malformed payload metadata");
+      return *parts;
+    }
+    return std::vector<std::string>{type};
+  };
+  const auto requires_provenance = [&](const std::string &type) {
+    if (!class_metadata_) return false;
+    const auto known = provenance_type_cache_.find(type);
+    if (known != provenance_type_cache_.end()) return known->second;
+    const bool required = nil_type_requires_provenance(*class_metadata_, type);
+    provenance_type_cache_.emplace(type, required);
+    return required;
+  };
+  const auto validate_provenance_enum = [&](const Value &value, const std::string &type,
+                                           const std::string &payload, std::size_t count,
+                                           const std::string &operation) {
+    const auto reject = [&]() {
+      throw std::runtime_error(operation + ": requires its exact declared enum, live variant and payload types");
+    };
+    if (!class_metadata_) reject();
+    const auto exact = canonical_dynamic_type(type);
+    const nil_enum_def *schema = nullptr;
+    for (const auto &candidate : class_metadata_->enums) {
+      if (canonical_dynamic_type(candidate.name) != exact) continue;
+      if (schema) reject();
+      schema = &candidate;
+    }
+    const auto *item = std::get_if<EnumValue>(&value);
+    if (!schema || !item || canonical_dynamic_type(item->type_name) != exact) reject();
+    validate_nil_dynamic_type(*class_metadata_, exact, true);
+    const auto tag = canonical_variant_name(item->variant_name);
+    const auto separator = tag.rfind("::");
+    const auto name = separator == std::string::npos ? tag : tag.substr(separator + 2);
+    const nil_enum_def::variant *variant = nullptr;
+    for (const auto &candidate : schema->variants) {
+      if (candidate.name != name) continue;
+      if (variant) reject();
+      variant = &candidate;
+    }
+    if (!variant || item->payloads.size() != count) reject();
+    const auto requested = enum_payload_types(payload);
+    const auto declared = enum_payload_types(variant->associated_type);
+    if (requested.size() != count || requested != declared) reject();
+    // The actual tag selects the payload layout. Metadata for another variant
+    // must never turn a scalar or another class into a checked receiver.
+    validate_tuple_value(validate_tuple_value, value, exact, operation, 0);
   };
   switch (instr.op) {
   case Opcode::PUSH_CONST_STR:
@@ -1963,16 +2257,24 @@ void VM::executeInstruction(const Instruction &instr) {
     std::string fn_name = instr.args[0];
     int arg_count = std::stoi(instr.args[1]);
 
-    // Lexical function values and parsed declarations are authoritative. A
-    // legacy builtin spelling (or a substring used by an old adapter) must
-    // never replace a real Ny function body or impose its builtin arity.
+    // Source callbacks use a dedicated scratch slot. An unrelated local
+    // whose spelling matches a mangled direct target cannot redirect it.
     std::string actual_fn_name = fn_name;
-    if (hasLocal(fn_name)) {
+    auto function = functions_.find(fn_name);
+    if (function == functions_.end() && hasLocal(fn_name)) {
       const Value fn_value = getLocal(fn_name);
-      if (std::holds_alternative<std::string>(fn_value))
-        actual_fn_name = std::get<std::string>(fn_value);
+      if (const auto *name = std::get_if<std::string>(&fn_value)) {
+        actual_fn_name = *name;
+        function = functions_.find(actual_fn_name);
+        if (function != functions_.end()) {
+          const auto &annotations = program_[function->second.entry_pc].function_annotations;
+          if (std::find(annotations.begin(), annotations.end(), nil_direct_only_annotation) !=
+              annotations.end())
+            throw std::runtime_error("CALL: function '" + actual_fn_name +
+                                     "' requires a checked direct call");
+        }
+      }
     }
-    const auto function = functions_.find(actual_fn_name);
     if (function != functions_.end()) {
       if (arg_count < 0 ||
           static_cast<size_t>(arg_count) != function->second.param_count) {
@@ -2274,6 +2576,30 @@ void VM::executeInstruction(const Instruction &instr) {
       pushStack(s);
       break;
     }
+    // Capacity never materializes elements, changes length, or replaces a
+    // stable array handle. Unlike legacy adapters, malformed inputs fail.
+    if (fn_name == "array__reserve" || fn_name == "array__capacity") {
+      std::vector<Value> args;
+      for (int i = 0; i < arg_count; ++i) args.push_back(popStack());
+      std::reverse(args.begin(), args.end());
+      const auto *handle = std::get_if<ArrayHandle>(&args.at(0));
+      const auto found = handle ? heap_.find(handle->address) : heap_.end();
+      if (found == heap_.end() || found->second.type_name != "array")
+        throw std::runtime_error("array capacity operation requires a typed array handle");
+      auto &data = found->second.data;
+      if (fn_name == "array__reserve") {
+        const auto *minimum = std::get_if<std::int64_t>(&args.at(1));
+        if (!minimum || *minimum < 0 ||
+            *minimum > std::numeric_limits<std::int32_t>::max())
+          throw std::runtime_error("array.reserve capacity must be between 0 and 2147483647");
+        data.reserve(static_cast<std::size_t>(*minimum));
+      } else {
+        if (data.capacity() > static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max()))
+          throw std::runtime_error("array capacity exceeds the i32 range");
+        pushStack(static_cast<std::int64_t>(data.capacity()));
+      }
+      break;
+    }
     // array__push(self: array<T> handle, elem: T) -> void
     // Appends an element to a heap-allocated array (NEW_ARRAY_LITERAL).
     if (fn_name == "array__push") {
@@ -2317,7 +2643,7 @@ void VM::executeInstruction(const Instruction &instr) {
         auto it = heap_.find(handle);
         if (it != heap_.end() && it->second.type_name == "array" &&
             idx >= 0 && idx < (int64_t)it->second.data.size()) {
-          pushStack(it->second.data[(size_t)idx]);
+          pushStack(canonical_pointer_value(it->second, it->second.data[(size_t)idx], "array__get"));
         } else {
           pushStack(it != heap_.end() && it->second.type_name == "array"
                         ? array_default_value(it->second) : Value(int64_t(0)));
@@ -2756,6 +3082,10 @@ void VM::executeInstruction(const Instruction &instr) {
     // INTEROP_CALL lib_name fn_name arg_count
     // Dynamically dispatch to native function
     std::string lib_name = instr.args[0];
+    if (lib_name != "intrinsic" && instr.args.size() >= 4 &&
+        (contains_binary32_type(instr.args[3]) ||
+         (instr.args.size() >= 5 && contains_binary32_type(instr.args[4]))))
+      throw std::runtime_error("INTEROP_CALL: f32 foreign-call ABI is unsupported");
     std::string fn_name = instr.args[1];
     // `host` means a symbol the consumer supplies at link time, which exists
     // only in a native object. Refuse it here rather than letting the dynamic
@@ -2775,14 +3105,18 @@ void VM::executeInstruction(const Instruction &instr) {
                        "INTEROP_CALL " + lib_name + "::" + fn_name);
     const size_t result_base = stack_.size() - static_cast<size_t>(arg_count);
     const bool returns_void = instr.args.size() > 3 && instr.args[3] == "void";
-    if (lib_name == "intrinsic" &&
-        (fn_name == "file.write_bytes_durable" || fn_name == "file.sync_directory" ||
+    if (fn_name == "file.write_bytes_durable" || fn_name == "file.sync_directory" ||
          fn_name == "file.acquire_file_lock" || fn_name == "file.release_file_lock" ||
          fn_name == "file.file_lock_is_held" ||
          fn_name == "file.create_private_directory" ||
          fn_name == "file.is_private_regular_file" ||
          fn_name == "file.is_private_directory" ||
-         fn_name == "checksum.sha256_hex")) {
+         fn_name == "checksum.sha256_hex") {
+      // These handlers dispatch by operation name below. Check the library
+      // before dispatch so a foreign operand cannot bypass their Result ABI
+      // contract or perform a host operation under a different library name.
+      if (lib_name != "intrinsic")
+        throw std::runtime_error(fn_name + ": requires the intrinsic library");
       const auto contract = ordinary_io::intrinsic(fn_name);
       const auto expected = "nil::std::core::Result<" + contract->payload + ",text>";
       bool valid = arg_count == static_cast<int>(contract->parameters.size()) &&
@@ -3008,7 +3342,14 @@ void VM::executeInstruction(const Instruction &instr) {
           metadata.push_back(found->second.element_type);
         }
       }
-      const auto contract = parse_array_intrinsic(metadata);
+      bool validated_element = false;
+      if (metadata.size() == 5) {
+        validated_element = record_array_schema(metadata[4]) || enum_array_schema(metadata[4]) || object_array_schema(metadata[4]) ||
+                            is_array_storage_type(metadata[4]);
+        if (validated_element)
+          validate_array_element_schema(validate_array_element_schema, metadata[4], fn_name, 0);
+      }
+      const auto contract = parse_array_intrinsic(metadata, validated_element);
       if (is_array_tuple_type(contract.element))
         (void)validate_tuple_schema(validate_tuple_schema, contract.element, fn_name, 0);
       if (args.size() != contract.argument_count)
@@ -3068,7 +3409,7 @@ void VM::executeInstruction(const Instruction &instr) {
       if (contract.operation == array_intrinsic_operation::get) {
         const auto value = in_bounds ? block.data[static_cast<std::size_t>(index)]
                                      : array_default_value(block);
-        pushStack(contract.element == "anything" ? canonical_pointer_value(block, value, fn_name) : value);
+        pushStack(canonical_pointer_value(block, value, fn_name));
       } else {
         const auto value = canonical_pointer_value(block, args[2], fn_name);
         if (in_bounds)
@@ -3636,8 +3977,12 @@ void VM::executeInstruction(const Instruction &instr) {
     // ran and exited non-zero.
     if (lib_name == "intrinsic" &&
         (fn_name == "process.run" || fn_name == "process.run_foreground")) {
-      // Only the captured variant accepts a timeout. Foreground applications
-      // keep the caller's standard streams and terminal process group.
+      // Two shapes reach the captured intrinsic: run(program, args, timeout)
+      // and run_wait(program, args) — the latter is the no-timeout
+      // convenience. Accept both; a missing timeout means wait forever.
+      // Only the captured variant accepts a timeout at all: a foreground
+      // application keeps the caller's standard streams and terminal process
+      // group, so there is nothing to drain and nothing to bound.
       const bool foreground = fn_name == "process.run_foreground";
       if (foreground && args.size() != 2)
         throw std::runtime_error("process.run_foreground: expected 2 arguments");
@@ -6801,22 +7146,25 @@ void VM::executeInstruction(const Instruction &instr) {
       return;
     }
 
-    if (lib_name == "intrinsic" && fn_name.rfind("webview.v1.", 0) == 0) {
-      const auto contract = webview::intrinsic(fn_name);
-      if (!contract) throw std::runtime_error("webview: unknown intrinsic '" + fn_name + "'");
+    if (lib_name == "intrinsic" &&
+        (fn_name.rfind("webview.v1.", 0) == 0 || fn_name.rfind("display.v1.", 0) == 0)) {
+      const bool is_display = fn_name.rfind("display.v1.", 0) == 0;
+      const auto contract = is_display ? display::intrinsic(fn_name) : webview::intrinsic(fn_name);
+      const std::string family = is_display ? "display" : "WebView";
+      if (!contract) throw std::runtime_error(family + ": unknown intrinsic '" + fn_name + "'");
       const auto declared = call_stack_.empty() ? functions_.end()
           : functions_.find(call_stack_.back().fn_name);
       if (declared == functions_.end() ||
-          !webview::signature_matches(*contract, declared->second.parameter_types,
+          !ui::signature_matches(*contract, declared->second.parameter_types,
                                  declared->second.return_type) ||
-          instr.args.size() != 4 || webview::abi_type(instr.args[3]) != contract->return_type() ||
+          instr.args.size() != 4 || ui::abi_type(instr.args[3]) != contract->return_type() ||
           args.size() != contract->parameters.size())
-        throw std::runtime_error(fn_name + " requires the exact WebView ABI " + webview::signature(*contract));
-      if (contract->output != webview::Output::capability) {
+        throw std::runtime_error(fn_name + " requires the exact " + family + " ABI " + ui::signature(*contract));
+      if (contract->output != ui::Output::capability) {
         std::size_t schemas = 0;
         if (class_metadata_)
           for (const auto &definition : class_metadata_->enums)
-            if (webview::result_schema_matches(*contract, definition)) ++schemas;
+            if (ui::result_schema_matches(*contract, definition)) ++schemas;
         if (schemas != 1)
           throw std::runtime_error(fn_name + " requires the standard Result schema with exact Ok and Error payloads");
       }
@@ -6831,10 +7179,26 @@ void VM::executeInstruction(const Instruction &instr) {
         return std::get<std::string>(args[index]);
       };
       auto word_arg = [&](std::size_t index) { return std::get<int64_t>(args[index]); };
+      if (is_display) {
+        display::Arguments words{};
+        std::string text;
+        for (std::size_t i = 0; i < args.size(); ++i) {
+          if (contract->parameters[i] == "text") text = text_arg(i);
+          else words.at(i) = word_arg(i);
+        }
+        auto result = display_.invoke(contract->operation, words, text);
+        EnumValue value;
+        value.variant_name = result.error.empty() ? "Result::Ok" : "Result::Error";
+        if (result.error.empty()) value.payloads.push_back(result.number);
+        else value.payloads.push_back(std::move(result.error));
+        pushStack(std::move(value));
+        return;
+      }
       webview::Result result;
       const auto &op = contract->operation;
       if (op == "configure") result = webview_.configure(text_arg(0));
       else if (op == "window") result = webview_.window(text_arg(0), word_arg(1), word_arg(2));
+      else if (op == "mount") result = webview_.mount(ui_, word_arg(0));
       else if (op == "show") result = webview_.show(word_arg(0));
       else if (op == "navigate") result = webview_.navigate(word_arg(0), text_arg(1));
       else if (op == "load_html") result = webview_.load_html(word_arg(0), text_arg(1));
@@ -8631,8 +8995,8 @@ void VM::executeInstruction(const Instruction &instr) {
     HeapBlock block;
     block.type_name = "array";
     block.element_type = instr.args.size() >= 2 ? instr.args[1] : "any";
-    if (is_array_tuple_type(block.element_type))
-      (void)validate_tuple_schema(validate_tuple_schema, block.element_type, "NEW_ARRAY_LITERAL", 0);
+    validate_array_element_schema(validate_array_element_schema,
+        block.element_type, "NEW_ARRAY_LITERAL", 0);
     block.element_count = count;
     block.data.resize(count);
 
@@ -8676,9 +9040,8 @@ void VM::executeInstruction(const Instruction &instr) {
       if (array && exact != heap_.end() && exact->second.type_name == "array") {
         if (idx >= 0 &&
             static_cast<std::size_t>(idx) < exact->second.data.size())
-          value = exact->second.element_type == "anything"
-              ? canonical_pointer_value(exact->second, exact->second.data[static_cast<std::size_t>(idx)], "GET_INDEX")
-              : exact->second.data[static_cast<std::size_t>(idx)];
+          value = canonical_pointer_value(exact->second,
+              exact->second.data[static_cast<std::size_t>(idx)], "GET_INDEX");
         else {
           bounds_fault("read from", idx, exact->second.data.size());
           value = array_default_value(exact->second);
@@ -8808,6 +9171,10 @@ void VM::executeInstruction(const Instruction &instr) {
     std::reverse(payloads.begin(), payloads.end());
     ev.payloads = std::move(payloads);
 
+    if (instr.args.size() == 4 && requires_provenance(instr.args[2]))
+      validate_provenance_enum(Value(ev), instr.args[2], instr.args[3],
+                               static_cast<std::size_t>(arg_count), "NEW_VARIANT");
+
     pushStack(ev);
   } break;
   case Opcode::IS_VARIANT: {
@@ -8832,6 +9199,11 @@ void VM::executeInstruction(const Instruction &instr) {
     // UNWRAP_VARIANT count - Pop enum value and push its payloads
     int payload_count = instr.args.empty() ? 0 : std::stoi(instr.args[0]);
     Value v = popStack();
+
+    if (instr.args.size() == 3 &&
+        (requires_provenance(instr.args[1]) || requires_provenance(instr.args[2])))
+      validate_provenance_enum(v, instr.args[1], instr.args[2],
+                               static_cast<std::size_t>(payload_count), "UNWRAP_VARIANT");
 
     if (std::holds_alternative<EnumValue>(v)) {
       const auto &ev = std::get<EnumValue>(v);
@@ -8912,7 +9284,9 @@ void VM::executeInstruction(const Instruction &instr) {
       else
         pushStack(scalar_text(*integer));
     } else if (const auto *floating = std::get_if<double>(&a);
-               floating && (type.empty() || type == "f64")) {
+               floating && (type.empty() || type == "f64" || type == "f32")) {
+      if (type == "f32" && !binary32_is_canonical(*floating))
+        throw std::runtime_error("TO_STRING operand does not match its f32 source type");
       pushStack(scalar_text(*floating));
     } else if (std::holds_alternative<std::string>(a) &&
                (type.empty() || type == "text")) {
@@ -8934,10 +9308,10 @@ void VM::executeInstruction(const Instruction &instr) {
 
     if (target_type == "i8" || target_type == "i16" ||
         target_type == "isize" || target_type == "usize" ||
-        target_type == "char" || target_type == "f32" ||
+        target_type == "char" ||
         target_type == "float" || target_type == "double") {
       throw std::runtime_error("CAST: unsupported scalar target '" + target_type +
-                               "'; supported targets are bool, i32, i64, u8, u16, u32, u64, f64");
+                               "'; supported targets are bool, i32, i64, u8, u16, u32, u64, f32, f64");
     }
     const auto floating_integer_word = [](double value) -> int64_t {
       // INT64_MAX rounds up to 2^63 as a double, so the upper comparison must
@@ -8994,7 +9368,19 @@ void VM::executeInstruction(const Instruction &instr) {
       const int64_t integer = integer_word();
       pushStack(target_type == "i32" ? signed_low_word(integer) : integer);
     }
-    // f32 conversion remains unavailable until its rounding/ABI is coherent.
+    else if (target_type == "f32") {
+      if (const auto *integer = std::get_if<int64_t>(&v))
+        pushStack(binary32_round_i64(*integer));
+      else if (const auto *floating = std::get_if<double>(&v))
+        pushStack(binary32_round(*floating));
+      else if (const auto *text = std::get_if<std::string>(&v)) {
+        const auto parsed = parse_finite_f64(*text);
+        if (!parsed)
+          throw std::runtime_error("CAST: text is not a complete finite f32 value");
+        pushStack(binary32_round(*parsed));
+      } else
+        throw std::runtime_error("CAST: value cannot be converted to 'f32'");
+    }
     else if (target_type == "f64") {
       if (std::holds_alternative<double>(v)) {
         pushStack(v); // Already double
@@ -9064,6 +9450,8 @@ void VM::executeInstruction(const Instruction &instr) {
   // Memory opcodes
   case Opcode::OWN_ALLOC:
   case Opcode::ALLOC: {
+    if (!instr.args.empty() && contains_binary32_type(instr.args[0]))
+      throw std::runtime_error("ALLOC: f32 raw-pointer storage is unsupported");
     // ALLOC type_name: pop size from stack, allocate heap block, push pointer
     std::string type_name = instr.args.empty() ? "any" : instr.args[0];
     int64_t count = 1;
@@ -9414,6 +9802,11 @@ void VM::validateClassValue(const Value &value, const std::string &expected) con
     const auto *integer = std::get_if<int64_t>(&value);
     if (!integer || (*integer != 0 && *integer != 1))
       throw std::runtime_error("boolean values must be exactly 0 or 1");
+  }
+  if (expected == "f32") {
+    const auto *floating = std::get_if<double>(&value);
+    if (!floating || !binary32_is_canonical(*floating))
+      throw std::runtime_error("f32 value must have its exact canonical binary32 representation");
   }
   if (!class_metadata_) return;
   auto nominal = expected;

@@ -1,0 +1,66 @@
+book examples.iterator
+
+!!! Print the millisecond timestamps when a flashing beacon is on.
+Iterator begin contract
+    type Item
+    current returns Item
+    advance receives amount as number on mutable receiver returns nothing
+
+    stride returns number begin paragraph
+        give 1
+    end paragraph
+
+    take on mutable receiver returns Item begin paragraph
+        value sample as Item is my current with nothing
+        evaluate my advance with (my stride with nothing)
+        give sample
+    end paragraph
+end contract
+
+Timeline begin record
+    field millis as number
+end record
+
+Timeline provides Iterator begin implementation
+    type Item is number
+
+    current returns number begin paragraph
+        give my millis
+    end paragraph
+
+    advance receives amount as number on mutable receiver returns nothing begin paragraph
+        set my millis to my millis plus amount
+    end paragraph
+
+    stride returns number begin paragraph
+        give 250
+    end paragraph
+end implementation
+
+Beacon begin record
+    field phase as number
+end record
+
+Beacon provides Iterator begin implementation
+    type Item is boolean
+
+    current returns boolean begin paragraph
+        give my phase remainder 2 equals 0
+    end paragraph
+
+    advance receives amount as number on mutable receiver returns nothing begin paragraph
+        set my phase to my phase plus amount
+    end paragraph
+end implementation
+
+main returns override integer begin paragraph
+    variable ticks is build Timeline with millis being 125
+    variable lamp is build Beacon with phase being 0
+    repeat for frame from 0 to 6
+        value stamp is ticks.take with nothing
+        when lamp.take with nothing then
+            say stamp
+        end when
+    end repeat
+    give 0
+end paragraph

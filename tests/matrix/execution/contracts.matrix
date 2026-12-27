@@ -7,8 +7,8 @@
 
 book tour.contracts
 
-!!! A contract declares signatures with no bodies. Default method bodies are
-!!! rejected in Ny and therefore have no Matrix spelling.
+!!! These signatures are required. A paragraph with a body would supply a
+!!! default for implementations that omit it.
 read everything from ny.lang.core
 
 Reading of type T begin contract

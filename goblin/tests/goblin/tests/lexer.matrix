@@ -1,0 +1,260 @@
+!!! Lexer checks.
+!!!
+!!! Three groups, and the middle one is the point of the file.  Shape checks
+!!! say the tokens come out right.  **Inertness** checks say a string cannot
+!!! become code, which is the property ADR 0010 is built around and the one a
+!!! future change is most likely to break without noticing.  Diagnostic checks
+!!! say a bad program is reported rather than mis-lexed.
+!!!
+!!! Copyright MMVIII - MMXXVI Execute Software.  All rights reserved.
+
+book goblin.tests.lexer
+
+read nil.std.core
+read nil.std.text
+read everything from goblin.tests.harness
+read everything from goblin.lexer
+
+
+!!! --- The token kinds of a source, joined, so a whole scan is one check.
+
+kinds-of receives source as text returns text begin paragraph
+    variable spelled as text is ""
+    repeat for each one-token in (scan with source being source)
+        when not (spelled equals "") then
+            set spelled to spelled plus " "
+        end when
+        set spelled to spelled plus one-token.kind
+    end repeat
+    give spelled
+end paragraph
+
+
+!!! --- The content of the token at a position.
+
+content-at receives source as text, which as number returns text begin paragraph
+    value tokens is scan with source being source
+    when which is greater than ((the length of tokens) minus 1) then
+        give "<past the end>"
+    end when
+    give (tokens at which).content
+end paragraph
+
+
+!!! --- Whether any token is an error.
+
+has-error receives source as text returns boolean begin paragraph
+    repeat for each one-token in (scan with source being source)
+        when one-token.kind equals "error" then
+            give true
+        end when
+    end repeat
+    give false
+end paragraph
+
+
+first-error receives source as text returns text begin paragraph
+    repeat for each one-token in (scan with source being source)
+        when one-token.kind equals "error" then
+            give one-token.content
+        end when
+    end repeat
+    give "<no error>"
+end paragraph
+
+
+public lexer-tests returns nothing begin paragraph
+    say ""
+    say "goblin.lexer — shape"
+
+    evaluate same-text with label being "an empty source is just the end",
+        actual being (kinds-of with source being ""), expected being "eof"
+
+    evaluate same-text with label being "a let binding",
+        actual being (kinds-of with source being "let x = 1"),
+        expected being "keyword ident op int eof"
+
+    evaluate same-text with label being "a pipeline operator is one token",
+        actual being (kinds-of with source being "a |> b"),
+        expected being "ident op ident eof"
+
+    evaluate same-text with label being "and it is spelled as it was written",
+        actual being (content-at with source being "a |> b", which being 1),
+        expected being "|" plus ">"
+
+    evaluate same-text with label being "a bare pipe is not an operator",
+        actual being (kinds-of with source being "a | b"),
+        expected being "ident error ident eof"
+
+    evaluate same-text with label being "a qualified name is parts and dots",
+        actual being (kinds-of with source being "fs.list"),
+        expected being "ident op ident eof"
+
+    evaluate same-text with label being "a semicolon terminates like a newline",
+        actual being (kinds-of with source being "a; b"),
+        expected being "ident newline ident eof"
+
+    evaluate same-text with label being "a newline is a terminator",
+        actual being (kinds-of with source being ("a" plus newline plus "b")),
+        expected being "ident newline ident eof"
+
+    evaluate same-text with label being "CRLF is one terminator, not two",
+        actual being (kinds-of with source being
+            ("a" plus (from_byte with code being 13) plus newline plus "b")),
+        expected being "ident newline ident eof"
+
+    evaluate same-text with label being "a comment runs to the end of its line",
+        actual being (kinds-of with source being ("a // note" plus newline plus "b")),
+        expected being "ident newline ident eof"
+
+    evaluate same-text with label being "a comment does not eat its terminator",
+        actual being (kinds-of with source being "a // note"),
+        expected being "ident eof"
+
+    evaluate same-text with label being "keywords are keywords",
+        actual being (kinds-of with source being "invoke preview commit with requires let"),
+        expected being "keyword keyword keyword keyword keyword keyword eof"
+
+    evaluate same-text with label being "true and false are keywords, not names",
+        actual being (kinds-of with source being "true false"),
+        expected being "keyword keyword eof"
+
+    evaluate same-text with label being "a rite name is not a keyword",
+        actual being (kinds-of with source being "fs.list_all"),
+        expected being "ident op ident eof"
+
+    evaluate same-text with label being "an underscore may start a name",
+        actual being (kinds-of with source being "_private"),
+        expected being "ident eof"
+
+    evaluate same-text with label being "a name may hold digits",
+        actual being (content-at with source being "sha256_of", which being 0),
+        expected being "sha256_of"
+
+    evaluate same-number with label being "a column counts from one",
+        actual being ((scan with source being "  let") at 0).column, expected being 3
+
+    evaluate same-number with label being "a line counts from one",
+        actual being ((scan with source being ("a" plus newline plus "b")) at 2).line,
+        expected being 2
+
+    say ""
+    say "goblin.lexer — a string is inert"
+
+    evaluate same-text with label being "a dollar name is data, not a hole",
+        actual being (content-at with source being
+            (quote plus "$HOME/.ssh/id_ed25519" plus quote), which being 0),
+        expected being "$HOME/.ssh/id_ed25519"
+
+    evaluate same-text with label being "a braced expression is data",
+        actual being (content-at with source being
+            (quote plus "${rm -rf /}" plus quote), which being 0),
+        expected being "${rm -rf /}"
+
+    evaluate same-text with label being "a backtick is data",
+        actual being (content-at with source being
+            (quote plus "`whoami`" plus quote), which being 0),
+        expected being "`whoami`"
+
+    evaluate same-text with label being "a glob is data",
+        actual being (content-at with source being
+            (quote plus "*.key" plus quote), which being 0),
+        expected being "*.key"
+
+    evaluate same-text with label being "whitespace does not split a string",
+        actual being (content-at with source being
+            (quote plus "one two three" plus quote), which being 0),
+        expected being "one two three"
+
+    evaluate same-text with label being "a string is one token whatever is in it",
+        actual being (kinds-of with source being
+            (quote plus "a b | c $d `e`" plus quote)),
+        expected being "text eof"
+
+    evaluate same-text with label being "a semicolon inside a string is not a terminator",
+        actual being (kinds-of with source being (quote plus "a; b" plus quote)),
+        expected being "text eof"
+
+    evaluate same-text with label being "a comment marker inside a string is data",
+        actual being (content-at with source being
+            (quote plus "http://example.com" plus quote), which being 0),
+        expected being "http://example.com"
+
+    say ""
+    say "goblin.lexer — escapes"
+
+    evaluate same-text with label being "a quote escape",
+        actual being (content-at with source being
+            (quote plus "say \" plus quote plus "hi\" plus quote plus quote), which being 0),
+        expected being "say " plus quote plus "hi" plus quote
+
+    evaluate same-text with label being "a newline escape decodes to a newline",
+        actual being (content-at with source being (quote plus "a\nb" plus quote), which being 0),
+        expected being "a" plus newline plus "b"
+
+    evaluate same-text with label being "a tab escape",
+        actual being (content-at with source being (quote plus "a\tb" plus quote), which being 0),
+        expected being "a" plus tab plus "b"
+
+    evaluate same-text with label being "a backslash escape",
+        actual being (content-at with source being (quote plus "a\\b" plus quote), which being 0),
+        expected being "a" plus (from_byte with code being 92) plus "b"
+
+    evaluate same-text with label being "a unicode escape",
+        actual being (content-at with source being (quote plus "\u{48}i" plus quote), which being 0),
+        expected being "Hi"
+
+    evaluate same-text with label being "a unicode escape past ASCII",
+        actual being (content-at with source being (quote plus "\u{e9}" plus quote), which being 0),
+        expected being (from_byte with code being 195) plus (from_byte with code being 169)
+
+    evaluate is-true with label being "an unknown escape is refused",
+        actual being (has-error with source being (quote plus "a\qb" plus quote))
+
+    evaluate is-true with label being "a surrogate half is refused",
+        actual being (has-error with source being (quote plus "\u{d800}" plus quote))
+
+    evaluate is-true with label being "a scalar past the maximum is refused",
+        actual being (has-error with source being (quote plus "\u{110000}" plus quote))
+
+    evaluate is-true with label being "a zero byte is refused in text",
+        actual being (has-error with source being (quote plus "a\0b" plus quote))
+
+    evaluate is-false with label being "a zero byte is allowed in a b-string",
+        actual being (has-error with source being ("b" plus quote plus "a\0b" plus quote))
+
+    evaluate same-text with label being "a b-string is its own kind",
+        actual being (kinds-of with source being ("b" plus quote plus "xy" plus quote)),
+        expected being "bytes eof"
+
+    say ""
+    say "goblin.lexer — diagnostics"
+
+    evaluate is-true with label being "an unterminated string is refused",
+        actual being (has-error with source being (quote plus "no end"))
+
+    evaluate is-true with label being "a string may not run past its line",
+        actual being (has-error with source being (quote plus "no end" plus newline plus quote))
+
+    evaluate is-true with label being "a capital in a name is refused",
+        actual being (has-error with source being "let Path = 1")
+
+    evaluate same-text with label being "and the complaint teaches the rule",
+        actual being (first-error with source being "let Path = 1"),
+        expected being "identifiers are snake_case; " plus quote plus "Path" plus quote
+            plus " has a capital in it"
+
+    evaluate is-true with label being "a stray byte is refused",
+        actual being (has-error with source being "a @ b")
+
+    evaluate is-true with label being "an unprintable byte is described, not echoed",
+        actual being ((first-error with source being
+            ("a" plus (from_byte with code being 7))) equals "that byte has no meaning in goblin here: byte 7")
+
+    evaluate is-false with label being "a clean program has no error token",
+        actual being (has-error with source being
+            ("let entries = invoke fs.list(at: path(" plus quote plus "./src" plus quote
+                plus ")) with [workspace_read]?"))
+
+    give nothing
+end paragraph

@@ -198,6 +198,13 @@ niltest run src/main.matrix --timeout 10 --format json
 niltest run src/main.matrix --format nildata
 ```
 
+Both `niltest list` and `niltest run` accept the compiler’s
+[language feature switches](index.md#language-feature-switches), as does
+`nilbuild test`. The same settings apply during discovery and compilation
+on each target. For example, `niltest run --no-proofs src/main.matrix`
+rejects proof contracts during discovery. Ordinary test assertions still run
+in programs without contracts.
+
 Pass one or more `.ny`, `.matrix`, or `.mat` sources. Discovery includes their
 source imports; it does not scan unrelated files in a directory. IDs are opaque
 identifiers derived from source identity, location, owner, and name. Obtain them

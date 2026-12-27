@@ -27,6 +27,12 @@ from sdk_capabilities import check_names, command_argv
 ROUTES = ("text-interpreter", "binary-interpreter", "bundle-text", "bundle-binary",
           "llvm-jit", "llvm-aot")
 FIXTURES = ("scalar-array-parity", "stl-array-primitives", "native-nested-reference",
+            "array-capacity", "queue-ring", "hashmap-buckets-scalar",
+            "record-arrays", "record-arrays-matrix", "hashmap-buckets",
+            "enum-arrays", "enum-arrays-matrix", "nested-arrays", "nested-arrays-matrix",
+            "class-reference-arrays", "class-reference-arrays-matrix", "recursive-arrays", "recursive-arrays-matrix",
+            "scalar-f32-contract", "array-f32-contract", "array-f32-contract-matrix",
+            "definite-assignment", "definite-assignment-matrix",
             "native-global-contract", "native-time-contract", "native-scalar-fields",
             "module-global-contract", "native-managed-lifetime", "class-execution",
             "fault-control-flow", "fault-nominal-identity", "fault-managed-lifetime",
@@ -44,6 +50,7 @@ FIXTURES = ("scalar-array-parity", "stl-array-primitives", "native-nested-refere
             "qualified-enum-patterns", "qualified-enum-patterns-matrix",
             "scientific-literals", "scientific-literals-matrix",
             "signed-numbers-matrix", "formatted-text", "formatted-text-matrix",
+            "choice-text-fields", "choice-text-fields-matrix",
             "tuples", "tuples-matrix",
             "tuple-arrays", "tuple-arrays-matrix",
             "text-patterns", "text-patterns-matrix",
@@ -57,7 +64,8 @@ FIXTURES = ("scalar-array-parity", "stl-array-primitives", "native-nested-refere
             "checked-text-spans", "checked-text-spans-matrix",
             "checked-i64-conversion", "checked-i64-conversion-matrix",
             "average-f64", "average-f64-matrix",
-            "random-generators", "random-generators-matrix", "math-runtime")
+            "random-generators", "random-generators-matrix",
+            "secure-hex", "secure-hex-matrix", "math-runtime")
 
 
 def fixture_source(name: str, directory: Path | None = None) -> Path:

@@ -39,11 +39,12 @@ def main() -> int:
                                  "impl Contract<i64> for Record\nfn read(self) -> i32\nreturn 0\nend fn\nend impl\n", "incompatible return type"),
         "generic_bounds": ("trait Bound\nend trait\ntrait Contract\nfn echo<T>(self, value: T) -> T\nend trait\n" +
                            implementation("echo<U: Bound>(self, value: U) -> U", "return value"), "incompatible generic bounds"),
-        "associated_type": ("trait Contract\ntype Item = i32\nend trait\n", "Unsupported trait member"),
+        "binding_inside_trait": ("trait Contract\ntype Item = i32\nend trait\n", "bind the associated type"),
         "unknown_member": ("trait Contract\nlet missing = 42\nend trait\n", "Unsupported trait member"),
         "supertrait": ("trait Parent\nend trait\ntrait Child : Parent\nend trait\n", "Unsupported trait member"),
         "self_constraint": ("trait Parent\nend trait\ntrait Child where Self: Parent\nend trait\n", "Unknown generic parameter"),
-        "default_method": ("trait Contract\nfn read(self) -> i64\nreturn 1\nend fn\nend trait\n", "Default trait methods are not supported"),
+        "wrong_default_override": ("trait Contract\nfn read(self) -> i64\nreturn 1\nend fn\nend trait\n" +
+                                   implementation("read(self) -> i32"), "incompatible return type"),
         "method_self_constraint": ("trait Parent\nend trait\ntrait Contract\nfn read(self) -> i64 where Self: Parent\nend trait\n", "Unknown generic parameter"),
         "unknown_signature_type": ("trait Contract\nfn read(self, value: Missing) -> i64\nend trait\n", "Unknown type in trait method parameter"),
         "not_a_bound": (record + "fn invalid<T: Record>(value: T) -> i32\nreturn 0\nend fn\n", "Unknown trait"),
@@ -120,6 +121,8 @@ def main() -> int:
     }
     cases = {name: (source + main, diagnostic) for name, (source, diagnostic) in cases.items()} | unterminated
     controls = {
+        "default_method": "trait Contract\nfn read(self) -> i64\nreturn 1\nend fn\nend trait\n" +
+                          record + "impl Contract for Record\nend impl\n" + main,
         "method_generic_rename": "trait Contract\nfn echo<T>(self, value: T) -> T\nend trait\n" +
                                  implementation("echo<U>(self, value: U) -> U", "return value") + main,
         "explicit_empty_signature": "trait Contract\nfn read(self) -> i64\nend fn\nend trait\n" +

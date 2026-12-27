@@ -212,8 +212,8 @@ end record
 !!! --- Contracts ---------------------------------------------------------
 !!!
 !!! Implementations use static dispatch. There are no dynamic contract
-!!! objects, because NIL does not execute them. Default method bodies,
-!!! supertraits and associated types have no spelling.
+!!! objects or supertraits. This contract requires an explicit description
+!!! from each implementation.
 
 describable begin contract
     describe returns text

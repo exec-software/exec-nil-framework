@@ -1,0 +1,19 @@
+goblin 0.1
+
+// The read-only program from the Canticle architecture, in Goblin.
+// It declares the authority name it expects, invokes a versioned observation
+// rite, propagates a structured error, and transforms records without turning
+// them into text.
+
+requires {
+    workspace_read: [fs.list]
+}
+
+let entries = invoke fs.list(
+    at: path("./src"),
+    include_hidden: false,
+) with [workspace_read]?
+
+entries
+    |> records.select(fields: ["name", "kind", "size"])
+    |> records.sort(field: "name", order: sort_order.ascending)

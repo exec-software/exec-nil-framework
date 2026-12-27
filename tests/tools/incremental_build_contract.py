@@ -235,6 +235,12 @@ event('finish')
             command = [str(builder), *map(str, arguments)]
             if arguments[0] in ('build', 'run', 'check'):
                 command += ['--compiler', str(tool), '--sdk', str(stdlib)]
+                # These fixture compilers write inspectable test bytes, not
+                # real interpreter images; keep their VM artifact explicit.
+                native_only = any(left == '--target' and right == 'native'
+                                  for left, right in zip(arguments, arguments[1:]))
+                if arguments[0] in ('build', 'run') and tool == fake and not native_only:
+                    command += ['--no-bundle']
             # Actual whole-cache SHA on Intel has measured a 104 s first pass.
             # Keep fake/containment checks at 60 s and bound real Darwin builds
             # separately; this changes no assertion or cache admission rule.
@@ -498,13 +504,13 @@ event('finish')
         # appends .exe, so the build would have had a free path and the
         # protection would never have been reached. Plant it where the output
         # actually lands, which is the same path on POSIX.
-        consumed=native_output_path(protected.parent/'consumed.input')
+        consumed=native_output_path(protected.parent/'consumed.input.native')
         consumed.write_text('must survive\n', newline='\n')
         run('build','--project',protected,'--target','native',status=2)
         assert consumed.read_text()=='must survive\n'
         # Concurrent drivers never publish to the same artifact simultaneously.
         previous_starts=starts()
-        process=subprocess.Popen([str(builder),'build','--project',str(project),'--compiler',str(fake),'--rebuild'],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+        process=subprocess.Popen([str(builder),'build','--project',str(project),'--compiler',str(fake),'--rebuild','--no-bundle'],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
         try:
             deadline=time.monotonic()+10
             while starts()==previous_starts and process.poll() is None and time.monotonic()<deadline: time.sleep(0.01)
@@ -608,12 +614,49 @@ event('finish')
         run('build','--target',target,cwd=actual,tool=compiler)
         reused=run('build','--target',target,cwd=actual,tool=compiler)
         assert reused.stderr.count('up to date:')==(2 if target=='all' else 1),reused.stderr
-        output=subprocess.run([str(interpreter),str(actual/'build/real.nil')],text=True,capture_output=True,check=True)
+        output=subprocess.run([str(native_output_path(actual/'build/real'))],text=True,capture_output=True,check=True)
         assert output.stdout=='42\n'
         previous=provider.stat();provider.write_text(provider.read_text().replace('42','43'), newline='\n');os.utime(provider,ns=(previous.st_atime_ns,previous.st_mtime_ns))
         assert 'up to date:' not in run('build','--target',target,cwd=actual,tool=compiler).stderr
-        output=subprocess.run([str(interpreter),str(actual/'build/real.nil')],text=True,capture_output=True,check=True)
+        output=subprocess.run([str(native_output_path(actual/'build/real'))],text=True,capture_output=True,check=True)
         assert output.stdout=='43\n'
+
+        # Bundled reuse includes the exact embedded interpreter, not just the
+        # compiler and source. Mutate a private copy's harmless overlay with
+        # its size/timestamp unchanged; no installed binary is modified.
+        private_tools=root/'private interpreter';private_tools.mkdir()
+        stub=private_tools/interpreter.name
+        shutil.copy2(interpreter,stub)
+        stub.write_bytes(stub.read_bytes()+b'\x00')
+        bundled=native_output_path(actual/'build/real')
+        run('build','--interpreter',stub,cwd=actual,tool=compiler)
+        assert bundled.read_bytes().startswith(stub.read_bytes())
+        assert 'up to date:' in run('build','--interpreter',stub,cwd=actual,tool=compiler).stderr
+        old_bundle=bundled.read_bytes()
+        stamp=stub.stat();stub.write_bytes(stub.read_bytes()[:-1]+b'\x01')
+        os.utime(stub,ns=(stamp.st_atime_ns,stamp.st_mtime_ns))
+        changed=run('build','--interpreter',stub,cwd=actual,tool=compiler)
+        assert 'up to date:' not in changed.stderr,changed.stderr
+        assert bundled.read_bytes()!=old_bundle
+        assert bundled.read_bytes().startswith(stub.read_bytes())
+        output=subprocess.run([str(bundled)],text=True,capture_output=True,check=True)
+        assert output.stdout=='43\n' and not output.stderr,output
+        assert 'up to date:' in run('build','--interpreter',stub,cwd=actual,tool=compiler).stderr
+        previous=bundled.read_bytes()
+        rejected=run('build','--interpreter',bundled,cwd=actual,tool=compiler,status=2)
+        assert 'output would overwrite a consumed build input' in rejected.stderr,rejected.stderr
+        assert bundled.read_bytes()==previous
+
+        # A separate NIL build has distinct output/state and no embedded-stub
+        # dependency. It neither replaces the bundle nor borrows its cache hit.
+        old_bundle=bundled.read_bytes()
+        loose=run('build','--no-bundle',cwd=actual,tool=compiler)
+        assert 'up to date:' not in loose.stderr,loose.stderr
+        assert (actual/'build/real.nil').is_file() and bundled.read_bytes()==old_bundle
+        assert 'up to date:' in run('build','--no-bundle',cwd=actual,tool=compiler).stderr
+        output=subprocess.run([str(interpreter),str(actual/'build/real.nil')],
+                              text=True,capture_output=True,check=True)
+        assert output.stdout=='43\n' and not output.stderr,output
     print(f'nilbuild: {checks} format, incremental, parallel, dependency and failure checks passed')
 
 

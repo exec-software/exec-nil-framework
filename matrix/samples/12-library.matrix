@@ -1,7 +1,13 @@
 !!! 12-library.matrix
 !!! A library (Ny package) groups related books.
+!!!
+!!! The cited book must exist. This page cited `tour.billing` as well, and no
+!!! book of that name exists anywhere in the repository -- it compiled only
+!!! because an unresolved import was silently dropped, which is the defect
+!!! NIL0003 now reports in an ordinary compile. One book is enough to show
+!!! what a library does, and `tour.pricing` is a book the corpus really has
+!!! (11-books-pricing.matrix), wired in as a companion.
 
 library tour.application
 
-cite everything from tour.billing
 cite everything from tour.pricing

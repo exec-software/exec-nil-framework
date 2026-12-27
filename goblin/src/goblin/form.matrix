@@ -1,0 +1,80 @@
+!!! goblin.form — the arena as canonical text.
+!!!
+!!! ADR 0010 requires a deterministic machine form: "a canonical JSON encoding
+!!! of explicitly tagged AST nodes", with an eventual compact wire encoding
+!!! that round-trips the same logical tree.  This is not that encoding yet and
+!!! does not claim to be.  It is the tagged s-expression the tests compare
+!!! against, and it is deterministic in the sense that matters today: the same
+!!! tree always renders to the same bytes, so two programs are the same
+!!! program when their renderings match.
+!!!
+!!! Writing it now rather than with the encoder is deliberate.  A parser whose
+!!! output can only be inspected by walking records by hand is a parser whose
+!!! tests check one field at a time and miss the shape entirely.
+!!!
+!!! Copyright MMVIII - MMXXVI Execute Software.  All rights reserved.
+
+book goblin.form
+
+read nil.std.core
+read nil.std.text
+read everything from goblin.ast
+
+
+!!! --- Render one node and everything under it.
+!!!
+!!! (kind content child child ...) with content omitted when it is empty, so
+!!! `(program (let x (int 1)))` rather than `(program "" (let "x" (int "1")))`.
+!!! The quieter form is the one a failing test is read in.
+
+public render receives nodes as array of node, which as number returns text begin paragraph
+    when which is less than 0 then
+        give "(!missing)"
+    end when
+    when which is greater than ((the length of nodes) minus 1) then
+        give "(!missing)"
+    end when
+    value one-node is nodes at which
+    variable out as text is "(" plus one-node.kind
+    when not (one-node.content equals "") then
+        set out to out plus " " plus (quoted with raw being one-node.content)
+    end when
+    repeat for each kid in one-node.children
+        set out to out plus " " plus (render with nodes being nodes, which being kid)
+    end repeat
+    give out plus ")"
+end paragraph
+
+
+!!! --- A payload, spelled so the rendering stays unambiguous.
+!!!
+!!! A node's content can hold a newline, a bracket or a quote, and a renderer
+!!! that drops them raw produces text that cannot be told apart from the tree
+!!! structure around it.  Control bytes are named, not echoed, for the same
+!!! reason the lexer names them: a rendering is read in a terminal.
+
+quoted receives raw as text returns text begin paragraph
+    variable out as text is ""
+    value total is nil.std.text::length with s being raw
+    variable offset as number is 0
+    repeat while offset is less than total
+        value code is byte_at with s being raw, index being offset
+        when code equals 10 then
+            set out to out plus "\n"
+        otherwise when code equals 13 then
+            set out to out plus "\r"
+        otherwise when code equals 9 then
+            set out to out plus "\t"
+        otherwise when code equals 34 then
+            set out to out plus "\" plus quote
+        otherwise when code equals 92 then
+            set out to out plus "\\"
+        otherwise when code is less than 32 or code equals 127 then
+            set out to out plus "\x" plus (code becomes text) plus ";"
+        otherwise
+            set out to out plus (from_byte with code being code)
+        end when
+        set offset to offset plus 1
+    end repeat
+    give quote plus out plus quote
+end paragraph

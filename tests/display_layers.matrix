@@ -1,0 +1,38 @@
+!!! Matrix number must carry 64-bit provider handles through both layer calls.
+book tests.display-layers
+read nil.std.core.result
+
+note intrinsic "display.v1.open_session"
+dp-open-session receives path as text returns Result of number, text
+note intrinsic "display.v1.output_at"
+dp-output-at receives session as number, index as number returns Result of number, text
+note intrinsic "display.v1.begin_frame"
+dp-begin-frame receives output as number returns Result of number, text
+note intrinsic "display.v1.save_layer"
+dp-save-layer receives frame as number returns Result of number, text
+note intrinsic "display.v1.begin_layer"
+dp-begin-layer receives output as number, layer as number returns Result of number, text
+note intrinsic "display.v1.submit_frame"
+dp-submit-frame receives frame as number returns Result of number, text
+note intrinsic "display.v1.close_session"
+dp-close-session receives session as number returns Result of number, text
+
+checked receives outcome as Result of number, text returns number begin paragraph
+    consider outcome
+        when Result.Ok holding handle then give handle
+        when Result.Error holding failure then evaluate panic with failure
+    end consider
+end paragraph
+
+main returns override integer begin paragraph
+    value session is checked with (dp-open-session with "LAYER_PROVIDER")
+    value screen is checked with (dp-output-at with session, 2)
+    value frame is checked with (dp-begin-frame with screen)
+    value layer is checked with (dp-save-layer with frame)
+    evaluate checked with (dp-submit-frame with frame)
+    value restored is checked with (dp-begin-layer with screen, layer)
+    evaluate checked with (dp-submit-frame with restored)
+    evaluate checked with (dp-close-session with session)
+    say "checked Matrix layers"
+    give 0
+end paragraph

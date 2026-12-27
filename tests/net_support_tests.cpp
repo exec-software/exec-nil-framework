@@ -166,31 +166,22 @@ void nonblocking_connect() {
   Socket server(accepted.descriptor);
   require(net::read_some(client.value, 1).would_block, "connected socket remains nonblocking");
 
-  Socket bound(::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP));
-  require(bound.value != net::invalid_socket, "open refusal probe");
-  sockaddr_in address{};
-  address.sin_family = AF_INET;
-  address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-  require(::bind(bound.value, reinterpret_cast<const sockaddr *>(&address), sizeof(address)) == 0,
-          "bind without listening for deterministic refusal");
-#if defined(_WIN32)
-  int size = sizeof(address);
-#else
-  socklen_t size = sizeof(address);
-#endif
-  require(::getsockname(bound.value, reinterpret_cast<sockaddr *>(&address), &size) == 0,
-          "read refusal probe port");
-  const auto refused = net::begin_numeric_connect("127.0.0.1", ntohs(address.sin_port));
+  // Probe a closed loopback port. A socket that is still bound but has
+  // never listened can leave the handshake pending on some host stacks.
+  const auto refused = net::begin_numeric_connect("127.0.0.1", unused_port());
   Socket refused_socket(refused.descriptor);
   if (refused.ok()) {
     progress = {};
-    const auto refusal_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    // A refused handshake may be retried by the OS before poll reports the
+    // error. Bound the whole wait without imposing a two-second TCP policy.
+    const auto refusal_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     do {
       progress = net::poll_connect(refused_socket.value);
       if (progress.complete || !progress.error.empty()) break;
       std::this_thread::sleep_for(std::chrono::milliseconds(1));
     } while (std::chrono::steady_clock::now() < refusal_deadline);
-    require(!progress.complete && !progress.error.empty(), "pending refusal reports SO_ERROR");
+    require(!progress.complete, "closed loopback port unexpectedly accepted a connection");
+    require(!progress.error.empty(), "pending refusal did not report SO_ERROR within ten seconds");
   } else {
     require(!refused.error.empty(), "immediate refusal reports an error");
   }

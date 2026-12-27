@@ -82,8 +82,14 @@ exports.run = async ({ check, workspace, taskEvidence }) => {
           phases.push({ command, milliseconds });
           console.log(`Completed ${language} ${target} project command: ${command} (${milliseconds} ms)`);
         }
-        const output = path.join(directory, "build", "hello" + (target === "vm" ? ".nil" : process.platform === "win32" ? ".exe" : ""));
-        assert.ok((await fs.stat(output)).size > 0);
+        const extension = process.platform === "win32" ? ".exe" : "";
+        const stem = target === "native" ? "hello.native" : "hello";
+        const output = path.join(directory, "build", stem + extension);
+        const artifact = await fs.stat(output);
+        assert.ok(artifact.isFile() && artifact.size > 0, output);
+        // These commands request executables. A stale VM output must never
+        // stand in for the native artifact, or a loose file for the bundle.
+        await assert.rejects(fs.stat(path.join(directory, "build", "hello.nil")), { code: "ENOENT" });
         return { target, output, phases };
       // Darwin fingerprints the complete dyld backing files in independent
       // preparation/verification phases. This group executes three real tools;

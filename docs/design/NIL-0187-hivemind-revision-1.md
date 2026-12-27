@@ -30,7 +30,7 @@ profiling. Give each measurement a separate execution identity.
 
 Hivemind stores binary declarations in `.hvb` files. Graph v1 encodes
 numbered operations and explicit effect dependencies. Tree declarations
-cover additional constructs, including [pattern matching](NIL-0039-tree-matching-constructors.md).
+cover additional constructs, including [pattern matching](NIL-0041-tree-matching-constructors.md).
 Both forms use NIL's checker, runtime and native backend. Ny and Matrix
 can inline Hivemind, and calls can cross all three language boundaries.
 The authoring API is optional when compiling existing source. Language

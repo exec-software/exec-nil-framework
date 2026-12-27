@@ -83,6 +83,11 @@ resolve to that page's declared spelling. Emitted NIL symbols preserve the
 declaration's case and replace `-` with `_`. Qualified names, imported names
 not declared on the page, and member names preserve their written case; use
 the declaration's spelling for these references. Subtraction uses `minus`.
+Local and parameter folding follows lexical scope: a later binding in another
+paragraph cannot rename an imported type or function. A local becomes visible
+after its initializer, nested bindings shadow outer ones only inside their
+block, and module declarations retain forward references. Completion uses the
+same scope at the requested source position, including partial buffers.
 Negation reads `negative offset`, with `minus offset` retained as an alias.
 An adjacent sign is also accepted on numeric literals: `-1.6`, `-1.6e-3`,
 and `-42`. The sign must touch the digits; `total - 1` is not subtraction.
@@ -153,6 +158,36 @@ call. Existing `reference to Record` types still refer to shared objects.
 See the [function reference](../docs/language-reference/functions.md#parameters)
 and [NIL-0019](../docs/design/NIL-0019-binding-reference-parameters.md) for the
 supported modes and their limits.
+
+## Record, choice and nested arrays
+
+The shared native backend supports arrays of exact declared non-class records,
+choices and nested arrays, including concrete generics with finite, supported
+schemas. Record elements retain shared mutable identity: reading or copying an
+element preserves the same record, while replacing an array slot leaves a
+previously extracted record intact. Choice values retain their variant and
+payload; contained record and array handles continue to alias the same objects.
+Nested arrays share child handles, so rows may have different lengths and edits
+to a shared row remain visible through every alias. Growth and garbage collection
+preserve those reachable values.
+
+Invalid or uninitialized raw tuple, record, choice and nested-array reads fail
+because these element types have no default value. Scalar defaults and valid-value
+out-of-bounds no-op writes retain their existing behavior; checked array operations
+make bounds explicit. Class arrays retain checked ancestor views and virtual
+dispatch; exact aggregate-reference elements share the same objects. Existing
+containers and references remain invariant. Recursive nominal schemas use
+initialized handles, empty arrays or terminating choice variants; collection
+traces reachable cycles. `override single` provides binary32 scalars and arrays
+with explicit rounding and four-byte element storage; `floating` remains binary64.
+
+The record storage contract enables record-key HashMap and record queues, and
+native HashSet/Dictionary copy checks. The enum/nested-array fixtures specify the
+additional storage behavior; this does not establish new query, collection-method
+or platform SDK qualification. See
+[checked arrays](../docs/standard-library/index.md#checked-arrays) and
+[collection storage](../docs/standard-library/index.md#collection-storage-and-lookup)
+for the focused scope and evidence.
 
 ## Switches and pattern matching
 

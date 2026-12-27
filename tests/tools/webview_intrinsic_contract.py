@@ -36,6 +36,7 @@ def main():
             'unknown': ('@intrinsic("webview.v1.unknown")\nfn provider() -> bool\n', 'Unknown WebView intrinsic'),
             'arity': (imported+'@intrinsic("webview.v1.configure")\nfn provider() -> Result<i64,text>\n', 'exact WebView ABI'),
             'width': (imported+'@intrinsic("webview.v1.show")\nfn provider(handle:i32) -> Result<i64,text>\n', 'exact WebView ABI'),
+            'mount-width': (imported+'@intrinsic("webview.v1.mount")\nfn provider(handle:i32) -> Result<i64,text>\n', 'exact WebView ABI'),
             'number-result': (imported+'@intrinsic("webview.v1.poll")\nfn provider(handle:i64) -> Result<bool,text>\n', 'exact WebView ABI'),
             'text-result': (imported+'@intrinsic("webview.v1.event_text")\nfn provider(handle:i64,field:text) -> Result<i64,text>\n', 'exact WebView ABI'),
             'error-payload': (imported+'@intrinsic("webview.v1.show")\nfn provider(handle:i64) -> Result<i64,i64>\n', 'exact WebView ABI'),
@@ -79,12 +80,18 @@ fn provider(handle:i64) -> Result<i64,text>
         source = work/'checked.ny'
         source.write_text(imported+'''@intrinsic("webview.v1.configure")
 fn configure(path:text) -> Result<i64,text>
+@intrinsic("webview.v1.mount")
+fn mount(parent:i64) -> Result<i64,text>
 @intrinsic("webview.v1.event_text")
 fn event_text(snapshot:i64,field:text) -> Result<text,text>
 fn main() -> i32
  match configure("relative-provider")
   Result.Ok(value) -> return 8
   Result.Error(message) -> println("checked WebView configuration failure")
+ end match
+ match mount(0)
+  Result.Ok(value) -> return 10
+  Result.Error(message) -> println("checked WebView mount failure")
  end match
  match event_text(0,"payload_json")
   Result.Ok(value) -> return 9
@@ -103,7 +110,7 @@ end fn
                 executable = output.with_suffix('.exe') if os.name == 'nt' and route in ('native', 'bundle') else output
                 command = [interpreter, '--no-ai', output] if route in ('text', 'binary') else [executable]
                 result = run(command)
-            assert result.stdout == 'checked WebView configuration failure\nchecked WebView event failure\n'
+            assert result.stdout == 'checked WebView configuration failure\nchecked WebView mount failure\nchecked WebView event failure\n'
             assert not result.stderr
     print(f'WebView intrinsic ABI: {checks} checks passed')
 

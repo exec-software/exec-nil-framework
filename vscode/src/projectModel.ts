@@ -15,10 +15,13 @@ export interface ProjectAnalysis {
   readonly warningsAsErrors: boolean;
 }
 
+export type ProjectEdition = "original" | "2026";
+
 export interface NilProject {
   readonly projectFile: string;
   readonly directory: string;
   readonly name: string;
+  readonly edition: ProjectEdition;
   readonly entry: string;
   readonly includePaths: readonly string[];
   readonly sdkPath?: string;
@@ -44,7 +47,7 @@ function strings(value: unknown, label: string): string[] {
 }
 
 export function parseProject(text: string, projectFile: string): NilProject {
-  const data = record(parseProjectDocument(text, projectFile), "project", ["schema", "name", "entry", "includePaths", "sdkPath", "outputDirectory", "analysis", "projectReferences"]);
+  const data = record(parseProjectDocument(text, projectFile), "project", ["schema", "name", "entry", "includePaths", "sdkPath", "outputDirectory", "analysis", "projectReferences", "edition"]);
   if (data.schema !== "nil.project.v1") throw new Error("Project schema must be 'nil.project.v1'.");
   const name = nonempty(data.name, "Project name");
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name) || Buffer.byteLength(name) > 128 || /\.(ny|matrix|mat)$/i.test(name)) {
@@ -52,6 +55,8 @@ export function parseProject(text: string, projectFile: string): NilProject {
   }
   const entry = nonempty(data.entry, "Project entry");
   if (!/\.(ny|matrix|mat)$/i.test(entry)) throw new Error("Project entry must be a Ny (.ny) or Matrix (.matrix, .mat) source file.");
+  const edition = data.edition === undefined ? "original" : nonempty(data.edition, "Project edition");
+  if (edition !== "original" && edition !== "2026") throw new Error("Project edition must be 'original' or '2026'; omit it to retain original semantics.");
   const file = path.resolve(projectFile);
   const directory = path.dirname(file);
   const resolve = (value: unknown, label: string) => path.resolve(directory, nonempty(value, label));
@@ -64,7 +69,7 @@ export function parseProject(text: string, projectFile: string): NilProject {
   const projectReferences = (data.projectReferences === undefined ? [] : strings(data.projectReferences, "projectReferences")).map(reference => path.resolve(directory, reference));
   if (new Set(projectReferences).size !== projectReferences.length) throw new Error("projectReferences must contain distinct project paths.");
   return {
-    projectFile: file, directory, name, entry: path.resolve(directory, entry),
+    projectFile: file, directory, name, edition, entry: path.resolve(directory, entry),
     includePaths: [...new Set([directory, ...(data.includePaths === undefined ? [] : strings(data.includePaths, "includePaths").map(root => path.resolve(directory, root)))])],
     ...(data.sdkPath === undefined ? {} : { sdkPath: resolve(data.sdkPath, "sdkPath") }),
     outputDirectory: data.outputDirectory === undefined ? path.join(directory, "build") : resolve(data.outputDirectory, "outputDirectory"),
@@ -115,11 +120,19 @@ export function readProject(file: string): NilProject {
 export type ProjectAction = "check" | "build" | "run";
 export type ProjectTarget = "vm" | "native";
 
+export function projectNeedsInterpreter(action: ProjectAction, target: ProjectTarget, noBundle = false): boolean {
+  return target === "vm" && (action === "run" || (action === "build" && !noBundle));
+}
+
 export function projectInvocation(options: {
   builder: string; projectFile: string; action: ProjectAction; target: ProjectTarget;
-  sdkPath?: string; compiler: string; interpreter?: string; programArgs?: readonly string[];
+  sdkPath?: string; compiler: string; interpreter?: string; programArgs?: readonly string[]; noBundle?: boolean;
 }): ToolInvocation {
+  if (options.noBundle && (options.target !== "vm" || options.action === "check")) {
+    throw new Error("Loose NIL requires an interpreted project build or run.");
+  }
   const args = [options.action, "--project", options.projectFile, "--target", options.target];
+  if (options.noBundle) args.push("--no-bundle");
   if (options.sdkPath) args.push("--sdk", options.sdkPath);
   args.push("--compiler", options.compiler);
   if (options.interpreter) args.push("--interpreter", options.interpreter);

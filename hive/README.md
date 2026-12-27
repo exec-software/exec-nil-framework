@@ -208,7 +208,7 @@ Tree constructors also include `fn`, `named`, `query`, `tuple_`, `unpack`,
 `interpolate`, `asm`, `annotation`, and `ensures`. Structural matching has
 `match` and `switch` as expressions, `match_stmt` and `switch_stmt` as
 statements, and `case`, `pattern`, `guard` and `stop` for their parts
-([NIL-0039](../docs/design/NIL-0039-tree-matching-constructors.md)). A match
+([NIL-0041](../docs/design/NIL-0041-tree-matching-constructors.md)). A match
 or switch arm accepts an encoded node or an `Expr`; a host value still needs
 `emit`, so a literal label is never guessed at. A switch expression yields
 through `stop(value, switch=True)`, and a switch arm's `stop()` leaves the

@@ -482,6 +482,10 @@ void check_private_metadata(const fs::path &root) {
           "a 0644 file is not private");
   const auto loose_directory = root / "loose-directory";
   require(::mkdir(loose_directory.c_str(), 0755) == 0, "cannot create loose directory");
+  // The negative fixture must stay non-private even under an embedding
+  // process's restrictive umask. This changes only our newly created fixture.
+  require(::chmod(loose_directory.c_str(), 0755) == 0,
+          "cannot loosen fixture directory mode");
   verdict(ny::detail::private_directory_utf8(loose_directory.u8string()), false,
           "a 0755 directory is not private");
 
@@ -528,21 +532,79 @@ void check_private_metadata(const fs::path &root) {
                 "absent-metadata-marker");
 }
 
+void check_private_directory_umask(const fs::path &root) {
+  const auto sentinel = root / "umask-existing-file";
+  const auto existing = root / "umask-existing-directory";
+  const auto link = root / "umask-existing-link";
+  write_bytes(sentinel, "retained");
+  require(ny::detail::create_private_directory_utf8(existing.u8string()).ok,
+          "cannot create existing-directory umask control");
+  fs::create_directory_symlink(existing, link);
+
+  // Change umask only in bounded children; an embedding process's creation
+  // policy must not be changed by either the API or its regression test.
+  for (const mode_t mask : {0000, 0077, 0700, 0777}) {
+    const auto created = root / ("umask-created-" + std::to_string(mask));
+    in_bounded_child([&] {
+      ::umask(mask);
+      const auto result = ny::detail::create_private_directory_utf8(created.u8string());
+      require(::umask(mask) == mask, "private creation changed the caller's umask");
+      struct stat metadata {};
+      require(::lstat(created.c_str(), &metadata) == 0 &&
+                  S_ISDIR(metadata.st_mode) && metadata.st_uid == ::geteuid(),
+              "umask creation did not leave its owned directory");
+      const auto verdict = ny::detail::private_directory_utf8(created.u8string());
+      require(verdict.ok, "cannot inspect newly created umask directory");
+      if ((mask & 0700) == 0) {
+        require(result.ok && result.error.empty() && verdict.value &&
+                    (metadata.st_mode & 07777) == 0700,
+                "successful private creation did not have exact mode 0700");
+      } else {
+        require_error(result, created.filename().u8string());
+        require(result.error ==
+                    "file.create_private_directory: created directory is not owner-only" &&
+                    !verdict.value && (metadata.st_mode & 07777) == 0,
+                "restrictive umask was silently repaired or reported as success");
+      }
+      for (const auto &retained : {sentinel, existing, link}) {
+        const auto rejected = ny::detail::create_private_directory_utf8(retained.u8string());
+        require_error(rejected, retained.filename().u8string());
+        require(rejected.error == "file.create_private_directory: entry already exists",
+                "umask creation adopted an existing entry");
+      }
+    });
+    require(read_bytes(sentinel) == "retained" && fs::is_symlink(link),
+            "umask failure changed an existing entry");
+    struct stat retained {};
+    require(::lstat(existing.c_str(), &retained) == 0 &&
+                S_ISDIR(retained.st_mode) && (retained.st_mode & 07777) == 0700,
+            "umask failure changed an existing directory's mode");
+    // The failed directory is empty. Removing that exact fixture name needs
+    // permission on its owned parent, even when its own mode is 0000.
+    require(::rmdir(created.c_str()) == 0, "cannot remove umask fixture directory");
+  }
+}
+
 #else
-void check_unsupported_host(const fs::path &root) {
-  const auto target = root / "private-unsupported-marker";
-  require_error(ny::detail::sync_directory_utf8(root.u8string()), "private-unsupported-marker");
-  require_error(ny::detail::write_file_durable_utf8(target.u8string(), {'x'}, false), "private-unsupported-marker");
+void check_windows_host(const fs::path &root) {
+  const auto target = root / "private-windows-marker";
+  require(ny::detail::sync_directory_utf8(root.u8string()).ok, "cannot sync local NTFS directory");
+  require(ny::detail::write_file_durable_utf8(target.u8string(), {'x'}, false).ok,
+          "cannot publish durable Windows file");
+  require(read_bytes(target) == "x", "Windows durable file bytes differ");
+  const auto metadata = ny::detail::private_regular_file_utf8(target.u8string());
+  require(metadata.ok && metadata.value, "Windows publication is not private");
   FileLockRegistry registry;
-  require_error(registry.acquire(target.u8string(), true), "private-unsupported-marker");
-  require_error(registry.is_held(0), "private-unsupported-marker");
-  require_error(ny::detail::create_private_directory_utf8(target.u8string()),
-                "private-unsupported-marker");
-  require_error(ny::detail::private_regular_file_utf8(target.u8string()),
-                "private-unsupported-marker");
-  require_error(ny::detail::private_directory_utf8(target.u8string()),
-                "private-unsupported-marker");
-  require(registry.empty() && !fs::exists(target), "unsupported host mutated its namespace");
+  const auto locked = registry.acquire(target.u8string(), false);
+  require(locked.ok && registry.is_held(locked.token).value, "cannot hold private Windows file lock");
+  require(registry.release(locked.token).ok && registry.empty(), "cannot release Windows lock");
+  const auto absent = registry.is_held(0);
+  require(absent.ok && !absent.value, "unknown Windows token must have a false verdict");
+  const auto directory = root / "private-windows-directory";
+  require(ny::detail::create_private_directory_utf8(directory.u8string()).ok,
+          "cannot create private Windows directory");
+  const auto private_directory = ny::detail::private_directory_utf8(directory.u8string());
+  require(private_directory.ok && private_directory.value, "created Windows directory is not private");
 }
 #endif
 
@@ -580,8 +642,9 @@ int main() {
     check_unsafe_locks(owned.root);
     check_process_death_cleanup(owned.root);
     check_private_metadata(owned.root);
+    check_private_directory_umask(owned.root);
 #else
-    check_unsupported_host(owned.root);
+    check_windows_host(owned.root);
 #endif
     check_content_digest();
     std::cout << "durable-file-io-ok\n";
