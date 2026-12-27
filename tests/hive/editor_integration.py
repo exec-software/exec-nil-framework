@@ -11,7 +11,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from hive import Binary, Call, Rejected, Source, cell, fn, ref, show, unit
+from hive import (Binary, Call, Rejected, Source, attempt, branch, break_if, cell,
+                  fn, loop, raise_, record, ref, ret, scope, select, show, struct, unit)
 from hive.samples.generate import EXAMPLES, HERE
 
 
@@ -21,6 +22,71 @@ def fails(kind, operation):
     except kind as error:
         return error
     raise AssertionError(f"expected {kind.__name__}")
+
+
+def returns():
+    @fn
+    def answer():
+        ret(42)
+
+    @fn
+    def positive(n) -> bool:
+        branch(n > 0, lambda: ret(True), lambda: ret(False))
+
+    @fn
+    def fail() -> int:
+        raise_(struct("Fault", code=9))
+
+    @fn
+    def resolve(n):
+        def body():
+            branch(positive(n), lambda: scope(lambda: ret(n)), lambda: ret(fail()))
+        attempt(body, [("Fault", lambda f: ret(f.field("code")))])
+
+    @fn
+    def silent():
+        ret()
+
+    @fn
+    def once(n):
+        loop(lambda: branch(n > 0, lambda: ret(n)))
+
+    @fn
+    def main() -> int:
+        silent()
+        show(select(positive(1), once(answer()), 0))
+        show(select(positive(0), 0, answer()))
+        show(resolve(7))
+        show(resolve(0))
+        ret(0)
+
+    assert answer.result == resolve.result == "i32"
+    assert positive.result == "bool" and silent.result is None
+    assert bytes(answer) == bytes(fn(lambda: 42, name="answer"))
+    assert bytes(silent) == bytes(fn(lambda: None, name="silent"))
+
+    def wrong_void() -> None:
+        ret(1)
+
+    def missing() -> int:
+        branch(True, lambda: ret(1))
+
+    def mixed(n):
+        branch(n > 0, lambda: ret(), lambda: ret(n))
+
+    def incomplete(n):
+        branch(n > 0, lambda: ret(n))
+
+    def loop_fallthrough(n):
+        def tick():
+            break_if(n > 0)
+            ret(n)
+        loop(tick)
+
+    for bad in (wrong_void, missing, mixed, incomplete, loop_fallthrough):
+        error = fails(TypeError, lambda: fn(bad))
+        assert "return value" in str(error)
+    return unit(record("Fault", code="i32"), answer, positive, fail, resolve, silent, once, main)
 
 
 def main():
@@ -65,6 +131,8 @@ def main():
             execute(duplicate, expected.encode(), True)
 
         path = root / "main.hvb"
+        path.write_bytes(returns())
+        execute(path, b"42\n42\n7\n9\n", True)
         path.write_bytes(EXAMPLES["04-multiply"]())
         src = Source(path, **tools)
         assert src.functions() == [("main", 6)]

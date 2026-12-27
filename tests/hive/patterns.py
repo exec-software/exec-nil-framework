@@ -9,9 +9,9 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "hive"))
-from hvb import (Expr, block, call, case as arm, emit, field, fn, guard, let, log,
-                 match, match_stmt, module, node, pattern, ref, ret, set_, stop,
-                 switch, switch_stmt, tuple_)
+from hvb import (Expr, block, break_, call, case as arm, continue_, emit, field,
+                 fn, forever, guard, let, log, match, match_stmt, module, node,
+                 pattern, ref, ret, set_, stop, switch, switch_stmt, tuple_, when)
 
 
 def program():
@@ -40,7 +40,7 @@ def program():
         arm(emit(ref("_")), emit(-1)),
     )
     # Fall through one case. The explicit switch exit leaves the enclosing
-    # loop alive, then the original 0x23 break leaves that loop.
+    # loop alive. Skip the first pass, then leave the loop with break_.
     falling = switch_stmt(
         1,
         arm(emit(1), block(set_(total, total + 1))),
@@ -56,8 +56,9 @@ def program():
         "main", (), "i32",
         let("state", call("State::Ready", 8), "State"), enum_match,
         log(selected + 1),
-        let("total", 0, "i32", mut=True),
-        node(0x22, block(falling, set_(total, total + 4), node(0x23))),
+        let("total", -1, "i32", mut=True),
+        forever(when(total < 0, set_(total, 0), continue_()),
+                falling, set_(total, total + 4), break_()),
         log(total),
         tuple_match,
         # Text "true" must retain its lexical type throughout the round trip.

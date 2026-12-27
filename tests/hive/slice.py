@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -174,7 +175,38 @@ def main():
         assert src.listing("main", limit=99) == full
         # The command and the API report one listing, not two shapes.
         assert cli_at("add_two") == listed and cli_at("main", "--limit", "3") == bounded
-        assert cli_at()["functions"] == [list(f) for f in src.functions()]
+        functions = [list(f) for f in src.functions()]
+        assert cli_at() == {"functions": functions}
+        assert cli_at("--limit", "1") == {
+            "functions": functions[:1], "total": len(functions), "truncated": True}
+        assert cli_at("--skip", "1", "--limit", "2") == {
+            "functions": functions[1:], "total": len(functions), "truncated": False}
+        assert cli_at("main", "--limit", "0") == {
+            "function": "main", "nodes": [], "total": 13, "truncated": True}
+        # Row two follows a large, sparse ID. A page must not decode the
+        # skipped prefix or the tail, and pages must reassemble exactly.
+        with patch.object(src, "_details", wraps=src._details) as details:
+            middle = src.listing("main", skip=2, limit=3)
+            assert details.call_count == 3
+        assert middle == cli_at("main", "--skip", "2", "--limit", "3")
+        assert middle["nodes"] == full["nodes"][2:5] and middle["truncated"]
+        pages = [src.listing("main", skip=i, limit=4) for i in range(0, 13, 4)]
+        assert [row for page in pages for row in page["nodes"]] == full["nodes"]
+        assert [page["truncated"] for page in pages] == [True, True, True, False]
+        end = src.listing("main", skip=99)
+        assert end["nodes"] == [] and end["total"] == 13 and not end["truncated"]
+        for invalid in (-1, True, 1.5):
+            fails(ValueError, lambda: src.listing("main", limit=invalid))
+            fails(ValueError, lambda: src.listing(skip=invalid))
+        for option in ("--skip", "--limit"):
+            assert "nonnegative" in cli_at("main", option, "-1", status=1)["error"]
+            assert "nonnegative" in cli_at(option, "-1", status=1)["error"]
+        for args in (("--offset", "0", "--limit", "1"), ("--line", "1", "--skip", "1"),
+                     ("main", "7", "--skip", "2"), ("main", "7", "--slice", "up", "--skip", "1"),
+                     ("--diff", path, "--skip", "1")):
+            error = run(sys.executable, "-B", "-m", "hive", path, *args, status=2,
+                        env=dict(os.environ, PYTHONPATH=str(ROOT)))
+            assert b"listing" in error
         # Three uses of one value must also honor the independent edge cap.
         repeated = src.slice("main", 12, limit=2)
         assert repeated["nodes"] == [[12, "select"], [4, "bool", False]]

@@ -1,4 +1,4 @@
-# Hivemind
+# Hivemind Revision 1
 
 Hivemind is a binary source frontend for NIL. A module is a stream of
 declarations in a `.hvb` file. A function can contain a graph of numbered
@@ -10,6 +10,11 @@ The graph preserves those identities. A client can ask who uses a value,
 read a compact slice of a live frame, or insert a computation on one
 input without reconstructing the surrounding source. The on-disk file
 contains data and operations. The Python API is one optional producer.
+
+`python3 -m hive --version` reports the language revision and graph encoding
+as JSON. In Python use `hive.REVISION` and `hive.GRAPH_VERSION`. Revision 1
+keeps the existing graph v1 format. The framework and the SDK build have
+their own version identifiers.
 
 ## Author a function
 
@@ -59,14 +64,38 @@ bodies are callbacks to `branch(test, yes, no)` and `loop(body)`.
 A symbolic value cannot be a Python condition. `select` takes two already
 computed values. Use `choose(test, yes_fn, no_fn)` for lazy evaluation.
 Both callbacks are traced, then NIL evaluates only the selected arm.
-No graph operator short-circuits. Every operand is a binding the graph has
-already evaluated, so `&&` and `||` are rejected in a graph body rather than
-quietly evaluating a guarded operand: a comparison whose operand can fault,
-such as `x != 0 && 100 / x > 0`, divides before the test is consulted. Write
-`select(test, yes, no)` for a strict boolean, or `choose` to keep the operand
-inside the arm that needs it. The tree operators still short-circuit.
-Use `ret(value)` for an early return in a statement branch. Each arm of
-a choice must yield one result. Its local IDs stay inside that arm.
+
+Use `all_of` and `any_of` for short-circuit conditions. Pass the first
+condition as a value and each later condition as a zero-argument builder.
+Keep the work you want to skip inside that builder.
+
+```python
+from hive import all_of, any_of, fn
+
+@fn
+def in_range(x) -> bool:
+    return all_of(x != 0, lambda: 100 // x > 1, lambda: x < 30)
+
+@fn
+def zero_or_negative_quotient(x) -> bool:
+    return any_of(x == 0, lambda: 100 // x < 0)
+```
+
+At zero neither division runs. NIL evaluates terms from left to right,
+stopping at the first false term for `all_of` or true term for `any_of`.
+Python traces all builders once. NIL checks every term, including skipped
+ones. A value computed before the helper is already evaluated, even if a
+later callback returns it. The same helpers work on `Graph` instances.
+They emit ordinary graph v1 choices. Binary graph operators `&&` and `||`
+remain invalid because both inputs would already have run.
+
+Use `ret(value)` for an early return in a statement branch or as the last
+operation of an `@fn` body. For example, `ret(42)` and `return 42` emit
+the same graph. A function whose branches all return a value needs no
+extra return. Declare other result types explicitly, such as `-> bool`.
+Each arm of a choice must yield one result. Its local IDs stay inside that
+arm. Tree builders can use `hive.hvb.forever(*statements)`, `break_()`
+and `continue_()` for unconditional loops and loop control.
 
 ```python
 from hive import alloc, cell, fn, free, ref, show, unit
@@ -280,7 +309,15 @@ targets without a query for each node.
 ```sh
 python3 -m hive hive/samples/05-points.hvb
 python3 -m hive hive/samples/05-points.hvb main --limit 12
+python3 -m hive hive/samples/05-points.hvb main --skip 12 --limit 12
 ```
+
+Page through a module's functions or a function's nodes with `--skip N` and
+`--limit N`. Both take nonnegative row counts. Pass `--limit 0` to ask for
+just the total. In Python use `source.listing(limit=4)` for the module or
+`source.listing("main", skip=12, limit=12)` for a function. On the same
+snapshot, advance by the number of rows returned while `truncated` is true.
+Node IDs can arrive out of order. Start over after editing the source.
 
 A slice returns `[id, op, optional_detail]` rows and `[from, to, slot]`
 edges. Numeric slots index the encoded, nonzero data operands from zero.
@@ -324,6 +361,216 @@ operations, use `src.rewire("main", 3, 1, 1)`.
 The Stillwater experiment in `samples/island.py` uses the renderer's
 existing distance function to change a single edge shared by terrain
 and reflections.
+
+## Profile graph nodes
+
+`nilprofile` runs one trusted program in a separate NIL VM and writes a
+ranked JSON report to standard output. It uses the SDK's `hive.zip` and
+Python 3.8 or later on PATH. Use a new name for the full capture.
+
+```sh
+nilprofile demo.hvb --limit 5 --save run.json
+nilprofile --read run.json --sort allocated --limit 5
+nilprofile --read run.json --sort errors
+nilprofile --read run.json --sort calls
+nilprofile --read run.json --by-target
+nilprofile --read run.json --function polynomial --sort instructions
+```
+
+The first command executes the program. The others only read the
+capture. They need no source files or running VM. Pass `-I DIR` for imports,
+`--timeout 60` for a deadline in seconds per compile or run (default 180),
+and program arguments after `--`. Programs read EOF on standard input.
+Their output is discarded, and other effects such as file writes still
+occur. Use a private folder for saved profiles. They include file paths,
+function names and call targets. They omit application output, arguments,
+literal payloads, local values and fault messages. Capture files are
+limited to 64 MiB. The tool refuses to overwrite an existing report.
+
+A Hivemind location is `file`, `function`, `id` and `op`. Use the same
+function and ID with `python3 -m hive FILE FUNCTION ID --slice up` to
+inspect its inputs. Ny and Matrix locations retain their source file and
+line. Inline Hivemind keeps the graph file and node ID. Generated work
+without a source file appears as `<vm>`. Check `unresolved_graphs` for
+graphs that changed during capture or could not be indexed. Use
+`--graph-only` to show just resolved nodes.
+
+| Sort key | What the profiler counts |
+| --- | --- |
+| `time` | Elapsed nanoseconds between VM instruction boundaries. Includes blocking calls, scheduling and instrumentation. Excludes compilation. |
+| `instructions` | Executed VM instructions attributed to the site. One graph operation can lower to several instructions. |
+| `calls` | VM dispatches of `CALL`, `CALL_METHOD` and `INTEROP_CALL` at the caller, including attempts that fail. Dedicated intrinsics have separate instructions. |
+| `allocated`, `objects` | Cumulative logical allocation bytes or object count at the allocating site. |
+| `live`, `peak` | Logical bytes still held before teardown or the maximum held. A retained allocation alone does not establish a leak. |
+| `errors` | Raise events plus explicit rethrows plus terminal VM errors. One fault can produce several events. |
+| `raises`, `rethrows` | Source raises or rethrows separately, including handled faults. |
+
+The default limit is 10 rows. Choose 1 through 128. Memory and error
+rankings omit sites with zero activity. `total` counts matching locations,
+`truncated` signals more matches and `totals` covers the entire run.
+In timed mode, `untimed_instructions` counts the last dispatch when its interval would
+also include teardown and writing the memory report. Times are exclusive
+to the VM location being executed, so callees get their own time.
+
+Aperture tracks typed arrays, raw buffers and iterator payloads in the
+first opted-in VM. Runtime metadata, strings, allocator overhead, parallel
+workers and external libraries fall outside that measurement. Check
+`memory.site_limit_reached` at 4,096 distinct allocation sites and
+`memory.excluded_sessions` for other sessions. When several allocation
+kinds share a site and peak at different times, `peak_bytes` is the lower
+bound and `peak_upper_bytes` is the upper bound. The overall peak comes
+directly from Aperture.
+
+The CLI exits 0 for a successful program and 1 for a nonzero guest exit,
+an unhandled fault or a terminal VM error. Either produces a report.
+`status` is `completed`, `fault` or `error`, and `exit_code` records the
+guest result. Invalid options, compilation failures and capture errors
+exit 2 with a diagnostic on standard error. Offline reads preserve the
+reported program status.
+
+The Python API returns the complete capture for reuse in memory.
+
+```python
+from hive.profile import capture, rank
+
+run = capture("demo.hvb")
+slowest = rank(run, sort="time", graph_only=True, limit=3)
+allocations = rank(run, sort="allocated", limit=3)
+faults = rank(run, sort="errors", limit=3)
+```
+
+### Measure work without a clock at every instruction
+
+Use counts-only profiling for repeated edits or CI checks on instruction,
+call, allocation and fault counts. The default timed mode remains useful
+when a few expensive calls dominate the run.
+
+```sh
+nilprofile demo.hvb --counts-only --save work.json
+nilprofile --read work.json --sort calls
+python3 -m hive.live demo.hvb --counts-only
+```
+
+Use `capture("demo.hvb", counts_only=True)` in Python. For live work, set
+`profile="counts"` on `LiveBuffer` or `LiveSession`, including Djinn sessions.
+Counts-only reports have `timing: false`, omit `ns` everywhere and count
+all recorded instructions as untimed. They rank by instruction count by
+default. Time rankings and time comparisons require timing in every input.
+You can still compare counts with existing timed captures.
+
+### Share aggregate measurements
+
+```sh
+nilprofile --read work.json --summary --save totals.json
+nilprofile demo.hvb --counts-only --summary
+```
+
+The first command works offline. Both commands print a
+`nil.profile-summary.v1` object. With `--summary`, the saved JSON contains
+the same object. It includes the capture format, completion status, timing
+and truncation flags, untimed instruction count and measured totals. It
+omits source sites, names, paths, process and run identifiers, guest exit
+code and unknown fields. The CLI still exits 1 for a failed guest.
+Truncation means the live site limit or an incomplete measurement was
+reported, or the standalone memory site limit was reached.
+
+In Python, use `hive.profile.summary(vm.profile)` or
+`hive.profile.save_summary("totals.json", vm.profile)`. Keep the full
+capture private for analysis. A summary cannot be ranked, filtered or
+compared as a full capture. Measurements can still reveal workload size
+and behavior. Review them before sharing. Running a program with
+`--summary` gives it the same file access as a regular capture.
+
+### Count calls after regenerating a graph
+
+Use `--sort calls` to find hot call sites across languages. Use
+`--by-target` to group calls at named Hivemind sites even when regenerating
+a function changes its node IDs. The grouping key is the normalized target
+spelling in the source. Identically named methods and overloads share a
+bucket. Use `--function` to restrict the callers. Group totals include only
+named graph calls within the filter. Operations without a target label,
+such as a print that lowers to a VM call, appear only in site rankings.
+
+```sh
+nilprofile --read after.json --compare before.json --by-target
+```
+
+In Python, use `hive.profile.call_targets(after, before=before)` or omit
+`before` to rank a single capture. Differences are ordered by magnitude.
+The target view requires complete captures with resolved graphs. Older
+v1 captures remain readable for the metrics they recorded. Requesting
+call counts on such a capture asks for a new measurement.
+
+### Compare live frames
+
+Pass `profile=True` to `LiveBuffer` or `LiveSession` on POSIX, including a
+Djinn project session. The VM measures one run at a time. At each
+`waiting` event, `vm.profile` holds the complete report for that process,
+generation and run. Saving an invalid edit leaves the last report intact.
+A new accepted image discards any unfinished interval. A frame that terminates
+before reaching a waiting point has no report. Use a standalone capture to
+investigate terminal errors, retained memory or peak allocation.
+
+This example assumes the `demo.hvb` from the first section. It warms up
+the VM, changes one coefficient and compares the two runs. The result
+changes but the number of instructions should remain the same.
+
+```python
+from pathlib import Path
+from hive import LiveBuffer
+from hive.profile import compare, rank, save
+
+with LiveBuffer("demo.hvb", {"demo.hvb": Path("demo.hvb").read_bytes()},
+                profile=True) as live:
+    live.wait()
+    live.vm.rerun()
+    before = live.vm.profile
+    candidate = live.source("demo.hvb").edit("polynomial", {2: 9})
+    live.push("demo.hvb", candidate)
+    after = live.vm.profile
+    print(rank(after, sort="time", graph_only=True, limit=3))
+    print(compare(before, after, sort="instructions"))
+    save("before.json", before)
+    save("after.json", after)
+```
+
+```sh
+nilprofile --read after.json --compare before.json --sort instructions --limit 5
+nilprofile --read after.json --compare before.json --sort allocated
+python3 -m hive.live demo.hvb --profile --limit 5
+```
+
+The last command starts a watcher. Its waiting events include a bounded
+time ranking. In the Python API, use `rank(vm.profile, sort="errors")` to
+find handled raises and rethrows. Live allocation counts include new
+logical heap blocks and positive array growth. Retained blocks from an
+earlier run incur no new charge. Timing excludes host waits, probes and
+control traffic. The last instruction of a normal return is counted but
+untimed. A cold start can also include VM entry work and initialization.
+Treat timing as instrumented elapsed time. For repeatable comparisons
+prefer warm frames and instruction counts.
+
+The live meter tracks at most 16,384 source locations and 1 MiB of distinct
+source paths. When `truncated` is true in a full frame, its totals describe
+only recorded sites. Comparison requires two complete, resolved captures of
+the same kind. It pairs graph nodes by relative file, function and ID,
+ignoring byte positions. Use related revisions that preserve IDs. Newly
+executed or absent sites count as zero on the missing side. The change
+list omits equal costs and sorts by absolute difference. A positive
+`delta` means the newer run used more. Top-level values include the whole
+run, even with a function filter. Ny, Matrix and generated line locations
+contribute to those totals only. Peak comparisons require exact site peaks.
+
+The [Stillwater example](samples/profile_stillwater.py) applies this loop
+to a real scene. It writes horizontal spans eight pixels at a time, verifies
+the image digest and freezes the edited sources only after the work drops
+without additional allocations.
+
+The [Stillwater benchmark](samples/benchmark_stillwater.py) compares the
+overhead of timed and counts-only profiling. Pass the bundled Stillwater
+`code/terrain` directory and `--repetitions 4`. It warms two live VMs,
+alternates their order and checks the rendered image, probe and per-site
+counters before reporting wall time and, on Linux, VM CPU time.
 
 ## Wire contract
 

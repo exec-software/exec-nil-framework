@@ -4,6 +4,8 @@
 #ifndef _WIN32
 #include "nil_loader.hpp"
 #include "live_controls.hpp"
+#include "live_profile.hpp"
+#include <memory>
 #include "codegen.hpp"
 #include <type_traits>
 #include "builtin_call.hpp"
@@ -23,6 +25,7 @@
 namespace ny_live {
 class Session {
   using Json = nil::detail::json;
+  std::unique_ptr<FrameProfile> profile_;
   int fd_;
   bool cooperative_ = false, stopped_ = false;
   std::int32_t delivered_ = 0;
@@ -377,7 +380,12 @@ class Session {
     file_ = std::move(file);
     line_ = static_cast<int>(line);
     sampled_ = false;
+    if (profile_) profile_->reset(vm);
     if (initial) {
+      if (profile_) {
+        info.object["live_profile"] = Json::flag(true);
+        if (!profile_->timing()) info.object["live_timing"] = Json::flag(false);
+      }
       info.object["live_state"] = Json::flag(true);
 #ifdef __linux__
       info.object["live_ui"] = Json::flag(true);
@@ -391,6 +399,13 @@ class Session {
   void wait(ny::VM &vm, Json info = Json::map()) {
     const auto previous = vm.liveGeneration();
     const auto run = vm.liveRun();
+    if (profile_) {
+      profile_->publish(vm, [&](const char *event, Json data) {
+        send_event(vm, event, std::move(data));
+        return !stopped_;
+      });
+      if (stopped_) return;
+    }
     send_event(vm, "waiting", std::move(info));
     while (!stopped_ && previous == vm.liveGeneration() && run == vm.liveRun()) {
 #ifdef __linux__
@@ -428,7 +443,7 @@ class Session {
   }
 
 public:
-  Session(int fd, ny::VM &vm) : fd_(fd) {
+  Session(int fd, ny::VM &vm, ProfileMode profile = ProfileMode::off) : fd_(fd) {
     sockaddr_storage addr{};
     socklen_t len = sizeof(addr);
     int kind = 0;
@@ -446,7 +461,8 @@ public:
                              "__nil_live_is_enabled"})
       if (vm.hasFunction(name)) throw std::runtime_error("reserved live function name");
     cooperative_ = cooperative(vm.getProgram());
-    vm.beginLiveSession();
+    if (profile != ProfileMode::off) profile_ = std::make_unique<FrameProfile>(profile);
+    vm.beginLiveSession(profile_ != nullptr);
     packet(vm, Phase::startup);
     if (stopped_) throw std::runtime_error("live launcher disconnected during startup");
   }
@@ -464,6 +480,7 @@ public:
   }
   void boundary(ny::VM &vm) {
     if (stopped_ || vm.getPC() >= vm.getProgram().size()) return;
+    if (profile_) profile_->finish(vm);
     if (cooperative_) {
       if (point(vm.getProgram()[vm.getPC()])) {
         std::cout.flush();
@@ -477,7 +494,10 @@ public:
       pollfd event{fd_, POLLIN, 0};
       if (poll(&event, 1, 0) > 0) packet(vm, Phase::polling);
     }
-    if (!stopped_) probe(vm);
+    if (!stopped_) {
+      probe(vm);
+      if (profile_ && !stopped_) profile_->start(vm);
+    }
   }
 };
 } // namespace ny_live

@@ -48,11 +48,12 @@ def compile_image(args, source, program):
 
 
 @contextmanager
-def session(args, image, expected, startup=STOP, *, stop=STOP):
+def session(args, image, expected, startup=STOP, *, stop=STOP, profile=False):
     parent, child = socket.socketpair()
     with parent, child, parent.makefile("rb") as events:
         parent.settimeout(15)
-        with subprocess.Popen([args.interpreter, "--live-fd", str(child.fileno()),
+        mode = ["--live-profile"] if profile else []
+        with subprocess.Popen([args.interpreter, *mode, "--live-fd", str(child.fileno()),
                                image, "--", "original"], cwd=image.parent,
                               pass_fds=(child.fileno(),), stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE) as vm:
@@ -282,6 +283,32 @@ end fn
         event("waiting")
 
 
+def profile_wire(args, root):
+    # Exercise the transport limit without needing a huge graph or a long loop.
+    source = root / "many.nil"
+    source.write_text("# NIL Textual Module\nmodule root\nfunction main -> i32:\n" +
+                      "".join(f"    PUSH_CONST   0  ; line {i}\n    STORE_LOCAL  tmp  ; line {i}\n"
+                              for i in range(1, 16501)) +
+                      "    PUSH_CONST   0  ; line 1\n    RET  ; line 1\nend function\n")
+    with session(args, source, b"", profile=True) as (_, event):
+        assert event("ready")["live_profile"] is True
+        seen = set()
+        retained_calls = 0
+        for _ in range(64):
+            chunk = event("profile_chunk")
+            assert len(chunk["rows"]) == 256
+            assert len(chunk["calls"]) == 256
+            for row, calls in zip(chunk["rows"], chunk["calls"]):
+                assert len(row) == 7 and all(type(n) is int and n >= 0 for n in row)
+                assert type(calls) is int and 0 <= calls <= row[2]
+                retained_calls += calls
+                seen.add((chunk["file"], row[0]))
+        assert len(seen) == 16384
+        end = event("profile_end")
+        assert end["truncated"] is True and end["calls"] == retained_calls
+        event("waiting")
+
+
 def main():
     parser = argparse.ArgumentParser()
     for name in ("compiler", "interpreter"):
@@ -295,6 +322,7 @@ def main():
         state_wire(args, root)
         cooperative(args, root)
         polling(args, root)
+        profile_wire(args, root)
 
 
 if __name__ == "__main__":

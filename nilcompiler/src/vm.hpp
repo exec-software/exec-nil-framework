@@ -330,8 +330,21 @@ public:
   // Owner-thread only, at a control callback boundary. Rejecting a candidate
   // leaves every observable part of the current VM unchanged.
   bool dispatchingFault() const { return pending_fault_.has_value(); }
-  void beginLiveSession() { live_generation_ = live_run_ = 1; }
-  void endLiveSession() { live_generation_ = live_run_ = 0; }
+  struct LiveAllocations {
+    std::uint64_t bytes = 0, objects = 0;
+  };
+  // Monotonic, owner-thread counters. Their differences describe allocation
+  // work during an instruction, including growth of older arrays.
+  LiveAllocations liveAllocations() const { return live_allocations_; }
+  void beginLiveSession(bool profile = false) {
+    live_generation_ = live_run_ = 1;
+    live_allocations_ = {};
+    live_profile_ = profile;
+  }
+  void endLiveSession() {
+    live_generation_ = live_run_ = 0;
+    live_profile_ = false;
+  }
   std::int32_t liveGeneration() const { return live_generation_; }
   std::int32_t liveRun() const { return live_run_; }
   struct LiveMigration {
@@ -546,6 +559,8 @@ private:
   std::uint64_t checkpoint_generation_ = 0;
   std::int32_t live_generation_ = 0;
   std::int32_t live_run_ = 0;
+  bool live_profile_ = false;
+  LiveAllocations live_allocations_;
   LiveMigration stageLiveGlobals(VM &staged) const;
   bool liveMainReturned() const;
   size_t liveMainStart() const;

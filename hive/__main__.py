@@ -5,11 +5,15 @@ import json
 from pathlib import Path
 import sys
 
+from . import GRAPH_VERSION, REVISION
 from .editor import Binary, Call, Rejected, Source
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--version", action="version", version=json.dumps({
+        "language": "Hivemind", "revision": REVISION, "graph_version": GRAPH_VERSION,
+        "extension": ".hvb"}, separators=(",", ":")))
     parser.add_argument("path", type=Path)
     parser.add_argument("function", nargs="?")
     parser.add_argument("id", nargs="?", type=int)
@@ -29,7 +33,8 @@ def main():
                          help="trace dependencies (up) or consumers (down)")
     parser.add_argument("--effects", action="store_true", help="include effect edges in the slice")
     parser.add_argument("--limit", type=int,
-                        help="cap listed nodes, change records, or slice nodes and edges")
+                        help="cap listed functions or nodes, change records, or slice nodes and edges")
+    parser.add_argument("--skip", type=int, help="skip this many rows in a module or function listing")
     publish = parser.add_mutually_exclusive_group()
     publish.add_argument("-o", type=Path, help="write a new sibling .hvb file")
     publish.add_argument("--apply", action="store_true", help="publish the checked edit in place")
@@ -46,8 +51,11 @@ def main():
         parser.error("--diff compares entire source files")
     if args.effects and not args.slice:
         parser.error("--effects requires --slice")
-    if args.limit is not None and not args.slice and args.diff is None and args.id is not None:
-        parser.error("--limit requires a function listing, --slice or --diff")
+    listing = not locating and args.id is None and args.diff is None and not args.slice
+    if args.skip is not None and not listing:
+        parser.error("--skip requires a module or function listing")
+    if args.limit is not None and not (listing or args.slice or args.diff is not None):
+        parser.error("--limit requires a listing, --slice or --diff")
     if (args.apply or args.o is not None) and not editing:
         parser.error("publication requires an edit")
     try:
@@ -59,10 +67,10 @@ def main():
             args.function, args.id = location["function"], location["node"]
         if args.diff is not None:
             result = source.diff(Source(args.diff), limit=32 if args.limit is None else args.limit)
-        elif args.function is None:
+        elif args.function is None and args.limit is None and args.skip is None:
             result = {"functions": source.functions()}
-        elif args.id is None:
-            result = source.listing(args.function, limit=args.limit)
+        elif listing:
+            result = source.listing(args.function, limit=args.limit, skip=args.skip or 0)
         elif args.slice:
             result = source.slice(args.function, args.id, args.slice, effects=args.effects,
                                   limit=32 if args.limit is None else args.limit)

@@ -22,6 +22,7 @@ HIVE_SOURCES = {
     "hive/hive_opcodes.def": "nilcompiler/src/hive_opcodes.def",
     "hive/hvb.py": "hive/hvb.py",
     "hive/journal.py": "hive/journal.py",
+    "hive/profile.py": "hive/profile.py",
     "hive/recover.py": "hive/recover.py",
     "hive/live.py": "hive/live.py",
     "hive/session.py": "hive/session.py",
@@ -65,14 +66,19 @@ def write_hive_zip(repo_root: Path, output_path: Path, *, check_existing: bool =
     output_path.write_bytes(payload)
 
 
-def validate_hive_zip(path: Path) -> None:
+def validate_hive_zip(path: Path, *, profiler: bool = True) -> None:
     """Check inventory, framing and CRC without extraction, imports or bytecode."""
+    # The tool inventory determines the exact archive generation. A new
+    # profiler executable must never be paired with a stale Python frontend.
+    expected = set(HIVE_SOURCES)
+    if not profiler:
+        expected.remove("hive/profile.py")
     if path.stat().st_size > _MAX_SIZE:
         raise ValueError("hive.zip exceeds the 4 MiB safety limit")
     data = path.read_bytes()
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
-            if archive.namelist() != sorted(HIVE_SOURCES):
+            if archive.namelist() != sorted(expected):
                 raise ValueError("hive.zip does not contain the expected Hivemind files")
             for info in archive.infolist():
                 if (
@@ -82,7 +88,7 @@ def validate_hive_zip(path: Path) -> None:
                     or info.file_size > len(data)
                 ):
                     raise ValueError(f"invalid hive.zip entry: {info.filename}")
-            contents = {name: archive.read(name) for name in HIVE_SOURCES}
+            contents = {name: archive.read(name) for name in expected}
     except (zipfile.BadZipFile, RuntimeError, UnicodeError, EOFError) as exc:
         raise ValueError(f"invalid hive.zip: {exc}") from exc
     if data != _archive(contents):

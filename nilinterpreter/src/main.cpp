@@ -375,6 +375,8 @@ int main(int argc, char *argv[]) {
   ny::MemoryMode memory_mode = ny::MemoryMode::UNSAFE_MANUAL;  // Default to unsafe (manual)
 #ifndef _WIN32
   int live_fd = -1;
+  using ny_live::ProfileMode;
+  auto live_profile = ProfileMode::off;
 #endif
   bool ai_mode = false;
   bool ai_wait = false;
@@ -403,6 +405,15 @@ int main(int argc, char *argv[]) {
     }
 
 #ifndef _WIN32
+    if (arg == "--live-profile" || arg == "--live-profile-counts") {
+      const auto mode = arg == "--live-profile" ? ProfileMode::timed : ProfileMode::counts;
+      if (live_profile != ProfileMode::off && live_profile != mode) {
+        std::cerr << "--live-profile and --live-profile-counts are mutually exclusive\n";
+        return 1;
+      }
+      live_profile = mode;
+      continue;
+    }
     if (arg == "--live-fd") {
       const std::string text = i + 1 < argc ? argv[++i] : "";
       int value = -1;
@@ -444,6 +455,14 @@ int main(int argc, char *argv[]) {
       return 1;
     }
   }
+
+#ifndef _WIN32
+  if (live_profile != ProfileMode::off && live_fd < 0) {
+    std::cerr << (live_profile == ProfileMode::timed ? "--live-profile" : "--live-profile-counts")
+              << " requires --live-fd\n";
+    return 1;
+  }
+#endif
 
   // Check for embedded bytecode (bundled executable).
   std::vector<char> embedded_bytecode;
@@ -548,7 +567,7 @@ int main(int argc, char *argv[]) {
       return 1;
     }
     try {
-      live = std::make_unique<ny_live::Session>(live_fd, vm);
+      live = std::make_unique<ny_live::Session>(live_fd, vm, live_profile);
       vm.setControlCallback([&](ny::VM &current) { live->boundary(current); });
     } catch (const std::exception &e) {
       std::cerr << "Live startup failed: " << e.what() << "\n";

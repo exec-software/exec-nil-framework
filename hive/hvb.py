@@ -167,6 +167,18 @@ def loop(test, *stmts):
     return node(0x20, emit(test), block(*stmts))
 
 
+def forever(*stmts):
+    return node(0x22, block(*stmts))
+
+
+def break_():
+    return node(0x23)
+
+
+def continue_():
+    return node(0x24)
+
+
 def let(name, value, kind=None, mut=False):
     decl = node(
         0x14, field(name), field(kind) if kind else b"", b"\xf0" if mut else b"", emit(value)

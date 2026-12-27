@@ -2,6 +2,7 @@
 """Regression tests for sealed SDKs with and without the Hivemind package."""
 
 import importlib.util
+import json
 import os
 import subprocess
 import sys
@@ -12,7 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
-from hive_sdk import HIVE_ARCHIVE, HIVE_SOURCES, validate_hive_zip, write_hive_zip
+from hive_sdk import HIVE_ARCHIVE, HIVE_SOURCES, _archive, validate_hive_zip, write_hive_zip
 
 spec = importlib.util.spec_from_file_location("validator", ROOT / "scripts/validate-sdk.py")
 validator = importlib.util.module_from_spec(spec)
@@ -49,6 +50,7 @@ class HivePackagingTests(unittest.TestCase):
                         "graph.py",
                         "hvb.py",
                         "journal.py",
+                        "profile.py",
                         "recover.py",
                         "live.py",
                         "session.py",
@@ -62,6 +64,14 @@ class HivePackagingTests(unittest.TestCase):
             for name, path in HIVE_SOURCES.items():
                 self.assertEqual(package.read(name), (ROOT / path).read_bytes())
 
+    def test_language_revision_outside_checkout(self):
+        write_hive_zip(ROOT, self.archive)
+        output = subprocess.check_output(
+            [sys.executable, "-S", "-m", "hive", "--version"], cwd=self.root,
+            env=dict(os.environ, PYTHONPATH=str(self.archive)), timeout=30)
+        self.assertEqual(json.loads(output), {"language": "Hivemind", "revision": 1,
+                                             "graph_version": 1, "extension": ".hvb"})
+
     def test_import_outside_checkout_without_modifying_sdk(self):
         write_hive_zip(ROOT, self.archive)
         original = self.archive.read_bytes()
@@ -73,7 +83,7 @@ class HivePackagingTests(unittest.TestCase):
         consumer = """
 from pathlib import Path
 import os, sys
-from hive import fn, kernel, unit
+from hive import all_of, any_of, fn, kernel, unit
 from hive.editor import _sdk_root
 from hive.graph import OP
 assert not sys.dont_write_bytecode
@@ -83,6 +93,10 @@ def distance(x):
     return (x < 0).select(-x, x)
 assert unit(distance) == kernel('distance', ['x'], lambda x: (x < 0).select(-x, x))
 assert unit(distance)[0] == OP['function_decl']
+@fn
+def guarded(x) -> bool:
+    return any_of(x == 0, lambda: all_of(x > 0, lambda: 100 // x > 1))
+assert unit(guarded)[0] == OP['function_decl']
 os.environ['NIL_SDK'] = str(Path.cwd())
 assert _sdk_root() == Path.cwd()
 """
@@ -129,8 +143,19 @@ assert _sdk_root() == Path.cwd()
             validator.validate_exact_layout(self.sdk, files, dirs, errors)
             return errors
 
+        profiler = self.sdk / validator.executable_name("nilprofile")
+        self.assertTrue(any("hive.zip" in error for error in check()))
+        previous = _archive({name: (ROOT / path).read_bytes() for name, path in HIVE_SOURCES.items()
+                             if name != "hive/profile.py"})
+        self.archive.write_bytes(previous)
+        self.assertTrue(any("expected Hivemind files" in error for error in check()))
+        profiler.unlink()
+        self.assertEqual(check(), [])
+        self.archive.unlink()
         self.assertEqual(check(), [])
         write_hive_zip(ROOT, self.archive)
+        self.assertTrue(any("expected Hivemind files" in error for error in check()))
+        profiler.touch(mode=0o755)
         self.assertEqual(check(), [])
         self.archive.write_bytes(b"invalid")
         self.assertTrue(any("hive.zip" in error for error in check()))

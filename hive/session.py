@@ -46,11 +46,14 @@ class LiveSession:
     read(0) is nonblocking. wait() consumes events through the next completed
     frame. The latest probe belongs to the current run. state holds the
     migration receipt from the last accepted code revision, when present.
-    Use a context manager or explicitly call close().
+    With profile=True, profile holds the last completed VM frame. Choose
+    profile="counts" to skip per-instruction clock reads. A rejected
+    edit or state inspection leaves it intact. Use a context manager or
+    explicitly call close().
     """
 
     def __init__(self, entry=None, *, project=None, djinn=None, sdk=None, source=None,
-                 probe=None, line=None, includes=(), args=(), wait_for_fix=True,
+                 probe=None, line=None, includes=(), args=(), wait_for_fix=True, profile=False,
                  cwd=None, stdin=None, stdout=None, stderr=None, _buffered=False):
         if os.name != "posix":
             raise OSError("live sessions require POSIX")
@@ -71,6 +74,11 @@ class LiveSession:
         if subprocess.PIPE in (stdin, stdout, stderr):
             raise ValueError("pass a file, inherited stream or DEVNULL, not an undrained pipe")
 
+        if type(profile) is not bool and not (type(profile) is str and profile == "counts"):
+            raise TypeError("profile must be a boolean or 'counts'")
+        self._profiling = profile
+        self._profile_rows = []
+        self.profile = None
         self.pid = self.probe = self.status = self.last = self.state = None
         self.generation = self.run = 0
         self._at_boundary = False
@@ -83,6 +91,11 @@ class LiveSession:
         if project is not None and folder.is_file():
             folder = folder.parent
         env = dict(os.environ, NIL_SDK=str(root))
+        # Djinn already transports the environment to its isolated SDK host.
+        # Consume this flag there so it cannot become an application argument.
+        env.pop("NIL_HIVE_PROFILE", None)
+        if profile:
+            env["NIL_HIVE_PROFILE"] = "counts" if profile == "counts" else "1"
         if project is None:
             package = root if (root / "hive/live.py").is_file() else root / "hive.zip"
             # The launcher runs isolated, so a wrong root only surfaces as an
@@ -174,7 +187,22 @@ class LiveSession:
             self.probe = None
         elif event.get("run", self.run) != self.run:
             raise LiveError({"message": "stale live run"})
+        if kind == "profile_rows":
+            if (not self._profiling or self._at_boundary or not event["sites"] or
+                    len(self._profile_rows) + len(event["sites"]) > 16384):
+                raise LiveError({"message": "unexpected live profile rows"})
+            self._profile_rows.extend(event["sites"])
+            return event
         if kind == "waiting":
+            if self._profiling:
+                header = event.get("profile") or {}
+                timed = self._profiling != "counts"
+                if (header.get("site_count") != len(self._profile_rows) or
+                        header.get("timing", True) is not timed or
+                        any(header.get(k) != event[k] for k in ("pid", "generation", "run"))):
+                    raise LiveError({"message": "incomplete live profile"})
+                self.profile = {**header, "sites": self._profile_rows}
+                self._profile_rows = []
             self._at_boundary = True
         elif kind in ("state_snapshot", "ui_result", "rerun_rejected", "state_rejected", "ui_rejected"):
             if self._pending != kind.split("_", 1)[0]:
@@ -205,7 +233,10 @@ class LiveSession:
             if end >= 0:
                 line = self._buffer[:end]
                 del self._buffer[:end + 1]
-                return self._record(json.loads(line))
+                event = self._record(json.loads(line))
+                if event["event"] == "profile_rows":
+                    continue
+                return event
             if not select.select([self._channel], [], [], max(0, deadline - time.monotonic()))[0]:
                 return None
             part = self._channel.recv(65536)

@@ -25,6 +25,7 @@ else:
         encoding="utf-8")
 OP = {name: int(value, 16) for name, value in
       re.findall(r"HVB\((\w+),\s*(0x[0-9a-f]+)\)", _TABLE)}
+GRAPH_VERSION = 1
 
 
 def uint(n: int) -> bytes:
@@ -74,10 +75,8 @@ class Value:
     cell: bool = False
 
     def __bool__(self):
-        # `and`, `or`, `not` and `if` all arrive here. Name the lazy form too:
-        # whoever wrote `a and b` wanted the second operand guarded, and select
-        # evaluates both. Reaching for branch alone discards the result.
-        raise TypeError("a graph value is not a host condition; use select(test, yes, no) "
+        raise TypeError("a graph value is not a host condition; use all_of(a, lambda: b) "
+                        "or any_of(a, lambda: b) to short-circuit, select(test, yes, no) "
                         "for a strict choice, choose(test, yes_fn, no_fn) to guard the arms, "
                         "or branch for a statement")
 
@@ -134,8 +133,13 @@ class Graph:
             self._header += node(OP["generic_param"], field(label), *map(field, bounds))
         self._records = bytearray()
         self._active = set()
-        self._next, self._effect, self._loops = 1, 0, 0
+        self._next, self._effect = 1, 0
+        self._loop_breaks = []
+        # A direct terminator seals this region. An exhaustive nested statement
+        # also prevents fallthrough, but low-level builders may emit a fallback.
         self._done = False
+        self._exits = False
+        self._returns_value = self._returns_void = False
         self._choosing = False
         self._fault = None
         self.args = []
@@ -191,10 +195,11 @@ class Graph:
         # 28 and 30 spell && and || but cannot short-circuit here: both operands
         # are bindings the graph has already evaluated. Refuse them by name.
         if op in (28, 30):
+            helper = "all_of" if op == 28 else "any_of"
             raise ValueError(
                 f"graph {'&&' if op == 28 else '||'} cannot short-circuit because both "
-                "operands are already-evaluated bindings; use select(test, yes, no) for "
-                "a strict boolean or choose(test, yes_fn, no_fn) to guard evaluation")
+                f"operands are already-evaluated bindings; use {helper}(a, lambda: b) "
+                "to guard evaluation or select(test, yes, no) for a strict boolean")
         return self._emit("g_binary", bytes([op]), self._use(left), self._use(right))
 
     def unary(self, op, value):
@@ -316,7 +321,9 @@ class Graph:
     def scope(self, body):
         if not callable(body):
             raise TypeError("scope requires a callable body")
-        self._emit("g_scope", self._region(body), effect=True, value=False)
+        region, exits = self._region(body)
+        self._emit("g_scope", region, effect=True, value=False)
+        self._exits |= exits
 
     def alloc(self, kind, size):
         return self._emit("g_alloc", field(kind), self._use(size), effect=True)
@@ -333,11 +340,12 @@ class Graph:
         self._emit("g_set_field", self._use(obj), field(name), self._use(v), effect=True, value=False)
 
     def _region(self, body, *, needs_yield=False, fault_type=None):
-        outer = self._records, self._active, self._effect, self._done
-        loops, choosing, fault = self._loops, self._choosing, self._fault
+        outer = self._records, self._active, self._effect, self._done, self._exits
+        loops, choosing, fault = self._loop_breaks, self._choosing, self._fault
         self._records, self._active = bytearray(), self._active.copy()
+        self._exits = False
         if needs_yield:
-            self._loops, self._choosing = 0, True
+            self._loop_breaks, self._choosing = [], True
         try:
             if fault_type is not None:
                 self._fault = self._emit("g_handler", field(fault_type), effect=True)
@@ -348,10 +356,10 @@ class Graph:
                 if value is None:
                     raise TypeError("choice arm must return a value")
                 self._emit("g_yield", self._use(value), effect=True, value=False)
-            return node(OP["g_region"], self._records)
+            return node(OP["g_region"], self._records), bool(self._done or self._exits)
         finally:
-            self._records, self._active, self._effect, self._done = outer
-            self._loops, self._choosing, self._fault = loops, choosing, fault
+            self._records, self._active, self._effect, self._done, self._exits = outer
+            self._loop_breaks, self._choosing, self._fault = loops, choosing, fault
 
     def attempt(self, body, handlers=(), cleanup=None):
         """Trace an attempt with ordered (type or None, handler) pairs and optional cleanup."""
@@ -362,17 +370,20 @@ class Graph:
             raise ValueError("attempt exceeds 4096 handlers")
         if not callable(body) or (cleanup is not None and not callable(cleanup)):
             raise TypeError("attempt body and cleanup must be callable")
-        protected = self._region(body)
+        protected, exits = self._region(body)
         clauses = []
         for kind, handler in handlers:
             if kind is not None and (not isinstance(kind, str) or not kind):
                 raise TypeError("expected a fault type or None")
             if not callable(handler):
                 raise TypeError("expected a callable fault handler")
-            clauses.append(self._region(handler, fault_type=kind or ""))
-        final = self._region(cleanup) if cleanup is not None else b""
+            clause, handler_exits = self._region(handler, fault_type=kind or "")
+            clauses.append(clause)
+            exits &= handler_exits
+        final, cleanup_exits = self._region(cleanup) if cleanup is not None else (b"", False)
         self._emit("g_attempt", protected, uint(len(clauses)), *clauses, final,
                    effect=True, value=False)
+        self._exits |= exits or cleanup_exits
 
     def raise_(self, fault):
         self._emit("g_raise", self._use(fault), effect=True, value=False)
@@ -389,34 +400,75 @@ class Graph:
         if not callable(yes_fn) or not callable(no_fn):
             raise TypeError("choose requires two callable arms")
         cond = self._use(predicate)
-        yes = self._region(yes_fn, needs_yield=True)
-        no = self._region(no_fn, needs_yield=True)
+        yes, _ = self._region(yes_fn, needs_yield=True)
+        no, _ = self._region(no_fn, needs_yield=True)
         return self._emit("g_choose", cond, yes, no, effect=True)
+
+    def all_of(self, first, *rest):
+        """Evaluate left to right until false. Terms after the first are builders."""
+        return self._short_circuit(first, rest, False)
+
+    def any_of(self, first, *rest):
+        """Evaluate left to right until true. Terms after the first are builders."""
+        return self._short_circuit(first, rest, True)
+
+    def _short_circuit(self, first, rest, stop):
+        name = "any_of" if stop else "all_of"
+        if not rest or not all(callable(term) for term in rest):
+            raise TypeError(f"{name} requires a condition and one or more zero-argument builders")
+
+        # A balanced tree keeps region depth logarithmic. Only enter the
+        # right subtree when the left subtree has not settled the result.
+        def build(lo, hi):
+            if hi == lo + 1:
+                value = first if lo == 0 else rest[lo - 1]()
+                if not isinstance(value, (Value, bool)):
+                    raise TypeError(f"{name} condition {lo + 1} must be a graph value or bool")
+                return value
+            mid = (lo + hi) // 2
+            left = build(lo, mid)
+
+            def right():
+                return build(mid, hi)
+
+            if stop:
+                return self.choose(left, lambda: True, right)
+            return self.choose(left, right, lambda: False)
+
+        return build(0, len(rest) + 1)
 
     def branch(self, test, yes, no=None):
         cond = self._use(test)
-        self._emit("g_branch", cond, self._region(yes), self._region(no), effect=True, value=False)
+        then, yes_exits = self._region(yes)
+        otherwise, no_exits = self._region(no)
+        self._emit("g_branch", cond, then, otherwise, effect=True, value=False)
+        self._exits |= yes_exits and no_exits
 
     def loop(self, body):
-        self._loops += 1
+        self._loop_breaks.append(False)
         try:
-            self._emit("g_loop", self._region(body), effect=True, value=False)
+            region, _ = self._region(body)
+            self._emit("g_loop", region, effect=True, value=False)
+            self._exits |= not self._loop_breaks[-1]
         finally:
-            self._loops -= 1
+            self._loop_breaks.pop()
 
     def break_if(self, test):
-        if not self._loops:
+        if not self._loop_breaks:
             raise ValueError("break outside loop")
         self._emit("g_break_if", self._use(test), effect=True, value=False)
+        self._loop_breaks[-1] = True
 
     def ret(self, value=None):
         if self._choosing:
             raise ValueError("graph return inside a choice arm")
         self._emit("g_ret", b"\0" if value is None else self._use(value), effect=True, value=False)
+        self._returns_value |= value is not None
+        self._returns_void |= value is None
         self._done = "return"
 
     def body(self):
-        return node(OP["graph"], b"\1", self._records)
+        return node(OP["graph"], bytes([GRAPH_VERSION]), self._records)
 
     def __bytes__(self):
         return node(OP["function_decl"], self._header, field(self.result) if self.result else b"",
