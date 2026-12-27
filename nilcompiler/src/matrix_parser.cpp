@@ -899,22 +899,10 @@ std::shared_ptr<ny::ast_decl> parser::parse_read() {
                                                  true, line);
   }
 
-  // Distinguish 'read a, b from book' from 'read book [as alias]' by looking
-  // for a ',' or a 'from' before any dot.
-  size_t probe = pos_;
-  bool selective = false;
-  while (probe < tokens_.size()) {
-    const token &t = tokens_[probe];
-    if (t.kind == matrix::token_kind::comma) { selective = true; break; }
-    if (t.is(kw::from)) { selective = true; break; }
-    if (t.kind == matrix::token_kind::dot ||
-        t.kind == matrix::token_kind::statement_end ||
-        t.is(kw::as) || t.kind == matrix::token_kind::end_of_file)
-      break;
-    ++probe;
-  }
-
-  if (selective) {
+  // A selective read must have a comma or "from" immediately after its
+  // first name. Scanning ahead can mistake an argument list in the next
+  // paragraph for a selector when newlines are implicit.
+  if (peek(1).kind == matrix::token_kind::comma || peek(1).is(kw::from)) {
     std::vector<std::string> names;
     do {
       if (!peek().is_name()) {

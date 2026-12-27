@@ -32,15 +32,14 @@ logical SDK modules:
 type checking, emits a NIL library (v2, or v4 when carrying classes), and fails
 atomically rather than publishing a partial set. Matrix sources retain their
 extensions in installed `nilstd` and embedded NIL interfaces, allowing both
-frontends to contribute to the same logical module. The aggregate `prelude`
-has strict compile/package coverage; the old bypassed per-file screen and
-prelude failure are superseded.
+frontends to contribute to the same logical module. The opt-in `prelude`
+re-exports the public names in `nil.std.core`. Use `import prelude` in Ny or
+`read prelude` in Matrix. Direct module imports continue to work.
 
 That is compile/package evidence, not blanket runtime certification. Focused
 fixtures exercise selected surfaces from every active `nil.std` family with
-exact output through textual and binary NIL in `nilinterpreter`. The `prelude`
-itself has aggregate compile/package coverage rather than a standalone behavior
-oracle. The standard library as a whole has no package-wide native-route
+exact output through textual and binary NIL in `nilinterpreter`. The [public export contract](../tests/tools/public_exports_contract.py)
+checks the prelude from separate Ny and Matrix consumers. The standard library as a whole has no package-wide native-route
 certification; the narrower native slices with direct evidence are identified
 below.
 

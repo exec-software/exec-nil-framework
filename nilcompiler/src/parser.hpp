@@ -99,9 +99,7 @@ private:
       visibility_kind visibility = visibility_kind::visibility_private);
   std::shared_ptr<ast_decl> parse_variable_declaration(
       visibility_kind visibility = visibility_kind::visibility_private);
-  std::shared_ptr<ast_decl>
-  parse_import_declaration(visibility_kind visibility =
-                               visibility_kind::visibility_private);
+  std::shared_ptr<ast_decl> parse_import_declaration(visibility_kind visibility);
   std::shared_ptr<ast_decl> parse_namespace_alias_declaration(
       visibility_kind visibility = visibility_kind::visibility_private);
   std::shared_ptr<ast_decl> parse_module_declaration(

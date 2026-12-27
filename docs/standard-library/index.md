@@ -277,8 +277,8 @@ fixed-width encoding, and CRC, including detection of a one-bit change.
 
 Each active `nil.std` family has at least one exact-output fixture through
 textual and binary NIL, but those fixtures establish selected behavior rather
-than every declaration in a family. The aggregate `prelude` has strict
-compile/package coverage, not its own standalone behavior oracle. JSON, broad
+than every declaration in a family. The [public export contract](../../tests/tools/public_exports_contract.py)
+checks both languages against the explicit `prelude`. JSON, broad
 concurrency/threading, compression, cryptographic hashing and encryption remain
 experimental, and active `nil.std.system` does not include subprocess execution
 or agent messaging.
@@ -601,8 +601,9 @@ independently of their Ny escape spellings. Matrix retains its raw-string rules.
 The CMake install copies active `.ny`, `.matrix`, and `.mat` sources beneath the SDK's `nilstd`
 directory. `nilcompiler` discovers `nilstd` beside the installed root commands
 and also accepts `NIL_STDLIB_PATH`, `-I`, `--sdk`, or `--sdk-path` to select a
-source or SDK search root. `--no-stdlib` suppresses discovery. Library imports
-remain explicit while the project does not have a stable implicit prelude.
+source or SDK search root. `--no-stdlib` suppresses discovery. Use `import prelude` in Ny
+or `read prelude` in Matrix for the public names from `nil.std.core`. All imports
+remain explicit. See [re-exports](../language-reference/modules.md#re-exports).
 
 The complete SDK builder compiles every installed source with normal type
 checking into the mirrored `nillib` tree. It does not use `--no-typecheck` and

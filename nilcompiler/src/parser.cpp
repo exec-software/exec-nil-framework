@@ -34,6 +34,7 @@ Design notes:
 #include <optional>
 #include <string>
 #include <stdexcept>
+#include <unordered_set>
 #include <vector>
 #include <cstdlib>
 
@@ -1131,8 +1132,8 @@ std::shared_ptr<ast_decl> parser::parse_declaration() {
   // flow through the `is_pub` logic.
   // NOTE: the specific `match(type_kw)` handling is earlier now.
 
-  // Import declaration handling (MVP subset)
-  if (match(token_kind::import_kw)) {
+  // Both forms share module paths and selectors. A bare use opens the module.
+  if (match(token_kind::import_kw) || match(token_kind::using_kw)) {
     auto decl = parse_import_declaration(visibility);
     if (decl && !collected_annotations.empty()) {
       for (const auto &a : collected_annotations)
@@ -1150,157 +1151,6 @@ std::shared_ptr<ast_decl> parser::parse_declaration() {
         decl->add_annotation(a);
     }
     return decl;
-  }
-
-  // Using directive: `using namespace <module.path>;` - treated as a
-  // glob-import (`import <module.path>::*`). We additionally accept the
-  // shorthand `using <module.path>;` for convenience.
-  if (match(token_kind::using_kw)) {
-    token start_tok = previous();
-
-    // Expect optional `namespace` token. Accept either `using namespace X`
-    // or `using X`.
-    if (match(token_kind::namespace_kw)) {
-      // consumed namespace token - proceed
-    } else {
-      // Not `namespace` -> allow shorthand `using <module>` provided an
-      // identifier or `::` follows; otherwise, emit error.
-      if (!check(token_kind::identifier) && !check(token_kind::double_colon)) {
-        add_error(peek(),
-                  "Expected 'namespace' or module identifier after 'using'");
-        return nullptr;
-      }
-    }
-
-    // Parse module path segments (same as import parsing logic)
-    std::vector<std::string> segments;
-    bool is_absolute = false;
-
-    if (match(token_kind::double_colon)) {
-      is_absolute = true;
-      if (check(token_kind::left_brace)) {
-        // `::{ ... }` - nothing to add to segments; brace form will be handled
-      } else if (check(token_kind::identifier) ||
-                 check(token_kind::println_kw)) {
-        segments.push_back(advance().lexeme);
-      } else {
-        add_error(peek(), "Expected module name after '::' in using path");
-      }
-    } else if (check(token_kind::dot)) {
-      // Relative import using '.' or '..' prefix
-      advance();
-      if (check(token_kind::dot)) {
-        // `..`
-        advance();
-        segments.push_back("..");
-      } else {
-        // `.`
-        segments.push_back(".");
-      }
-    } else if (check(token_kind::identifier) || check(token_kind::println_kw)) {
-      segments.push_back(advance().lexeme);
-    } else {
-      add_error(peek(), "Expected module name after 'using'");
-    }
-
-    // Collect module path segments joined by `::`
-    while (check(token_kind::double_colon) || check(token_kind::dot)) {
-      // If the sequence is ':: {', consume the '::' and break so we handle the
-      // braced list below.
-      if ((pos_ + 1 < tokens_.size()) &&
-          tokens_[pos_ + 1].kind == token_kind::left_brace) {
-        advance(); // consume the '::'
-        break;
-      }
-      // Check for ':: *' (glob import) - consume both '::' and '*' then break.
-      if ((pos_ + 1 < tokens_.size()) &&
-          tokens_[pos_ + 1].kind == token_kind::star) {
-        advance(); // consume the '::'
-        advance(); // consume the '*'
-        break;
-      }
-      advance(); // consume '::'
-
-      std::string seg_lexeme;
-      if (check(token_kind::identifier) || check(token_kind::println_kw)) {
-        seg_lexeme = advance().lexeme;
-      } else {
-        add_error(peek(), "Expected identifier after '::' in using path");
-      }
-      segments.push_back(seg_lexeme);
-    }
-
-    // Convert collected segments into canonical module path string
-    std::string module_path;
-    if (!segments.empty()) {
-      // Relative imports: resolve '.' / '..' if present
-      if (segments[0] == "." || segments[0] == "..") {
-        if (!parser_current_module.has_value()) {
-          add_error_at_line(start_tok.line,
-                            "Relative using used outside of a module");
-          // Fallback to join raw segments
-          for (size_t i = 0; i < segments.size(); ++i) {
-            if (i)
-              module_path += "::";
-            module_path += segments[i];
-          }
-        } else {
-          std::string base = *parser_current_module;
-          if (segments[0] == "..") {
-            // Move to parent module - strip last '::' segment
-            auto last_sep = base.rfind("::");
-            if (last_sep == std::string::npos) {
-              base.clear();
-            } else {
-              base = base.substr(0, last_sep);
-            }
-          }
-          // Append remaining segments
-          module_path = base;
-          for (size_t i = 1; i < segments.size(); ++i) {
-            if (!module_path.empty())
-              module_path += "::";
-            module_path += segments[i];
-          }
-        }
-      } else {
-        // Join normal segments
-        for (size_t i = 0; i < segments.size(); ++i) {
-          if (i)
-            module_path += "::";
-          module_path += segments[i];
-        }
-      }
-    } else {
-      module_path.clear();
-    }
-
-    // Optional semicolon
-    match(token_kind::semicolon);
-
-    // Construct AST import declaration to represent the using directive. We
-    // reuse `ast_import_decl` with `is_glob=true` so `type_checker` will
-    // interpret and record it like a glob import.
-    module_path = canonical_std_namespace(std::move(module_path));
-    auto using_decl = std::make_shared<ast_import_decl>(
-        module_path, std::vector<std::string>{}, true, start_tok.line,
-        visibility);
-
-    // Register as a local symbol so subsequent name resolution can consult the
-    // parser symbol table in single-file compilation contexts.
-    if (!module_path.empty()) {
-      symbol s(module_path, symbol_kind::type_symbol, using_decl.get(),
-               std::nullopt, false, false, parser_current_module);
-      symbol_table_.insert_symbol(s);
-    }
-
-    // Attach collected annotations
-    if (!collected_annotations.empty()) {
-      for (const auto &a : collected_annotations)
-        using_decl->add_annotation(a);
-    }
-
-    return using_decl;
   }
 
   // Namespace alias declaration (alias for long module paths)
@@ -2048,125 +1898,100 @@ parser::parse_namespace_alias_declaration(visibility_kind vis) {
 
 std::shared_ptr<ast_decl>
 parser::parse_import_declaration(visibility_kind visibility) {
-  // 'import' was consumed by caller; gather module path segments and optional
-  // imported names (single or braced) or glob star.
-  token start_tok = previous(); // 'import' token for diagnostics
+  const auto start = previous();
+  const bool is_use = start.kind == token_kind::using_kw;
+  const bool using_namespace = is_use && match(token_kind::namespace_kw);
+  const auto is_name = [&] {
+    return check(token_kind::identifier) || token_can_be_name(peek().kind);
+  };
 
-  std::vector<std::string> segments;
-  std::vector<std::string> names;
-  bool is_glob = false;
-
-  // Parse initial module/identifier segment: accept `::` (absolute start) or
-  // a leading identifier. Accept keywords like `println` (they can appear as
-  // names due to being tokenized as keywords).
-  if (match(token_kind::double_colon)) {
-    if (check(token_kind::identifier) || token_can_be_name(peek().kind)) {
-      segments.push_back(advance().lexeme);
-    } else {
-      add_error(peek(), "Expected identifier after '::' in import path");
+  std::string module_path;
+  if (using_namespace && match(token_kind::dot)) {
+    // Preserve relative `using namespace` resolution in the declaring module.
+    if (!parser_current_module) {
+      add_error(start, "Relative using used outside of a module");
       return nullptr;
     }
-  } else if (check(token_kind::identifier) || token_can_be_name(peek().kind)) {
-    segments.push_back(advance().lexeme);
+    module_path = *parser_current_module;
+    if (match(token_kind::dot)) {
+      const auto last = module_path.rfind("::");
+      module_path = last == std::string::npos ? "" : module_path.substr(0, last);
+    }
   } else {
-    add_error(peek(), "Expected module name after 'import'");
-    return nullptr;
+    match(token_kind::double_colon); // Optional absolute prefix.
+    if (!is_name()) {
+      add_error(peek(), "Expected module name after '" + start.lexeme + "'");
+      return nullptr;
+    }
+    module_path = advance().lexeme;
   }
 
-  // Parse the rest of the path pieces: `::Seg`, `.Seg`, `::name`, `::{name, name}`,
-  // or `::*` (glob). Both `::` and `.` are accepted as path separators.
-  while (check(token_kind::double_colon) || check(token_kind::dot)) {
-    // Consume the separator (either '::' or '.')
-    advance();
-    // glob `::*`
-    if (check(token_kind::star)) {
-      advance();
+  // Both separators qualify the module until a terminal selector. Only a
+  // bare `use` defaults to a glob; `import a.b` names the module itself.
+  bool is_glob = is_use;
+  std::vector<std::string> names;
+  while (match(token_kind::double_colon) || match(token_kind::dot)) {
+    if (match(token_kind::star)) {
       is_glob = true;
       break;
     }
-
-    // Braced list: `::{a, b}`
-    if (check(token_kind::left_brace)) {
-      // consume '{'
-      advance();
-      // parse comma-separated identifiers (allowing keyword names like
-      // `println` or other historically used names).
-      if (!check(token_kind::right_brace)) {
-        do {
-          if (check(token_kind::identifier) || token_can_be_name(peek().kind)) {
-            token name_tok = advance();
-            names.push_back(name_tok.lexeme);
-          } else {
-            add_error(peek(), "Expected identifier in import list");
-            break;
-          }
-        } while (match(token_kind::comma));
+    if (match(token_kind::left_brace)) {
+      is_glob = false;
+      std::unordered_set<std::string> seen;
+      do {
+        if (!is_name()) {
+          add_error(peek(), "Expected identifier in import list");
+          return nullptr;
+        }
+        const auto name = advance();
+        if (!seen.insert(name.lexeme).second) {
+          add_error(name, "Duplicate name '" + name.lexeme + "' in import list");
+          return nullptr;
+        }
+        names.push_back(name.lexeme);
+      } while (match(token_kind::comma));
+      if (!match(token_kind::right_brace)) {
+        add_error(peek(), "Expected '}' after import list");
+        return nullptr;
       }
-      consume(token_kind::right_brace, "Expected '}' after import list");
-    break;
+      break;
     }
-
-    // Regular identifier segment (adds to module path)
-    // Accept keywords as name segments (e.g. 'test', 'lang', 'pub' used as module names)
-    if (check(token_kind::identifier) || token_can_be_name(peek().kind)) {
-      segments.push_back(advance().lexeme);
-      continue;
+    if (!is_name()) {
+      add_error(peek(), "Expected identifier, '{', or '*' after separator in import");
+      return nullptr;
     }
-
-    // Unexpected token after separator
-    add_error(peek(), "Expected identifier, '{', or '*' after separator in import");
-    break;
-  }
-
-  // All path segments form the module path. Named imports require explicit
-  // braces: `import std::io::{println}`. `import net::http` imports the full
-  // `net::http` module, not a name `http` from module `net`.
-  std::string module_path;
-
-  // Build module path string
-  for (size_t i = 0; i < segments.size(); ++i) {
-    if (i)
+    if (!module_path.empty())
       module_path += "::";
-    module_path += segments[i];
+    module_path += advance().lexeme;
   }
 
-  // Optional semicolon
+  // Do not leave a malformed selector for the top-level statement parser to
+  // reinterpret as a block or expression after publishing a wider import.
+  if (module_path.empty() || check(token_kind::dot) || check(token_kind::double_colon) ||
+      check(token_kind::double_dot) || check(token_kind::left_brace) ||
+      check(token_kind::star) || check(token_kind::comma) || check(token_kind::as_kw)) {
+    add_error(peek(), "Invalid import path or selector");
+    return nullptr;
+  }
   match(token_kind::semicolon);
 
-  // Create AST import decl
   module_path = canonical_std_namespace(std::move(module_path));
-  auto imp_decl = std::make_shared<ast_import_decl>(module_path, names, is_glob,
-                                                    start_tok.line);
-
-  // Imported-name identity helps grammar disambiguation, but the module path
-  // is not the imported type. Preserve its spelling for checker resolution.
-  for (const auto &n : names) {
+  auto decl = std::make_shared<ast_import_decl>(module_path, std::move(names),
+                                                is_glob, start.line, visibility);
+  for (const auto &name : decl->names) {
     symbol_table_.insert_symbol_with_context(
-        n, symbol_kind::type_symbol, imp_decl.get(), std::nullopt, false,
-        visibility_kind::visibility_private, parser_current_module);
+        name, symbol_kind::type_symbol, decl.get(), std::nullopt, false,
+        visibility, parser_current_module);
   }
-
-  // For glob imports, insert a single sentinel symbol for the imported module
-  // which can be used by downstream phases to mark a glob import was present.
   if (is_glob) {
+    // Preserve the parser's module symbol for use and sentinel for import.
     symbol_table_.insert_symbol_with_context(
-        std::string("import$") + module_path, symbol_kind::type_symbol,
-        imp_decl.get(), std::optional<std::string>(module_path), false,
-        visibility_kind::visibility_private, parser_current_module);
+        is_use ? module_path : "import$" + module_path, symbol_kind::type_symbol,
+        decl.get(), is_use ? std::nullopt : std::optional<std::string>(module_path),
+        false, visibility, parser_current_module);
   }
-
-  return imp_decl;
+  return decl;
 }
-
-// `using` directives (like `using namespace std::io`) are handled at the
-// top-level `parse_declaration()` so they are recorded as import-like AST
-// nodes at the outer level. The import decl handler purposefully does NOT
-// handle `using` to avoid duplicate handling and to respect the `visibility`
-// / `collected_annotations` context at the top level.
-
-// Parse a module declaration (helper for top-level and block parsing)
-/* parse_namespace_alias_declaration moved to top-level (before
- * parse_import_declaration) */
 
 // Parse a module declaration (helper for top-level and block parsing)
 std::shared_ptr<ast_decl>
