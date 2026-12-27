@@ -95,7 +95,8 @@ semantic weight.
 | `bool` | `boolean` | executed, not an arithmetic operand |
 | `text` / `String` | `text` | executed, byte-indexed and NUL-free on native |
 | `void` | `nothing` | executed |
-| `i8`,`i16`,`u16`,`u32`,`u64` | no spelling | **rejected** — no consistent cross-route scalar implementation |
+| `u16`, `u32`, `u64` | `override unsigned short`, `override unsigned integer`, `override unsigned long` | scalar operations on VM and LLVM |
+| `i8`, `i16` | no spelling | **rejected** — no consistent cross-route scalar implementation |
 | `char` | no spelling | needs independent qualification |
 | `any` | no spelling | erasure/recovery is rejected |
 
@@ -546,7 +547,7 @@ Field default initialisers · overload sets · arrow-body functions ·
 capturing closures · native indirect calls · dynamic trait objects · generic
 class execution · generic method execution · first-class bound methods ·
 downcasts · reference and container covariance · automatic destructors ·
-postfix `?` · supertraits · scalar `ref` creation · `i8`/`i16`/`u16`/`u32`/`u64`
+postfix `?` · supertraits · scalar `ref` creation · `i8`/`i16`
 arithmetic · `any` erasure · standalone range values · inclusive ranges ·
 `do` blocks as expressions · async, channels and task handles · cross-thread
 fault propagation · foreign exception interoperability · subprocess execution ·

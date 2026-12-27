@@ -170,6 +170,9 @@ void check_console_input_contract(bool &ok) {
 void check_scalar_formatting(bool &ok) {
   ok &= expect_text(nyrt_text_i64(std::numeric_limits<std::int64_t>::min()),
                     "-9223372036854775808", "formatting lost the signed minimum");
+  ok &= expect_text(nyrt_text_u64(-1), "18446744073709551615", "unsigned maximum formatting failed");
+  ok &= expect_text(nyrt_text_u64(std::numeric_limits<std::int64_t>::min()),
+                    "9223372036854775808", "unsigned high bit formatting failed");
   ok &= expect_text(nyrt_text_bool(0), "false", "false formatting failed");
   ok &= expect_text(nyrt_text_bool(1), "true", "true formatting failed");
   ok &= expect_text(nyrt_text_f64(-0.0), "-0", "formatting lost negative zero");

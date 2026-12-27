@@ -1,4 +1,4 @@
-!!! 'unsigned' is reserved and rejected: NIL's only unsigned type is byte.
+!!! Unsigned machine types require an explicit width.
 book bad.reserved
 
 main returns number begin paragraph

@@ -17,8 +17,8 @@ main returns number begin paragraph
 
     set total to total plus 1
 
-    !!! Every scalar type Matrix spells. There is deliberately no spelling
-    !!! for i8, i16, u16, u32 or u64: Ny rejects their arithmetic.
+    !!! Use "override unsigned short", "override unsigned integer" or
+    !!! "override unsigned long" for unsigned values wider than a byte.
     !!! Use "override single" for binary32 storage and arithmetic.
     value count    as number is 42
     value population as number  is 10000000000

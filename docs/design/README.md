@@ -66,6 +66,7 @@ not assigned architecture identifiers.
 | NIL-0036 | [A multi-payload variant binds a tuple that cannot be read](NIL-0036-multi-payload-variant-patterns.md) | Proposed; nothing shipped |
 | NIL-0038 | [The terminal below the console](NIL-0038-the-terminal-below-the-console.md) | Implemented for POSIX, interpreter-backed; refused on Windows and the refusal names itself |
 | NIL-0046 | [Scalar cast coverage and external decisions](NIL-0046-scalar-cast-coverage.md) | Implemented for interpreter and bundled routes |
+| NIL-0049 | [Unsigned scalar execution](NIL-0049-unsigned-scalars.md) | Ny and Matrix scalars across VM, bundled and LLVM routes |
 | NIL-0093 | [Executable context is artifact self-description](NIL-0093-executable-context.md) | Implemented within the documented inspection profile |
 
 ## Retained Ny feature references

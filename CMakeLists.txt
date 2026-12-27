@@ -2565,7 +2565,7 @@ if(BUILD_TESTING)
             --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/scalar-cast-u64.ny"
             --expected-stdout "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/scalar-cast-u64.stdout"
             --expected-exit 0
-            --routes text-interpreter,binary-interpreter,bundle-text,bundle-binary
+            --routes all
         )
         foreach(ny_cast_width IN ITEMS i8 i16)
             add_ny_route_test(
@@ -3689,6 +3689,7 @@ if(BUILD_TESTING)
                                         markup markup-matrix
                                         signed-numbers-matrix
                                         integer-literal-widths integer-literal-widths-matrix
+                                        unsigned-scalars unsigned-scalars-matrix
                                         checked-text-spans checked-text-spans-matrix
                                         checked-i64-conversion checked-i64-conversion-matrix
                                         average-f64 average-f64-matrix)

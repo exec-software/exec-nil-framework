@@ -80,6 +80,11 @@ def main() -> None:
             "shift_i64_width": ("(1 as i64) << 64", "Shift count out of range"),
             "shift_negative": ("(8 as i64) >> -1", "Shift count out of range"),
             "shift_u8_width": ("(1 as u8) << 8", "Shift count out of range"),
+            "shift_u16_width": ("(1 as u16) << 16", "Shift count out of range"),
+            "shift_u32_width": ("(1 as u32) >> 32", "Shift count out of range"),
+            "shift_u64_width": ("(1 as u64) << 64", "Shift count out of range"),
+            "divide_u64_zero": ("((-1) as u64) / (0 as u64)", "Division by zero"),
+            "modulo_u32_zero": ("(9 as u32) % (0 as u32)", "Modulo by zero"),
             "shift_wide_count": ("(1 as u8) << (256 as i64)", "Shift count out of range"),
             "divide_zero": ("(9 as i32) / 0", "Division by zero"),
             "divide_byte_zero": ("(9 as u8) / (0 as u8)", "Division by zero"),
@@ -108,8 +113,7 @@ def main() -> None:
                 success(run([*base, "--native", "--output", executable, path]))
                 rejection(run([executable]), diagnostic)
 
-        # Anomalous decision 0180 enables unsigned casts in the interpreter. The LLVM
-        # backend must still refuse these widths without replacing its output.
+        # The native route must preserve the same low bits as the VM.
         for width, value, expected in (("u16", "65537", "1"),
                                        ("u32", "4294967297", "1"),
                                        ("u64", "4294967297", "4294967297")):
@@ -122,11 +126,12 @@ def main() -> None:
                 assert (result.returncode, result.stdout, result.stderr) == (0, expected + "\n", ""), (
                     width, binary, result.returncode, result.stdout, result.stderr)
             if native:
-                protected = root / "protected-native"
-                protected.write_bytes(b"previous artifact")
-                rejection(run([*base, "--no-typecheck", "--native", "--output", protected, path]),
-                          "CAST: unsupported scalar target '" + width + "'")
-                assert protected.read_bytes() == b"previous artifact"
+                executable = root / ("unsigned_" + width + (".exe" if os.name == "nt" else ".native"))
+                success(run([*base, "--native", "--output", executable, path]))
+                for result in (run([executable]),
+                               run([*base, "--native", "--jit", "--output", root / "jit.nil", path])):
+                    assert (result.returncode, result.stdout, result.stderr) == (0, expected + "\n", ""), (
+                        width, result.args, result.returncode, result.stdout, result.stderr)
 
         for width in ("i8", "i16"):
             path = source("unsupported_" + width, "1 as " + width)
@@ -151,7 +156,7 @@ def main() -> None:
                                "--output", protected, path]), diagnostic)
                 assert protected.read_bytes() == b"previous artifact"
 
-    print("scalar contracts passed: 8 source rejections, 14 runtime traps, 3 unsigned casts, 2 unsupported casts" +
+    print(f"scalar contracts passed: {len(invalid_source)} source rejections, {len(runtime_errors)} runtime traps, 3 unsigned casts, 2 unsupported casts" +
           ("; native routes tested" if native else "; native routes unavailable"))
 
 

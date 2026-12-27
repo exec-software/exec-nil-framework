@@ -25,6 +25,9 @@ and encoding, width and precision are not among the program's concerns.
 | `override integer` | `i32` | signed 32-bit |
 | `override long` | `i64` | signed 64-bit |
 | `override byte` | `u8` | unsigned 8-bit, wrapping |
+| `override unsigned short` | `u16` | unsigned 16-bit, wrapping |
+| `override unsigned integer` | `u32` | unsigned 32-bit, wrapping |
+| `override unsigned long` | `u64` | unsigned 64-bit, wrapping |
 | `override single` | `f32` | IEEE binary32 |
 | `override double` | `f64` | IEEE double |
 
@@ -61,8 +64,9 @@ remains a hexadecimal integer. See the shared
 An `override single` destination rounds a numeric value to binary32 using
 round-to-nearest, ties-to-even. This applies to bindings, fields, arguments,
 returns and array elements. Arithmetic rounds each operand and result to the
-resolved width; mixed operands promote in the order `floating`, `override
-single`, `number`, `override integer`, `override byte`. Widening a single to
+resolved width. Mixed operands follow the
+[shared promotion order](../../docs/language-reference/types.md#arithmetic-and-conversions).
+Widening a single to
 `floating` is exact. Existing array handles retain their element type, so
 `array of override single` cannot become `array of floating` through assignment.
 Signed zero, subnormal values and infinities are preserved by the shared
@@ -98,19 +102,10 @@ ownership restrictions, runtime validation, and native callable limitations.
 
 ### Reserved and rejected
 
-`short`, `unsigned`, `decimal` and `letter` are reserved words that
-**fail with a specific diagnostic** rather than parsing as identifiers. Each is
-a type Matrix would like to offer and NIL cannot carry:
-
-- `unsigned` — NIL's only unsigned type is `u8`. `u16`, `u32` and `u64` have
-  no cross-route scalar implementation and their casts fail explicitly.
-- `decimal` — there is no fixed-point type in NIL at all.
-- `short` — `i16` is in the same rejected set as above.
-- `letter` — there is no `char` in NIL, and `char` is listed as needing
-  independent qualification. See below for where it goes instead.
-
-Reserving them now means adding them later is additive, and that misuse today
-gets a message naming the real constraint instead of "unknown identifier".
+Write a width after `override unsigned`. For example,
+`(minus 1) becomes override unsigned short` yields 65535. The 8-bit form
+remains `override byte`. Signed `override short`, `decimal` and `letter`
+remain unsupported.
 
 ### Two consequences worth knowing
 

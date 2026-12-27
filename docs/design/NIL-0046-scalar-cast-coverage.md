@@ -3,6 +3,10 @@
 - **Status:** Implemented for interpreter and bundled routes.
 - **Scope:** Scalar route tests, Goblin compatibility and references to external decisions.
 
+[NIL-0049](NIL-0049-unsigned-scalars.md) extends the successful `u64` case
+to JIT and native applications. The unsupported signed widths retain their
+negative tests.
+
 ## Context
 
 [Anomalous decision 0180](https://github.com/exec-software/exec-anomalous/blob/main/docs/adr/0180-add-unsigned-integer-types-to-ny-and-matrix.md)
