@@ -24,10 +24,10 @@ are first-party packages rather than standard-library modules and live in
 
 ## Current status
 
-The active tree contains 84 sources (72 Ny and 12 Matrix) organized into 19
+The active tree contains 97 sources (82 Ny and 15 Matrix) organized into 22
 logical SDK modules:
-`prelude` plus `nil.std.core`, `collections`, `datetime`, `db`, `diagnostics`,
-`io`, `markup`, `math`, `net`, `nildata`, `nilmarkup`, `reflection`, `runtime`, `security`, `system`, `testing`, `text`,
+`prelude` plus `nil.std.core`, `collections`, `datetime`, `db`, `diagnostics`, `game`,
+`io`, `markup`, `math`, `net`, `nildata`, `nilmarkup`, `reflection`, `runtime`, `security`, `system`, `system.process`, `testing`, `text`,
 `threading`, and `ui`. The SDK packaging gate compiles every logical module with normal
 type checking, emits a NIL library (v2, or v4 when carrying classes), and fails
 atomically rather than publishing a partial set. Matrix sources retain their
@@ -45,7 +45,7 @@ below.
 
 | Area | Files | Status |
 | --- | ---: | --- |
-| `src/` | 72 Ny files, 12 Matrix files | Nineteen logical SDK modules. Matrix contributes checked arrays/text spans, sorting, reflection values, vector helpers, random generators, testing helpers and the desktop UI library, consumed from both frontends. |
+| `src/` | 82 Ny files, 15 Matrix files | Twenty-two logical SDK modules. Matrix contributes checked arrays/text spans, sorting, reflection values, vector helpers, random generators, testing helpers and the desktop UI library, consumed from both frontends. |
 | `experimental/` | 65 Ny files | Design sources excluded from `nilstd`/`nillib` because language semantics, executable providers, or behavioral evidence are incomplete. |
 | `tests/` | 8 Ny files | Preserved design-era tests; these are still separate from the registered route fixtures under the repository-level `tests/` tree. |
 | `native/` | 14 C/C++ files | Preserved platform/provider shims; source presence alone is neither a build, shipment, nor native-support claim. |

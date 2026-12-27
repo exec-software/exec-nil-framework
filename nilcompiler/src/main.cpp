@@ -9,8 +9,10 @@
 #include "../../common/windows_private_storage.hpp"
 #include "../../common/atomic_file_replace.hpp"
 #include "compiler_features.hpp"
+#include "source_target.hpp"
 #include "compiler_module_fingerprint.hpp"
 #ifdef _WIN32
+#include "windows_target.hpp"
 #include "../../nillinker/process_runner.hpp"
 #endif
 #include "codegen.hpp"
@@ -422,6 +424,9 @@ static void print_usage(std::ostream &out = std::cerr) {
          "lookup\n"
       << "  -I, --sdk, --sdk-path <path>   Add an SDK/standard-library search "
          "root\n"
+      << "  --print-target                 Show the compiler platform/architecture and exit\n"
+      << "  --cfg-target=OS/ARCH           Select source branches for analysis or loose NIL\n"
+      << "  --cfg-feature=NAME             Enable a named source feature (repeatable)\n"
       << "  --no-typecheck                 Continue after type errors unless proof or feature checks are required\n"
       << "  --to-nildata <path>            Convert strict JSON to NILData 1 on stdout\n"
       << "  --to-json <path>               Convert NILData 1 to strict JSON on stdout\n"
@@ -444,12 +449,30 @@ static void print_usage(std::ostream &out = std::cerr) {
          "NIL.\n";
 }
 
-// Find Visual Studio link.exe and library paths
-static std::pair<std::string, std::string> find_vs_linker() {
 #ifdef _WIN32
+// Find Visual Studio link.exe and library paths.
+static std::pair<std::string, std::string> find_vs_linker(const std::string &target) {
+  namespace fs = std::filesystem;
+  const auto toolset = [&](const fs::path &version, const fs::path &preferred_host = {})
+      -> std::pair<std::string, std::string> {
+    const auto libraries = version / "lib" / target;
+    std::error_code error;
+    if (!fs::is_directory(libraries, error)) return {};
+    const auto linker_at = [&](const fs::path &host) {
+      return existing_executable_path(version / "bin" / host / target / "link.exe");
+    };
+    auto linker = preferred_host.empty() ? std::nullopt : linker_at(preferred_host);
+    for (const auto host : ny::windows_compiler_target.hosts) {
+      if (linker) break;
+      if (!host.empty()) linker = linker_at(std::string(host));
+    }
+    if (!linker) return {};
+    return {linker->u8string(), libraries.u8string()};
+  };
+
   // Prefer the toolchain used to build this compiler, including BuildTools
-  // and custom installation roots. cl.exe and link.exe share bin/Host*/x64;
-  // derive lib/x64 from that same MSVC version rather than mixing installs.
+  // and custom installation roots. Keep its host preference, but always
+  // select bin/Host*/<target> and lib/<target> from the same MSVC version.
   const auto configured = std::filesystem::u8path(NIL_NATIVE_LINKER_DRIVER);
   const auto compiler = configured.has_parent_path()
                             ? existing_executable_path(configured)
@@ -459,15 +482,11 @@ static std::pair<std::string, std::string> find_vs_linker() {
     std::transform(filename.begin(), filename.end(), filename.begin(),
                    [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
     if (filename == "cl.exe") {
-      const auto bin = compiler->parent_path();
-      const auto linker = existing_executable_path(bin / "link.exe");
-      const auto libraries = bin.parent_path().parent_path().parent_path() / "lib/x64";
-      std::error_code error;
-      if (linker && std::filesystem::is_directory(libraries, error) && !error)
-        return {linker->u8string(), libraries.u8string()};
+      const auto host = compiler->parent_path().parent_path();
+      auto paths = toolset(host.parent_path().parent_path(), host.filename());
+      if (!paths.first.empty()) return paths;
     }
   }
-#endif
   // Common Visual Studio installation paths
   std::vector<std::string> search_paths = {
       "C:/Program Files/Microsoft Visual Studio/18/BuildTools/VC/Tools/MSVC",
@@ -492,28 +511,20 @@ static std::pair<std::string, std::string> find_vs_linker() {
       if (std::filesystem::exists(base_path)) {
         // Find the highest version number subdirectory
         std::string best_version;
-        std::string best_linker_path;
-        std::string best_lib_path;
+        std::pair<std::string, std::string> best;
         for (const auto &entry :
              std::filesystem::directory_iterator(base_path)) {
           if (entry.is_directory()) {
-            std::string version = entry.path().filename().string();
-            std::string linker_candidate =
-                entry.path().string() + "/bin/Hostx64/x64/link.exe";
-            std::string lib_candidate = entry.path().string() + "/lib/x64";
-            if (std::filesystem::exists(linker_candidate) &&
-                std::filesystem::exists(lib_candidate)) {
-              if (best_version.empty() || version > best_version) {
-                best_version = version;
-                best_linker_path = linker_candidate;
-                best_lib_path = lib_candidate;
-              }
+            const auto version = entry.path().filename().u8string();
+            if (version <= best_version) continue;
+            auto paths = toolset(entry.path());
+            if (!paths.first.empty()) {
+              best_version = version;
+              best = std::move(paths);
             }
           }
         }
-        if (!best_linker_path.empty()) {
-          return {best_linker_path, best_lib_path};
-        }
+        if (!best.first.empty()) return best;
       }
     } catch (...) {
       continue;
@@ -523,7 +534,7 @@ static std::pair<std::string, std::string> find_vs_linker() {
 }
 
 // Find Windows SDK library paths (um and ucrt)
-static std::pair<std::string, std::string> find_windows_sdk_lib() {
+static std::pair<std::string, std::string> find_windows_sdk_lib(const std::string &target) {
   std::vector<std::string> sdk_paths = {
       "C:/Program Files (x86)/Windows Kits/10/Lib",
   };
@@ -538,15 +549,15 @@ static std::pair<std::string, std::string> find_windows_sdk_lib() {
         for (const auto &entry :
              std::filesystem::directory_iterator(sdk_base)) {
           if (entry.is_directory()) {
-            std::string version = entry.path().filename().string();
-            std::string um_path = entry.path().string() + "/um/x64";
-            std::string ucrt_path = entry.path().string() + "/ucrt/x64";
-            if (std::filesystem::exists(um_path) &&
-                std::filesystem::exists(ucrt_path)) {
+            const auto version = entry.path().filename().u8string();
+            const auto um_path = entry.path() / "um" / target;
+            const auto ucrt_path = entry.path() / "ucrt" / target;
+            if (std::filesystem::is_directory(um_path) &&
+                std::filesystem::is_directory(ucrt_path)) {
               if (best_version.empty() || version > best_version) {
                 best_version = version;
-                best_um_path = um_path;
-                best_ucrt_path = ucrt_path;
+                best_um_path = um_path.u8string();
+                best_ucrt_path = ucrt_path.u8string();
               }
             }
           }
@@ -562,15 +573,16 @@ static std::pair<std::string, std::string> find_windows_sdk_lib() {
   return {"", ""};
 }
 
-#ifdef _WIN32
 struct windows_native_toolchain {
   std::string linker;
   std::vector<std::string> library_paths;
 };
 
 static std::optional<windows_native_toolchain> select_windows_native_toolchain() {
-  auto [linker, msvc_libraries] = find_vs_linker();
-  auto [sdk_libraries, ucrt_libraries] = find_windows_sdk_lib();
+  const std::string target(ny::windows_compiler_target.directory);
+  if (target.empty()) return std::nullopt;
+  auto [linker, msvc_libraries] = find_vs_linker(target);
+  auto [sdk_libraries, ucrt_libraries] = find_windows_sdk_lib(target);
   if (linker.empty() || msvc_libraries.empty() || sdk_libraries.empty() ||
       ucrt_libraries.empty())
     return std::nullopt;
@@ -711,6 +723,31 @@ static int convert_nildata(const std::string &operation, const std::string &path
   }
 }
 
+// Check the actual launch target after specialization, test filtering and
+// harness generation. Analysis and loose NIL may describe a library page.
+static bool validate_bundle_entry(const ny::nil_module &module) {
+  const ny::nil_function *entry = nullptr;
+  for (const auto &function : module.functions) {
+    if (function.name != "main") continue;
+    if (entry) {
+      std::cerr << "Error: bundled program has more than one 'main' entry point\n";
+      return false;
+    }
+    entry = &function;
+  }
+  if (!entry) {
+    std::cerr << "Error: bundled program has no 'main' entry point. "
+                 "Use --no-bundle to emit a standalone NIL file.\n";
+    return false;
+  }
+  if (!entry->params.empty()) {
+    std::cerr << "Error: bundled entry function 'main' must declare 0 parameters, found "
+              << entry->params.size() << "\n";
+    return false;
+  }
+  return true;
+}
+
 static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) {
   // Inspection is a separate, read-only command. Do not partially process a
   // compilation or accept extra output/execute options around its input.
@@ -749,6 +786,7 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
   bool no_stdlib = false;
   bool skip_typecheck = false;
   ny::compiler_features features;
+  std::optional<ny::source_target> cfg_target;
   bool unmanaged = false;
   bool embed_context = false;
   bool no_context_registration = false;
@@ -859,6 +897,18 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
       no_stdlib = true;
     } else if (a == "--no-typecheck") {
       skip_typecheck = true;
+    } else if (a == "--print-target") {
+      if (argc != 2) {
+        std::cerr << "Error: --print-target must be used alone\n";
+        return 1;
+      }
+      std::cout << ny::compiler_target.platform << '/' << ny::compiler_target.arch << '\n';
+      return 0;
+    } else if (a.rfind("--cfg-target=", 0) == 0) {
+      if (cfg_target || !(cfg_target = ny::parse_source_target(a.substr(13)))) {
+        std::cerr << "Error: supply one --cfg-target=OS/ARCH, for example macos/arm64\n";
+        return 1;
+      }
     } else if (ny::parse_compiler_feature(a, features)) {
       continue;
     } else if (a == "--unmanaged") {
@@ -879,7 +929,11 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
     }
   }
 
-  // ... (existing output path logic)
+  if (cfg_target && (bundle_output || use_native || use_jit || emit_library || compile_tests || list_tests)) {
+    std::cerr << "Error: --cfg-target requires --analyze or executable NIL with --no-bundle\n";
+    return 1;
+  }
+
   if (output_path.empty() && !list_tests) {
     if (!input_paths.empty()) {
       const std::string &last = input_paths.back();
@@ -1328,6 +1382,8 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
     // ast.hpp program, so the type checker, codegen and every contract
     // checker below run unchanged.
     const auto configure_preprocessing = [&](ny::preprocessor_options &preprocessing) {
+      preprocessing.target = cfg_target.value_or(ny::compiler_target);
+      preprocessing.cfg_features = features.cfg_features;
       if (analysis) preprocessing.source_read = [analysis](const std::filesystem::path &path,
                                                           const std::string &source) {
         analysis->record_dependency(path.string(), source);
@@ -1376,6 +1432,7 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
               original_diagnostic ? d.primary.line : 0,
               original_diagnostic ? d.primary.column : 0,
               original_diagnostic ? d.primary.length : 0, d.hint);
+          if (d.level != matrix::severity::error && g_verbosity_level == 0) continue;
           auto rendered = d;
           if (!original_diagnostic) {
             rendered.primary = {};
@@ -1394,13 +1451,17 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
       ny::parser parser(src, parse_options);
       prog = parser.parse_program();
       original_spans_available = parser.has_original_spans();
-      if (parser.has_errors()) {
-        std::cerr << "Parse errors in " << p << ":\n";
-        for (const auto &d : parser.diagnostics()) {
-          if (analysis) analysis->add("NIL0001", "error", d.message, p, d.line, 0, 0, d.hint.value_or(""));
-          std::cerr << "  " << p << ":" << d.line << ": " << d.message << "\n";
+      parse_failed = parser.has_errors();
+      if (parse_failed) std::cerr << "Parse errors in " << p << ":\n";
+      for (const auto &d : parser.diagnostics()) {
+        const bool error = d.kind == ny::preproc_diag_kind::error;
+        const char *level = error ? "error" : d.kind == ny::preproc_diag_kind::warning ? "warning" : "note";
+        if (analysis) analysis->add("NIL0001", level, d.message, p, d.line, 0, 0, d.hint.value_or(""));
+        if (error || g_verbosity_level > 0) {
+          std::cerr << "  " << p << ":" << d.line << ": ";
+          if (!error) std::cerr << level << ": ";
+          std::cerr << d.message << "\n";
         }
-        parse_failed = true;
       }
     }
     if (parse_failed)
@@ -1977,23 +2038,30 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
     native_nil_module = compile_tests ? std::move(test_nil_module)
                                      : generator.generate_module(*combined, &codegen_diags);
     ok = static_cast<bool>(native_nil_module);
-  } else if (compile_tests) {
+  } else if (compile_tests || bundle_output) {
+    auto module = compile_tests ? std::move(test_nil_module)
+                                : generator.generate_module(*combined, &codegen_diags);
     ok = false;
-    try {
-      std::ofstream output(nil_out_path, std::ios::binary);
-      if (output) {
-        if (emit_binary_nil) {
-          ny::nil_binary_writer writer(output, opts);
-          writer.emit_binary_module(*test_nil_module);
-        } else {
-          ny::nil_writer writer(output, opts);
-          writer.emit_text_module(*test_nil_module);
+    if (module) {
+      if (bundle_output && !validate_bundle_entry(*module)) return 1;
+      try {
+        std::ofstream output(nil_out_path, emit_binary_nil || compile_tests
+                                               ? std::ios::binary : std::ios::out);
+        if (output) {
+          if (emit_binary_nil) {
+            ny::nil_binary_writer writer(output, opts);
+            writer.emit_binary_module(*module);
+          } else {
+            ny::nil_writer writer(output, opts);
+            writer.emit_text_module(*module);
+          }
+          output.close();
+          ok = static_cast<bool>(output);
         }
-        output.flush();
-        ok = static_cast<bool>(output);
+      } catch (const std::exception &error) {
+        std::cerr << (compile_tests ? "Test" : "Bundle") << " artifact error: "
+                  << error.what() << '\n';
       }
-    } catch (const std::exception &error) {
-      std::cerr << "Test artifact error: " << error.what() << '\n';
     }
   } else if (emit_library) {
     auto library_module = generator.generate_module(*combined, &codegen_diags);

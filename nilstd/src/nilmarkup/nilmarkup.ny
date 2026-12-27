@@ -252,7 +252,7 @@ fn fold_body(lines: array<text>, opened_at: i64) -> Result<text, text>
     while index < lines.len()
         let line = lines[index]
         let tidy = trim(line)
-        if ends_with(tidy, " begin text") then
+        if nil::std::io::ends_with(tidy, " begin text") then
             let field = trim(substring(tidy, 0, length(tidy) - 11))
             if length(field) == 0 then
                 return Result.Error("a 'begin text' block has no field name")

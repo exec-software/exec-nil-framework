@@ -1,0 +1,46 @@
+book validation.split-limits
+read everything from nil.std.core
+read everything from nil.std.text
+
+check receives source as text, delimiter as text, limit as number, count as override integer, expected as text returns nothing begin paragraph
+    value fields is split-n with s being source, delimiter being delimiter, max-parts being limit
+    evaluate assert-true with condition being ((fields.length with nothing) equals count), message being "field count"
+    evaluate assert-true with condition being ((join with parts being fields, separator being "|") equals expected), message being "field boundaries and remainder"
+    evaluate assert-true with condition being ((join with parts being fields, separator being delimiter) equals source), message being "round trip"
+end paragraph
+
+main returns override integer begin paragraph
+    evaluate check with source being "abc", delimiter being "", limit being 1, count being 1, expected being "abc"
+    evaluate check with source being "abc", delimiter being "", limit being 2, count being 2, expected being "a|bc"
+    evaluate check with source being "abc", delimiter being "", limit being 3, count being 3, expected being "a|b|c"
+    evaluate check with source being "abc", delimiter being "", limit being 9223372036854775807, count being 3, expected being "a|b|c"
+    evaluate check with source being "abc", delimiter being "", limit being 0, count being 3, expected being "a|b|c"
+    evaluate check with source being "abc", delimiter being "", limit being minus 9223372036854775808, count being 3, expected being "a|b|c"
+    evaluate check with source being "", delimiter being "", limit being 1, count being 0, expected being ""
+    evaluate check with source being "", delimiter being "", limit being 0, count being 0, expected being ""
+    evaluate check with source being "x", delimiter being "", limit being 2, count being 1, expected being "x"
+    value unlimited is split with s being "abc", delimiter being ""
+    evaluate assert-true with condition being ((join with parts being unlimited, separator being "|") equals "a|b|c"), message being "unlimited byte split"
+    say "empty delimiter respects the part limit"
+
+    !!! Cutting between the two UTF-8 bytes of é preserves both bytes.
+    value fields is split-n with s being "é🙂", delimiter being "", max-parts being 2
+    evaluate assert-true with condition being ((fields.length with nothing) equals 2), message being "multibyte count"
+    value first-byte is (fields.get with index being 0).unwrap with nothing
+    value rest is (fields.get with index being 1).unwrap with nothing
+    evaluate assert-true with condition being ((the length of first-byte) equals 1), message being "single leading byte"
+    evaluate assert-true with condition being ((the length of rest) equals 5), message being "remaining bytes"
+    evaluate assert-true with condition being ((join with parts being fields, separator being "") equals "é🙂"), message being "exact byte reconstruction"
+    say "split preserves UTF-8 bytes"
+
+    evaluate check with source being "", delimiter being ",", limit being 2, count being 1, expected being ""
+    evaluate check with source being "a,b,c", delimiter being ",", limit being 1, count being 1, expected being "a,b,c"
+    evaluate check with source being "a,b,c", delimiter being ",", limit being 2, count being 2, expected being "a|b,c"
+    evaluate check with source being "a,b,c", delimiter being ",", limit being 0, count being 3, expected being "a|b|c"
+    evaluate check with source being ",,", delimiter being ",", limit being 2, count being 2, expected being "|,"
+    evaluate check with source being ",,", delimiter being ",", limit being minus 1, count being 3, expected being "||"
+    evaluate check with source being "a::b::", delimiter being "::", limit being 3, count being 3, expected being "a|b|"
+    evaluate check with source being "abc", delimiter being "::", limit being 2, count being 1, expected being "abc"
+    say "nonempty delimiter keeps empty fields and the remainder"
+    give 0
+end paragraph

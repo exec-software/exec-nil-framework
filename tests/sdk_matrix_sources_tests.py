@@ -34,6 +34,58 @@ OPTIONS = None
 
 
 class MatrixSourceTests(unittest.TestCase):
+    def test_compiler_host_uses_staged_target_and_manifest_spelling(self):
+        compiler = Path("stage with spaces").absolute() / PACKAGER.executable_name("nilcompiler")
+        for report, system, machine in (
+            ("linux/x86_64", "Linux", "x86_64"),
+            ("linux/arm64", "Linux", "aarch64"),
+            ("linux/riscv64", "Linux", "riscv64"),
+            ("freebsd/x86_64", "FreeBSD", "x86_64"),
+            ("macos/x86_64", "Darwin", "x86_64"),
+            ("macos/arm64", "Darwin", "arm64"),
+            ("windows/x86_64", "Windows", "AMD64"),
+            ("windows/arm64", "Windows", "ARM64"),
+        ):
+            with self.subTest(report=report), mock.patch.object(PACKAGER.platform, "system", return_value=system), \
+                    mock.patch.object(PACKAGER.platform, "machine", return_value="other-python-architecture"), \
+                    mock.patch.object(PACKAGER.subprocess, "run") as run:
+                run.return_value.stdout = report + "\n"
+                self.assertEqual(PACKAGER.compiler_host(compiler), {"system": system, "machine": machine})
+                run.assert_called_once()
+                self.assertEqual(run.call_args.args[0], [str(compiler), "--print-target"])
+                self.assertTrue(run.call_args.kwargs["check"])
+                self.assertTrue(0 < run.call_args.kwargs["timeout"] <= 60)
+
+    def test_compiler_host_rejects_invalid_reports_and_failed_probes(self):
+        with mock.patch.object(PACKAGER.platform, "system", return_value="Linux"), \
+                mock.patch.object(PACKAGER.subprocess, "run") as run:
+            for report in ("", "unknown", "linux/unknown", "linux/arm64/extra", " linux/x86_64",
+                           "linux/x86_64\nlinux/arm64\n", "linux/x86_64\n\n", "linux/x86_64\x00"):
+                with self.subTest(report=report), self.assertRaisesRegex(ValueError, "--print-target"):
+                    run.return_value.stdout = report
+                    PACKAGER.compiler_host(OPTIONS.compiler)
+            run.return_value.stdout = "macos/arm64"
+            with self.assertRaisesRegex(ValueError, "does not match"):
+                PACKAGER.compiler_host(OPTIONS.compiler)
+            for failure in (subprocess.CalledProcessError(1, "nilcompiler"),
+                            subprocess.TimeoutExpired("nilcompiler", 15)):
+                run.side_effect = failure
+                with self.assertRaises(type(failure)):
+                    PACKAGER.compiler_host(OPTIONS.compiler)
+
+    def test_real_staged_compiler_host(self):
+        with tempfile.TemporaryDirectory(prefix="nil-sdk-host-") as temporary:
+            compiler = Path(temporary) / PACKAGER.executable_name("nilcompiler")
+            shutil.copy2(OPTIONS.compiler, compiler)
+            report = self.run_command([compiler, "--print-target"], compiler.parent).stdout.strip()
+            system, arch = report.split("/")
+            with mock.patch.object(PACKAGER.platform, "machine", return_value="not-the-compiler"):
+                host = PACKAGER.compiler_host(compiler)
+            self.assertEqual(host["system"], PACKAGER.platform.system())
+            self.assertEqual("macos" if host["system"] == "Darwin" else host["system"].lower(), system)
+            self.assertEqual({"AMD64": "x86_64", "ARM64": "arm64", "aarch64": "arm64"}.get(
+                host["machine"], host["machine"]), arch)
+
     def test_extensions(self):
         for source in ("page.ny", "page.matrix", "page.mat", "page.MATRIX", "page.MAT", "page.NY"):
             self.assertTrue(is_source(source), source)

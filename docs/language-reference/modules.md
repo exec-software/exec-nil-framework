@@ -35,6 +35,19 @@ end fn
 
 ## Importing Modules
 
+### When two modules export the same function
+
+A local binding or a declaration in the current module takes precedence.
+A named import selects a function ahead of whole-module and wildcard
+imports. If two visible declarations still compete, the diagnostic lists
+their qualified names when the function is used. Changing import order
+has no effect. Several re-exports of the same declaration count once.
+
+For example, use `nil::std::text::length("hello")` or select the bare name
+with `import nil.std.text::{length}`. Matrix can use
+`read length from nil.std.text`. See [NIL-0035](../design/NIL-0035-disambiguating-imported-names.md)
+for aliases and mixed imports.
+
 ### Full Import
 ```ny
 import math.utils

@@ -555,6 +555,35 @@ int main(int argc, char **argv) {
         )
         preserved_bytes = b"failed links must preserve the caller's output\n"
 
+        if os.name == "nt":
+            original = main_object.read_bytes()
+            require(len(original) >= 20, "missing COFF fixture header")
+            offset = 6 if original[:4] == b"\x00\x00\xff\xff" else 0
+            machine = struct.unpack_from("<H", original, offset)[0]
+            require(machine in (0x014C, 0x8664, 0xAA64, 0x01C0, 0x01C4), "unexpected COFF fixture CPU")
+            foreign = 0xAA64 if machine == 0x8664 else 0x8664
+            changed = bytearray(original)
+            struct.pack_into("<H", changed, offset, foreign)
+            big = bytearray(56)
+            struct.pack_into("<HHHH", big, 0, 0, 0xFFFF, 2, foreign)
+            big[12:28] = bytes.fromhex("c7a1bad1eebaa94baf20faf66aa4dcb8")
+            struct.pack_into("<I", big, 44, 65536)
+            for label, payload, diagnostic in (
+                ("foreign-cpu", changed, "architecture does not match this nillinker"),
+                ("foreign-bigobj", big, "architecture does not match this nillinker"),
+                ("truncated-bigobj", big[:55], "too short"),
+            ):
+                candidate = root / ("coff-" + label + ".obj")
+                candidate.write_bytes(payload)
+                # The substitute driver would hang if validation reached it.
+                reject_preserving_output(
+                    [str(timeout_linker), "--driver-timeout-ms=100", "--runtime",
+                     str(runtime), "-o", str(preserved_output), str(candidate)],
+                    root=root, output=preserved_output, sentinel=preserved_bytes,
+                    description="COFF " + label + " rejection", timeout=3.0,
+                    diagnostic_fragments=(diagnostic,),
+                )
+
         if sys.platform == 'darwin':
             original = main_object.read_bytes()
             require(len(original) >= 32 and struct.unpack_from('<I', original)[0] == 0xfeedfacf,

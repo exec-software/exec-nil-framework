@@ -77,7 +77,7 @@ pub fn has_extension(name: text, extensions: vec<text>) -> bool
         match vec_get(extensions, index)
             Option.None -> index = index
             Option.Some(suffix) ->
-                if ends_with(name, suffix) then
+                if nil::std::io::ends_with(name, suffix) then
                     return true
                 end if
         end match

@@ -36,7 +36,8 @@ inline constexpr const char *compiler_feature_help =
     "  --pattern-loops, --no-pattern-loops\n"
     "  --effects, --no-effects\n"
     "  --proofs, --no-proofs\n"
-    "  All features default to on. The last setting for each feature wins.\n";
+    "  These checks default to on. The last setting for each check wins.\n"
+    "  --cfg-feature=NAME    Enable a named source feature (repeatable).\n";
 } // namespace nil::detail
 
 #endif

@@ -128,6 +128,30 @@ cannot add a missing solver. [Recording proof evidence](proof-records.md)
 requires an explicit `--analyze --proof-record` and is incompatible with
 `--no-proofs`. Neither normal compilation nor analysis writes a proof file.
 
+### Source targets
+
+`nilcompiler --print-target` prints the running compiler's system and CPU,
+such as `linux/x86_64` or `macos/arm64`. Use a different pair to check
+another branch in either language.
+
+```sh
+nilcompiler --analyze --cfg-target=macos/arm64 main.matrix
+nilcompiler --no-bundle --cfg-target=windows/x64 -o app.nil main.ny
+nilbuild test --cfg-feature=large-buffers
+```
+
+`--cfg-target=OS/ARCH` selects [conditional source](../language-reference/annotations.md#conditional-source-selection)
+for analysis and loose executable NIL only. Bundles, JIT, native programs,
+library capsules and compiler test modes require the compiler's own target.
+The selected code still needs a compatible runtime. For foreign objects,
+choose a matching `nilassembler --target` explicitly. The assembler only
+sees the selected branch.
+
+Repeat `--cfg-feature=NAME` to enable several flags in `nilcompiler`,
+`nilbuild` or `niltest`. Use ASCII letters, digits, underscores, dots and
+hyphens. The build cache distinguishes feature sets and host targets.
+Reordering flags or repeating a name preserves the effective set.
+
 ### Output paths
 
 | Option | Current behavior |
@@ -141,6 +165,15 @@ requires an explicit `--analyze --proof-record` and is incompatible with
 | `--emit-library` | Emit a NIL library capsule (v2, or v4 when carrying classes). Requires `--emit-binary-nil --no-bundle`, cannot be combined with `--native`, and expects all explicit inputs to declare one logical module. |
 | `--embed-context` | Opt native file output into retaining annotated declaration context. Requires `--native`, not JIT. x86_64 ELF/PE or thin x86_64/arm64 Mach-O; see the container profile and platform evidence below. |
 | `--debug-info` | Retain source paths and lexical variable maps in executable NIL for source debugging. Binary output uses v5. Not available with `--native` or `--emit-library`. |
+
+A bundled program needs exactly one generated `main` function with no
+parameters. An unspecialized generic or a test-only function cannot supply
+the application entry. This check also applies with `--no-typecheck`.
+A failed build preserves the previous executable and its `nilbuild` cache
+record. For a page without an application entry, use `--analyze` to check
+it, `--no-bundle` for loose NIL, or the library flags above for a capsule.
+The `--test` harness supplies its own entry. See
+[NIL-0051](../design/NIL-0051-bundle-entry.md) for the validation boundary.
 
 For a deterministic compiler/interpreter workflow, request a separate NIL file:
 

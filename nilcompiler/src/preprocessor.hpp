@@ -14,7 +14,9 @@
 //  - K&R underscore naming (snake_case) for functions and variables.
 //  - Types and functions live in the ny:: namespace.
 //
+#include "source_target.hpp"
 #include <cstdint>
+#include <set>
 #include <filesystem>
 #include <functional>
 #include <optional>
@@ -136,6 +138,8 @@ struct preprocessor_options {
   std::size_t max_output_bytes = 0;
   std::size_t max_include_depth = 0;
   std::size_t max_include_visits = 0;
+  source_target target = compiler_target;
+  std::set<std::string> cfg_features;
 };
 
 // Result of a preprocessing operation
@@ -161,7 +165,7 @@ using preproc_diag_cb = std::function<void(const preproc_diagnostic &)>;
 // per preproc run, or reuse it and call `reset()` between inputs.
 class preprocessor {
 public:
-  explicit preprocessor(const preprocessor_options &opts = {}) noexcept;
+  explicit preprocessor(const preprocessor_options &opts = {});
 
   // Preprocess an input file. The method will read the file and return
   // preprocessor output along with diagnostics and included files.
