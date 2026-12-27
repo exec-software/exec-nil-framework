@@ -302,55 +302,36 @@ fn contains_impl(s: text, needle: text) -> bool
     return index_of_impl(s, needle, 0) != -1
 end fn
 
-fn split_impl(s: text, delimiter: text) -> vec<text>
+fn split_impl(s: text, delimiter: text, max_parts: i64) -> vec<text>
     let mut parts = vec<text>.new()
+    let length = s.len() as i64
     let delim_len = delimiter.len()
+    # Reserve the last field for the remainder. Each split consumes at least
+    # one byte, so the source length also bounds an unlimited split.
+    let max_splits = if max_parts > 0 then max_parts - 1 else length
+    let mut pos: i64 = 0
 
     if delim_len == 0 then
-        let mut i = 0
-        while i < s.len() do
-            parts.push(s.substr(i, 1))
-            i = i + 1
+        while pos < length and pos < max_splits do
+            parts.push(s.substr(pos as i32, 1))
+            pos = pos + 1
         end while
+        if pos < length then
+            parts.push(s.substr(pos as i32, (length - pos) as i32))
+        end if
         return parts
     end if
 
-    let mut pos: i64 = 0
-    let mut found: i64 = 0
-    while true do
-        found = index_of_impl(s, delimiter, pos)
-        if found == -1 then
-            parts.push(s.substr(pos as i32, (s.len() as i64 - pos) as i32))
-            break
-        end if
-
-        parts.push(s.substr(pos as i32, (found - pos) as i32))
-        pos = found + delim_len as i64
-    end while
-    return parts
-end fn
-
-fn split_n_impl(s: text, delimiter: text, max_parts: i64) -> vec<text>
-    if max_parts <= 0 then return split_impl(s, delimiter) end if
-
-    let mut parts = vec<text>.new()
-    let delim_len = delimiter.len()
-    if delim_len == 0 then return split_impl(s, delimiter) end if
-
-    let mut pos: i64 = 0
-    let mut found: i64 = 0
-    let mut splits = 0
-
-    while splits < max_parts - 1 do
-        found = index_of_impl(s, delimiter, pos)
+    let mut splits: i64 = 0
+    while splits < max_splits do
+        let found = index_of_impl(s, delimiter, pos)
         if found == -1 then break end if
-
         parts.push(s.substr(pos as i32, (found - pos) as i32))
         pos = found + delim_len as i64
         splits = splits + 1
     end while
 
-    parts.push(s.substr(pos as i32, (s.len() as i64 - pos) as i32))
+    parts.push(s.substr(pos as i32, (length - pos) as i32))
     return parts
 end fn
 
@@ -565,11 +546,13 @@ end fn
 # =============================================================================
 
 pub fn split(s: text, delimiter: text) -> vec<text>
-    return split_impl(s, delimiter)
+    return split_impl(s, delimiter, 0)
 end fn
 
+# Positive limits retain the unsplit tail in the last field. Nonpositive
+# limits behave like split. An empty delimiter separates bytes.
 pub fn split_n(s: text, delimiter: text, max_parts: i64) -> vec<text>
-    return split_n_impl(s, delimiter, max_parts)
+    return split_impl(s, delimiter, max_parts)
 end fn
 
 pub fn split_whitespace(s: text) -> vec<text>
@@ -605,7 +588,7 @@ end fn
 
 pub fn split_lines(s: text) -> vec<text>
     let normalized = replace_all_impl(replace_all_impl(s, "\r\n", "\n"), "\r", "\n")
-    return split_impl(normalized, "\n")
+    return split_impl(normalized, "\n", 0)
 end fn
 
 pub fn join(parts: vec<text>, separator: text) -> text

@@ -65,6 +65,26 @@ signed extrema, UTF-8 byte positions, aliases, and the compatibility clamp.
 They are registered for text/binary NIL, bundles, LLVM JIT/AOT, standalone
 assembler/linker execution, and installed source/binary libraries.
 
+## Bounded splitting
+
+Use `split_n(s, delimiter, max_parts)` in Ny or `split-n` in Matrix to
+obtain up to a positive number of fields. Any unconsumed bytes belong to
+the final field. Zero or a negative limit gives the same result as `split`.
+
+| Call | Fields |
+| --- | --- |
+| `split_n("a,b,c", ",", 2)` | `["a", "b,c"]` |
+| `split_n("abc", "", 1)` | `["abc"]` |
+| `split_n("abc", "", 2)` | `["a", "bc"]` |
+| `split_n("abc", "", 0)` | `["a", "b", "c"]` |
+| `split_n("", "", 2)` | `[]` |
+| `split_n("", ",", 2)` | `[""]` |
+
+An empty delimiter separates bytes, so a field can contain only part of
+a UTF-8 scalar. Rejoining with the original delimiter reproduces the
+input byte for byte. A nonempty delimiter preserves empty fields before,
+between and after occurrences.
+
 ## Byte values
 
 `nil.std.text` measures and slices by byte — `length` of `"café"` is 5.

@@ -166,6 +166,15 @@ Reordering flags or repeating a name preserves the effective set.
 | `--embed-context` | Opt native file output into retaining annotated declaration context. Requires `--native`, not JIT. x86_64 ELF/PE or thin x86_64/arm64 Mach-O; see the container profile and platform evidence below. |
 | `--debug-info` | Retain source paths and lexical variable maps in executable NIL for source debugging. Binary output uses v5. Not available with `--native` or `--emit-library`. |
 
+A bundled program needs exactly one generated `main` function with no
+parameters. An unspecialized generic or a test-only function cannot supply
+the application entry. This check also applies with `--no-typecheck`.
+A failed build preserves the previous executable and its `nilbuild` cache
+record. For a page without an application entry, use `--analyze` to check
+it, `--no-bundle` for loose NIL, or the library flags above for a capsule.
+The `--test` harness supplies its own entry. See
+[NIL-0051](../design/NIL-0051-bundle-entry.md) for the validation boundary.
+
 For a deterministic compiler/interpreter workflow, request a separate NIL file:
 
 ```bash

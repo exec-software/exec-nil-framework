@@ -2522,11 +2522,12 @@ the same module identity. Tests cover declaration order, visibility, Ny, and
 valid extension/test names. The library factories are `create-text-model` and
 `create-flag-model`.
 
-**Remaining friction:** Imported type names and page-local values can still
-interact awkwardly with page-wide folding. UI code uses distinct names such as
-`surface`, `control` and `notification`, and qualifies record constructions.
-Type-position and value-position resolution deserve a separate namespace audit;
-authors should never receive an unresolved generated variable for this case.
+**Constructor follow-up.** `build TextModel` and `raise TextModel` preserve
+the imported type when a local is called `text-model`. An exact-name local
+also leaves field validation intact. Expressions still resolve the local.
+Competing imported constructors need qualification or one named selector.
+See [NIL-0050](../../docs/design/NIL-0050-matrix-constructor-lookup.md) and the
+[source and binary regression](../../tests/tools/matrix_constructor_lookup.py).
 
 ### F85 — Pattern arms need an explicit boundary for nested conditionals
 

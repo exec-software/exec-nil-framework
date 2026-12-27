@@ -251,8 +251,8 @@ private:
   std::string export_target(const std::string &path) const;
   std::string expand_module_alias(const std::string &path) const;
   // A missing line denotes a speculative lookup for editor completion.
-  std::optional<std::string> resolve_imported_value(const std::string &name,
-                                                    std::optional<int> line = std::nullopt);
+  std::optional<std::string> resolve_imported_declaration(
+      const std::string &name, symbol_kind kind, std::optional<int> line = std::nullopt);
   std::optional<std::string> resolve_source_global(const std::string &name,
                                                   int line);
   type_info resolve_global_type(const symbol &variable);

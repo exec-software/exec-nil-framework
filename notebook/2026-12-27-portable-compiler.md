@@ -26,9 +26,23 @@ of text and records on the Linux x86-64 native path. The new
 as well as the lengths. The standard library inventory comes from the
 packaged manifest. This tree has 97 sources across 22 logical modules.
 
-## Follow-up
+## Follow-up checks
 
+4. Declare a Matrix local with the same folded spelling as an imported
+   record. Both a qualified and a selected constructor must still check
+   the declared fields. Repeat with the source removed and only the library
+   capsule present. [NIL-0050](../docs/design/NIL-0050-matrix-constructor-lookup.md)
+   also covers the implicit constructor used by `raise`.
+5. Build a page without `main` over a working program. The compiler must
+   refuse the bundle and leave the old output and project cache intact.
+   Analysis, loose NIL and library builds still work. See
+   [NIL-0051](../docs/design/NIL-0051-bundle-entry.md).
+6. Split `"abc"` with an empty separator and a limit of two. Both languages
+   must return `"a"` and `"bc"`. A byte boundary can fall inside a UTF-8
+   character. [NIL-0052](../docs/design/NIL-0052-bounded-text-splitting.md)
+   describes how to check this without printing invalid text.
+
+The 24 focused Linux suites passed together, including the project and
+package drivers, checked text spans, binary imports and native output.
 Cross-host analysis does not run platform APIs. Keep the real Windows linker
-and both macOS architectures in host testing. Further audit cases include a
-Matrix value hiding an imported type, missing executable entry points and
-the limit on splitting text with an empty separator.
+and both macOS architectures in host testing.

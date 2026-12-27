@@ -723,6 +723,31 @@ static int convert_nildata(const std::string &operation, const std::string &path
   }
 }
 
+// Check the actual launch target after specialization, test filtering and
+// harness generation. Analysis and loose NIL may describe a library page.
+static bool validate_bundle_entry(const ny::nil_module &module) {
+  const ny::nil_function *entry = nullptr;
+  for (const auto &function : module.functions) {
+    if (function.name != "main") continue;
+    if (entry) {
+      std::cerr << "Error: bundled program has more than one 'main' entry point\n";
+      return false;
+    }
+    entry = &function;
+  }
+  if (!entry) {
+    std::cerr << "Error: bundled program has no 'main' entry point. "
+                 "Use --no-bundle to emit a standalone NIL file.\n";
+    return false;
+  }
+  if (!entry->params.empty()) {
+    std::cerr << "Error: bundled entry function 'main' must declare 0 parameters, found "
+              << entry->params.size() << "\n";
+    return false;
+  }
+  return true;
+}
+
 static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) {
   // Inspection is a separate, read-only command. Do not partially process a
   // compilation or accept extra output/execute options around its input.
@@ -2013,23 +2038,30 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
     native_nil_module = compile_tests ? std::move(test_nil_module)
                                      : generator.generate_module(*combined, &codegen_diags);
     ok = static_cast<bool>(native_nil_module);
-  } else if (compile_tests) {
+  } else if (compile_tests || bundle_output) {
+    auto module = compile_tests ? std::move(test_nil_module)
+                                : generator.generate_module(*combined, &codegen_diags);
     ok = false;
-    try {
-      std::ofstream output(nil_out_path, std::ios::binary);
-      if (output) {
-        if (emit_binary_nil) {
-          ny::nil_binary_writer writer(output, opts);
-          writer.emit_binary_module(*test_nil_module);
-        } else {
-          ny::nil_writer writer(output, opts);
-          writer.emit_text_module(*test_nil_module);
+    if (module) {
+      if (bundle_output && !validate_bundle_entry(*module)) return 1;
+      try {
+        std::ofstream output(nil_out_path, emit_binary_nil || compile_tests
+                                               ? std::ios::binary : std::ios::out);
+        if (output) {
+          if (emit_binary_nil) {
+            ny::nil_binary_writer writer(output, opts);
+            writer.emit_binary_module(*module);
+          } else {
+            ny::nil_writer writer(output, opts);
+            writer.emit_text_module(*module);
+          }
+          output.close();
+          ok = static_cast<bool>(output);
         }
-        output.flush();
-        ok = static_cast<bool>(output);
+      } catch (const std::exception &error) {
+        std::cerr << (compile_tests ? "Test" : "Bundle") << " artifact error: "
+                  << error.what() << '\n';
       }
-    } catch (const std::exception &error) {
-      std::cerr << "Test artifact error: " << error.what() << '\n';
     }
   } else if (emit_library) {
     auto library_module = generator.generate_module(*combined, &codegen_diags);

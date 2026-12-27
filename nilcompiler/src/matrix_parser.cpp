@@ -399,6 +399,15 @@ void parser::register_declaration_name(const token &name) {
         "Matrix names fold case and separators, so these are one name; rename one declaration");
 }
 
+std::string parser::resolve_constructor_name(const std::string &written) const {
+  // A value binding may share the folded key of an imported type. Only a
+  // type declared on this page can supply a different constructor spelling.
+  if (written.find('.') != std::string::npos || written.find("::") != std::string::npos)
+    return nil_path(written);
+  const auto type = declared_types_.find(fold_key(written));
+  return nil_symbol(type == declared_types_.end() ? written : type->second);
+}
+
 std::string parser::resolve_name(const std::string &written) const {
   // A QUALIFIED name is a path: its dots normalise to '::', because Ny's
   // module declaration does the same and NIL identity uses '::'. A book-local
@@ -1980,7 +1989,7 @@ std::shared_ptr<ny::ast_stmt> parser::parse_raise() {
        peek(1).kind == matrix::token_kind::statement_end ||
        peek(1).line != peek().line)) {
     const int payload_line = peek().line;
-    const std::string type_name = resolve_name(parse_dotted_name());
+    const std::string type_name = resolve_constructor_name(parse_dotted_name());
     std::vector<std::pair<std::string, ny::ast_expr_ptr>> fields;
     if (match(kw::with)) {
       do {
@@ -3709,7 +3718,7 @@ ny::ast_expr_ptr parser::parse_build() {
     expected_name("after 'build'");
     return nullptr;
   }
-  const std::string type_name = resolve_name(parse_dotted_name());
+  const std::string type_name = resolve_constructor_name(parse_dotted_name());
 
   // 'build envelope of number with ...' carries explicit type arguments.
   std::vector<std::string> type_args;

@@ -65,6 +65,9 @@ not assigned architecture identifiers.
 | NIL-0035 | [Disambiguating a name two modules both export](NIL-0035-disambiguating-imported-names.md) | Implemented for imported free functions in Ny and Matrix |
 | NIL-0045 | [Public re-exports and transparent type aliases](NIL-0045-public-exports.md) | Shared Ny and Matrix resolution, explicit STL prelude |
 | NIL-0048 | [Source selection follows the running compiler](NIL-0048-source-targets.md) | Shared source targets and features, host-aware SDK and linker |
+| NIL-0050 | [Matrix constructor lookup](NIL-0050-matrix-constructor-lookup.md) | Resolve record types independently of local values |
+| NIL-0051 | [Bundle entry validation](NIL-0051-bundle-entry.md) | Check the generated launch target before publishing |
+| NIL-0052 | [Bounded text splitting](NIL-0052-bounded-text-splitting.md) | Preserve the remaining bytes in the final field |
 | NIL-0036 | [Infer the enum owner before binding variant payloads](NIL-0036-multi-payload-variant-patterns.md) | Implemented for Ny and Matrix with checked payload arity |
 | NIL-0038 | [The terminal below the console](NIL-0038-the-terminal-below-the-console.md) | Implemented for POSIX, interpreter-backed; refused on Windows and the refusal names itself |
 | NIL-0093 | [Executable context is artifact self-description](NIL-0093-executable-context.md) | Implemented within the documented inspection profile |

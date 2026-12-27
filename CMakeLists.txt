@@ -2257,6 +2257,16 @@ if(BUILD_TESTING)
                 --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
                 --stdlib "${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src" --llvm "${NIL_ENABLE_LLVM}")
         set_tests_properties(nil.imported-functions PROPERTIES LABELS "analysis;typecheck;routes" TIMEOUT 180)
+        add_test(NAME nil.matrix-constructor-lookup
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/matrix_constructor_lookup.py"
+                --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
+                --stdlib "${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src" --llvm "${NIL_ENABLE_LLVM}")
+        set_tests_properties(nil.matrix-constructor-lookup PROPERTIES LABELS "matrix;analysis;typecheck;routes" TIMEOUT 180)
+        add_test(NAME nil.bundle-entry
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/bundle_entry_contract.py"
+                --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
+                --builder $<TARGET_FILE:nilbuild>)
+        set_tests_properties(nil.bundle-entry PROPERTIES LABELS "tools;project;routes" TIMEOUT 120)
         add_test(NAME nil.source-target
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/source_target_contract.py"
                 --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
@@ -3691,6 +3701,7 @@ if(BUILD_TESTING)
                                         signed-numbers-matrix
                                         integer-literal-widths integer-literal-widths-matrix
                                         checked-text-spans checked-text-spans-matrix
+                                        split-limits split-limits-matrix
                                         checked-i64-conversion checked-i64-conversion-matrix
                                         average-f64 average-f64-matrix)
             if(parity_fixture MATCHES "-matrix$")

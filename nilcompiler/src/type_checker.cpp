@@ -366,7 +366,8 @@ void type_checker::capture_completion(const ast_identifier_expr &expression) {
           *binding->module != *current_module_) binding = nullptr;
       if (!binding && current_module_) binding = symbols_.lookup(*current_module_ + "::" + name);
       if (!binding)
-        if (const auto imported = resolve_imported_value(name)) binding = symbols_.lookup(*imported);
+        if (const auto imported = resolve_imported_declaration(name, symbol_kind::function_symbol))
+          binding = symbols_.lookup(*imported);
     }
     if (!binding || binding->kind == symbol_kind::type_symbol ||
         !is_symbol_visible(binding, current_module_.value_or(""))) continue;
@@ -4739,6 +4740,21 @@ void type_checker::visit(ast_struct_literal_expr &e) {
     last_expr_type_ = type_unknown;
     return;
   }
+  // A constructor is a type reference even if a local value has exactly the
+  // same spelling. Resolve its owner before alias expansion and field checks.
+  if (e.type_name.find("::") == std::string::npos &&
+      !symbols_.lookup_type(e.type_name) &&
+      !(current_module_ && symbols_.lookup_type(*current_module_ + "::" + e.type_name))) {
+    if (auto imported = resolve_imported_declaration(e.type_name, symbol_kind::type_symbol, e.line)) {
+      if (imported->empty()) {
+        last_expr_type_ = type_unknown;
+        e.inferred_type.reset();
+        return;
+      }
+      if (symbols_.lookup_type(*imported)) e.type_name = *imported;
+    }
+  }
+
   // Build full type name with generic args
   std::string full_type_name = e.type_name;
   if (!e.type_args.empty()) {
@@ -4760,7 +4776,7 @@ void type_checker::visit(ast_struct_literal_expr &e) {
   // retain the alias spelling in NIL when no local binding supplies context.
   const auto constructor_name = resolve_type_name_with_imports(parts.base_name);
   const auto *constructor_symbol =
-      symbols_.lookup(constructor_name.value_or(parts.base_name));
+      symbols_.lookup_type(constructor_name.value_or(parts.base_name));
   if (constructor_symbol && constructor_symbol->defining_node &&
       constructor_symbol->defining_node->kind == ast_node_kind::type_alias_decl_node) {
     const auto constructor_type = resolve_type(full_type_name);
@@ -4777,20 +4793,30 @@ void type_checker::visit(ast_struct_literal_expr &e) {
 
   // Look up struct declaration to get field types
   // Try unqualified name first, then module-qualified
-  const symbol *sym = symbols_.lookup(parts.base_name);
+  const symbol *sym = symbols_.lookup_type(parts.base_name);
   std::string qualified_base_name =
       parts.base_name; // Track the fully qualified name
   if (!sym && current_module_) {
     qualified_base_name = *current_module_ + "::" + parts.base_name;
-    sym = symbols_.lookup(qualified_base_name);
+    sym = symbols_.lookup_type(qualified_base_name);
   }
 
   // Also try via import resolution
   if (!sym) {
     if (auto imported = resolve_type_name_with_imports(parts.base_name)) {
       qualified_base_name = *imported;
-      sym = symbols_.lookup(qualified_base_name);
+      sym = symbols_.lookup_type(qualified_base_name);
     }
+  }
+
+  // The built-in range constructor has an intrinsic result with its own
+  // name and no separate record declaration. Ordinary functions and lexical
+  // values must never stand in for a missing type.
+  if (!sym) {
+    const auto *intrinsic = symbols_.lookup(parts.base_name);
+    if (intrinsic && intrinsic->kind == symbol_kind::function_symbol &&
+        !intrinsic->defining_node && intrinsic->type_name == parts.base_name)
+      sym = intrinsic;
   }
 
   if (const auto *class_symbol = resolve_class_symbol(parts.base_name))
@@ -4838,6 +4864,10 @@ void type_checker::visit(ast_struct_literal_expr &e) {
   if (sym && sym->defining_node &&
       sym->defining_node->kind == ast_node_kind::struct_decl_node) {
     struct_decl = &static_cast<const ast_struct_decl &>(*sym->defining_node);
+    if (!is_symbol_visible(sym, current_module_.value_or(""))) {
+      add_error(e.line, "Record '" + sym->name + "' is private to its module");
+      requires_feature_check_ = true;
+    }
 
     // Update the AST with the fully qualified struct name so codegen can use it
     // Rebuild full_type_name with qualified base + generics
@@ -8345,7 +8375,7 @@ void type_checker::visit(ast_identifier_expr &e) {
 
   // 2. Try imported symbols
   if (!s) {
-    if (auto imported_name = resolve_imported_value(e.name, e.line)) {
+    if (auto imported_name = resolve_imported_declaration(e.name, symbol_kind::function_symbol, e.line)) {
       if (imported_name->empty()) {
         e.resolved_function_name = *imported_name;
         last_expr_type_ = type_unknown;
@@ -10487,15 +10517,16 @@ type_checker::resolve_source_global(const std::string &name, int line) {
 }
 
 std::optional<std::string>
-type_checker::resolve_imported_value(const std::string &name, std::optional<int> line) {
+type_checker::resolve_imported_declaration(const std::string &name, symbol_kind kind,
+                                           std::optional<int> line) {
   const auto module = current_module_.value_or("");
   const auto scope = global_imports_.find(module);
   if (name.find("::") != std::string::npos || scope == global_imports_.end())
     return resolve_imported_symbol(name);
 
   // The general import map retains only one entry per spelling. Inspect the
-  // original edges so competing selectors survive, and compare the declaring
-  // functions so two paths through the same façade count only once.
+  // original edges so competing selectors survive, and compare the targets
+  // so two paths through the same façade count only once.
   std::set<std::string> candidates;
   bool selected = false;
   for (const auto *edge : scope->second) {
@@ -10507,13 +10538,14 @@ type_checker::resolve_imported_value(const std::string &name, std::optional<int>
     } else if (selected) continue;
     const auto path = export_target(edge->module_path + "::" + name);
     const auto *binding = symbols_.lookup(path);
-    if (binding && binding->kind == symbol_kind::function_symbol &&
-        binding->defining_node && binding->defining_node->kind == ast_node_kind::function_decl_node &&
-        is_symbol_visible(binding, module))
+    if (!binding || binding->kind != kind || !binding->defining_node ||
+        !is_symbol_visible(binding, module)) continue;
+    const auto node = binding->defining_node->kind;
+    if (node == ast_node_kind::function_decl_node || node == ast_node_kind::struct_decl_node ||
+        node == ast_node_kind::class_decl_node || node == ast_node_kind::type_alias_decl_node)
       candidates.insert(path);
   }
-  // Keep existing diagnostics for private names and ordinary lookup for
-  // non-functions. Types, static methods and globals have separate rules.
+  // Preserve the ordinary fallback for private names and other declarations.
   if (candidates.empty()) return resolve_imported_symbol(name);
   if (candidates.size() == 1) return *candidates.begin();
   if (line) {
@@ -10522,8 +10554,9 @@ type_checker::resolve_imported_value(const std::string &name, std::optional<int>
       if (!choices.empty()) choices += ", ";
       choices += "'" + candidate + "'";
     }
-    add_error(*line, "Ambiguous imported function '" + name + "' matches " + choices,
-              "Qualify the function with its module or select it from just one import");
+    const std::string subject = kind == symbol_kind::function_symbol ? "function" : "type";
+    add_error(*line, "Ambiguous imported " + subject + " '" + name + "' matches " + choices,
+              "Qualify the " + subject + " with its module or select it from just one import");
     // Even diagnostic recovery must never emit an arbitrary call target.
     requires_feature_check_ = true;
   }
