@@ -2,6 +2,10 @@
 #define NILWEBVIEW_PROVIDER_BUILD
 #include "../common/webview_provider_v1.h"
 #include "../common/webview_browser_v1.h"
+#if defined(__linux__) && defined(NILWV_FIXTURE_BROWSER)
+#include <dlfcn.h>
+#include "../common/webview_gtk4_v1.h"
+#endif
 #include <atomic>
 #include <cstdint>
 #include <deque>
@@ -14,6 +18,13 @@ struct nilwv_context_v1 {
   std::int64_t kind = NILWV_EVENT_READY, operation = 0;
   std::string payload, detail, control;
 #ifdef NILWV_FIXTURE_BROWSER
+#if defined(__linux__)
+  // On the GTK display route, use an entry as the mounted provider child.
+  // No WebKit installation is needed in the framework test environment.
+  void *child = nullptr;
+  void (*visible)(void *, int) = nullptr;
+  void (*unparent)(void *) = nullptr;
+#endif
   bool enabled = false;
   std::vector<std::string> history;
   std::size_t position = 0;
@@ -38,7 +49,13 @@ void window(nilwv_context_v1 *c, nilwv_text_v1, std::int64_t, std::int64_t, nilw
   *c = nilwv_context_v1{};
   c->open = c->event = true; c->kind = NILWV_EVENT_READY; ok(r, 17);
 }
-void show(nilwv_context_v1 *c, std::int64_t w, nilwv_result_v1 *r) { if (c->open && w == 17) ok(r); else bad(r); }
+void show(nilwv_context_v1 *c, std::int64_t w, nilwv_result_v1 *r) {
+  if (!c->open || w != 17) { bad(r); return; }
+#if defined(__linux__) && defined(NILWV_FIXTURE_BROWSER)
+  if (c->child) c->visible(c->child, 1);
+#endif
+  ok(r);
+}
 void navigate(nilwv_context_v1 *c, std::int64_t w, nilwv_text_v1 url, nilwv_result_v1 *r) {
   if (!c->open || w != 17) { bad(r); return; }
   c->event = true; c->kind = NILWV_EVENT_NAVIGATION_COMPLETED; c->operation = 31; c->payload = "\"about:blank\""; ok(r, 31);
@@ -98,7 +115,11 @@ void release(nilwv_context_v1 *c, std::int64_t e, nilwv_result_v1 *r) {
   c->event = false; c->payload.assign("released storage"); c->detail.assign("released storage"); ++releases; ok(r);
 }
 void close(nilwv_context_v1 *c, std::int64_t w, nilwv_result_v1 *r) {
-  if (!c->open || w != 17) { bad(r); return; } c->open = c->event = false; ok(r);
+  if (!c->open || w != 17) { bad(r); return; }
+#if defined(__linux__) && defined(NILWV_FIXTURE_BROWSER)
+  if (c->child) { c->unparent(c->child); c->child = nullptr; }
+#endif
+  c->open = c->event = false; ok(r);
 }
 const nilwv_api_v1 api{
 #ifdef NILWV_FIXTURE_BAD_ABI
@@ -117,6 +138,23 @@ extern "C" NILWV_EXPORT std::int64_t nilwebview_fixture_live_contexts() { return
 extern "C" NILWV_EXPORT std::int64_t nilwebview_fixture_releases() { return releases; }
 
 #ifdef NILWV_FIXTURE_BROWSER
+#if defined(__linux__)
+extern "C" NILWV_EXPORT void NILWV_CALL nilwebview_provider_v1_mount_gtk4(
+    nilwv_context_v1 *c, void *box, nilwv_result_v1 *r) {
+  static void *gtk = dlopen("libgtk-4.so.1", RTLD_NOLOAD | RTLD_NOW | RTLD_LOCAL);
+  if (!gtk || !box || c->open) { bad(r); return; }
+  auto entry = reinterpret_cast<void *(*)()>(dlsym(gtk, "gtk_entry_new"));
+  auto append = reinterpret_cast<void (*)(void *, void *)>(dlsym(gtk, "gtk_box_append"));
+  c->visible = reinterpret_cast<decltype(c->visible)>(dlsym(gtk, "gtk_widget_set_visible"));
+  c->unparent = reinterpret_cast<decltype(c->unparent)>(dlsym(gtk, "gtk_widget_unparent"));
+  if (!entry || !append || !c->visible || !c->unparent) { bad(r); return; }
+  c->child = entry();
+  c->visible(c->child, 0);
+  append(box, c->child);
+  c->open = true;
+  ok(r, 17);
+}
+#endif
 // Synthetic window 17 stands in for a mounted view without requiring GTK.
 extern "C" NILWV_EXPORT void NILWV_CALL nilwebview_provider_v1_browser(
     nilwv_context_v1 *c, std::int64_t w, std::int64_t command, nilwv_result_v1 *r) {

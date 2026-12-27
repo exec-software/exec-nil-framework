@@ -3,6 +3,9 @@
  * SPDX-License-Identifier: MIT
  */
 #include "ui_runtime.hpp"
+#ifdef NIL_UI_MOUNT_FIXTURE
+#include "webview_runtime.hpp"
+#endif
 #include "ui_layout_provider_contract.hpp"
 #include "ui_content_provider_contract.hpp"
 #include "ui_controls_provider_contract.hpp"
@@ -296,6 +299,39 @@ void event_overflow_tests(ny::ui::Context &context) {
   ok(context.close(quiet));
 }
 
+#ifdef NIL_UI_MOUNT_FIXTURE
+void mounted_focus_tests() {
+  ny::ui::Context ui;
+  ny::webview::Context views;
+  const auto configured = views.configure(NIL_UI_MOUNT_FIXTURE);
+  require(bool(configured), configured.error);
+  const auto host = ok(ui.window("Mounted focus", 400, 260));
+  const auto previous = ok(ui.widget("entry", host, "previous"));
+  ok(ui.set_number(host, "visible", 1));
+  for (const auto *kind : {"column", "row"}) {
+    const auto slot = ok(ui.widget(kind, host, ""));
+    rejected(ui.set_number(slot, "focus", 1), "cannot receive");
+    for (int pass = 0; pass != 2; ++pass) {
+      ok(ui.set_number(previous, "focus", 1));
+      const auto view = views.mount(ui, slot);
+      require(bool(view), view.error);
+      rejected(ui.set_number(slot, "focus", 1), "cannot receive");
+      require(bool(views.show(view.number)), "show mounted child");
+      ok(ui.set_number(slot, "sensitive", 0));
+      rejected(ui.set_number(slot, "focus", 1), "cannot receive");
+      require(ok(ui.read_number(previous, "focus")) == 1, "failed request keeps prior focus");
+      ok(ui.set_number(slot, "sensitive", 1));
+      ok(ui.set_number(slot, "focus", 1));
+      require(ok(ui.read_number(slot, "focus")) == 1, "mount owns focus through its child");
+      require(ok(ui.read_number(previous, "focus")) == 0, "focus leaves previous input");
+      require(bool(views.close(view.number)), "close mounted child");
+      rejected(ui.set_number(slot, "focus", 1), "cannot receive");
+    }
+  }
+  ok(ui.close(host));
+}
+#endif
+
 void display_tests() {
   require(ny::ui::available(), "GTK 4 provider is required for --display tests");
   ny::ui::Context context;
@@ -349,6 +385,9 @@ void display_tests() {
   rejected(context.grid_attach(grid, first, 65535, 0, 2, 1), "coordinates");
   rejected(context.grid_attach(grid, button, 3, 0, 1, 1), "child of");
 
+#ifdef NIL_UI_MOUNT_FIXTURE
+  mounted_focus_tests();
+#endif
   // Setters update actual toolkit state without feeding back user change events.
   ok(context.set_text(entry, "Matrix"));
   ok(context.set_number(checkbox, "checked", 1));

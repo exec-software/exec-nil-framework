@@ -49,3 +49,25 @@ extension provider. They check handle lifetime, commands, reply validation and
 ABI rejection. Enable LLVM to exercise native, JIT and explicit assembly as
 well as both NIL encodings and bundles. Run the companion WebView GTK browser
 test separately for actual links, POST bodies, history, frames and redirects.
+
+## Keyboard focus between mounted views
+
+A host shortcut such as Ctrl+L can select the text in an address document
+while GTK still delivers keystrokes to the browsing document. The host needs
+to transfer native focus first. On Linux, `focus-widget` on a reserved slot
+now asks its sole mapped, sensitive GTK child for focus and verifies the
+window's focus is there or in a descendant. The application can then focus
+and select its own input in the document. If the native request fails, the
+host should leave the address editing state inactive.
+
+This applies to a trusted embedded toolbar as well as a browser-mode child.
+It requires no new provider capability or native handle in NIL. Looking up
+the child on each request avoids retaining it across close and remount. The
+tradeoff is that a provider must put one focusable child in the exclusive
+slot. Ordinary container focus behavior stays unchanged.
+
+Build `nil_ui_runtime_tests` and `nil_ui_lifecycle_tests` with GTK and Xvfb
+available, then include `nil.ui-display` in the checks above. The synthetic
+mount tests both orientations, hidden and disabled children, focus ownership,
+close and remount. The companion WebView keyboard fixture checks two real
+WebKit inputs on a private display and verifies the page stops receiving text.

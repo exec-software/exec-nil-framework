@@ -216,6 +216,9 @@ struct Api {
   X(void, gtk_widget_set_sensitive, (GtkWidget *, int)) \
   X(int, gtk_widget_get_sensitive, (GtkWidget *)) \
   X(int, gtk_widget_is_sensitive, (GtkWidget *)) \
+  X(GtkWidget *, gtk_widget_get_first_child, (GtkWidget *)) \
+  X(GtkWidget *, gtk_widget_get_next_sibling, (GtkWidget *)) \
+  X(int, gtk_widget_get_mapped, (GtkWidget *)) \
   X(int, gtk_widget_grab_focus, (GtkWidget *)) \
   X(int, gtk_widget_is_ancestor, (GtkWidget *, GtkWidget *)) \
   X(void, gtk_widget_set_hexpand, (GtkWidget *, int)) \
@@ -1242,6 +1245,22 @@ Result Context::set_number(std::int64_t handle, const std::string &property, std
     if (value != 1) return failure("focus accepts only 1 to request keyboard focus");
     if (node->kind == Kind::scroll || node->kind == Kind::image || node->kind == Kind::progress || node->kind == Kind::separator)
       return failure("widget cannot receive keyboard focus");
+    if (!node->close_webview.expired()) {
+      // Only a reserved row/column can delegate focus. Borrow the direct
+      // child for this call so closing or remounting never leaves a pointer
+      // in the UI context. The DOM selection alone cannot move GTK focus.
+      auto &a = api();
+      auto *child = a.gtk_widget_get_first_child(node->object);
+      if (!child || a.gtk_widget_get_next_sibling(child) ||
+          !a.gtk_widget_get_mapped(child) || !a.gtk_widget_is_sensitive(child) ||
+          !a.gtk_widget_grab_focus(child))
+        return failure("mounted WebView cannot receive keyboard focus");
+      const auto *window = impl_->find(node->window);
+      auto *focused = a.gtk_window_get_focus(reinterpret_cast<GtkWindow *>(window->object));
+      if (!focused || (focused != child && !a.gtk_widget_is_ancestor(focused, child)))
+        return failure("mounted WebView did not receive keyboard focus");
+      return success();
+    }
     return api().gtk_widget_grab_focus(node->view ? node->view : node->object) ? success() : failure("widget cannot receive keyboard focus");
   }
   const bool flag = property == "visible" || property == "sensitive" || property == "hexpand" || property == "vexpand" || property == "checked";

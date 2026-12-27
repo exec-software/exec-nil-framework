@@ -259,6 +259,19 @@ events for the enclosing window separately. Closing the child makes its
 slot reusable. Destroying a parent retires the mounted view and invalidates
 pending operations and retained browser events.
 
+### Keyboard focus in a mounted view
+
+Once the child is ready and shown, use `focus-widget(slot)` on its dedicated
+row or column. In Ny the call is `nil::std::ui::focus_widget(slot)`. Linux
+checks native keyboard focus before it reports success. A hidden or disabled
+child cannot take focus. `widget-focused(slot)` reports focus within the slot.
+
+For a shortcut that selects an address field, first transfer focus to the
+trusted address slot. Only after success should the host focus and select the
+field in that document. Selecting text in the DOM alone can leave keystrokes
+going to the previously focused page. The address view can keep its default
+embedded policy. Browser mode is independent of keyboard focus.
+
 ### Browser navigation in a mounted view
 
 For browser applications, also read the external book `nilwebview.browser`.
