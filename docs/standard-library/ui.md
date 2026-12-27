@@ -290,6 +290,12 @@ events for the enclosing window separately. Closing the child makes its
 slot reusable. Destroying a parent retires the mounted view and invalidates
 pending operations and retained browser events.
 
+One execution can hold up to **32 live WebViews** across mounted children and
+standalone windows. Count toolbars, hidden tabs and views awaiting readiness.
+At capacity a new mount returns an error and leaves its slot empty. Close a
+view or destroy its parent before retrying. Hiding a tab keeps its place.
+An older runtime or provider may still enforce the previous limit of 16.
+
 ### Keyboard focus in a mounted view
 
 Once the child is ready and shown, use `focus-widget(slot)` on its dedicated

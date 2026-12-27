@@ -5,6 +5,7 @@
 #include "ui_runtime.hpp"
 #ifdef NIL_UI_MOUNT_FIXTURE
 #include "webview_runtime.hpp"
+#include <array>
 #endif
 #include "ui_layout_provider_contract.hpp"
 #include "ui_content_provider_contract.hpp"
@@ -449,6 +450,41 @@ void mounted_free_area_tests() {
   require(!second.show(front_view), "closing the window closes the surviving mount");
 }
 
+void mounted_capacity_tests() {
+  ny::ui::Context ui;
+  ny::webview::Context views;
+  const auto configured = views.configure(NIL_UI_MOUNT_FIXTURE);
+  require(bool(configured), configured.error);
+  const auto host = ok(ui.window("Mounted view capacity", 400, 260));
+  std::array<std::int64_t, 32> slots{}, handles{};
+  for (std::size_t i = 0; i < slots.size(); ++i) {
+    slots[i] = ok(ui.widget("column", host, ""));
+    const auto view = views.mount(ui, slots[i]);
+    require(bool(view) && view.number > 0, "mount hidden child: " + view.error);
+    handles[i] = view.number;
+  }
+  const auto extra = ok(ui.widget("column", host, ""));
+  const auto at_limit = [](const ny::webview::Result &result) {
+    require(!result && result.error.find("window limit reached") != std::string::npos,
+            "33rd WebView must fail at the runtime limit");
+  };
+  at_limit(views.mount(ui, extra));
+  at_limit(views.window("Overflow", 320, 200));
+  require(bool(views.close(handles[11])) && !views.show(handles[11]), "close retires one handle");
+  const auto replacement = views.mount(ui, extra);
+  require(bool(replacement) && replacement.number != handles[11] && bool(views.show(replacement.number)),
+          "a refused mount leaves its slot reusable");
+  ok(ui.destroy_widget(slots[13]));
+  require(!views.show(handles[13]) && bool(views.show(handles.back())), "destroy retires just its mount");
+  const auto standalone = views.window("Shared capacity", 320, 200);
+  require(bool(standalone), "destroy frees capacity for a standalone window");
+  at_limit(views.mount(ui, slots[11]));
+  require(bool(views.close(standalone.number)) && bool(views.mount(ui, slots[11])),
+          "standalone close frees capacity for the original slot");
+  ok(ui.close(host));
+  require(!views.show(handles.back()) && !views.show(replacement.number), "host close retires all mounts");
+}
+
 void mounted_focus_tests() {
   ny::ui::Context ui;
   ny::webview::Context views;
@@ -539,6 +575,7 @@ void display_tests() {
   rejected(context.grid_attach(grid, button, 3, 0, 1, 1), "child of");
 
 #ifdef NIL_UI_MOUNT_FIXTURE
+  mounted_capacity_tests();
   mounted_focus_tests();
 #endif
   // Setters update actual toolkit state without feeding back user change events.

@@ -4,6 +4,7 @@
 #include "../common/webview_browser_v1.h"
 #if defined(__linux__) && defined(NILWV_FIXTURE_BROWSER)
 #include <dlfcn.h>
+#include <map>
 #include "../common/webview_gtk4_v1.h"
 #endif
 #include <atomic>
@@ -13,18 +14,11 @@
 #include <utility>
 #include <vector>
 
-struct nilwv_context_v1 {
+struct SyntheticWindow {
   bool open = false, event = false;
   std::int64_t kind = NILWV_EVENT_READY, operation = 0;
   std::string payload, detail, control;
 #ifdef NILWV_FIXTURE_BROWSER
-#if defined(__linux__)
-  // On the GTK display route, use an entry as the mounted provider child.
-  // No WebKit installation is needed in the framework test environment.
-  void *child = nullptr;
-  void (*visible)(void *, int) = nullptr;
-  void (*unparent)(void *) = nullptr;
-#endif
   bool enabled = false;
   std::vector<std::string> history;
   std::size_t position = 0;
@@ -37,6 +31,19 @@ struct nilwv_context_v1 {
   }
 #endif
 };
+struct nilwv_context_v1 : SyntheticWindow {
+#if defined(__linux__) && defined(NILWV_FIXTURE_BROWSER)
+  // Mounted GTK entries and the standalone synthetic window (17) share
+  // a context. Leave capacity enforcement to the runtime under test.
+  std::map<std::int64_t, void *> children;
+  std::int64_t next_child = 18;
+  void (*visible)(void *, int) = nullptr;
+  void (*unparent)(void *) = nullptr;
+  ~nilwv_context_v1() {
+    for (const auto &child : children) unparent(child.second);
+  }
+#endif
+};
 namespace {
 std::atomic<std::int64_t> contexts{0}, releases{0};
 void ok(nilwv_result_v1 *r, std::int64_t value = 1) { *r = {sizeof(*r), 0, value, {nullptr, 0}}; }
@@ -46,14 +53,15 @@ void create(nilwv_context_v1 **c, nilwv_result_v1 *r) { *c = new nilwv_context_v
 void destroy(nilwv_context_v1 *c) { delete c; --contexts; }
 void window(nilwv_context_v1 *c, nilwv_text_v1, std::int64_t, std::int64_t, nilwv_result_v1 *r) {
   if (c->open) { bad(r); return; }
-  *c = nilwv_context_v1{};
+  static_cast<SyntheticWindow &>(*c) = {};
   c->open = c->event = true; c->kind = NILWV_EVENT_READY; ok(r, 17);
 }
 void show(nilwv_context_v1 *c, std::int64_t w, nilwv_result_v1 *r) {
-  if (!c->open || w != 17) { bad(r); return; }
 #if defined(__linux__) && defined(NILWV_FIXTURE_BROWSER)
-  if (c->child) c->visible(c->child, 1);
+  const auto child = c->children.find(w);
+  if (child != c->children.end()) { c->visible(child->second, 1); ok(r); return; }
 #endif
+  if (!c->open || w != 17) { bad(r); return; }
   ok(r);
 }
 void navigate(nilwv_context_v1 *c, std::int64_t w, nilwv_text_v1 url, nilwv_result_v1 *r) {
@@ -115,10 +123,15 @@ void release(nilwv_context_v1 *c, std::int64_t e, nilwv_result_v1 *r) {
   c->event = false; c->payload.assign("released storage"); c->detail.assign("released storage"); ++releases; ok(r);
 }
 void close(nilwv_context_v1 *c, std::int64_t w, nilwv_result_v1 *r) {
-  if (!c->open || w != 17) { bad(r); return; }
 #if defined(__linux__) && defined(NILWV_FIXTURE_BROWSER)
-  if (c->child) { c->unparent(c->child); c->child = nullptr; }
+  const auto child = c->children.find(w);
+  if (child != c->children.end()) {
+    c->unparent(child->second);
+    c->children.erase(child);
+    ok(r); return;
+  }
 #endif
+  if (!c->open || w != 17) { bad(r); return; }
   c->open = c->event = false; ok(r);
 }
 const nilwv_api_v1 api{
@@ -142,17 +155,18 @@ extern "C" NILWV_EXPORT std::int64_t nilwebview_fixture_releases() { return rele
 extern "C" NILWV_EXPORT void NILWV_CALL nilwebview_provider_v1_mount_gtk4(
     nilwv_context_v1 *c, void *box, nilwv_result_v1 *r) {
   static void *gtk = dlopen("libgtk-4.so.1", RTLD_NOLOAD | RTLD_NOW | RTLD_LOCAL);
-  if (!gtk || !box || c->open) { bad(r); return; }
+  if (!gtk || !box) { bad(r); return; }
   auto entry = reinterpret_cast<void *(*)()>(dlsym(gtk, "gtk_entry_new"));
   auto append = reinterpret_cast<void (*)(void *, void *)>(dlsym(gtk, "gtk_box_append"));
   c->visible = reinterpret_cast<decltype(c->visible)>(dlsym(gtk, "gtk_widget_set_visible"));
   c->unparent = reinterpret_cast<decltype(c->unparent)>(dlsym(gtk, "gtk_widget_unparent"));
   if (!entry || !append || !c->visible || !c->unparent) { bad(r); return; }
-  c->child = entry();
-  c->visible(c->child, 0);
-  append(box, c->child);
-  c->open = true;
-  ok(r, 17);
+  const auto handle = c->next_child++;
+  auto *child = entry();
+  c->children.emplace(handle, child);
+  c->visible(child, 0);
+  append(box, child);
+  ok(r, handle);
 }
 #endif
 // Synthetic window 17 stands in for a mounted view without requiring GTK.

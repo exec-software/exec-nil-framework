@@ -71,3 +71,22 @@ available, then include `nil.ui-display` in the checks above. The synthetic
 mount tests both orientations, hidden and disabled children, focus ownership,
 close and remount. The companion WebView keyboard fixture checks two real
 WebKit inputs on a private display and verifies the page stops receiving text.
+
+## Capacity for multi-view hosts
+
+Browser tabs share an execution with other mounted documents such as the
+address bar. The original 16-window limit counted all of them, including
+background tabs. Raise the shared `NILWV_MAX_WINDOWS` constant to 32. The
+runtime checks the combined count before reserving a GTK slot or creating a
+standalone window. Closing a view or destroying its parent releases capacity.
+Hiding it leaves the view live.
+
+The v1 table and public layouts stay the same. Existing binaries still
+interoperate, with the smaller limit applying when either side enforces 16.
+More live documents can consume more memory. The event budgets and the
+independent limit on loaded provider libraries stay unchanged.
+
+Run `nil.ui-display` as above. The GTK fixture creates 32 hidden entries,
+checks both creation paths at capacity, then replaces individual mounts with
+new mounts and a standalone window. It verifies stale handles and host
+teardown. Run the companion `webview.gtk-capacity` test for real WebKit children.
