@@ -2845,3 +2845,13 @@ The emitter now checks the current book first for unqualified unit and
 payload constructors. The paired books in
 [the enum contract](../../tests/tools/qualified_enum_contract.py) exercise
 shared and distinct alternatives with Ny and Matrix callers.
+
+### F100 — Importing an existing SQLite file could create it
+
+**Fixed on the tested Linux interpreter.** Matrix and Ny could open
+SQLite for writing, even when the caller only needed a consistent view of
+another application's database. A missing path created an empty file.
+The optional [read-only driver](../../docs/design/NIL-0040-read-only-sqlite.md)
+uses the same handles. The provider test checks missing paths and the
+[language test](../../tests/tools/database_readonly.py) reads a bound
+row, attempts a write and compares the source bytes after each frontend.

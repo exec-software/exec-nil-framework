@@ -2284,6 +2284,11 @@ if(BUILD_TESTING)
         add_test(NAME nil.runtime-provider-environment
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_runtime_provider_environment.py")
         set_tests_properties(nil.runtime-provider-environment PROPERTIES LABELS "database;tools;routes" TIMEOUT 30)
+        add_test(NAME nil.database-readonly
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/database_readonly.py"
+                --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
+                --stdlib "${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src")
+        set_tests_properties(nil.database-readonly PROPERTIES LABELS "database;matrix;routes" SKIP_RETURN_CODE 77 TIMEOUT 90)
         add_test(NAME nil.database-postgresql-fixture
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_database_postgresql_isolated.py")
         set_tests_properties(nil.database-postgresql-fixture PROPERTIES LABELS "database;tools" TIMEOUT 30)
