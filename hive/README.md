@@ -408,7 +408,7 @@ graphs that changed during capture or could not be indexed. Use
 The default limit is 10 rows. Choose 1 through 128. Memory and error
 rankings omit sites with zero activity. `total` counts matching locations,
 `truncated` signals more matches and `totals` covers the entire run.
-`untimed_instructions` counts the last dispatch when its interval would
+In timed mode, `untimed_instructions` counts the last dispatch when its interval would
 also include teardown and writing the memory report. Times are exclusive
 to the VM location being executed, so callees get their own time.
 
@@ -438,6 +438,48 @@ slowest = rank(run, sort="time", graph_only=True, limit=3)
 allocations = rank(run, sort="allocated", limit=3)
 faults = rank(run, sort="errors", limit=3)
 ```
+
+### Measure work without a clock at every instruction
+
+Use counts-only profiling for repeated edits or CI checks on instruction,
+call, allocation and fault counts. The default timed mode remains useful
+when a few expensive calls dominate the run.
+
+```sh
+nilprofile demo.hvb --counts-only --save work.json
+nilprofile --read work.json --sort calls
+python3 -m hive.live demo.hvb --counts-only
+```
+
+Use `capture("demo.hvb", counts_only=True)` in Python. For live work, set
+`profile="counts"` on `LiveBuffer` or `LiveSession`, including Djinn sessions.
+Counts-only reports have `timing: false`, omit `ns` everywhere and count
+all recorded instructions as untimed. They rank by instruction count by
+default. Time rankings and time comparisons require timing in every input.
+You can still compare counts with existing timed captures.
+
+### Share aggregate measurements
+
+```sh
+nilprofile --read work.json --summary --save totals.json
+nilprofile demo.hvb --counts-only --summary
+```
+
+The first command works offline. Both commands print a
+`nil.profile-summary.v1` object. With `--summary`, the saved JSON contains
+the same object. It includes the capture format, completion status, timing
+and truncation flags, untimed instruction count and measured totals. It
+omits source sites, names, paths, process and run identifiers, guest exit
+code and unknown fields. The CLI still exits 1 for a failed guest.
+Truncation means the live site limit or an incomplete measurement was
+reported, or the standalone memory site limit was reached.
+
+In Python, use `hive.profile.summary(vm.profile)` or
+`hive.profile.save_summary("totals.json", vm.profile)`. Keep the full
+capture private for analysis. A summary cannot be ranked, filtered or
+compared as a full capture. Measurements can still reveal workload size
+and behavior. Review them before sharing. Running a program with
+`--summary` gives it the same file access as a regular capture.
 
 ### Count calls after regenerating a graph
 
@@ -523,6 +565,12 @@ The [Stillwater example](samples/profile_stillwater.py) applies this loop
 to a real scene. It writes horizontal spans eight pixels at a time, verifies
 the image digest and freezes the edited sources only after the work drops
 without additional allocations.
+
+The [Stillwater benchmark](samples/benchmark_stillwater.py) compares the
+overhead of timed and counts-only profiling. Pass the bundled Stillwater
+`code/terrain` directory and `--repetitions 4`. It warms two live VMs,
+alternates their order and checks the rendered image, probe and per-site
+counters before reporting wall time and, on Linux, VM CPU time.
 
 ## Wire contract
 

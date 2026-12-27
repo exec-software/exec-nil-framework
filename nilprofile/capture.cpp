@@ -71,20 +71,27 @@ struct Site : Sample {
   std::uint64_t calls = 0, raises = 0, rethrows = 0, errors = 0;
 };
 
-void run(ny::VM &vm, std::FILE *file) {
+void run(ny::VM &vm, std::FILE *file, bool timing) {
   // The worker runs one immutable image. Aggregate by PC in the hot path so
   // even loops with millions of instructions do no string or map operations.
   const auto &program = vm.getProgram();
   std::vector<Sample> samples(program.size());
   std::size_t previous = program.size();
   Clock::time_point since;
-  vm.setControlCallback([&](ny::VM &current) {
-    const auto now = Clock::now();
-    if (previous < samples.size()) samples[previous].elapsed += now - since;
-    previous = current.getPC();
-    ++samples.at(previous).instructions;
-    since = now;
-  });
+  if (timing) {
+    vm.setControlCallback([&](ny::VM &current) {
+      const auto now = Clock::now();
+      if (previous < samples.size()) samples[previous].elapsed += now - since;
+      previous = current.getPC();
+      ++samples.at(previous).instructions;
+      since = now;
+    });
+  } else {
+    vm.setControlCallback([&](ny::VM &current) {
+      previous = current.getPC();
+      ++samples.at(previous).instructions;
+    });
+  }
 
   const char *status = "completed";
   int exit_code = 1;
@@ -107,6 +114,7 @@ void run(ny::VM &vm, std::FILE *file) {
 
   // The final interval also covers VM teardown and writing Aperture's
   // memory report. Count the instruction but omit that interval.
+  std::uint64_t untimed = timing && previous < program.size() ? 1 : 0;
   std::map<std::pair<std::string, int>, Site> sites;
   for (std::size_t pc = 0; pc < program.size(); ++pc) {
     const auto &sample = samples[pc];
@@ -115,6 +123,7 @@ void run(ny::VM &vm, std::FILE *file) {
     auto &site = sites[{op.source_file, op.line > 0 ? op.line : 0}];
     site.elapsed += sample.elapsed;
     site.instructions += sample.instructions;
+    if (!timing) untimed += sample.instructions;
     if (ny::isProfileCall(op.op)) site.calls += sample.instructions;
     const bool error = failed && pc == previous;
     if (error) ++site.errors;
@@ -122,8 +131,9 @@ void run(ny::VM &vm, std::FILE *file) {
     if (op.op == ny::Opcode::FAULT_RETHROW) site.rethrows += sample.instructions - error;
   }
 
-  std::fprintf(file, "{\"status\":\"%s\",\"exit_code\":%d,\"untimed_instructions\":%d,\"sites\":[",
-               status, exit_code, previous < program.size() ? 1 : 0);
+  std::fprintf(file, "{\"status\":\"%s\",\"exit_code\":%d,%s\"untimed_instructions\":%llu,\"sites\":[",
+               status, exit_code, timing ? "" : "\"timing\":false,",
+               static_cast<unsigned long long>(untimed));
   bool first = true;
   for (const auto &[key, site] : sites) {
     const auto &[source, line] = key;
@@ -143,8 +153,8 @@ void run(ny::VM &vm, std::FILE *file) {
 }
 } // namespace
 
-int capture(int argc, char **argv) try {
-  if (argc < 5 || std::strcmp(argv[1], "--capture") || std::strcmp(argv[4], "--"))
+int capture(int argc, char **argv, bool timing) try {
+  if (argc < 5 || std::strcmp(argv[4], "--"))
     return 2;
   ny::VM vm;
   vm.setMemoryMode(ny::MemoryMode::SAFE_GC);
@@ -153,7 +163,7 @@ int capture(int argc, char **argv) try {
   vm.setArgs(std::vector<std::string>(argv + 5, argv + argc));
   load(vm, argv[3]);
   auto file = reserve(argv[2]);
-  run(vm, file.get());
+  run(vm, file.get(), timing);
   const bool ok = std::ferror(file.get()) == 0;
   return std::fclose(file.release()) == 0 && ok ? 0 : 1;
 } catch (const std::exception &) {

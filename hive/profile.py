@@ -1,4 +1,4 @@
-"""Profile a trusted NIL program, or rank and compare saved captures offline."""
+"""Profile a trusted NIL program, or summarize, rank and compare saved captures offline."""
 from __future__ import annotations
 
 import argparse
@@ -16,6 +16,7 @@ from .editor import Source, _sdk_root
 
 
 SCHEMA = "nil.profile.v1"
+SUMMARY_SCHEMA = "nil.profile-summary.v1"
 SORTS = {"time": "ns", "instructions": "instructions", "calls": "calls", "allocated": "allocated_bytes",
          "objects": "allocated_objects", "live": "live_bytes", "peak": "peak_bytes",
          "errors": "errors", "raises": "raises", "rethrows": "rethrows"}
@@ -116,6 +117,21 @@ class _Sources:
                 **nodes.get(line, {})}
 
 
+def _finish_timing(report, packet):
+    """The private row format keeps an ns slot. Publish only measured data."""
+    if packet.get("timing", True) is True:
+        return report
+    totals = report["totals"]
+    if (packet["timing"] is not False or totals["ns"] != 0 or
+            report["untimed_instructions"] != totals["instructions"]):
+        raise ValueError("inconsistent counts-only timing information")
+    report["timing"] = False
+    del totals["ns"]
+    for row in report["sites"]:
+        del row["ns"]
+    return report
+
+
 def _merge(raw, memory, sources):
     if (memory.get("schema") != "aperture.memory.v1" or memory.get("route") != "vm"
             or memory.get("errors") or memory.get("status") == "profile_error"):
@@ -164,16 +180,19 @@ def _merge(raw, memory, sources):
     rows = list(sites.values())
     totals = {k: sum(row[k] for row in rows) for k in work}
     totals.update(memory["totals"])
-    return {"schema": SCHEMA, "status": raw["status"], "exit_code": raw["exit_code"],
-            "totals": totals, "untimed_instructions": raw["untimed_instructions"],
-            "memory": {"measurement": memory["measurement"], "collections": memory["collections"],
-                       "site_limit_reached": memory["site_limit_reached"],
-                       "excluded_sessions": memory["excluded_sessions"]},
-            "unresolved_graphs": sources.unresolved, "sites": rows}
+    report = {"schema": SCHEMA, "status": raw["status"], "exit_code": raw["exit_code"],
+              "totals": totals, "untimed_instructions": raw["untimed_instructions"],
+              "memory": {"measurement": memory["measurement"], "collections": memory["collections"],
+                         "site_limit_reached": memory["site_limit_reached"],
+                         "excluded_sessions": memory["excluded_sessions"]},
+              "unresolved_graphs": sources.unresolved, "sites": rows}
+    return _finish_timing(report, raw)
 
 
-def capture(entry, *, includes=(), args=(), timeout=180, profiler=None):
+def capture(entry, *, includes=(), args=(), timeout=180, profiler=None, counts_only=False):
     """Compile and execute a trusted entry once. Return all measured sites."""
+    if type(counts_only) is not bool:
+        raise TypeError("counts_only must be a boolean")
     if not math.isfinite(timeout) or timeout <= 0:
         raise ValueError("timeout must be positive and finite")
     entry = Path(entry).resolve(strict=True)
@@ -196,12 +215,17 @@ def capture(entry, *, includes=(), args=(), timeout=180, profiler=None):
         if compiled.returncode:
             raise RuntimeError("compilation failed; check the entry and imports with nilcompiler")
         env["NIL_MEMORY_PROFILE"] = str(memory)
-        ran = subprocess.run([worker, "--capture", timing, program, "--", *args],
+        mode = "--capture-counts" if counts_only else "--capture"
+        ran = subprocess.run([worker, mode, timing, program, "--", *args],
                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                              stderr=subprocess.DEVNULL, timeout=timeout, env=env)
         if ran.returncode or not memory.is_file() or not timing.is_file():
             raise RuntimeError("VM capture failed before a complete report was available")
-        return _merge(_read(timing), _read(memory), sources)
+        raw = _read(timing)
+        expected_timing = not counts_only
+        if raw.get("timing", True) is not expected_timing:
+            raise ValueError("unexpected worker timing mode")
+        return _merge(raw, _read(memory), sources)
 
 
 FRAME_SCHEMA = "nil.frame-profile.v1"
@@ -264,17 +288,26 @@ class _Frame:
             totals["calls"] = sum(row["calls"] for row in rows)
             if type(self.end["calls"]) is not int or self.end["calls"] != totals["calls"]:
                 raise ValueError("live call total does not match its sites")
-        return {"schema": FRAME_SCHEMA, **self.identity, "sites": rows,
-                "status": "completed", "exit_code": waiting.get("exitCode", 0),
-                "totals": totals, "untimed_instructions": self.end["untimed_instructions"],
-                "truncated": self.end["truncated"],
-                "unresolved_graphs": self.sources.unresolved}
+        report = {"schema": FRAME_SCHEMA, **self.identity, "sites": rows,
+                  "status": "completed", "exit_code": waiting.get("exitCode", 0),
+                  "totals": totals, "untimed_instructions": self.end["untimed_instructions"],
+                  "truncated": self.end["truncated"],
+                  "unresolved_graphs": self.sources.unresolved}
+        return _finish_timing(report, self.end)
 
 
 def _check_report(report):
     if (not isinstance(report, dict) or report.get("schema") not in (SCHEMA, FRAME_SCHEMA)
-            or not isinstance(report.get("sites"), list) or "sort" in report):
+            or not isinstance(report.get("sites"), list) or "sort" in report
+            or any(not isinstance(row, dict) for row in report["sites"])
+            or not isinstance(report.get("totals"), dict)
+            or type(report.get("timing", True)) is not bool):
         raise ValueError("expected a full capture, not a ranked view")
+    if report.get("timing") is False and (
+            "ns" in report["totals"] or "instructions" not in report["totals"] or
+            report.get("untimed_instructions") != report["totals"]["instructions"] or
+            any("ns" in row for row in report["sites"])):
+        raise ValueError("inconsistent counts-only profile")
 
 
 def save(path, report):
@@ -290,12 +323,66 @@ def read(path):
     return report
 
 
+def _counter(value):
+    if type(value) is not int or not 0 <= value < (1 << 64):
+        raise ValueError("invalid profile counter")
+    return value
+
+
+def summary(report):
+    """Return aggregate measurements only. Never copy source or session metadata."""
+    _check_report(report)
+    schema, status = report["schema"], report.get("status")
+    if (type(schema) is not str or type(status) is not str or type(report.get("exit_code")) is not int or
+            status not in ("completed", "fault", "error")):
+        raise ValueError("invalid profile status")
+    timing = report.get("timing", True)
+    raw = report["totals"]
+    # Construct a new object from known counters. Future extensions to the
+    # private capture must be reviewed before being included in this export.
+    fields = ("instructions", "raises", "rethrows", "errors", "allocated_bytes", "allocated_objects")
+    if timing:
+        fields += ("ns",)
+    if "calls" in raw:
+        fields += ("calls",)
+    if schema == FRAME_SCHEMA:
+        truncated = report.get("truncated")
+    else:
+        memory = report.get("memory")
+        truncated = memory.get("site_limit_reached") if isinstance(memory, dict) else None
+        fields += ("runtime_errors", "live_bytes", "live_objects", "peak_bytes", "peak_objects",
+                   "freed_bytes", "freed_objects", "resizes")
+    if type(truncated) is not bool:
+        raise ValueError("invalid profile truncation flag")
+    totals = {name: _counter(raw.get(name)) for name in fields}
+    untimed = _counter(report.get("untimed_instructions"))
+    if (untimed > totals["instructions"] or totals.get("calls", 0) > totals["instructions"] or
+            totals["errors"] != totals["raises"] + totals["rethrows"] + totals.get("runtime_errors", 0)):
+        raise ValueError("inconsistent profile counters")
+    # Reconcile the work we can add. Aperture's heap totals include sites
+    # beyond its row limit, and individual allocation peaks can overlap.
+    additive = fields if schema == FRAME_SCHEMA else (*_WORK, "calls")
+    for name in additive:
+        if name in totals and sum(_counter(row.get(name)) for row in report["sites"]) != totals[name]:
+            raise ValueError("profile totals disagree with recorded sites")
+    return {"schema": SUMMARY_SCHEMA, "capture": schema, "status": status,
+            "timing": timing, "truncated": truncated, "untimed_instructions": untimed,
+            "totals": totals}
+
+
+def save_summary(path, report):
+    """Write only the aggregate export to a new private file."""
+    _save(path, summary(report))
+
+
 def _metric(profile, sort, limit):
     if sort not in SORTS:
         raise ValueError("unknown profile ranking")
     if type(limit) is not int or not 1 <= limit <= 128:
         raise ValueError("limit must be an integer from 1 to 128")
     _check_report(profile)
+    if sort == "time" and not profile.get("timing", True):
+        raise ValueError("counts-only profile has no timing data")
     if profile["schema"] == FRAME_SCHEMA and sort in ("peak", "live"):
         raise ValueError("retained and peak bytes require a standalone capture")
     if sort == "calls" and ("calls" not in profile["totals"] or
@@ -304,8 +391,10 @@ def _metric(profile, sort, limit):
     return SORTS[sort]
 
 
-def rank(profile, *, sort="time", limit=10, graph_only=False, function=None):
+def rank(profile, *, sort=None, limit=10, graph_only=False, function=None):
     """Return a bounded view. Totals always describe the entire execution."""
+    if sort is None:
+        sort = "instructions" if isinstance(profile, dict) and profile.get("timing") is False else "time"
     metric = _metric(profile, sort, limit)
     rows = [r for r in profile["sites"] if (not graph_only or r["id"] is not None)
             and (function is None or r["function"] == function)
@@ -413,7 +502,11 @@ def _save(path, report):
 
 
 class _Parser(argparse.ArgumentParser):
+    private_errors = False
+
     def error(self, message):
+        if self.private_errors:
+            message = "invalid --summary arguments, see nilprofile --help"
         self.exit(2, json.dumps({"error": message}) + "\n")
 
 
@@ -422,12 +515,15 @@ def main(argv=None, *, profiler=None):
                      epilog="Pass program arguments after --. Runs trusted programs with normal file effects.")
     parser.add_argument("entry", type=Path, nargs="?", help="Hivemind, Ny or Matrix source")
     parser.add_argument("-I", dest="includes", action="append", default=[], help="add import directory")
-    parser.add_argument("--save", type=Path, help="save every site to a new JSON file")
+    parser.add_argument("--save", type=Path, help="save all sites (only totals with --summary) to a new file")
+    parser.add_argument("--summary", action="store_true",
+                        help="output only aggregate measurements, excluding source and session identifiers")
+    parser.add_argument("--counts-only", action="store_true", help="skip per-instruction timing")
     parser.add_argument("--read", type=Path, help="rank a saved file without executing code")
     parser.add_argument("--compare", type=Path, metavar="BEFORE",
                         help="with --read AFTER, show graph deltas from BEFORE")
-    parser.add_argument("--sort", choices=SORTS, help="rank by time (instructions for comparisons)")
-    parser.add_argument("--limit", type=int, default=10, help="show 1 to 128 sites (default 10)")
+    parser.add_argument("--sort", choices=SORTS, help="rank by time (instructions for comparisons or counts-only)")
+    parser.add_argument("--limit", type=int, help="show 1 to 128 sites (default 10)")
     parser.add_argument("--graph-only", action="store_true", help="only rank sites with graph IDs")
     parser.add_argument("--by-target", action="store_true",
                         help="group call counts by the graph's target name, ignoring node IDs")
@@ -435,7 +531,14 @@ def main(argv=None, *, profiler=None):
     parser.add_argument("--timeout", type=float, help="seconds per compile or run (default 180)")
     argv = list(sys.argv[1:] if argv is None else argv)
     cut = argv.index("--") if "--" in argv else len(argv)
+    parser.private_errors = "--summary" in argv[:cut]
     opts = parser.parse_args(argv[:cut])
+    parser.private_errors = False
+    if opts.summary and (opts.sort or opts.limit is not None or opts.graph_only or opts.by_target
+                         or opts.function is not None or opts.compare):
+        parser.error("--summary cannot filter, rank or compare sites")
+    if opts.limit is None:
+        opts.limit = 10
     if not 1 <= opts.limit <= 128:
         parser.error("--limit must be between 1 and 128")
     if (opts.entry is None) == (opts.read is None):
@@ -444,34 +547,41 @@ def main(argv=None, *, profiler=None):
         parser.error("--compare requires --read AFTER")
     if opts.by_target and opts.sort not in (None, "calls"):
         parser.error("--by-target supports only --sort calls")
+    if opts.counts_only and (opts.read is not None or opts.sort == "time"):
+        parser.error("--counts-only requires a new capture without --sort time")
     try:
+        if opts.save is not None and os.path.lexists(opts.save):
+            parser.error("choose a new --save file")
         if opts.read is not None:
-            if opts.includes or opts.save or opts.timeout is not None or cut < len(argv):
+            if opts.includes or (opts.save and not opts.summary) or opts.timeout is not None or cut < len(argv):
                 parser.error("--read cannot take compilation or execution options")
             report = read(opts.read)
         else:
-            if opts.save is not None and os.path.lexists(opts.save):
-                raise ValueError("choose a new --save file")
-            report = capture(opts.entry, profiler=profiler, includes=opts.includes,
+            report = capture(opts.entry, profiler=profiler, includes=opts.includes, counts_only=opts.counts_only,
                              args=argv[cut + 1:], timeout=180 if opts.timeout is None else opts.timeout)
-            if opts.save is not None:
+            if opts.save is not None and not opts.summary:
                 save(opts.save, report)
-        if opts.by_target:
+        failed = report["status"] != "completed" or report["exit_code"] != 0
+        if opts.summary:
+            result = summary(report)
+            if opts.save is not None:
+                _save(opts.save, result)
+        elif opts.by_target:
             result = call_targets(report, before=read(opts.compare) if opts.compare else None,
                                   limit=opts.limit, function=opts.function)
         elif opts.compare is not None:
             result = compare(read(opts.compare), report, sort=opts.sort or "instructions",
                              limit=opts.limit, function=opts.function)
         else:
-            result = rank(report, sort=opts.sort or "time", limit=opts.limit,
+            result = rank(report, sort=opts.sort, limit=opts.limit,
                           graph_only=opts.graph_only, function=opts.function)
-        failed = report["status"] != "completed" or report["exit_code"] != 0
         print(json.dumps(result, separators=(",", ":"), allow_nan=False))
         return int(failed)
     except subprocess.TimeoutExpired:
         print(json.dumps({"error": "compilation or VM execution timed out"}), file=sys.stderr)
     except (ValueError, OSError, RuntimeError, TypeError, KeyError, OverflowError, IndexError) as error:
-        print(json.dumps({"error": str(error)}), file=sys.stderr)
+        message = "could not produce profile summary" if opts.summary else str(error)
+        print(json.dumps({"error": message}), file=sys.stderr)
     return 2
 
 

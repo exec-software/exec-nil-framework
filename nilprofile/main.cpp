@@ -11,7 +11,7 @@
 #include <string>
 #include <vector>
 
-int capture(int argc, char **argv);
+int capture(int argc, char **argv, bool timing);
 
 int main(int argc, char **argv) try {
   ny::use_untranslated_standard_streams();
@@ -19,8 +19,11 @@ int main(int argc, char **argv) try {
     std::cout << "nilprofile " << NIL_VERSION << '\n';
     return 0;
   }
-  if (argc > 1 && std::string(argv[1]) == "--capture")
-    return capture(argc, argv);
+  if (argc > 1) {
+    const std::string mode = argv[1];
+    if (mode == "--capture" || mode == "--capture-counts")
+      return capture(argc, argv, mode == "--capture");
+  }
 
   namespace fs = std::filesystem;
   const auto cwd = fs::current_path();

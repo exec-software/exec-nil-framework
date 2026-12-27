@@ -376,6 +376,9 @@ def _deliver_profile(frame, event, emit, args):
     if frame is None:
         raise ValueError("unmatched frame profile")
     report = frame.finish(event)
+    timed = args.profile != "counts"
+    if report.get("timing", True) is not timed:
+        raise ValueError("unexpected live profile timing mode")
     if args.events_fd is None:
         # Interactive JSON logs stay small. The SDK receives all measured
         # rows in bounded packets, with a single end-of-frame receipt.
@@ -416,7 +419,9 @@ def _watch(project, emit, argv, cancelled, requests):
     parent, child = socket.socketpair()
     with parent, child:
         frame = sources = None
-        mode = ["--live-profile"] if project.args.profile else []
+        mode = []
+        if project.args.profile:
+            mode = ["--live-profile-counts" if project.args.profile == "counts" else "--live-profile"]
         vm = subprocess.Popen([project.interpreter, "--no-ai", *mode, "--live-fd",
                                str(child.fileno()), project.target, "--", *argv],
                               pass_fds=(child.fileno(),), start_new_session=True)
@@ -458,6 +463,8 @@ def _watch(project, emit, argv, cancelled, requests):
                         if kind == "ready":
                             if project.args.profile and event.get("live_profile") is not True:
                                 raise ValueError("interpreter does not support live profiling")
+                            if project.args.profile == "counts" and event.get("live_timing") is not False:
+                                raise ValueError("interpreter does not support counts-only profiling")
                             live_state = event.get("live_state") is True
                             live_ui = event.get("live_ui") is True
                             cooperative = event.get("cooperative") is not False
@@ -564,9 +571,12 @@ def main(argv=None):
     loc.add_argument("--probe", nargs=2, metavar=("FUNCTION", "ID"))
     loc.add_argument("--line", type=int, help="one-based Ny or Matrix source line")
     parser.add_argument("--effects", action="store_true")
-    parser.add_argument("--profile", action="store_true",
-                        default=os.environ.pop("NIL_HIVE_PROFILE", None) == "1",
-                        help="measure VM work per completed frame")
+    mode = os.environ.pop("NIL_HIVE_PROFILE", None)
+    parser.set_defaults(profile={"1": True, "counts": "counts"}.get(mode, False))
+    profiling = parser.add_mutually_exclusive_group()
+    profiling.add_argument("--profile", action="store_true", help="measure VM work per completed frame")
+    profiling.add_argument("--counts-only", dest="profile", action="store_const", const="counts",
+                           help="measure VM counters without timing each instruction")
     parser.add_argument("--limit", type=int, default=8)
     parser.add_argument("--debounce-ms", type=int, default=100)
     for tool in ("compiler", "interpreter", "assembler"):

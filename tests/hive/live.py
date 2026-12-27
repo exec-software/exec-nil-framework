@@ -120,6 +120,18 @@ def running(root, args, path, *options):
         assert json.loads(events.read_text().splitlines()[-1])["event"] == "stopped"
 
 
+def profile_options(root, args):
+    for flag, order in (("--profile", "time"), ("--counts-only", "instructions")):
+        source = root / (order + ".hvb")
+        source.write_bytes(cooperative())
+        with running(root, args, source, flag, "--limit", "1") as (wait, _):
+            report = wait("waiting", 1)["profile"]
+            assert report["sort"] == order and len(report["sites"]) == 1
+            timed = order == "time"
+            assert report.get("timing", True) is timed
+            assert ("ns" in report["totals"]) == timed
+
+
 def ordinary(root, args):
     source = root / "ordinary.ny"
     original = """let mut count: i32 = 0
@@ -274,6 +286,7 @@ def main():
                 cmd = [app] if native else [args.interpreter, app]
                 assert subprocess.check_output(cmd, cwd=root, timeout=20) == b"0\n0\n0\n0\n"
         nested(root, args)
+        profile_options(root, args)
         ordinary(root, args)
         host(root, args)
         repair(root, args)

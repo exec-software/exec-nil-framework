@@ -11,6 +11,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from hive import Graph, Source, module, record
+from hive.profile import capture, compare, rank, read
 
 
 def measured(graph):
@@ -98,6 +99,33 @@ def check_call_diff(diff):
             change["delta"]) == ("main", 9, 3, 0, -3), change
 
 
+def check_counts_only(timed, counts):
+    """Dropping clock reads must preserve every other counter at every site."""
+    assert timed.get("timing", True) is True and rank(timed)["sort"] == "time"
+    assert counts["timing"] is False and rank(counts)["sort"] == "instructions"
+    assert counts["untimed_instructions"] == counts["totals"]["instructions"] > 0
+    assert counts["schema"] == timed["schema"]
+    assert counts["status"] == timed["status"] and counts["exit_code"] == timed["exit_code"]
+
+    def without_time(row):
+        assert "ns" in row
+        return {k: v for k, v in row.items() if k != "ns"}
+
+    assert counts["totals"] == without_time(timed["totals"])
+    assert counts["sites"] == [without_time(site) for site in timed["sites"]]
+    assert compare(timed, counts)["delta"] == 0
+    for action in (lambda: rank(counts, sort="time"),
+                   lambda: compare(counts, counts, sort="time"),
+                   lambda: compare(timed, counts, sort="time"),
+                   lambda: compare(counts, timed, sort="time")):
+        try:
+            action()
+        except ValueError as exc:
+            assert "timing" in str(exc)
+            continue
+        raise AssertionError("time ranking requires a timed profile")
+
+
 def offline_calls(profiler, root, env):
     def run(*args, status=0):
         result = subprocess.run([profiler, *args], cwd=root, env=env, capture_output=True, timeout=45)
@@ -119,6 +147,22 @@ def offline_calls(profiler, root, env):
     change, = run("--read", after, "--compare", before, "--by-target")["targets"]
     assert change == {"target": "accept", "before": 3, "after": 0, "delta": -3}
     run("--read", before, "--by-target", "--sort", "time", status=2)
+
+    # Save a counts-only capture, then remove its source to exercise the
+    # offline default ranking and mixing modes for non-time comparisons.
+    source.write_bytes(guarded_calls(3))
+    counts = root / "counts.json"
+    assert "--counts-only" in run(source, "--counts-only", "--sort", "time", status=2)["error"]
+    result = run(source, "--counts-only", "--save", counts)
+    assert result["sort"] == "instructions"
+    source.unlink()
+    assert run("--read", counts) == result
+    check_counts_only(read(before), read(counts))
+    check_calls(run("--read", counts, *options), 3)
+    check_call_diff(run("--read", after, "--compare", counts, *options))
+    for inputs in (("--read", counts), ("--read", before, "--compare", counts),
+                   ("--read", counts, "--compare", before)):
+        assert "timing" in run(*inputs, "--sort", "time", status=2)["error"]
 
     # Earlier v1 captures lack this counter. Existing metrics stay readable,
     # but a missing measurement must never look like zero executed calls.
@@ -182,6 +226,7 @@ def main():
         source = Source(paths[counted], assembler=args.assembler.resolve(strict=True))
         lines = {node["id"]: node["offset"] + 1 for node in source.nodes("main")}
         sites = profile(counted, "errors", save=True)
+        check_counts_only(read(saved), capture(paths[counted], profiler=profiler, counts_only=True))
         for op, key, field in (("raise", 12, "raises"), ("rethrow", 14, "rethrows")):
             site, = [x for x in sites if x.get("op") == op]
             assert (site["function"], site["id"], site["line"]) == ("main", key, lines[key]), site

@@ -46,7 +46,8 @@ class LiveSession:
     read(0) is nonblocking. wait() consumes events through the next completed
     frame. The latest probe belongs to the current run. state holds the
     migration receipt from the last accepted code revision, when present.
-    With profile=True, profile holds the last completed VM frame. A rejected
+    With profile=True, profile holds the last completed VM frame. Choose
+    profile="counts" to skip per-instruction clock reads. A rejected
     edit or state inspection leaves it intact. Use a context manager or
     explicitly call close().
     """
@@ -73,8 +74,8 @@ class LiveSession:
         if subprocess.PIPE in (stdin, stdout, stderr):
             raise ValueError("pass a file, inherited stream or DEVNULL, not an undrained pipe")
 
-        if type(profile) is not bool:
-            raise TypeError("profile must be a boolean")
+        if type(profile) is not bool and not (type(profile) is str and profile == "counts"):
+            raise TypeError("profile must be a boolean or 'counts'")
         self._profiling = profile
         self._profile_rows = []
         self.profile = None
@@ -94,7 +95,7 @@ class LiveSession:
         # Consume this flag there so it cannot become an application argument.
         env.pop("NIL_HIVE_PROFILE", None)
         if profile:
-            env["NIL_HIVE_PROFILE"] = "1"
+            env["NIL_HIVE_PROFILE"] = "counts" if profile == "counts" else "1"
         if project is None:
             package = root if (root / "hive/live.py").is_file() else root / "hive.zip"
             # The launcher runs isolated, so a wrong root only surfaces as an
@@ -195,7 +196,9 @@ class LiveSession:
         if kind == "waiting":
             if self._profiling:
                 header = event.get("profile") or {}
+                timed = self._profiling != "counts"
                 if (header.get("site_count") != len(self._profile_rows) or
+                        header.get("timing", True) is not timed or
                         any(header.get(k) != event[k] for k in ("pid", "generation", "run"))):
                     raise LiveError({"message": "incomplete live profile"})
                 self.profile = {**header, "sites": self._profile_rows}

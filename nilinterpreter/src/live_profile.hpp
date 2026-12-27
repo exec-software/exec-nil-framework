@@ -11,6 +11,8 @@
 #include <vector>
 
 namespace ny_live {
+enum class ProfileMode { off, timed, counts };
+
 class FrameProfile {
   using Clock = std::chrono::steady_clock;
   using Json = nil::detail::json;
@@ -28,6 +30,7 @@ class FrameProfile {
   // collision costs one lookup and cannot evict an accumulated measurement.
   static constexpr size_t max_cache = 65536, max_sites = 16384;
   static constexpr size_t max_paths = 1024 * 1024;
+  const bool timing_;
   std::vector<Cached> cache_;
   std::map<std::string, std::map<int, Site>> files_;
   size_t paths_ = 0, sites_ = 0;
@@ -61,6 +64,9 @@ class FrameProfile {
   }
 
 public:
+  explicit FrameProfile(ProfileMode mode) : timing_(mode == ProfileMode::timed) {}
+  bool timing() const { return timing_; }
+
   // Called only after an image or rerun has been accepted. An in-flight
   // replacement discards the unfinished frame, a rejection preserves it.
   void reset(const VM &vm) {
@@ -86,12 +92,12 @@ public:
     if (ins.op == ny::Opcode::FAULT_RAISE) ++pending_->raises;
     if (ins.op == ny::Opcode::FAULT_RETHROW) ++pending_->rethrows;
     before_ = vm.liveAllocations();
-    since_ = Clock::now();
+    if (timing_) since_ = Clock::now();
   }
 
-  void finish(const VM &vm, bool timed = true) {
+  void finish(const VM &vm, bool has_interval = true) {
     if (!pending_) return;
-    if (timed) {
+    if (timing_ && has_interval) {
       pending_->ns += std::chrono::duration_cast<std::chrono::nanoseconds>(
           Clock::now() - since_).count();
     }
@@ -107,7 +113,7 @@ public:
     using control::number;
     // A normal return has no following dispatch. Keep the final instruction
     // and its allocations, omitting the interval that includes VM teardown.
-    const auto untimed = pending_ ? 1 : 0;
+    std::uint64_t untimed = timing_ && pending_ ? 1 : 0;
     finish(vm, false);
     std::uint64_t total_calls = 0;
     for (const auto &[file, lines] : files_) {
@@ -124,6 +130,7 @@ public:
           rows.array.push_back(std::move(row));
           calls.array.push_back(number(s.calls));
           total_calls += s.calls;
+          if (!timing_) untimed += s.instructions;
         }
         chunk.object["rows"] = std::move(rows);
         chunk.object["calls"] = std::move(calls);
@@ -131,6 +138,7 @@ public:
       }
     }
     auto end = Json::map();
+    if (!timing_) end.object["timing"] = Json::flag(false);
     end.object["calls"] = number(total_calls);
     end.object["untimed_instructions"] = number(untimed);
     end.object["truncated"] = Json::flag(truncated_);

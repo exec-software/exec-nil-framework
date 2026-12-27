@@ -11,11 +11,11 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / "scripts")]
 from hive import LiveBuffer, LiveError
-from hive.profile import _Frame, _Sources, call_targets, compare, rank, read, save
+from hive.profile import _Frame, _Sources, call_targets, compare, rank, read, save, summary
 from hive_sdk import write_hive_zip
 from live import cooperative
 from live_rerun import raises
-from profile_nodes import check_call_diff, check_calls, guarded_calls, pure, typed
+from profile_nodes import check_call_diff, check_calls, check_counts_only, guarded_calls, pure, typed
 
 
 TIMEOUT = 20
@@ -36,7 +36,16 @@ def transport():
 
     old = decode(chunk, end)
     assert "calls" not in old["totals"] and "calls" not in old["sites"][0]
+    assert rank(old)["sort"] == "time"
     assert rank(old, sort="instructions")["totals"]["instructions"] == 2
+    untimed = dict(chunk, rows=[[0, 0, 2, 0, 0, 0, 0]])
+    counts_end = dict(end, timing=False, untimed_instructions=2)
+    check_counts_only(old, decode(untimed, counts_end))
+    with raises(ValueError):
+        decode(chunk, counts_end)  # A counts-only frame cannot contain elapsed time.
+    with raises(ValueError):
+        decode(untimed, dict(counts_end, untimed_instructions=1))
+
     measured = dict(chunk, calls=[1])
     assert decode(measured, dict(end, calls=1))["totals"]["calls"] == 1
     for first, last in [(chunk, dict(end, calls=0)), (measured, end),
@@ -117,11 +126,13 @@ def normal(sdk):
         original = vm.profile
         frozen = json.dumps(original, sort_keys=True)
         counted_frame(vm, vm.rerun(timeout=TIMEOUT), 3)
+        repeated = vm.profile
         assert (vm.generation, vm.run) == (1, 2)
 
         # A wider integer shifts subsequent debug positions while preserving IDs.
         candidate = live.source(name).edit("main", {4: 65})
         changed = counted_frame(vm, live.push(name, candidate, timeout=TIMEOUT), 65)
+        edited = vm.profile
         assert changed["line"] > first["line"]
         assert (vm.generation, vm.run) == (2, 1)
         comparison(sdk, original, vm.profile)
@@ -133,6 +144,24 @@ def normal(sdk):
         assert restored["line"] == first["line"]
         assert (vm.pid, vm.generation, vm.run) == (original["pid"], 3, 1)
         assert json.dumps(original, sort_keys=True) == frozen
+
+    # Compare corresponding windows. The cold VM entry can add an
+    # instruction, so a fresh frame must not be compared with a rerun.
+    with LiveBuffer(name, {name: typed()}, sdk=sdk, profile="counts", stdout=subprocess.DEVNULL) as live:
+        vm = live.vm
+        first = live.wait(timeout=TIMEOUT)
+        check_counts_only(original, vm.profile)
+        vm.rerun(timeout=TIMEOUT)
+        assert (vm.pid, vm.generation, vm.run) == (first["pid"], 1, 2)
+        check_counts_only(repeated, vm.profile)
+        candidate = live.source(name).edit("main", {4: 65})
+        live.push(name, candidate, timeout=TIMEOUT)
+        assert (vm.pid, vm.generation, vm.run) == (first["pid"], 2, 1)
+        check_counts_only(edited, vm.profile)
+        assert compare(repeated, vm.profile, sort="errors")["delta"] == 124
+        exported = summary(vm.profile)
+        assert exported["timing"] is False and exported["totals"] == vm.profile["totals"]
+        assert "pid" not in exported and "sites" not in exported
 
 
 def calls(sdk):

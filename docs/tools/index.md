@@ -61,6 +61,15 @@ with strict bounds, EOF on standard input and normal file effects.
 The JSON report includes elapsed time between VM instructions, logical
 memory tracked by Aperture, VM call dispatches and counts of raises,
 rethrows and terminal VM errors. Handled faults are counted too.
+
+For repeated runs, `nilprofile main.hvb --counts-only` skips per-instruction
+timing and ranks sites by instruction count. The live API accepts
+`profile="counts"` for the same measurement. To keep file paths, graph
+names and process identifiers out of a report, use
+`nilprofile --read run.json --summary --save totals.json`. Both the file
+and standard output receive just the aggregate export. Review the totals
+before sharing them. See [NIL-0182](../design/NIL-0182-counts-and-profile-summaries.md).
+
 `--by-target` groups named Hivemind call sites by target spelling. With
 `--read after.json --compare before.json --by-target` it reports changes
 in those counts across regenerated graphs. For the full schema and scope,

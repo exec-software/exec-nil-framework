@@ -382,7 +382,10 @@ class Session {
     sampled_ = false;
     if (profile_) profile_->reset(vm);
     if (initial) {
-      if (profile_) info.object["live_profile"] = Json::flag(true);
+      if (profile_) {
+        info.object["live_profile"] = Json::flag(true);
+        if (!profile_->timing()) info.object["live_timing"] = Json::flag(false);
+      }
       info.object["live_state"] = Json::flag(true);
 #ifdef __linux__
       info.object["live_ui"] = Json::flag(true);
@@ -440,7 +443,7 @@ class Session {
   }
 
 public:
-  Session(int fd, ny::VM &vm, bool profile = false) : fd_(fd) {
+  Session(int fd, ny::VM &vm, ProfileMode profile = ProfileMode::off) : fd_(fd) {
     sockaddr_storage addr{};
     socklen_t len = sizeof(addr);
     int kind = 0;
@@ -458,8 +461,8 @@ public:
                              "__nil_live_is_enabled"})
       if (vm.hasFunction(name)) throw std::runtime_error("reserved live function name");
     cooperative_ = cooperative(vm.getProgram());
-    if (profile) profile_ = std::make_unique<FrameProfile>();
-    vm.beginLiveSession(profile);
+    if (profile != ProfileMode::off) profile_ = std::make_unique<FrameProfile>(profile);
+    vm.beginLiveSession(profile_ != nullptr);
     packet(vm, Phase::startup);
     if (stopped_) throw std::runtime_error("live launcher disconnected during startup");
   }
