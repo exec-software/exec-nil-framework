@@ -3,6 +3,21 @@ name: macOS application platform checks
 "on":
   pull_request:
     paths:
+      - '.gitmodules'
+      - 'nilf.units.json'
+      - 'scripts/nilf_units.py'
+      - 'nilcompiler'
+      - 'nilassembler'
+      - 'nilinterpreter'
+      - 'nillinker'
+      - 'nildebugger'
+      - 'nillsp'
+      - 'nilbuild'
+      - 'niltest'
+      - 'nilstd'
+      - 'nilruntime-freestanding'
+      - 'aperture'
+      - 'vscode'
       - '.github/workflows/macos-application-parity.yml'
       - 'CMakeLists.txt'
       - 'nilcompiler/**'

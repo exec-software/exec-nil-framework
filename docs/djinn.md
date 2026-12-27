@@ -1,10 +1,19 @@
 # Building and packaging NIL with Djinn
 
-Use the [Execute starter kit](https://github.com/exec-software/exec) with the
-CMake and CMake unit drivers. Keep the launcher in a separate, trusted
-checkout. Set `DJINN` to the absolute path of its `.execute/djinn.an`
-executable. See [framework prerequisites](getting-started/index.md) for
-the host tools and native dependencies.
+The tested [Execute CMake driver](https://github.com/exec-software/exec/blob/db14a69d93f9070d4c8156827e7c2987a7fdd53a/docs/cmake.md)
+runs on x86-64 Linux with Python 3.9 or newer, Git, CMake, CTest and a C++
+compiler. See [framework prerequisites](getting-started/index.md) for the
+native dependencies. Keep the launcher and its sibling provider scripts
+together. Windows and macOS builds can use the native framework commands.
+
+From the framework root, check out the reviewed starter revision beside the
+framework. Use an unused directory for this checkout.
+
+```sh
+git clone --no-checkout https://github.com/exec-software/exec.git ../nil-djinn
+git -C ../nil-djinn checkout --detach db14a69d93f9070d4c8156827e7c2987a7fdd53a
+export DJINN="$(cd ../nil-djinn && pwd)/.execute/djinn.an"
+```
 
 ## Framework checkout
 

@@ -41,6 +41,11 @@ The framework revision binds the selected commits. Qualification checks
 each unit for a clean checkout and matching version before using that
 identity. Save local work on a branch before changing any revision.
 
+Platform checks watch the inventory and exact gitlink paths. A pin update
+changes a single index entry, so a workflow matching only paths below the
+former directory would miss the change. Use the host’s configured Python
+command to initialize the checkout.
+
 ## Verification
 
 Follow [the checkout and upgrade procedure](../source-units.md). Run

@@ -3,6 +3,11 @@ name: Web runtime platform checks
 "on":
   pull_request:
     paths:
+      - '.gitmodules'
+      - 'nilf.units.json'
+      - 'scripts/nilf_units.py'
+      - 'nilcompiler'
+      - 'nilstd'
       - '.github/workflows/web-runtime-parity.yml'
       - 'CMakeLists.txt'
       - 'nilcompiler/**'
@@ -83,7 +88,8 @@ jobs:
         with:
           persist-credentials: false
       - name: Initialize pinned NIL components
-        run: python3 -B scripts/nilf_units.py init
+        run: |
+          "$NIL_CI_PYTHON" -B scripts/nilf_units.py init
       - name: Record source and host
         timeout-minutes: 2
         run: |
