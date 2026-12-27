@@ -366,7 +366,7 @@ void type_checker::capture_completion(const ast_identifier_expr &expression) {
           *binding->module != *current_module_) binding = nullptr;
       if (!binding && current_module_) binding = symbols_.lookup(*current_module_ + "::" + name);
       if (!binding)
-        if (const auto imported = resolve_imported_symbol(name)) binding = symbols_.lookup(*imported);
+        if (const auto imported = resolve_imported_value(name)) binding = symbols_.lookup(*imported);
     }
     if (!binding || binding->kind == symbol_kind::type_symbol ||
         !is_symbol_visible(binding, current_module_.value_or(""))) continue;
@@ -1647,6 +1647,121 @@ bool type_checker::type_requires_dynamic_initialization(const std::string &writt
   return contains(written);
 }
 
+// Both contextual checking and inference must recognize the same constructor.
+// In particular a same-named lexical receiver is still an ordinary value.
+const ast_enum_variant *type_checker::constructor_variant(
+    const ast_expr &callee, const symbol &owner) const {
+  if (!owner.defining_node || owner.defining_node->kind != ast_node_kind::enum_decl_node)
+    return nullptr;
+  const auto &declaration = static_cast<const ast_enum_decl &>(*owner.defining_node);
+  std::string variant_name;
+  std::string written_owner;
+  if (callee.kind == ast_node_kind::member_access_expr_node) {
+    const auto &member = static_cast<const ast_member_access_expr &>(callee);
+    if (!member.object || member.object->kind != ast_node_kind::identifier_expr_node)
+      return nullptr;
+    written_owner = static_cast<const ast_identifier_expr &>(*member.object).name;
+    if (const auto *binding = symbols_.lookup(written_owner);
+        binding && binding->kind != symbol_kind::type_symbol)
+      return nullptr;
+    variant_name = member.member_name;
+  } else if (callee.kind == ast_node_kind::identifier_expr_node) {
+    const auto &id = static_cast<const ast_identifier_expr &>(callee);
+    if (id.resolved_function_name) return nullptr;
+    const auto separator = id.name.rfind("::");
+    if (separator != std::string::npos) {
+      written_owner = id.name.substr(0, separator);
+      variant_name = id.name.substr(separator + 2);
+    } else {
+      const auto *binding = symbols_.lookup(id.name);
+      if (!binding || binding->defining_node || !binding->type_name ||
+          *binding->type_name != owner.name)
+        return nullptr;
+      variant_name = id.name;
+    }
+  } else return nullptr;
+  if (!written_owner.empty()) {
+    const auto *declared = resolve_pattern_type_symbol(written_owner);
+    if (!declared || declared->defining_node != owner.defining_node)
+      return nullptr;
+  }
+  const auto variant = std::find_if(declaration.variants.begin(), declaration.variants.end(),
+      [&](const ast_enum_variant &candidate) { return candidate.name == variant_name; });
+  return variant == declaration.variants.end() ? nullptr : &*variant;
+}
+
+std::vector<std::string> type_checker::enum_payload_fields(const ast_enum_variant &variant) {
+  if (!variant.associated_type) return {};
+  const auto &payload = *variant.associated_type;
+  // A declared (A,B) is two fields. A tuple<A,B> is exactly one.
+  if (payload.size() >= 2 && payload.front() == '(' && payload.back() == ')')
+    return parse_generic_type_string("tuple<" + payload.substr(1, payload.size() - 2) + ">").type_args;
+  return {payload};
+}
+
+// Only infer a fresh generic constructor when there is no destination type.
+// An annotation such as Option<i64> must still supply the width of Some(1).
+std::optional<type_info> type_checker::infer_enum_initializer(ast_call_expr &call) {
+  if (!call.callee) return std::nullopt;
+  const auto &result = call.callee->kind == ast_node_kind::member_access_expr_node
+      ? call.callee->inferred_type : call.inferred_type;
+  if (!result || result->find('<') != std::string::npos) return std::nullopt;
+  const auto *owner = symbols_.lookup_type(*result);
+  if (!owner || owner->generic_params.empty()) return std::nullopt;
+  const auto *variant = constructor_variant(*call.callee, *owner);
+  if (!variant) return std::nullopt;
+  const auto fields = enum_payload_fields(*variant);
+  if (fields.size() != call.args.size()) {
+    add_error(call.line, "Enum variant '" + variant->name + "' requires " +
+        std::to_string(fields.size()) + " initialized payload values");
+    return std::nullopt;
+  }
+
+  auto arguments = call.type_args;
+  if (arguments.empty()) {
+    std::map<std::string, std::string> inferred;
+    for (const auto &param : owner->generic_params) inferred.emplace(param.name, "");
+    const auto infer = [&](const auto &self, const std::string &expected,
+                           const std::string &actual) -> void {
+      if (actual == "any" || actual.empty() || actual.front() == '<') return;
+      if (auto param = inferred.find(expected); param != inferred.end()) {
+        if (param->second.empty()) param->second = actual;
+        else if (param->second != actual)
+          add_error(call.line, "Conflicting types inferred for generic parameter '" +
+              expected + "' in enum variant '" + variant->name + "'");
+        return;
+      }
+      const auto pattern = parse_generic_type_string(expected);
+      const auto value = parse_generic_type_string(actual);
+      if (pattern.base_name == value.base_name && pattern.type_args.size() == value.type_args.size())
+        for (std::size_t i = 0; i < pattern.type_args.size(); ++i)
+          self(self, pattern.type_args[i], value.type_args[i]);
+    };
+    for (std::size_t i = 0; i < fields.size(); ++i)
+      if (call.args[i] && call.args[i]->inferred_type)
+        infer(infer, fields[i], *call.args[i]->inferred_type);
+    for (const auto &param : owner->generic_params) {
+      // One arm of Result<T,E>, for example, cannot identify both T and E.
+      if (inferred.at(param.name).empty()) return std::nullopt;
+      arguments.push_back(inferred.at(param.name));
+    }
+  }
+  if (arguments.size() != owner->generic_params.size()) {
+    add_error(call.line, "Enum '" + owner->name + "' expects " +
+        std::to_string(owner->generic_params.size()) + " type arguments");
+    return std::nullopt;
+  }
+  if (!validate_generic_args(owner->generic_params, arguments, call.line)) return std::nullopt;
+  std::string type = owner->name + "<";
+  for (std::size_t i = 0; i < arguments.size(); ++i) {
+    if (i) type += ", ";
+    type += arguments[i];
+  }
+  const auto concrete = resolve_type(type + ">");
+  check_enum_constructor(call, concrete.name);
+  return concrete;
+}
+
 // Only a fresh constructor may acquire the destination's generic arguments.
 // nullopt leaves ordinary calls, existing values and unrelated enum inference
 // to the normal compatibility rules. A checked constructor returns its verdict.
@@ -1660,58 +1775,17 @@ std::optional<bool> type_checker::check_enum_constructor(
     return std::nullopt;
   const auto parts = parse_generic_type_string(target);
   const auto *owner = symbols_.lookup_type(parts.base_name);
-  if (!owner || !owner->defining_node ||
-      owner->defining_node->kind != ast_node_kind::enum_decl_node) return std::nullopt;
+  const auto *variant = owner ? constructor_variant(*callee, *owner) : nullptr;
+  if (!variant) return std::nullopt;
   const auto &declaration = static_cast<const ast_enum_decl &>(*owner->defining_node);
-  std::string variant_name;
-  std::string written_owner;
-  if (callee->kind == ast_node_kind::member_access_expr_node) {
-    const auto &member = static_cast<const ast_member_access_expr &>(*callee);
-    if (!member.object || member.object->kind != ast_node_kind::identifier_expr_node)
-      return std::nullopt;
-    written_owner = static_cast<const ast_identifier_expr &>(*member.object).name;
-    if (const auto *binding = symbols_.lookup(written_owner);
-        binding && binding->kind != symbol_kind::type_symbol)
-      return std::nullopt;
-    variant_name = member.member_name;
-  } else {
-    const auto &id = static_cast<const ast_identifier_expr &>(*callee);
-    if (id.resolved_function_name) return std::nullopt;
-    const auto separator = id.name.rfind("::");
-    if (separator != std::string::npos) {
-      written_owner = id.name.substr(0, separator);
-      variant_name = id.name.substr(separator + 2);
-    } else {
-      const auto *binding = symbols_.lookup(id.name);
-      if (!binding || binding->defining_node || !binding->type_name ||
-          *binding->type_name != parts.base_name)
-        return std::nullopt;
-      variant_name = id.name;
-    }
-  }
-  if (!written_owner.empty()) {
-    const auto *declared = resolve_pattern_type_symbol(written_owner);
-    if (!declared || declared->defining_node != owner->defining_node)
-      return std::nullopt;
-  }
-  const auto variant = std::find_if(declaration.variants.begin(), declaration.variants.end(),
-      [&](const ast_enum_variant &candidate) { return candidate.name == variant_name; });
-  if (variant == declaration.variants.end()) return std::nullopt;
 
   std::map<std::string, std::string> substitutions;
   const auto &arguments = parts.type_args.empty() && call ? call->type_args : parts.type_args;
   for (std::size_t i = 0; i < declaration.generic_params.size() && i < arguments.size(); ++i)
     substitutions[declaration.generic_params[i].name] = arguments[i];
-  std::vector<std::string> fields;
-  if (variant->associated_type) {
-    const auto &payload = *variant->associated_type;
-    if (!payload.empty() && payload.front() == '(' && payload.back() == ')')
-      fields = parse_generic_type_string("tuple<" + payload.substr(1, payload.size() - 2) + ">").type_args;
-    else
-      fields.push_back(payload);
-    for (auto &field : fields)
-      field = instantiate_generic_type(field, substitutions);
-  }
+  auto fields = enum_payload_fields(*variant);
+  for (auto &field : fields)
+    field = instantiate_generic_type(field, substitutions);
   // Check both arms of Result<Class, Error>, including the non-class arm.
   // Existing containers still require identical types at assignment.
   const bool class_context = type_contains_class(target);
@@ -1722,7 +1796,10 @@ std::optional<bool> type_checker::check_enum_constructor(
     return type.find("anything") != std::string::npos || type_contains_class(type) ||
            type_contains_tuple(type) || parse_generic_type_string(type).base_name == "array";
   });
-  if (!class_context && !managed_payload) return std::nullopt;
+  // Payload count is a property of the declaration even for scalar-only
+  // variants. Do not emit a count that contradicts the selected schema.
+  if (!class_context && !managed_payload && (!call || fields.size() == call->args.size()))
+    return std::nullopt;
   if (class_context) {
     requires_feature_check_ = true;
     if (declaration.generic_params.size() != parts.type_args.size()) {
@@ -1740,7 +1817,7 @@ std::optional<bool> type_checker::check_enum_constructor(
     }
   }
   if (fields.size() != (call ? call->args.size() : 0U)) {
-    add_error(value.line, "Enum variant '" + variant_name + "' requires " +
+    add_error(value.line, "Enum variant '" + variant->name + "' requires " +
         std::to_string(fields.size()) + " initialized payload values");
     if (managed_payload) value.rejected_dynamic_operation = "Incomplete dynamic enum payload";
     return false;
@@ -2718,21 +2795,13 @@ void type_checker::bind_pattern_to_type(ast_pattern &pattern,
         // Find the variant in the enum declaration
         for (const auto &v : enum_decl.variants) {
           if (v.name == variant_name) {
-            std::vector<std::string> payload_types;
-            if (v.associated_type.has_value()) {
-              // Substitute inside each payload's complete structure, then
-              // bind its corresponding pattern. A tuple payload is one
-              // field; the parenthesized enum payload list is several.
-              std::map<std::string, std::string> substitutions;
-              for (std::size_t index = 0; index < enum_decl.generic_params.size() &&
-                   index < type_parts.type_args.size(); ++index)
-                substitutions[enum_decl.generic_params[index].name] = type_parts.type_args[index];
-              const auto associated = instantiate_generic_type(*v.associated_type, substitutions);
-              if (associated.size() >= 2 && associated.front() == '(' && associated.back() == ')')
-                payload_types = parse_generic_type_string(
-                    "tuple<" + associated.substr(1, associated.size() - 2) + ">").type_args;
-              else payload_types.push_back(associated);
-            }
+            auto payload_types = enum_payload_fields(v);
+            std::map<std::string, std::string> substitutions;
+            for (std::size_t index = 0; index < enum_decl.generic_params.size() &&
+                 index < type_parts.type_args.size(); ++index)
+              substitutions[enum_decl.generic_params[index].name] = type_parts.type_args[index];
+            for (auto &field : payload_types)
+              field = instantiate_generic_type(field, substitutions);
             if (payload_types.size() != pattern.subpatterns.size()) {
               add_error(line, "Enum pattern '" + pattern.name + "' requires " +
                   std::to_string(payload_types.size()) + " payload patterns, got " +
@@ -3783,6 +3852,9 @@ void type_checker::visit(ast_variable_decl &p) {
     }
   } else if (p.initializer) {
     // Inference: take initializer's deduced/known type
+    if (p.initializer->kind == ast_node_kind::call_expr_node)
+      if (auto inferred = infer_enum_initializer(static_cast<ast_call_expr &>(*p.initializer)))
+        init_type = *inferred;
     var_type_name = init_type.name;
     // std::cerr << "[type_checker] visit(variable_decl): var='" << p.name
     //           << "' inferred_type='" << var_type_name << "'";
@@ -4557,14 +4629,12 @@ void type_checker::visit(ast_member_access_expr &e) {
         // Check if member is a variant
         for (const auto &v : enum_decl.variants) {
           if (v.name == e.member_name) {
-            // Found variant!
-
-            // Whether it has payload or not, for MVP we just return the Enum
-            // type. If it's a call, visit(ast_call_expr) will handle it
-            // (currently returns type_any for non-identifiers). If it's a value
-            // (unit variant), it is the Enum type.
-            std::string enum_type_name = id->name; // Or canonical name?
-            last_expr_type_ = resolve_type(enum_type_name);
+            // A dotted constructor is a call through a static receiver. Losing
+            // that receiver here used to turn Op.Two(...) into an untyped call
+            // even though Op::Two(...) already retained the same declaration.
+            last_expr_type_ = resolve_type(sym->name);
+            if (enum_decl.generic_params.empty())
+              id->inferred_type = last_expr_type_->name;
             e.inferred_type = last_expr_type_->name;
             return;
           }
@@ -5711,39 +5781,10 @@ bool type_checker::check_runtime_primitive(ast_call_expr &e) {
     if (symbols_.lookup_non_global(identifier.name)) {
       add_error(e.line, "parallel_map requires a static source function, not a local function value");
     } else {
-      if (current_module_) worker = symbols_.lookup(*current_module_ + "::" + identifier.name);
-      if (!worker) worker = symbols_.lookup(identifier.name);
-      if (!worker) worker = resolve_qualified_name(identifier.name);
-      if (!worker) {
-        std::set<std::string> imported_candidates;
-        const auto scope = imports_.find(current_module_.value_or("<global>"));
-        bool named_import = false;
-        if (scope != imports_.end()) {
-          const auto named = scope->second.find(identifier.name);
-          if (named != scope->second.end() && !named->second.target_path.empty() &&
-              named->second.target_path != "*") {
-            named_import = true;
-            imported_candidates.insert(named->second.target_path);
-          } else {
-            for (const auto &entry : scope->second) {
-              if (!entry.second.target_path.empty() && entry.second.target_path != "*") continue;
-              const auto candidate = entry.first + "::" + identifier.name;
-              const auto *found = symbols_.lookup(candidate);
-              if (found && found->kind == symbol_kind::function_symbol &&
-                  is_symbol_visible(found, current_module_.value_or("")))
-                imported_candidates.insert(candidate);
-            }
-          }
-        }
-        if (imported_candidates.size() > 1) {
-          add_error(e.line, "parallel_map worker name is ambiguous across imports; qualify its module explicitly");
-        } else if (imported_candidates.size() == 1) {
-          worker = symbols_.lookup(*imported_candidates.begin());
-        } else if (!named_import) {
-          if (const auto imported = resolve_imported_symbol(identifier.name))
-            worker = symbols_.lookup(*imported);
-        }
-      }
+      // The argument visit has already resolved the worker, including any
+      // selectors or re-exports. A second name search can pick a different body.
+      if (identifier.resolved_function_name)
+        worker = symbols_.lookup(*identifier.resolved_function_name);
     }
   }
   if (!worker || worker->kind != symbol_kind::function_symbol ||
@@ -6024,6 +6065,14 @@ void type_checker::visit(ast_call_expr &e) {
   }
   checking_class_call_ = saved_class_call;
   direct_call_ = saved_direct_callee;
+  if (e.callee && e.callee->kind == ast_node_kind::identifier_expr_node &&
+      static_cast<const ast_identifier_expr &>(*e.callee).resolved_function_name == "") {
+    // No declaration was selected, so argument inference cannot choose one.
+    named_arguments_handled = true;
+    last_expr_type_ = type_unknown;
+    e.inferred_type = type_unknown.name;
+    return;
+  }
   const bool signature_eligible = signature_selected && diagnostics_.size() == signature_errors;
 
   // A direct `ref local` argument can mean an object handle or a caller binding.
@@ -8296,7 +8345,13 @@ void type_checker::visit(ast_identifier_expr &e) {
 
   // 2. Try imported symbols
   if (!s) {
-    if (auto imported_name = resolve_imported_symbol(e.name)) {
+    if (auto imported_name = resolve_imported_value(e.name, e.line)) {
+      if (imported_name->empty()) {
+        e.resolved_function_name = *imported_name;
+        last_expr_type_ = type_unknown;
+        e.inferred_type.reset();
+        return;
+      }
       s = symbols_.lookup(*imported_name);
     }
   }
@@ -10429,6 +10484,50 @@ type_checker::resolve_source_global(const std::string &name, int line) {
     return std::string{};
   }
   return candidates.empty() ? std::nullopt : std::optional<std::string>(*candidates.begin());
+}
+
+std::optional<std::string>
+type_checker::resolve_imported_value(const std::string &name, std::optional<int> line) {
+  const auto module = current_module_.value_or("");
+  const auto scope = global_imports_.find(module);
+  if (name.find("::") != std::string::npos || scope == global_imports_.end())
+    return resolve_imported_symbol(name);
+
+  // The general import map retains only one entry per spelling. Inspect the
+  // original edges so competing selectors survive, and compare the declaring
+  // functions so two paths through the same façade count only once.
+  std::set<std::string> candidates;
+  bool selected = false;
+  for (const auto *edge : scope->second) {
+    if (!edge->names.empty()) {
+      if (std::find(edge->names.begin(), edge->names.end(), name) == edge->names.end())
+        continue;
+      if (!selected) candidates.clear();
+      selected = true;
+    } else if (selected) continue;
+    const auto path = export_target(edge->module_path + "::" + name);
+    const auto *binding = symbols_.lookup(path);
+    if (binding && binding->kind == symbol_kind::function_symbol &&
+        binding->defining_node && binding->defining_node->kind == ast_node_kind::function_decl_node &&
+        is_symbol_visible(binding, module))
+      candidates.insert(path);
+  }
+  // Keep existing diagnostics for private names and ordinary lookup for
+  // non-functions. Types, static methods and globals have separate rules.
+  if (candidates.empty()) return resolve_imported_symbol(name);
+  if (candidates.size() == 1) return *candidates.begin();
+  if (line) {
+    std::string choices;
+    for (const auto &candidate : candidates) {
+      if (!choices.empty()) choices += ", ";
+      choices += "'" + candidate + "'";
+    }
+    add_error(*line, "Ambiguous imported function '" + name + "' matches " + choices,
+              "Qualify the function with its module or select it from just one import");
+    // Even diagnostic recovery must never emit an arbitrary call target.
+    requires_feature_check_ = true;
+  }
+  return std::string{};
 }
 
 std::optional<std::string>

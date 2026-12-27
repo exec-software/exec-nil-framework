@@ -250,6 +250,9 @@ private:
   std::map<std::string, std::string> reexports_;
   std::string export_target(const std::string &path) const;
   std::string expand_module_alias(const std::string &path) const;
+  // A missing line denotes a speculative lookup for editor completion.
+  std::optional<std::string> resolve_imported_value(const std::string &name,
+                                                    std::optional<int> line = std::nullopt);
   std::optional<std::string> resolve_source_global(const std::string &name,
                                                   int line);
   type_info resolve_global_type(const symbol &variable);
@@ -268,6 +271,9 @@ private:
   bool type_contains_tuple(const std::string &type);
   bool valid_dynamic_type(const std::string &type, bool allow_anything = false);
   bool type_requires_dynamic_initialization(const std::string &type);
+  const ast_enum_variant *constructor_variant(const ast_expr &callee, const symbol &owner) const;
+  std::vector<std::string> enum_payload_fields(const ast_enum_variant &variant);
+  std::optional<type_info> infer_enum_initializer(ast_call_expr &call);
   std::optional<bool> check_enum_constructor(ast_expr &value, const std::string &type);
   bool check_assignment_type(const type_info &expected, const type_info &actual,
                              ast_expr *value);

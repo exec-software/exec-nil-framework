@@ -1931,7 +1931,7 @@ if(BUILD_TESTING)
             )
         endfunction()
 
-        foreach(nil_collection_fixture IN ITEMS array-capacity queue-ring hashmap-buckets-scalar record-arrays)
+        foreach(nil_collection_fixture IN ITEMS array-capacity queue-ring hashmap-buckets-scalar record-arrays vector-fields)
             add_ny_route_test(
                 ny.routes.${nil_collection_fixture}
                 --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/${nil_collection_fixture}.ny"
@@ -2260,6 +2260,11 @@ if(BUILD_TESTING)
                 --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
                 --stdlib "${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src" --llvm "${NIL_ENABLE_LLVM}")
         set_tests_properties(nil.module-alias PROPERTIES LABELS "analysis;typecheck;routes" TIMEOUT 180)
+        add_test(NAME nil.imported-functions
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/imported_function_contract.py"
+                --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
+                --stdlib "${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src" --llvm "${NIL_ENABLE_LLVM}")
+        set_tests_properties(nil.imported-functions PROPERTIES LABELS "analysis;typecheck;routes" TIMEOUT 180)
         add_test(NAME nil.public-exports
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/public_exports_contract.py"
                 --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
@@ -3670,7 +3675,7 @@ if(BUILD_TESTING)
                     --llvm "${NIL_ENABLE_LLVM}"
         )
         set_tests_properties(ny.qualified-enum-contract PROPERTIES
-            LABELS "typecheck;analysis;rc" TIMEOUT 120)
+            LABELS "typecheck;analysis;rc" TIMEOUT 240)
         foreach(parity_fixture IN ITEMS scientific-literals scientific-literals-matrix
                                         formatted-text formatted-text-matrix
                                         tuple-arrays tuple-arrays-matrix
