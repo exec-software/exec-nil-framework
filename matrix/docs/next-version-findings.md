@@ -2845,3 +2845,13 @@ The emitter now checks the current book first for unqualified unit and
 payload constructors. The paired books in
 [the enum contract](../../tests/tools/qualified_enum_contract.py) exercise
 shared and distinct alternatives with Ny and Matrix callers.
+
+### F101 — Appending to converted text could leave its length unchanged
+
+A padding loop that appended a byte to `to_bytes("ACL1")` kept reading
+length four. The interpreter stored converted text and file reads in a
+compact byte vector. Its append operation handled only generic array slots.
+[NIL-0048](../../docs/design/NIL-0048-compact-byte-array-growth.md) keeps
+compact storage and gives it the same growth and indexing operations. The
+[Matrix regression](../../tests/matrix/execution/byte-access.matrix) checks
+that an alias observes the appended byte and the reserved capacity.

@@ -80,7 +80,9 @@ Use explicit byte operations to inspect or construct raw content.
 These operations run in the interpreter, LLVM JIT and native executables.
 Both bulk conversions accept up to 512 MiB and preserve the original byte
 order, even for invalid UTF-8. Empty input gives empty output. Mutating an
-array after either conversion leaves the text unchanged.
+array after either conversion leaves the text unchanged. The result of
+`to_bytes` supports `push`, `reserve` and `capacity` like a byte array literal.
+Aliases see the same length and contents after growth.
 
 The interpreter preserves embedded NUL. Native text is NUL-terminated, so
 `from_byte(0)` and `from_bytes` with any zero byte fail at runtime before
