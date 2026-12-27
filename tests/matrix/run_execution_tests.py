@@ -141,7 +141,7 @@ DIAGNOSTIC_EXPECTATIONS = {
     "type-name-collision.matrix": "is already the name of a type",
     "bare-machine-type.matrix": "is a machine type and needs",
     "bare-single.matrix": "write 'override single'",
-    "reserved-machine-type.matrix": "is reserved but not available",
+    "reserved-machine-type.matrix": "requires a width",
     "extension-collision.matrix": "by two implementations",
     "ownership-as-expression.matrix": "is a statement, not a value",
     "unknown-type.matrix": "Nothing in scope declares it",

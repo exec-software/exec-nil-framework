@@ -293,7 +293,7 @@ static std::int64_t scalar_integer_bits(std::uint64_t bits, unsigned width,
                                         bool is_unsigned) {
   if (width < 64)
     bits &= (std::uint64_t(1) << width) - 1;
-  if (is_unsigned)
+  if (is_unsigned && width < 64)
     return static_cast<std::int64_t>(bits);
   if (width == 64)
     return bits <= std::uint64_t(INT64_MAX)
@@ -380,7 +380,10 @@ static Value scalar_arithmetic(const Instruction &instruction,
     if (!is_unsigned && a == minimum && b == -1)
       throw std::runtime_error(op == Opcode::DIV ? "Integer division overflow"
                                                 : "Integer modulo overflow");
-    result = std::uint64_t(op == Opcode::DIV ? a / b : a % b);
+    if (is_unsigned)
+      result = op == Opcode::DIV ? ua / ub : ua % ub;
+    else
+      result = std::uint64_t(op == Opcode::DIV ? a / b : a % b);
     break;
   }
   case Opcode::SHL:
@@ -9260,7 +9263,7 @@ void VM::executeInstruction(const Instruction &instr) {
     // the low N bits on every route before the value reaches an array, pointer,
     // or file boundary.  This is what makes a u32 word wrap at 2^32 instead of
     // trapping or sign-extending, which is the behaviour fixed-width crypto
-    // arithmetic depends on (ADR 0180).
+    // arithmetic depends on (Anomalous decision 0180).
     if (target_type == "u8") {
       pushStack(static_cast<int64_t>(static_cast<std::uint8_t>(integer_word())));
     }
@@ -9271,7 +9274,7 @@ void VM::executeInstruction(const Instruction &instr) {
       pushStack(static_cast<int64_t>(static_cast<std::uint32_t>(integer_word())));
     }
     else if (target_type == "u64") {
-      pushStack(static_cast<int64_t>(static_cast<std::uint64_t>(integer_word())));
+      pushStack(integer_word());
     }
     // Explicit integer narrowing retains low bits, matching scalar storage.
     // Floating inputs first use the checked signed-i64 intermediate above.

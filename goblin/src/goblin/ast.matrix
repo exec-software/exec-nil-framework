@@ -5,7 +5,7 @@
 !!! own type, so `node` cannot carry `children as array of node`.  Children
 !!! are therefore indices into one array and the tree is the index structure.
 !!!
-!!! That turns out to be the shape ADR 0010 wants anyway.  The canonical
+!!! That turns out to be the shape Anomalous decision 0010 wants anyway.  The canonical
 !!! machine form is "explicitly tagged AST nodes", and an arena of tagged
 !!! records with integer edges is already that: it serialises without a
 !!! traversal, it compares without a walk, and two programs are the same

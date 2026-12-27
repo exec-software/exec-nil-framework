@@ -70,6 +70,8 @@ not assigned architecture identifiers.
 | NIL-0052 | [Bounded text splitting](NIL-0052-bounded-text-splitting.md) | Preserve the remaining bytes in the final field |
 | NIL-0036 | [Infer the enum owner before binding variant payloads](NIL-0036-multi-payload-variant-patterns.md) | Implemented for Ny and Matrix with checked payload arity |
 | NIL-0038 | [The terminal below the console](NIL-0038-the-terminal-below-the-console.md) | Implemented for POSIX, interpreter-backed; refused on Windows and the refusal names itself |
+| NIL-0046 | [Scalar cast coverage and external decisions](NIL-0046-scalar-cast-coverage.md) | Implemented for interpreter and bundled routes |
+| NIL-0049 | [Unsigned scalar execution](NIL-0049-unsigned-scalars.md) | Ny and Matrix scalars across VM, bundled and LLVM routes |
 | NIL-0093 | [Executable context is artifact self-description](NIL-0093-executable-context.md) | Implemented within the documented inspection profile |
 
 ## Retained Ny feature references
