@@ -1,6 +1,6 @@
 {
   "name": "@exec-software/nilnotebook",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Linked Markdown notes and mixed-language cells for NIL notebooks",
   "license": "MIT",
   "private": true,

@@ -4,8 +4,8 @@ Use Python, Ny, Matrix and textual NIL in one Jupyter notebook. A language
 picker changes the selected code cell. **Linked notes** connects saved
 Markdown and notebook prose with wiki links, tags and backlinks.
 
-This is an optional development tool. It uses the existing NIL SDK and
-does not change the compiler build or the SDK layout.
+Version 0.2 needs an SDK whose nilinterpreter lists --notebook in its help.
+Install the kit from the same SDK as the compiler and interpreter.
 
 ## Start a notebook
 
@@ -26,7 +26,9 @@ lockfile. Installing the resulting wheel needs Python and the SDK only.
 
 The first run copies a tutorial into the chosen directory. It combines a
 Ny calculation, a Matrix memory budget and a Python table. Try changing
-the budget from 16 to 64 MiB. Reopen the same folder without --demo.
+the budget from 16 to 64 MiB. Then open **Live objects.ipynb** and rerun
+the queue update to see an object change in place. Reopen the same folder
+without --demo.
 An existing example is never overwritten. You can also set NIL_SDK or put
 nilcompiler and nilinterpreter on PATH. The CLI accepts --port and --no-browser.
 
@@ -70,19 +72,50 @@ print(label.strip(), int(number))
 | Cell | Behavior |
 | --- | --- |
 | Python | Normal IPython state, plots, tables, widgets and rich display |
-| %%ny or %%matrix | Run statements in an automatically generated entry point |
+| %%ny or %%matrix | Keep values between cells of the same language |
 | %%ny --define name or %%matrix --define name | Check and store declarations and imports for that language |
 | %%ny --program or %%matrix --program | Compile a complete file independently of stored declarations |
-| %%nil | Run a complete textual NIL module in the interpreter |
-| %nil_reset | Forget both sets of declarations and retain Python state |
+| %%ny --fresh or %%matrix --fresh | Use named declarations in an isolated VM and leave live values untouched |
+| %%nil | Run a complete textual NIL module in a separate interpreter |
+| %nil_reset ny or %nil_reset matrix | Forget one language's values and definitions |
+| %nil_reset | Forget both languages' values and definitions and retain Python state |
 
-Each executable NIL cell runs in a new strict VM. Statements and local
-variables from earlier cells are not replayed or retained. Successful named
-definitions are included in subsequent compilations in insertion order.
-Rerunning a definition replaces that block after validation. As in an
-ordinary program, global initializers run each time a program starts.
-The runner captures up to 1 MiB per output stream and limits each compilation
-and execution together to 30 seconds. It does not support interactive stdin.
+## Live values
+
+Run these two cells, then rerun the second. The original array sees each
+change made through its alias. The output advances from 11 to 12.
+
+~~~ny
+%%ny
+let counts: array<i32> = [10]
+let alias = counts
+~~~
+
+~~~ny
+%%ny
+alias[0] = alias[0] + 1
+println(counts[0])
+~~~
+
+Each cell sees the last successful bindings for its language. Declaring a
+name again shadows the earlier binding. Previous statements and global
+initializers do not run again. A failed compile or ordinary VM fault leaves
+the last successful values in place. Files, network traffic and other
+external effects cannot be rolled back. Editing a named definition clears
+that language's values on successful validation. An unchanged definition
+or a failed replacement leaves them intact.
+
+Values live in the kernel session. Saving an .ipynb preserves source and
+displayed output. Restart the kernel and use Run All to recreate live values.
+An interrupted or timed-out interpreter, excessive output or a lost connection
+clears that language's live values. Named definitions remain in Python.
+
+Each language can retain 128 successful cells, 1 MiB of wrapped source and
+16 MiB of accounted VM state. Use --fresh for independent work, early returns,
+boxed or cyclic object graphs, foreign values and external resources. Close
+file and database handles in the cell that opens them. No interactive stdin
+is supplied. Compilation and execution share a 30-second deadline. Each
+output stream is limited to 1 MiB per invocation.
 
 Use --args with a Python list or tuple of strings. Each string becomes one
 program argument. Use --out to assign successful stdout to a Python string

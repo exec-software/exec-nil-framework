@@ -40,6 +40,7 @@
 #endif
 
 #include "nil_loader.hpp"
+#include "notebook_transport.hpp"
 
 // NIL-0006: AI Module — Embedded Agent Command & Control Server
 // When launched with --ai, the interpreter starts a named pipe server before
@@ -382,6 +383,7 @@ static void print_usage(std::ostream &out) {
       << "  --ai-wait                  Enable AI control and pause before main\n"
       << "  --strict-bounds            Fault on out-of-bounds array access (NIL-0026)\n"
       << "  --no-ai                    Disable the AI control server\n"
+      << "  --notebook                 Serve a local nilnotebook kernel over stdio\n"
       << "  --version                  Show the nilinterpreter version\n"
       << "  -h, --help                 Show this help\n";
 }
@@ -421,7 +423,10 @@ int main(int argc, char *argv[]) {
       return 0;
     }
 
-    if (arg == "--ai") {
+    if (arg == "--notebook" && argc == 2) {
+      // Check for an embedded bundle before selecting the worker mode.
+      input_file = arg;
+    } else if (arg == "--ai") {
       ai_mode = true;
     } else if (arg == "--ai-wait") {
       ai_mode = true;
@@ -470,6 +475,9 @@ int main(int argc, char *argv[]) {
     vm_args.insert(vm_args.begin(), input_file);
     input_file.clear();
   }
+
+  if (!has_embedded && argc == 2 && input_file == "--notebook")
+    return run_notebook_transport();
 
   // If no embedded bytecode and no input file, show usage
   if (!has_embedded && input_file.empty()) {

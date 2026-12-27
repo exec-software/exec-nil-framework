@@ -143,8 +143,10 @@ def notebook_kit(repo_root: Path, output: Path) -> None:
         "labextension/style.css", "labextension/catalog.test.mjs", "labextension/links.test.mjs",
         "src/nilnotebook/__init__.py", "src/nilnotebook/__main__.py",
         "src/nilnotebook/kernel.py", "src/nilnotebook/magics.py", "src/nilnotebook/runner.py",
+        "src/nilnotebook/session.py",
         "src/nilnotebook/examples/First experiment.ipynb", "src/nilnotebook/examples/Field notes.md",
-        "tests/test_kernel.py", "tests/test_runner.py",
+        "src/nilnotebook/examples/Live objects.ipynb",
+        "tests/test_kernel.py", "tests/test_runner.py", "tests/test_session.py",
     )
     output.parent.mkdir(parents=True, exist_ok=True)
     with ZipFile(output, "x") as archive:

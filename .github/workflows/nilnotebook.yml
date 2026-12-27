@@ -4,6 +4,8 @@ name: NIL notebooks
   pull_request:
     paths:
       - "nilnotebook/**"
+      - "nilinterpreter/src/notebook_*.hpp"
+      - "nilcompiler/src/vm.[ch]pp"
       - "scripts/build-docs.py"
       - "scripts/validate-sdk.py"
       - "docs/tools/nilnotebook.md"
@@ -12,6 +14,8 @@ name: NIL notebooks
     branches: [master]
     paths:
       - "nilnotebook/**"
+      - "nilinterpreter/src/notebook_*.hpp"
+      - "nilcompiler/src/vm.[ch]pp"
       - "scripts/build-docs.py"
       - "scripts/validate-sdk.py"
       - "docs/tools/nilnotebook.md"

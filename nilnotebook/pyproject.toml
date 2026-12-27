@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "nilnotebook"
-version = "0.1.0"
+version = "0.2.0"
 description = "JupyterLab with Ny, Matrix, textual NIL and linked Markdown notes"
 readme = "README.md"
 license = "MIT"

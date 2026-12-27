@@ -92,6 +92,105 @@ class SDKTests(unittest.TestCase):
         self.addCleanup(os.chdir, Path.cwd())
         os.chdir(directory.name)
         self.runner = Runner()
+        self.addCleanup(self.runner.reset)
+
+    def test_aliases_and_globals_commit_together_or_roll_back(self):
+        run = self.runner.run
+        run("ny", """class Counter
+    value: i32
+    pub fn read(self) -> i32
+        return self.value
+    end fn
+end class
+let mut age: i32 = 10""", define="model")
+        self.assertEqual(run("ny", """let counter = Counter { value: 42 }
+let alias = counter
+let points: array<i32> = [1, 2]
+let path = points
+age = age + 1
+println("first")"""), "first\n")
+        run("ny", "alias.value = 11\npath[0] = 17")
+        with self.assertRaisesRegex(CellError, "out of bounds"):
+            run("ny", "alias.value = 22\npoints[0] = 10\nage = 34\nprintln(points[99])")
+        with self.assertRaisesRegex(CellError, "missing"):
+            run("ny", "println(missing)")
+        self.assertEqual(run("ny", "println(counter.read())\nprintln(points[0])\nprintln(age)"),
+                         "11\n17\n11\n")
+        self.assertEqual(run("ny", "let counter = Counter { value: counter.read() + 1 }\n"
+                                    "println(counter.read())\nprintln(alias.read())"), "12\n11\n")
+
+    def test_shadow_reset_and_isolation(self):
+        run = self.runner.run
+        run("matrix", "value first as number is 18")
+        run("ny", "let first = 42")
+        self.assertEqual(run("matrix", "value first as number is first plus 1\nsay first"), "19\n")
+        self.assertEqual(run("ny", "let first = 9\nprintln(first)", fresh=True), "9\n")
+        self.assertEqual(run("ny", "println(first)"), "42\n")
+        self.runner.reset("ny")
+        with self.assertRaisesRegex(CellError, "first"):
+            run("ny", "println(first)")
+        self.assertEqual(run("matrix", "say first"), "19\n")
+        with self.assertRaisesRegex(CellError, "nil_reset"):
+            self.runner.reset("unknown")
+
+    def test_definition_replacement_and_per_cell_arguments(self):
+        run = self.runner.run
+        imports = "import nil.std.system.std_sys"
+        run("ny", imports, define="sys")
+        run("ny", "let before = nil::std::system::arg(0)", args=["α\nβ"])
+        run("ny", imports, define="sys")
+        with self.assertRaisesRegex(CellError, "reserved"):
+            run("ny", "fn nil_notebook_barrier() -> void\nend fn", define="marker")
+        self.assertEqual(run("ny", "println(before)\nprintln(nil::std::system::arg(0))",
+                             args=["--next"]), "α\nβ\n--next\n")
+        self.assertEqual(run("ny", "println(nil::std::system::arg_count())"), "0\n")
+
+    def test_imported_signature_change_cannot_reinterpret_a_saved_value(self):
+        helper = Path("helper.ny")
+        original = 'module helper\npub fn val() -> text\nreturn "abc"\nend fn\n'
+        helper.write_text(original, encoding="utf-8")
+        run = self.runner.run
+        run("ny", "import helper", define="imports")
+        run("ny", "let prior = helper::val()")
+        helper.write_text("module helper\npub fn val() -> array<i32>\nreturn [3, 4]\nend fn\n",
+                          encoding="utf-8")
+        with self.assertRaisesRegex(CellError, "prefix or type layout"):
+            run("ny", "println(prior[0])")
+        helper.write_text(original, encoding="utf-8")
+        self.assertEqual(run("ny", "println(prior)"), "abc\n")
+
+    def test_imported_global_initializer_cannot_change_under_live_code(self):
+        helper = Path("helper.ny")
+        original = ("module helper\nlet mut count: i32 = 1\npub fn next() -> i32\n"
+                    "count = count + 1\nreturn count\nend fn\n")
+        helper.write_text(original, encoding="utf-8")
+        run = self.runner.run
+        run("ny", "import helper", define="imports")
+        self.assertEqual(run("ny", "println(helper::next())"), "2\n")
+        helper.write_text(original.replace("count", "updated"), encoding="utf-8")
+        with self.assertRaisesRegex(CellError, "prefix or type layout"):
+            run("ny", "println(helper::next())")
+        helper.write_text(original, encoding="utf-8")
+        self.assertEqual(run("ny", "println(helper::next())"), "3\n")
+
+    def test_open_database_cannot_leave_a_stale_handle(self):
+        run = self.runner.run
+        run("ny", "import nil.std.db", define="db")
+        if run("ny", 'println(db_available("sqlite"))', fresh=True).strip() in ("0", "false"):
+            self.skipTest("SQLite provider unavailable")
+        run("ny", "let prior = 4")
+        with self.assertRaisesRegex(CellError, "Close open resources"):
+            run("ny", 'let db = db_open("sqlite", ":memory:", 1000).unwrap()')
+        self.assertEqual(run("ny", "println(prior)"), "4\n")
+
+    def test_boundary_cannot_be_forged_or_skipped(self):
+        run = self.runner.run
+        run("ny", "let mut n = 1")
+        with self.assertRaisesRegex(CellError, "boundary"):
+            run("ny", "n = 2\nnil_notebook_barrier()")
+        with self.assertRaisesRegex(CellError, "status 7"):
+            run("ny", "n = 3\nreturn 7")
+        self.assertEqual(run("ny", "println(n)"), "1\n")
 
     def test_both_languages_and_loose_nil(self):
         self.assertEqual(self.runner.run("ny", "println(6 * 7)"), "42\n")

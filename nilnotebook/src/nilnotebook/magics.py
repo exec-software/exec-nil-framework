@@ -13,6 +13,7 @@ def options(method):
     method = argument("--out", metavar="NAME", help="Save stdout as a Python string.")(method)
     method = argument("--args", metavar="NAME", help="Read arguments from a Python list of strings.")(method)
     if method.__name__ != "nil":
+        method = argument("--fresh", action="store_true", help="Run independently of live bindings.")(method)
         method = argument("--program", action="store_true", help="Compile a complete file.")(method)
         method = argument("--define", metavar="NAME", help="Remember a named declaration block.")(method)
     return magic_arguments()(method)
@@ -50,7 +51,8 @@ class NILMagics(Magics):
                 raise NotebookError(f"{opts.args} must be a Python list or tuple of strings")
             argv = list(argv)
         try:
-            output = self.runner.run(method.__name__, cell, define=define, program=program, args=argv)
+            output = self.runner.run(method.__name__, cell, define=define, program=program,
+                                     fresh=getattr(opts, "fresh", False), args=argv)
         except CellError as exc:
             raise NotebookError(str(exc)) from None
         if opts.out:
@@ -78,7 +80,8 @@ class NILMagics(Magics):
 
     @line_magic
     def nil_reset(self, line):
-        """Clear Ny and Matrix definitions, keeping the Python namespace."""
-        if line.strip():
-            raise NotebookError("%nil_reset takes no arguments")
-        self.runner.reset()
+        """Clear one language's values and definitions, or both. Keep Python state."""
+        try:
+            self.runner.reset(line.strip() or None)
+        except CellError as exc:
+            raise NotebookError(str(exc)) from None

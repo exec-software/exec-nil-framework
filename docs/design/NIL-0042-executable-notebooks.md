@@ -1,7 +1,9 @@
-# NIL-0040 · Executable notebooks and linked notes
+# NIL-0042 · Executable notebooks and linked notes
 
 **Status** Optional SDK companion. Linux development checks cover real kernels
 and the browser extension. Other hosts require independent qualification.
+[NIL-0043](NIL-0043-live-notebook-state.md) supersedes the original per-cell
+state model described below for ordinary Ny and Matrix cells in 0.2.
 
 ## Context
 

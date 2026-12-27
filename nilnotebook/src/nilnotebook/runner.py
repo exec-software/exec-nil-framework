@@ -1,8 +1,7 @@
 """Run one trusted notebook cell with the installed NIL compiler and strict VM.
 
-Each invocation starts a fresh program. Only explicitly named declaration blocks
-survive between cells. Limits on time and captured output are for responsiveness,
-not a sandbox.
+Ny and Matrix have independent live interpreters. Complete programs, textual
+NIL and explicitly fresh cells are isolated. Limits protect responsiveness.
 """
 
 from __future__ import annotations
@@ -18,6 +17,10 @@ import sys
 import tempfile
 import threading
 import time
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .session import Session
 
 
 class CellError(RuntimeError):
@@ -35,6 +38,31 @@ _WRAPPERS = {
         "give 0\nend paragraph",
     ),
 }
+
+# Each new scope sees earlier bindings and can shadow them when rerun. The
+# compiler checks the whole source. The interpreter executes only the suffix.
+_LIVE = {
+    "ny": ("fn nil_notebook_barrier() -> void\nend fn",
+           "if true then", "nil_notebook_barrier()", "end if"),
+    "matrix": ("nil-notebook-barrier begin paragraph\nend paragraph",
+               "when yes then", "evaluate nil-notebook-barrier with nothing", "end when"),
+}
+
+
+def _live_source(language: str, definitions: dict[str, str], cells: list[str]) -> str:
+    if len(cells) > 128:
+        raise CellError(f"Live cell limit reached. Run %nil_reset {language} or use --fresh.")
+    header, entry, end = _WRAPPERS[language]
+    marker, opening, boundary, closing = _LIVE[language]
+    lines = [header, *definitions.values(), marker, entry]
+    for cell in cells:
+        lines.extend((opening, cell, boundary))
+    lines.extend([closing] * len(cells))
+    lines.extend((end, ""))
+    unit = "\n".join(lines)
+    if len(unit.encode("utf-8")) > 1 << 20:
+        raise CellError(f"Live source exceeds 1 MiB. Run %nil_reset {language} or use --fresh.")
+    return unit
 
 
 def _tool(name: str, sdk: Path | None) -> Path:
@@ -137,13 +165,15 @@ def _validate_definitions(module: Path) -> None:
             label = re.split(rb"[\s(:]", line[9:].lstrip(), maxsplit=1)[0]
             if label.endswith(b"__anonymous_top_level"):
                 raise CellError("A definition cell can contain declarations and imports only")
+            if label == b"notebook__nil_notebook_barrier":
+                raise CellError("The nil_notebook_barrier name is reserved for cell boundaries")
             if label in labels:
                 raise CellError(f"Duplicate function in definition cell: {label.decode(errors='replace')}")
             labels.add(label)
 
 
 class Runner:
-    """A notebook-local registry of named Ny and Matrix declaration blocks."""
+    """Own the kernel's live Ny and Matrix bindings and declaration blocks."""
 
     def __init__(self, sdk: Path | None = None, *, timeout: float = 30):
         if not math.isfinite(timeout) or timeout <= 0:
@@ -152,14 +182,47 @@ class Runner:
         root = sdk if sdk is not None else os.environ.get("NIL_SDK")
         self.sdk = Path(root).expanduser().resolve() if root else None
         self._definitions: dict[str, dict[str, str]] = {lang: {} for lang in _WRAPPERS}
+        self._history: dict[str, list[str]] = {lang: [] for lang in _WRAPPERS}
+        self._sessions: dict[str, tuple[Path, Session]] = {}
 
-    def reset(self) -> None:
-        """Forget all named blocks in both source languages."""
-        for blocks in self._definitions.values():
-            blocks.clear()
+    def _close(self, language: str) -> None:
+        self._history[language].clear()
+        active = self._sessions.pop(language, None)
+        if active:
+            active[1].close()
+
+    def reset(self, language: str | None = None) -> None:
+        """Close one or both interpreters and forget their named declarations."""
+        if language is not None and language not in _WRAPPERS:
+            raise CellError("Use %nil_reset, %nil_reset ny or %nil_reset matrix")
+        for name in ([language] if language else _WRAPPERS):
+            self._close(name)
+            self._definitions[name].clear()
+
+    def _run_live(self, language: str, cwd: Path, module: Path, interpreter: Path,
+                  cells: list[str], args: list[str], deadline: float) -> str:
+        from .session import Session
+
+        if language not in self._sessions:
+            self._sessions[language] = (cwd, Session(interpreter, cwd))
+        root, session = self._sessions[language]
+        if root != cwd:
+            raise CellError(f"The {language} session started in {root}. "
+                            f"Return there or run %nil_reset {language}.")
+        try:
+            result = session.run(module, args, deadline)
+            self._history[language] = cells
+            return result
+        finally:
+            if session.closed:
+                had_state = bool(self._history[language])
+                self._close(language)
+                if had_state:
+                    print(f"The {language} interpreter stopped. Live values were cleared. "
+                          "Named definitions remain available.", file=sys.stderr)
 
     def run(self, language: str, source: str, *, define: str | None = None,
-            program: bool = False, args: list[str] | None = None) -> str:
+            program: bool = False, fresh: bool = False, args: list[str] | None = None) -> str:
         """Compile and run a cell, or check and remember a declaration block.
 
         The current notebook directory is used for imports and program I/O.
@@ -167,6 +230,9 @@ class Runner:
         """
         if language not in (*_WRAPPERS, "nil"):
             raise CellError(f"Unsupported NIL cell language: {language}")
+        if fresh and (language == "nil" or program or define is not None):
+            raise CellError("--fresh applies only to Ny or Matrix statement cells")
+        live = language in _WRAPPERS and not (program or fresh) and define is None
         if define is not None:
             if language == "nil" or program or args:
                 raise CellError("Definitions require a Ny or Matrix cell without program arguments")
@@ -185,7 +251,10 @@ class Runner:
                     compiler = _tool("nilcompiler", self.sdk)
                     unit = module.with_suffix("." + language)
                     blocks = self._definitions[language].copy()
-                    if not program:
+                    if live:
+                        cells = [*self._history[language], source]
+                        source = _live_source(language, blocks, cells)
+                    elif not program:
                         header, entry, end = _WRAPPERS[language]
                         if define is not None:
                             blocks[define] = source
@@ -197,9 +266,15 @@ class Runner:
                               "-o", str(module), str(unit)], cwd, deadline)
                     if define is not None:
                         _validate_definitions(module)
+                        if blocks != self._definitions[language] and self._history[language]:
+                            self._close(language)
+                            print(f"Definitions changed. Cleared {language} live values.",
+                                  file=sys.stderr)
                         self._definitions[language] = blocks
                         return ""
                 interpreter = _tool("nilinterpreter", self.sdk)
+                if live:
+                    return self._run_live(language, cwd, module, interpreter, cells, args or [], deadline)
                 command = [str(interpreter), "--no-ai", "--strict-bounds", str(module)]
                 if args:
                     command.extend(["--", *args])

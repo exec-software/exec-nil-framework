@@ -87,6 +87,47 @@ def test_tutorial_runs_and_reopens(tmp_path):
 
 
 @requires_sdk
+def test_live_objects_and_repeated_cells(tmp_path):
+    copy_demo(tmp_path)
+    doc = nbformat.read(tmp_path / "Live objects.ipynb", as_version=4)
+    nbformat.validate(doc)
+    client = NotebookClient(doc, kernel_name="nilnotebook", timeout=65,
+                            resources={"metadata": {"path": str(tmp_path)}})
+    with client.setup_kernel():
+        for i, cell in enumerate(doc.cells):
+            client.execute_cell(cell, i)
+        cells = {cell.id: i for i, cell in enumerate(doc.cells)}
+        assert doc.cells[cells["advance"]].outputs[0].text == "11\n2\n"
+        assert "11 frames remaining" in doc.cells[cells["result"]].outputs[0].text
+        for name in ("advance", "count", "result"):
+            client.execute_cell(doc.cells[cells[name]], cells[name])
+        assert doc.cells[cells["advance"]].outputs[0].text == "10\n3\n"
+        assert "10 frames remaining" in doc.cells[cells["result"]].outputs[0].text
+
+
+@requires_sdk
+def test_kernel_rolls_back_failed_cells_and_resets_one_language(tmp_path):
+    sources = [
+        "%%ny\nlet saved: array<i32> = [7]",
+        "%%matrix\nvalue saved as number is 19",
+        "%%ny\nsaved[0] = 15\nprintln(saved[20])",
+        "%%ny --out old\nprintln(saved[0])",
+        "%%ny --fresh\nprintln(12)",
+        "%nil_reset ny",
+        "%%ny\nprintln(saved[0])",
+        "%%matrix --out second\nsay saved",
+        "print(int(old) + int(second))",
+    ]
+    nb = nbformat.v4.new_notebook(cells=[nbformat.v4.new_code_cell(src) for src in sources])
+    outputs = [cell.outputs for cell in execute(nb, tmp_path, allow_errors=True).cells]
+    assert [i for i, rows in enumerate(outputs) if any(r.output_type == "error" for r in rows)] == [2, 6]
+    assert "out of bounds" in outputs[2][-1].evalue
+    assert outputs[4][0].text == "12\n"
+    assert "saved" in outputs[6][-1].evalue
+    assert outputs[8][0].text == "26\n"
+
+
+@requires_sdk
 def test_kernel_state_errors_and_raw_nil(tmp_path):
     code = [
         'args = ["hello world"]\nprevious = "unchanged"',
