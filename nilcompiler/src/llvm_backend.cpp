@@ -6064,6 +6064,27 @@ bool NativeCodegen::generateModule(const nil_module &mod) {
               {llvm::ConstantInt::get(ctx,
                                       llvm::APInt(32, static_cast<std::uint64_t>(*buffer_kind), false)),
                positive_count});
+        } else if (impl_->freestanding_entry) {
+          // A freestanding object has no libc, so calloc below would leave an
+          // undefined symbol a host must satisfy with a stub it should never
+          // need -- which is the whole reason a vessel's import surface is
+          // checked. Go through the region the host installs, exactly as
+          // string concatenation already does. nyrt_alloc zeroes the block it
+          // hands back, so the calloc contract is preserved rather than
+          // quietly relaxed.
+          auto *runtime_type =
+              llvm::FunctionType::get(llvm::PointerType::getUnqual(ctx),
+                                      {llvm::Type::getInt64Ty(ctx)}, false);
+          auto runtime =
+              impl_->module->getOrInsertFunction("nyrt_alloc", runtime_type);
+          // The element-count check above bounds this product, so one
+          // multiplication cannot overflow the size the region is asked for.
+          auto *total = impl_->builder->CreateMul(
+              positive_count,
+              llvm::ConstantInt::get(ctx, llvm::APInt(64, stride, false)),
+              "ny.alloc.size");
+          pointer = impl_->builder->CreateCall(runtime_type,
+                                               runtime.getCallee(), {total});
         } else {
           auto *calloc_type = llvm::FunctionType::get(
               llvm::PointerType::getUnqual(ctx),
@@ -6098,6 +6119,15 @@ bool NativeCodegen::generateModule(const nil_module &mod) {
           auto runtime = impl_->module->getOrInsertFunction("nyrt_buffer_free",
                                                             runtime_type);
           impl_->builder->CreateCall(runtime_type, runtime.getCallee(), {ptr});
+        } else if (impl_->freestanding_entry) {
+          // The freestanding region is a bump pointer released as a whole by
+          // nyrt_context_end, so an individual release has nothing to call and
+          // importing libc's free would defeat the point. Accepting the
+          // instruction and emitting nothing keeps one source compiling for
+          // both targets: a program still says deallocate, and the region
+          // still returns to empty when the context ends, which the
+          // freestanding contract test asserts.
+          (void)ptr;
         } else {
           auto *free_type = llvm::FunctionType::get(
               llvm::Type::getVoidTy(ctx), {llvm::PointerType::getUnqual(ctx)},
@@ -7560,8 +7590,30 @@ bool NativeCodegen::generateModule(const nil_module &mod) {
               return normalized;
             return {};
           };
+          // A typed pointer may cross as an argument, so that a program can
+          // hand a host routine a buffer it owns and controls the lifetime of.
+          // It may not cross as a result: who owns returned storage, and for
+          // how long, is a separate decision this profile does not make. See
+          // NIL-0040.
+          //
+          // Deliberately `ptr<T>` and not `array<T>`. A native array is a
+          // runtime descriptor carrying its element kind and stride and traced
+          // by the collector, so passing one would hand the host an opaque
+          // runtime object rather than bytes, and would bind the host to the
+          // runtime ABI. A pointer is a plain address, which is what a host
+          // routine can actually read.
+          auto host_parameter_kind = [&host_kind](
+                                         const std::string &type) -> std::string {
+            const std::string normalized = normalize_nil_type(type);
+            if (normalized.rfind("ptr<", 0) == 0 && normalized.back() == '>')
+              return "pointer";
+            return host_kind(normalized);
+          };
           auto host_type = [&](const std::string &kind) -> llvm::Type * {
-            if (kind == "text")
+            // Opaque pointers make a text and a typed pointer the same machine
+            // type; they stay separate kinds so the check above can keep
+            // refusing a pointer result.
+            if (kind == "text" || kind == "pointer")
               return llvm::PointerType::getUnqual(ctx);
             if (kind == "f64")
               return llvm::Type::getDoubleTy(ctx);
@@ -7583,12 +7635,13 @@ bool NativeCodegen::generateModule(const nil_module &mod) {
           std::vector<std::string> parameter_kinds(declared_count, "i64");
           if (has_parameter_types) {
             for (std::size_t index = 0; index < declared_count; ++index) {
-              parameter_kinds[index] = host_kind(minstr.args[4 + index]);
+              parameter_kinds[index] =
+                  host_parameter_kind(minstr.args[4 + index]);
               if (parameter_kinds[index].empty()) {
                 std::cerr << "[NativeCodegen] host symbol '" << func_name
                           << "' takes '" << minstr.args[4 + index]
                           << "', which is outside the supported host profile "
-                             "of i64, f64 and text, in function '"
+                             "of i64, f64, text and ptr<T>, in function '"
                           << fn.name << "'\n";
                 return false;
               }
@@ -7604,7 +7657,8 @@ bool NativeCodegen::generateModule(const nil_module &mod) {
                         << "'\n";
               return false;
             }
-            const std::string actual = host_kind(impl_->nilType(value));
+            const std::string actual =
+                host_parameter_kind(impl_->nilType(value));
             const std::string &expected = parameter_kinds[position];
             // Without a declared parameter list the operand's own kind is the
             // only statement available, and it must still be one this profile
@@ -7614,7 +7668,9 @@ bool NativeCodegen::generateModule(const nil_module &mod) {
               std::cerr << "[NativeCodegen] host symbol '" << func_name
                         << "' received an operand of type '"
                         << impl_->nilType(value) << "' where '"
-                        << (has_parameter_types ? expected : std::string{"i64, f64 or text"})
+                        << (has_parameter_types
+                                ? expected
+                                : std::string{"i64, f64, text or ptr<T>"})
                         << "' was required in function '"
                         << fn.name << "'\n";
               return false;

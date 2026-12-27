@@ -2700,3 +2700,53 @@ first request arrived. The native backend already rejects enum operands.
 and enum operands. Matrix advises `consider` and Ny advises `match`. Variant
 matching and scalar payload comparisons use the same existing operations.
 Unchecked and previously built NIL still receive the original runtime rejection.
+
+### F95 — A Ny program could not hand a host routine bytes
+
+**Status:** Fixed in the current development worktree. Recorded as
+[NIL-0040](../../docs/design/NIL-0040-host-calls-take-a-typed-pointer.md).
+
+**Evidence:** Writing a reader for a foreign binary format in Ny needs one
+thing from the host boundary: give a host routine a buffer and a length. That
+was unreachable, and in two places at once, each of which only appears at a
+later stage than the last.
+
+A declaration of `fn take(data: ptr<u8>, length: i64) -> i64` type-checked,
+appeared in reflection with its parameter typed `ptr<u8>`, and lowered to
+`INTEROP_CALL host take 2 i64 ptr<u8>,i64`. Native codegen then refused the
+operand, because the host profile admitted only `i64`, `f64` and `text`:
+
+```
+[NativeCodegen] host symbol 'take' received an operand of type 'ptr<u8>'
+                where 'i64, f64 or text' was required in function 'main'
+```
+
+`text` is not a substitute: it is NUL-terminated and so cannot carry a zero
+byte, and there is no idiomatic way to build arbitrary bytes as one.
+
+Widening the profile exposed the second limit, which is only visible once the
+object is linked. `allocate<T>` lowered to `calloc` and `deallocate` to
+`free` outside the collected mode, including under `--freestanding`, so the
+object of any program that allocated carried `U calloc` and `U free`. A
+freestanding target has no libc, and a vessel's import surface is checked
+precisely to keep such names out. The buffer could not be passed, and it could
+not be obtained either.
+
+Both now go through the mechanism that was already there for text
+concatenation: `nyrt_alloc`, over the region a host installs. It zeroes what
+it returns, so the `calloc` contract holds. A freestanding `deallocate` emits
+nothing, because the region is released whole by `nyrt_context_end`.
+
+[The freestanding contract test](../../tests/tools/freestanding_runtime_contract.py)
+gained a round trip rather than a compile check: the program allocates four
+bytes from the host's region, writes known values, passes the address and
+length, and the host reads every byte back and returns the count. Distinct
+exit codes separate a null pointer, a wrong length and wrong bytes. The suite
+reports **16 checks passed**, and the linked object now imports only
+`nyrt_*` names and the host symbol, with no libc name at all.
+
+**Design friction worth keeping:** the restriction lived three stages away
+from where a reader would look for it. Source, reflection and NIL all accepted
+`ptr<u8>`; only the last lowering step did not. A capability that compiles to
+NIL is not a capability, and this is the second finding in this document to
+turn on that distinction.
