@@ -162,7 +162,13 @@ def main():
                        and i.get("target") == "offset" and i["id"] for i in sites), sites
 
         expected = saved.read_bytes()
+        compared = subprocess.run([profiler, "--read", saved, "--compare", saved],
+                                  cwd=root, env=env, capture_output=True, check=True, timeout=45)
+        summary = json.loads(compared.stdout)
+        assert summary["metric"] == "instructions" and summary["delta"] == 0
+        assert summary["changes"] == [] and summary["before"] > 0
         for arguments in ([paths[pure], "--save", saved], ["--read", saved, "--limit", "0"],
+                          [paths[pure], "--compare", saved],
                           ["--read", saved, "--", "unexpected"], ["--read", paths[pure]]):
             rejected = subprocess.run([profiler, *arguments], cwd=root, env=env,
                                       capture_output=True, timeout=45)

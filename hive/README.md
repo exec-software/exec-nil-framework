@@ -1,4 +1,4 @@
-# Hivemind
+# Hivemind Revision 1
 
 Hivemind is a binary source frontend for NIL. A module is a stream of
 declarations in a `.hvb` file. A function can contain a graph of numbered
@@ -10,6 +10,11 @@ The graph preserves those identities. A client can ask who uses a value,
 read a compact slice of a live frame, or insert a computation on one
 input without reconstructing the surrounding source. The on-disk file
 contains data and operations. The Python API is one optional producer.
+
+`python3 -m hive --version` reports the language revision and graph encoding
+as JSON. In Python use `hive.REVISION` and `hive.GRAPH_VERSION`. Revision 1
+keeps the existing graph v1 format. The framework and the SDK build have
+their own version identifiers.
 
 ## Author a function
 
@@ -65,8 +70,13 @@ quietly evaluating a guarded operand: a comparison whose operand can fault,
 such as `x != 0 && 100 / x > 0`, divides before the test is consulted. Write
 `select(test, yes, no)` for a strict boolean, or `choose` to keep the operand
 inside the arm that needs it. The tree operators still short-circuit.
-Use `ret(value)` for an early return in a statement branch. Each arm of
-a choice must yield one result. Its local IDs stay inside that arm.
+Use `ret(value)` for an early return in a statement branch or as the last
+operation of an `@fn` body. For example, `ret(42)` and `return 42` emit
+the same graph. A function whose branches all return a value needs no
+extra return. Declare other result types explicitly, such as `-> bool`.
+Each arm of a choice must yield one result. Its local IDs stay inside that
+arm. Tree builders can use `hive.hvb.forever(*statements)`, `break_()`
+and `continue_()` for unconditional loops and loop control.
 
 ```python
 from hive import alloc, cell, fn, free, ref, show, unit
@@ -406,6 +416,71 @@ slowest = rank(run, sort="time", graph_only=True, limit=3)
 allocations = rank(run, sort="allocated", limit=3)
 faults = rank(run, sort="errors", limit=3)
 ```
+
+### Compare live frames
+
+Pass `profile=True` to `LiveBuffer` or `LiveSession` on POSIX, including a
+Djinn project session. The VM measures one run at a time. At each
+`waiting` event, `vm.profile` holds the complete report for that process,
+generation and run. Saving an invalid edit leaves the last report intact.
+A new accepted image discards any unfinished interval. A frame that terminates
+before reaching a waiting point has no report. Use a standalone capture to
+investigate terminal errors, retained memory or peak allocation.
+
+This example assumes the `demo.hvb` from the first section. It warms up
+the VM, changes one coefficient and compares the two runs. The result
+changes but the number of instructions should remain the same.
+
+```python
+from pathlib import Path
+from hive import LiveBuffer
+from hive.profile import compare, rank, save
+
+with LiveBuffer("demo.hvb", {"demo.hvb": Path("demo.hvb").read_bytes()},
+                profile=True) as live:
+    live.wait()
+    live.vm.rerun()
+    before = live.vm.profile
+    candidate = live.source("demo.hvb").edit("polynomial", {2: 9})
+    live.push("demo.hvb", candidate)
+    after = live.vm.profile
+    print(rank(after, sort="time", graph_only=True, limit=3))
+    print(compare(before, after, sort="instructions"))
+    save("before.json", before)
+    save("after.json", after)
+```
+
+```sh
+nilprofile --read after.json --compare before.json --sort instructions --limit 5
+nilprofile --read after.json --compare before.json --sort allocated
+python3 -m hive.live demo.hvb --profile --limit 5
+```
+
+The last command starts a watcher. Its waiting events include a bounded
+time ranking. In the Python API, use `rank(vm.profile, sort="errors")` to
+find handled raises and rethrows. Live allocation counts include new
+logical heap blocks and positive array growth. Retained blocks from an
+earlier run incur no new charge. Timing excludes host waits, probes and
+control traffic. The last instruction of a normal return is counted but
+untimed. A cold start can also include VM entry work and initialization.
+Treat timing as instrumented elapsed time. For repeatable comparisons
+prefer warm frames and instruction counts.
+
+The live meter tracks at most 16,384 source locations and 1 MiB of distinct
+source paths. When `truncated` is true in a full frame, its totals describe
+only recorded sites. Comparison requires two complete, resolved captures of
+the same kind. It pairs graph nodes by relative file, function and ID,
+ignoring byte positions. Use related revisions that preserve IDs. Newly
+executed or absent sites count as zero on the missing side. The change
+list omits equal costs and sorts by absolute difference. A positive
+`delta` means the newer run used more. Top-level values include the whole
+run, even with a function filter. Ny, Matrix and generated line locations
+contribute to those totals only. Peak comparisons require exact site peaks.
+
+The [Stillwater example](samples/profile_stillwater.py) applies this loop
+to a real scene. It writes horizontal spans eight pixels at a time, verifies
+the image digest and freezes the edited sources only after the work drops
+without additional allocations.
 
 ## Wire contract
 

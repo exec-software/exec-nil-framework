@@ -2,6 +2,7 @@
 """Regression tests for sealed SDKs with and without the Hivemind package."""
 
 import importlib.util
+import json
 import os
 import subprocess
 import sys
@@ -62,6 +63,14 @@ class HivePackagingTests(unittest.TestCase):
             )
             for name, path in HIVE_SOURCES.items():
                 self.assertEqual(package.read(name), (ROOT / path).read_bytes())
+
+    def test_language_revision_outside_checkout(self):
+        write_hive_zip(ROOT, self.archive)
+        output = subprocess.check_output(
+            [sys.executable, "-S", "-m", "hive", "--version"], cwd=self.root,
+            env=dict(os.environ, PYTHONPATH=str(self.archive)), timeout=30)
+        self.assertEqual(json.loads(output), {"language": "Hivemind", "revision": 1,
+                                             "graph_version": 1, "extension": ".hvb"})
 
     def test_import_outside_checkout_without_modifying_sdk(self):
         write_hive_zip(ROOT, self.archive)

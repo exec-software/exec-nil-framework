@@ -63,7 +63,7 @@ grammar.
 
 ### Hivemind
 
-The experimental [Hivemind frontend](hive/README.md) takes binary `.hvb`
+[Hivemind Revision 1](hive/README.md) takes binary `.hvb`
 source directly. The SDK provides graph functions and tests, checked edits
 on individual input edges, and live VM inspection by node ID. Ny and Matrix
 can include binary functions with `inline hive "file.hvb"`. All six module call
@@ -80,7 +80,8 @@ checks the same result on screen and at a graph probe. An optional
 [source journal](hive/README.md#recover-a-checked-source-revision) keeps
 accepted revisions available for offline export or a fresh VM.
 The SDK's [node profiler](hive/README.md#profile-graph-nodes) ranks time,
-logical allocations and faults by source location from a single VM run.
+logical allocations and faults for a run or a live frame. It can compare
+two captures by graph ID even when a source edit shifts the byte offsets.
 
 ## The framework
 

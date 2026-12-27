@@ -1,7 +1,8 @@
-"""Run a trusted NIL program once and rank its source locations offline."""
+"""Profile a trusted NIL program, or rank and compare saved captures offline."""
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -47,10 +48,12 @@ def _sdk_tools(profiler):
 class _Sources:
     """Use one graph index per file. Never serialize program values."""
 
-    def __init__(self, entry, assembler, stdlib, started):
+    def __init__(self, entry, assembler, stdlib, started, *, digests=None):
         self.root = entry.parent
-        self.assembler, self.stdlib, self.started = assembler, stdlib, started
+        self.assembler, self.started = assembler, started
+        self.stdlib = stdlib.resolve() if stdlib else None
         self.cache = {}
+        self.digests = digests
         self.unresolved = []
 
     def _load(self, file):
@@ -73,9 +76,15 @@ class _Sources:
                     stat = path.stat()
                     if max(stat.st_mtime_ns, stat.st_ctime_ns) >= self.started:
                         raise ValueError("changed source")
-                check()
+                if self.digests is None:
+                    check()
+                elif path not in self.digests:
+                    raise ValueError("graph is outside the checked project")
                 graph = Source(path, assembler=self.assembler)
-                check()
+                if self.digests is None:
+                    check()
+                elif hashlib.sha256(bytes(graph)).hexdigest() != self.digests[path]:
+                    raise ValueError("graph changed during inspection")
                 # A lowered branch can emit instructions at the beginning
                 # of an arm as well as at the owning graph operation. Fold
                 # both addresses into that operation, even for nested arms.
@@ -188,21 +197,149 @@ def capture(entry, *, includes=(), args=(), timeout=180, profiler=None):
         return _merge(_read(timing), _read(memory), sources)
 
 
-def rank(profile, *, sort="time", limit=10, graph_only=False, function=None):
-    """Return a bounded view. Totals always describe the entire execution."""
+FRAME_SCHEMA = "nil.frame-profile.v1"
+_FRAME_FIELDS = ("ns", "instructions", "allocated_bytes", "allocated_objects", "raises", "rethrows")
+
+
+class _Frame:
+    """Resolve a window against its accepted image, even after an overlapping save."""
+
+    def __init__(self, sources, event):
+        self.sources = sources
+        self.identity = {key: event[key] for key in ("pid", "generation", "run")}
+        self.sites = {}
+        self.end = None
+        self.count = 0
+
+    def consume(self, event):
+        if self.end is not None or any(event[k] != v for k, v in self.identity.items()):
+            raise ValueError("unexpected live profile sequence")
+        if event["event"] == "profile_end":
+            self.end = event
+            return
+        file = event["file"]
+        for row in event["rows"]:
+            self.count += 1
+            if (self.count > 16384 or len(row) != 7 or
+                    any(type(v) is not int or v < 0 for v in row)):
+                raise ValueError("invalid live profile counters")
+            location = self.sources.location(file, row[0])
+            key = (file, location["line"])
+            if key not in self.sites:
+                self.sites[key] = {**location, **dict.fromkeys(_FRAME_FIELDS, 0)}
+            site = self.sites[key]
+            for name, value in zip(_FRAME_FIELDS, row[1:]):
+                site[name] += value
+
+    def finish(self, waiting):
+        if self.end is None or any(waiting[k] != v for k, v in self.identity.items()):
+            raise ValueError("missing profile for live frame")
+        rows = list(self.sites.values())
+        for row in rows:
+            if row["op"] == "rethrow":
+                row["rethrows"] += row["raises"]
+                row["raises"] = 0
+            row["errors"] = row["raises"] + row["rethrows"]
+        totals = {k: sum(row[k] for row in rows) for k in (*_FRAME_FIELDS, "errors")}
+        return {"schema": FRAME_SCHEMA, **self.identity, "sites": rows,
+                "status": "completed", "exit_code": waiting.get("exitCode", 0),
+                "totals": totals, "untimed_instructions": self.end["untimed_instructions"],
+                "truncated": self.end["truncated"],
+                "unresolved_graphs": self.sources.unresolved}
+
+
+def _check_report(report):
+    if (not isinstance(report, dict) or report.get("schema") not in (SCHEMA, FRAME_SCHEMA)
+            or not isinstance(report.get("sites"), list) or "sort" in report):
+        raise ValueError("expected a full capture, not a ranked view")
+
+
+def save(path, report):
+    """Write a complete live frame or standalone capture to a new private file."""
+    _check_report(report)
+    _save(path, report)
+
+
+def read(path):
+    """Load a saved capture without executing the program or opening its sources."""
+    report = _read(path)
+    _check_report(report)
+    return report
+
+
+def _metric(profile, sort, limit):
     if sort not in SORTS:
         raise ValueError("unknown profile ranking")
     if type(limit) is not int or not 1 <= limit <= 128:
         raise ValueError("limit must be an integer from 1 to 128")
-    if not isinstance(profile, dict) or profile.get("schema") != SCHEMA or "truncated" in profile:
-        raise ValueError("expected a complete nil.profile.v1 capture from --save")
-    metric = SORTS[sort]
+    _check_report(profile)
+    if profile["schema"] == FRAME_SCHEMA and sort in ("peak", "live"):
+        raise ValueError("retained and peak bytes require a standalone capture")
+    return SORTS[sort]
+
+
+def rank(profile, *, sort="time", limit=10, graph_only=False, function=None):
+    """Return a bounded view. Totals always describe the entire execution."""
+    metric = _metric(profile, sort, limit)
     rows = [r for r in profile["sites"] if (not graph_only or r["id"] is not None)
             and (function is None or r["function"] == function)
             and (sort in ("time", "instructions") or r[metric] > 0)]
     rows.sort(key=lambda r: (-r[metric], r["file"], r["line"]))
-    return {**profile, "sort": sort, "total": len(rows), "truncated": len(rows) > limit,
+    return {**profile, "sort": sort, "total": len(rows),
+            "truncated": len(rows) > limit or profile.get("truncated", False),
             "sites": rows[:limit]}
+
+
+def _index(profile, metric):
+    rows = profile["sites"]
+    if (profile.get("truncated") or profile.get("unresolved_graphs") or
+            profile.get("site_count", len(rows)) != len(rows) or
+            profile.get("memory", {}).get("site_limit_reached")):
+        raise ValueError("comparison requires complete captures with resolved graphs")
+    result = {}
+    total = 0
+    for row in rows:
+        value = row[metric]
+        if type(value) is not int or value < 0:
+            raise ValueError("invalid profile counter")
+        total += value
+        if row["id"] is None:
+            continue
+        key = (row["file"], row["function"], row["id"])
+        if key in result:
+            raise ValueError("duplicate graph identity in capture")
+        if metric == "peak_bytes" and "peak_upper_bytes" in row:
+            raise ValueError("some graph peaks are intervals, compare allocated or live bytes")
+        result[key] = row
+    # The program peak is simultaneous. Individual sites can peak at different times.
+    if metric != "peak_bytes" and total != profile["totals"][metric]:
+        raise ValueError("profile counters do not match the capture total")
+    return result
+
+
+def compare(before, after, *, sort="instructions", limit=10, function=None):
+    """Rank graph changes by magnitude. Match stable IDs across byte shifts."""
+    metric = _metric(before, sort, limit)
+    _check_report(after)
+    if before["schema"] != after["schema"]:
+        raise ValueError("compare two live frames or two standalone captures")
+    old, new = _index(before, metric), _index(after, metric)
+    changes = []
+    for key in old.keys() | new.keys():
+        file, name, node = key
+        if function is not None and name != function:
+            continue
+        left, right = old.get(key, {}), new.get(key, {})
+        previous, current = left.get(metric, 0), right.get(metric, 0)
+        if current != previous:
+            changes.append({"file": file, "function": name, "id": node,
+                            "before_op": left.get("op"), "after_op": right.get("op"),
+                            "before": previous, "after": current, "delta": current - previous})
+    changes.sort(key=lambda r: (-abs(r["delta"]), r["file"], r["function"], r["id"]))
+    previous, current = before["totals"][metric], after["totals"][metric]
+    return {"schema": "nil.profile-diff.v1", "capture": before["schema"], "sort": sort,
+            "metric": metric, "before": previous, "after": current, "delta": current - previous,
+            "total": len(changes), "truncated": len(changes) > limit, "changes": changes[:limit]}
 
 
 def _save(path, report):
@@ -226,7 +363,9 @@ def main(argv=None, *, profiler=None):
     parser.add_argument("-I", dest="includes", action="append", default=[], help="add import directory")
     parser.add_argument("--save", type=Path, help="save every site to a new JSON file")
     parser.add_argument("--read", type=Path, help="rank a saved file without executing code")
-    parser.add_argument("--sort", choices=SORTS, default="time", help="rank sites by this metric")
+    parser.add_argument("--compare", type=Path, metavar="BEFORE",
+                        help="with --read AFTER, show graph deltas from BEFORE")
+    parser.add_argument("--sort", choices=SORTS, help="rank by time (instructions for comparisons)")
     parser.add_argument("--limit", type=int, default=10, help="show 1 to 128 sites (default 10)")
     parser.add_argument("--graph-only", action="store_true", help="only rank sites with graph IDs")
     parser.add_argument("--function", help="only rank nodes of this graph function")
@@ -238,23 +377,27 @@ def main(argv=None, *, profiler=None):
         parser.error("--limit must be between 1 and 128")
     if (opts.entry is None) == (opts.read is None):
         parser.error("provide one source entry or --read")
+    if opts.compare is not None and opts.read is None:
+        parser.error("--compare requires --read AFTER")
     try:
         if opts.read is not None:
             if opts.includes or opts.save or opts.timeout is not None or cut < len(argv):
                 parser.error("--read cannot take compilation or execution options")
-            report = _read(opts.read)
-            if not isinstance(report, dict) or not isinstance(report.get("sites"), list):
-                raise ValueError("expected a saved profile")
+            report = read(opts.read)
         else:
             if opts.save is not None and os.path.lexists(opts.save):
                 raise ValueError("choose a new --save file")
             report = capture(opts.entry, profiler=profiler, includes=opts.includes,
                              args=argv[cut + 1:], timeout=180 if opts.timeout is None else opts.timeout)
             if opts.save is not None:
-                _save(opts.save, report)
-        result = rank(report, sort=opts.sort, limit=opts.limit, graph_only=opts.graph_only,
-                      function=opts.function)
-        failed = result["status"] != "completed" or result["exit_code"] != 0
+                save(opts.save, report)
+        if opts.compare is not None:
+            result = compare(read(opts.compare), report, sort=opts.sort or "instructions",
+                             limit=opts.limit, function=opts.function)
+        else:
+            result = rank(report, sort=opts.sort or "time", limit=opts.limit,
+                          graph_only=opts.graph_only, function=opts.function)
+        failed = report["status"] != "completed" or report["exit_code"] != 0
         print(json.dumps(result, separators=(",", ":"), allow_nan=False))
         return int(failed)
     except subprocess.TimeoutExpired:

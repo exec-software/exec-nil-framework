@@ -375,6 +375,7 @@ int main(int argc, char *argv[]) {
   ny::MemoryMode memory_mode = ny::MemoryMode::UNSAFE_MANUAL;  // Default to unsafe (manual)
 #ifndef _WIN32
   int live_fd = -1;
+  bool live_profile = false;
 #endif
   bool ai_mode = false;
   bool ai_wait = false;
@@ -403,6 +404,10 @@ int main(int argc, char *argv[]) {
     }
 
 #ifndef _WIN32
+    if (arg == "--live-profile") {
+      live_profile = true;
+      continue;
+    }
     if (arg == "--live-fd") {
       const std::string text = i + 1 < argc ? argv[++i] : "";
       int value = -1;
@@ -444,6 +449,13 @@ int main(int argc, char *argv[]) {
       return 1;
     }
   }
+
+#ifndef _WIN32
+  if (live_profile && live_fd < 0) {
+    std::cerr << "--live-profile requires --live-fd\n";
+    return 1;
+  }
+#endif
 
   // Check for embedded bytecode (bundled executable).
   std::vector<char> embedded_bytecode;
@@ -548,7 +560,7 @@ int main(int argc, char *argv[]) {
       return 1;
     }
     try {
-      live = std::make_unique<ny_live::Session>(live_fd, vm);
+      live = std::make_unique<ny_live::Session>(live_fd, vm, live_profile);
       vm.setControlCallback([&](ny::VM &current) { live->boundary(current); });
     } catch (const std::exception &e) {
       std::cerr << "Live startup failed: " << e.what() << "\n";

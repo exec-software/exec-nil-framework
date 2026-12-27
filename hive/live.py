@@ -25,6 +25,7 @@ import time
 from contextlib import ExitStack
 
 from . import _rerun
+from .profile import _Frame, _Sources, rank
 from .editor import Rejected, Source, _sdk_root
 
 _LIMIT = 128 * 1024 * 1024
@@ -70,6 +71,7 @@ class _Project:
         stdlib = home / "nilstd"
         if (stdlib / "src").is_dir():
             stdlib = stdlib / "src"
+        self.stdlib = stdlib
         roots = [p.resolve() for p in args.includes] + [self.entry.parent]
         if stdlib.is_dir():
             roots.append(stdlib)
@@ -200,6 +202,16 @@ class _Project:
         before = self.snapshot()
         if any(_digest(p) != digest for p, digest in deps.items()) or before != self.snapshot():
             raise Changed
+        if self.args.profile:
+            # Resolve graph bytes while we hold the checked revision. A user
+            # can start editing the next version before this one finishes.
+            sources = _Sources(self.entry, self.assembler, self.stdlib, None, digests=deps)
+            for source in deps:
+                if source.suffix.lower() == ".hvb":
+                    sources.location(str(source), 0)
+            if sources.unresolved and before != self.snapshot():
+                raise Changed
+            self.profile_sources = sources
         self.states = before
         self.digests = deps
         return struct.pack("!III", len(payload), len(path), line) + path + payload, (path, line, focus)
@@ -360,6 +372,32 @@ class _Builds:
             self.failed_sources = p.analyzed
 
 
+def _deliver_profile(frame, event, emit, args):
+    if frame is None:
+        raise ValueError("unmatched frame profile")
+    report = frame.finish(event)
+    if args.events_fd is None:
+        # Interactive JSON logs stay small. The SDK receives all measured
+        # rows in bounded packets, with a single end-of-frame receipt.
+        event["profile"] = rank(report, limit=args.limit)
+        return
+    rows = report.pop("sites")
+    event["profile"] = {**report, "site_count": len(rows)}
+    page = []
+    size = 0
+    for row in rows:
+        width = len(json.dumps(row, ensure_ascii=True)) + 1
+        if width > _VM_EVENT_LIMIT:
+            raise ValueError("oversized profile site")
+        if size + width > _VM_EVENT_LIMIT:
+            emit(dict(event="profile_rows", **frame.identity, sites=page))
+            page, size = [], 0
+        page.append(row)
+        size += width
+    if page:
+        emit(dict(event="profile_rows", **frame.identity, sites=page))
+
+
 def _watch(project, emit, argv, cancelled, requests):
     # Serialize code replacement and reruns. A stale request cannot advance
     # a different generation or accidentally apply the same inputs twice.
@@ -377,7 +415,9 @@ def _watch(project, emit, argv, cancelled, requests):
         return 0
     parent, child = socket.socketpair()
     with parent, child:
-        vm = subprocess.Popen([project.interpreter, "--no-ai", "--live-fd",
+        frame = sources = None
+        mode = ["--live-profile"] if project.args.profile else []
+        vm = subprocess.Popen([project.interpreter, "--no-ai", *mode, "--live-fd",
                                str(child.fileno()), project.target, "--", *argv],
                               pass_fds=(child.fileno(),), start_new_session=True)
         child.close()
@@ -410,7 +450,14 @@ def _watch(project, emit, argv, cancelled, requests):
                         kind = event["event"]
                         generation = event["generation"]
                         run = event.get("run", 0)
+                        if kind in ("profile_chunk", "profile_end"):
+                            if frame is None:
+                                raise ValueError("unsolicited frame profile")
+                            frame.consume(event)
+                            continue
                         if kind == "ready":
+                            if project.args.profile and event.get("live_profile") is not True:
+                                raise ValueError("interpreter does not support live profiling")
                             live_state = event.get("live_state") is True
                             live_ui = event.get("live_ui") is True
                             cooperative = event.get("cooperative") is not False
@@ -435,6 +482,14 @@ def _watch(project, emit, argv, cancelled, requests):
                         elif kind == "waiting":
                             waiting = True
                         builds.observe(event)
+                        if project.args.profile:
+                            if kind in ("ready", "applied", "rerun"):
+                                if kind != "rerun":
+                                    sources = project.profile_sources
+                                frame = _Frame(sources, event)
+                            elif kind == "waiting":
+                                _deliver_profile(frame, event, emit, project.args)
+                                frame = None
                         if kind == "probe":
                             _focused(event, bound[2])
                         emit(event)
@@ -509,6 +564,9 @@ def main(argv=None):
     loc.add_argument("--probe", nargs=2, metavar=("FUNCTION", "ID"))
     loc.add_argument("--line", type=int, help="one-based Ny or Matrix source line")
     parser.add_argument("--effects", action="store_true")
+    parser.add_argument("--profile", action="store_true",
+                        default=os.environ.pop("NIL_HIVE_PROFILE", None) == "1",
+                        help="measure VM work per completed frame")
     parser.add_argument("--limit", type=int, default=8)
     parser.add_argument("--debounce-ms", type=int, default=100)
     for tool in ("compiler", "interpreter", "assembler"):
@@ -556,7 +614,7 @@ def main(argv=None):
 
             def emit(event):
                 line = json.dumps(event, ensure_ascii=True, separators=(",", ":"))
-                if output and event["event"] not in ("state_snapshot", "ui_result", "ui_rejected"):
+                if output and event["event"] not in ("state_snapshot", "ui_result", "ui_rejected", "profile_rows"):
                     print(line, file=output, flush=True)
                 if peer is None:
                     print(line, file=sys.stderr, flush=True)

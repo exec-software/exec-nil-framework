@@ -5,11 +5,15 @@ import json
 from pathlib import Path
 import sys
 
+from . import GRAPH_VERSION, REVISION
 from .editor import Binary, Call, Rejected, Source
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--version", action="version", version=json.dumps({
+        "language": "Hivemind", "revision": REVISION, "graph_version": GRAPH_VERSION,
+        "extension": ".hvb"}, separators=(",", ":")))
     parser.add_argument("path", type=Path)
     parser.add_argument("function", nargs="?")
     parser.add_argument("id", nargs="?", type=int)

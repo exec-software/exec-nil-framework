@@ -135,6 +135,7 @@ def ret(value=None): current().ret(value)
 def tuple_(*values): return current().tuple(*values)
 def struct(name, /, **fields): return current().struct(name, **fields)
 def format_text(*parts): return current().format(*parts)
+def select(test, yes, no): return current().select(test, yes, no)
 def choose(predicate, yes_fn, no_fn): return current().choose(predicate, yes_fn, no_fn)
 def asm(target, template, *inputs, output=None):
     dest = output._slot if isinstance(output, ref) else output
@@ -219,15 +220,20 @@ def fn(body=None, *, public=False, name=None, annotations=(), proofs=(), generic
     try:
         value = body(*(ref(x) if x.cell else x for x in g.args))
         result = _type(sig.return_annotation)
-        if sig.return_annotation is Parameter.empty and value is None:
+        # ret() writes a graph terminator and returns Python None. Count those
+        # returns across nested arms as well as a final Python result.
+        has_value = value is not None or g._returns_value
+        if sig.return_annotation is Parameter.empty and not has_value:
             result = "void"
-        if (value is None) != (result == "void"):
+        if g._done and value is not None:
+            raise ValueError("result after graph terminator")
+        missing = value is None and not (g._done or g._exits)
+        if (result == "void" and has_value) or (result != "void" and (g._returns_void or missing)):
             raise TypeError(f"{symbol}: return value does not match {result}")
         g.result = None if result == "void" else result
-        if not g._done:
+        # Preserve the existing trailing ret() and graph IDs for void functions.
+        if not g._done and (value is not None or result == "void"):
             g.ret(value)
-        elif value is not None:
-            raise ValueError("result after graph terminator")
         return Function(symbol, g.result, decorate(g, *annotations))
     finally:
         _current.reset(token)

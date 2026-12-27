@@ -2284,6 +2284,7 @@ void VM::executeInstruction(const Instruction &instr) {
         int64_t handle = std::get<ArrayHandle>(args[0]).address;
         auto it = heap_.find(handle);
         if (it != heap_.end() && it->second.type_name == "array") {
+          const auto prior = live_profile_ ? profileHeapBlockBytes(it->second) : 0;
           it->second.data.push_back(
               canonical_pointer_value(it->second, args[1], "array__push"));
           it->second.element_count++;
@@ -2291,6 +2292,11 @@ void VM::executeInstruction(const Instruction &instr) {
           // Aperture's typed payload bytes. Charge only a successful append.
           account_heap_allocation(total_allocated_bytes_,
                                   heap_element_stride(it->second.type_name));
+          if (live_profile_) {
+            const auto current = profileHeapBlockBytes(it->second);
+            if (current > prior)
+              account_heap_allocation(live_allocations_.bytes, current - prior);
+          }
           if (memory_profile_.enabled())
             memory_profile_.resize(
                 reinterpret_cast<const void *>(static_cast<std::uintptr_t>(handle)),
@@ -9575,6 +9581,10 @@ void VM::storeHeapBlock(int64_t pointer, HeapBlock block) {
   const std::uint64_t bytes = heapBlockBytes(block);
   account_heap_allocation(total_allocated_bytes_, bytes);
   heap_[pointer] = std::move(block);
+  if (live_profile_) {
+    account_heap_allocation(live_allocations_.bytes, profileHeapBlockBytes(heap_.at(pointer)));
+    account_heap_allocation(live_allocations_.objects, 1);
+  }
   if (memory_profile_.enabled()) {
     const auto &stored = heap_.at(pointer);
     const auto kind = stored.type_name == "array"
