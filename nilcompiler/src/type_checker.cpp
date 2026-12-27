@@ -10518,13 +10518,24 @@ type_checker::resolve_source_global(const std::string &name, int line) {
       return symbol->name;
   }
   std::set<std::string> candidates;
-  const auto add = [&](const std::string &candidate) {
-    if (global_declarations_.count(candidate)) candidates.insert(candidate);
+  // A whole-module import does not introduce its private storage into
+  // the caller's namespace. Let identifier resolution bind the caller's
+  // own function for both calls and function values. Keep explicit private
+  // access diagnostics and ambiguity checks for exported globals intact.
+  const auto add = [&](const std::string &candidate, bool named = false) {
+    const auto declaration = global_declarations_.find(candidate);
+    if (declaration == global_declarations_.end()) return;
+    if (!named && declaration->second->get_visibility() == visibility_kind::visibility_private) {
+      const auto *own = symbols_.lookup(local);
+      if (own && own->kind == symbol_kind::function_symbol && own->module == current_module_)
+        return;
+    }
+    candidates.insert(candidate);
   };
   for (const auto *import : global_imports_[module]) {
     if (!import->names.empty()) {
       if (std::find(import->names.begin(), import->names.end(), name) != import->names.end())
-        add(import->module_path.empty() ? name : import->module_path + "::" + name);
+        add(import->module_path.empty() ? name : import->module_path + "::" + name, true);
     } else {
       add(import->module_path + "::" + name);
       if (!import->is_glob) {
