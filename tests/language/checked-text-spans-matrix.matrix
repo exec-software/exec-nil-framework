@@ -104,5 +104,20 @@ main returns override integer begin paragraph
     evaluate require with ok being ((char-at with s being alias, index being 6) equals "" and (char-at with s being alias, index being 9223372036854775807) equals ""), label being "legacy missing character remains empty"
     evaluate absent with actual being (try-substring with s being alias, start being 1, length being 9223372036854775807), label being "checked span rejects legacy clamped request"
     say "legacy text clamping remains compatible at full-width bounds"
+
+    value empty-bytes as array of override byte is []
+    evaluate require with ((try-from-bytes with data being empty-bytes).unwrap with nothing) equals "", "empty bytes produce empty text"
+    variable field-bytes as array of override byte is [65 becomes override byte, 255 becomes override byte, 66 becomes override byte]
+    value copied-field is (try-from-bytes with data being field-bytes).unwrap with nothing
+    evaluate require with (byte-at with copied-field, 1) equals 255, "non-UTF-8 byte preserved"
+    set field-bytes at 1 to 0 becomes override byte
+    evaluate require with ((try-from-bytes with field-bytes).is-error with nothing), "embedded NUL is a checked error"
+    evaluate require with ((field-bytes at 1) equals (0 becomes override byte) and (byte-at with copied-field, 1) equals 255), "checked copy is independent"
+    value leading as array of override byte is [0 becomes override byte, 65 becomes override byte]
+    value trailing as array of override byte is [65 becomes override byte, 0 becomes override byte]
+    evaluate require with ((try-from-bytes with leading).is-error with nothing), "leading NUL"
+    evaluate require with ((try-from-bytes with trailing).is-error with nothing), "trailing NUL"
+    evaluate require with ((try-from-bytes with (to-bytes with "A")).unwrap with nothing) equals "A", "conversion continues after errors"
+    say "checked byte conversion rejects NUL on every route"
     give 0
 end paragraph

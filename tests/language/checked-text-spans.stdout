@@ -3,3 +3,4 @@ checked text rejects signed-width extremes without mutation
 checked text spans preserve UTF-8 bytes including partial scalars
 checked text composes through methods and standard imports
 legacy text clamping remains compatible at full-width bounds
+checked byte conversion rejects NUL on every route
