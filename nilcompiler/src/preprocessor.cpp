@@ -1,24 +1,6 @@
-/*
-Minimal Ny preprocessor implementation for `@include` and `@pragma once`.
-
-This file provides a small, robust preprocessor that is adequate for early
-development and testing of compiler components. The implementation is
-comprehensively defensive: it does not attempt to provide a full C-like
-preprocessor; it only supports textual `@include "..."` includes (with
-search path support) and `@pragma once`. The implementation also supports
-a small macro table via `define_macro`, `undef_macro`, and `lookup_macro`,
-but macro expansion is intentionally a no-op in this minimal implementation.
-
-Notes:
- - This implementation keeps the state necessary to avoid infinite
-   include recursion via `include_stack_`.
- - The `include_once_set_` tracks canonicalized paths (absolute and
-   lexically normalized) for `@pragma once` semantics.
- - Diagnostics are collected into the `preproc_result` and optionally
-   forwarded to an optional callback.
-*/
-
+// Shared Ny and Matrix preprocessor. See docs/language-reference/annotations.md.
 #include "preprocessor.hpp"
+#include "compiler_features.hpp"
 #include "diagnostics.hpp"
 #include "formatted_text.hpp"
 #include "nil_version.hpp"
@@ -95,6 +77,21 @@ bool valid_matrix_macro_name(const std::string &name) {
     if (name[i] != '-' || i + 1 == name.size() || !matrix_name_letter(name[i + 1])) return false;
   }
   return true;
+}
+
+// A comment after @endif or a condition is not another operand. Quoted
+// values still go through the evaluator's normal spelling checks.
+void strip_condition_comment(std::string &text, bool matrix) {
+  bool quoted = false;
+  for (std::size_t i = 0; i < text.size(); ++i) {
+    if (quoted && text[i] == '\\') { ++i; continue; }
+    if (text[i] == '"') quoted = !quoted;
+    if (!quoted && (matrix ? text.compare(i, 3, "!!!") == 0 :
+                     text[i] == '#' || text.compare(i, 2, "//") == 0)) {
+      text = rtrim(text.substr(0, i));
+      return;
+    }
+  }
 }
 
 std::string matrix_normalized_line(const std::string &source) {
@@ -210,10 +207,9 @@ preprocessor::read_file_to_string(const std::filesystem::path &path) {
   return source;
 }
 
-preprocessor::preprocessor(const preprocessor_options &opts) noexcept
+preprocessor::preprocessor(const preprocessor_options &opts)
     : options_(opts), diag_cb_(nullptr) {
   reset();
-  register_builtin_macros();
 }
 
 void preprocessor::reset() {
@@ -223,10 +219,12 @@ void preprocessor::reset() {
   include_visits_ = 0;
   diagnostics_.clear();
   pragma_links_.clear();
-  // Keep builtin macros but clear other user-defined macros if necessary
-  for (auto it = macro_table_.begin(); it != macro_table_.end();) {
-    // If user-defined macro, leave removals to specific functions.
-    ++it;
+  register_builtin_macros();
+  for (const auto &[name, value] : options_.builtin_macros) {
+    macro_def macro;
+    macro.name = name;
+    macro.replacement = value;
+    define_macro(macro);
   }
 }
 
@@ -379,13 +377,15 @@ preproc_result preprocessor::preprocess_text(const std::string &source,
   // flattening from nested includes.
   std::vector<preproc_pragma_link> local_pragma_links;
 
-  // Active conditional stack (true = currently active)
-  std::vector<bool> active_stack;
-  active_stack.push_back(true);
-
-  // Parallel stack to track whether any branch in the current if/elif/else
-  // group has been taken. This is used to implement `@elif`/`@else`.
-  std::vector<bool> branch_taken_stack;
+  // An included file must balance its own conditionals. Track the opener
+  // so a missing @endif can point back to the responsible directive.
+  struct conditional {
+    int line;
+    bool active;
+    bool taken;
+    bool seen_else = false;
+  };
+  std::vector<conditional> conditions;
 
   // Derive base directory from filename (if provided)
   std::filesystem::path base_dir;
@@ -399,7 +399,7 @@ preproc_result preprocessor::preprocess_text(const std::string &source,
 
   // Helper lambdas
   auto parent_is_active = [&]() -> bool {
-    return !active_stack.empty() && active_stack.back();
+    return conditions.empty() || conditions.back().active;
   };
 
   // Single-pass preprocessor: compute directive semantics and write output
@@ -815,137 +815,53 @@ preproc_result preprocessor::preprocess_text(const std::string &source,
         continue;
       } // undef
 
-      // Conditionals:
-      // - @ifdef NAME / @ifndef NAME
-      // - @if <expr> / @elif <expr> / @else / @endif
-      if (directive == "ifdef" || directive == "ifndef") {
-        // The token after the directive must be an identifier (name)
-        std::string name = trim(rest);
-        if (name.empty()) {
-          record_diagnostic(preproc_diag_kind::error, filename, line_no,
-                            "Malformed @" + directive + ": missing name");
-          // push a disabled entry to keep nesting balanced
-          active_stack.push_back(false);
-          branch_taken_stack.push_back(false);
-          if (options_.keep_directives_in_output)
-            out << raw_line << "\n";
-          else
-            out << "\n";
-          continue;
-        }
-
-        bool defined = (macro_table_.find(name) != macro_table_.end());
-        bool new_active =
-            parent_active && ((directive == "ifdef") ? defined : !defined);
-        active_stack.push_back(new_active);
-        branch_taken_stack.push_back(new_active);
-
-        if (options_.keep_directives_in_output)
-          out << raw_line << "\n";
-        else
-          out << "\n";
-        continue;
-      } // ifdef/ifndef
-
-      if (directive == "if") {
-        // Evaluate condition (may return nullopt)
-        std::string err;
-        std::optional<bool> maybe =
-            evaluate_condition(rest, filename, line_no, err);
-        bool ok = maybe.has_value() ? *maybe : false;
-        if (!maybe.has_value() && !err.empty()) {
-          record_diagnostic(preproc_diag_kind::warning, filename, line_no,
-                            "Unable to evaluate @if expression: " + err);
-        }
-        bool new_active = parent_active && ok;
-        active_stack.push_back(new_active);
-        branch_taken_stack.push_back(new_active);
-
-        if (options_.keep_directives_in_output)
-          out << raw_line << "\n";
-        else
-          out << "\n";
-        continue;
-      }
-
-      if (directive == "elif") {
-        if (branch_taken_stack.empty()) {
-          record_diagnostic(preproc_diag_kind::warning, filename, line_no,
-                            "@elif without matching @if");
-          if (options_.keep_directives_in_output)
-            out << raw_line << "\n";
-          else
-            out << "\n";
-          continue;
-        }
-        // parent_active is now the stack entry just before the top entry
-        bool parent_active_local = (active_stack.size() >= 2)
-                                       ? active_stack[active_stack.size() - 2]
-                                       : true;
-        bool branch_taken = branch_taken_stack.back();
-        bool new_active = false;
-        if (parent_active_local && !branch_taken) {
-          std::string err;
-          std::optional<bool> maybe =
-              evaluate_condition(rest, filename, line_no, err);
-          if (!maybe.has_value() && !err.empty()) {
-            record_diagnostic(preproc_diag_kind::warning, filename, line_no,
-                              "Unable to evaluate @elif expression: " + err);
+      // Inactive branches still participate in nesting. Evaluate only the
+      // conditions that can select a branch.
+      if (directive == "if" || directive == "ifdef" || directive == "ifndef" ||
+          directive == "elif" || directive == "else" || directive == "endif") {
+        strip_condition_comment(rest, options_.matrix_surface);
+        const auto fail = [&](const std::string &message) {
+          record_diagnostic(preproc_diag_kind::error, filename, line_no, message);
+        };
+        const auto evaluate = [&]() {
+          if (directive == "ifdef" || directive == "ifndef") {
+            const bool valid = options_.matrix_surface ? valid_matrix_macro_name(rest) :
+                !rest.empty() && rest.find_first_not_of(
+                    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_") == rest.npos;
+            if (!valid) {
+              fail("Malformed @" + directive + ": expected a macro name");
+              return false;
+            }
+            const bool defined = macro_table_.count(rest) != 0;
+            return directive == "ifdef" ? defined : !defined;
           }
-          new_active = maybe.has_value() ? *maybe : false;
-        }
-        // update current top
-        active_stack.back() = parent_active_local && new_active;
-        if (active_stack.back())
-          branch_taken_stack.back() = true;
-
-        if (options_.keep_directives_in_output)
-          out << raw_line << "\n";
-        else
-          out << "\n";
-        continue;
-      }
-
-      if (directive == "else") {
-        if (branch_taken_stack.empty()) {
-          record_diagnostic(preproc_diag_kind::warning, filename, line_no,
-                            "@else without matching @if");
-          if (options_.keep_directives_in_output)
-            out << raw_line << "\n";
-          else
-            out << "\n";
-          continue;
-        }
-
-        bool parent_active_local = (active_stack.size() >= 2)
-                                       ? active_stack[active_stack.size() - 2]
-                                       : true;
-        bool taken = branch_taken_stack.back();
-        bool new_active = parent_active_local && !taken;
-        active_stack.back() = new_active;
-        if (new_active)
-          branch_taken_stack.back() = true;
-
-        if (options_.keep_directives_in_output)
-          out << raw_line << "\n";
-        else
-          out << "\n";
-        continue;
-      }
-
-      if (directive == "endif") {
-        if (active_stack.size() <= 1) {
-          record_diagnostic(preproc_diag_kind::warning, filename, line_no,
-                            "@endif without matching @if/@ifdef");
+          std::string error;
+          const auto value = evaluate_condition(rest, filename, line_no, error);
+          if (!value) fail("Unable to evaluate @" + directive + " expression: " + error);
+          return value.value_or(false);
+        };
+        if (directive == "if" || directive == "ifdef" || directive == "ifndef") {
+          const bool selected = parent_active && evaluate();
+          conditions.push_back({line_no, selected, selected});
+        } else if (conditions.empty()) {
+          fail("@" + directive + " without matching @if, @ifdef or @ifndef");
         } else {
-          active_stack.pop_back();
-          branch_taken_stack.pop_back();
+          if ((directive == "else" || directive == "endif") && !rest.empty())
+            fail("Unexpected text after @" + directive);
+          if (directive == "endif") {
+            conditions.pop_back();
+          } else {
+            auto &branch = conditions.back();
+            const bool enclosing = conditions.size() == 1 || conditions[conditions.size() - 2].active;
+            if (branch.seen_else) fail("@" + directive + " after @else");
+            branch.active = enclosing && !branch.seen_else && !branch.taken &&
+                            (directive == "else" || evaluate());
+            branch.taken |= branch.active;
+            if (directive == "else") branch.seen_else = true;
+          }
         }
-
-        if (options_.keep_directives_in_output)
-          out << raw_line << "\n";
-        else
-          out << "\n";
+        if (options_.keep_directives_in_output) out << raw_line;
+        out << "\n";
         continue;
       }
 
@@ -985,8 +901,7 @@ preproc_result preprocessor::preprocess_text(const std::string &source,
 
     // Regular code line
     if (options_.matrix_surface && matrix_opens_text_block(raw_line)) matrix_text_block = true;
-    bool active = !active_stack.empty() ? active_stack.back() : true;
-    if (!active) {
+    if (!parent_is_active()) {
       // preserve blank mapping for line numbers when inactive
       out << "\n";
       continue;
@@ -1001,6 +916,10 @@ preproc_result preprocessor::preprocess_text(const std::string &source,
       out << raw_line << "\n";
     }
   } // while lines
+
+  for (const auto &branch : conditions)
+    record_diagnostic(preproc_diag_kind::error, filename, branch.line,
+                      "Unterminated conditional: expected @endif");
 
   // Finalize result
   result.output = std::move(output.text);
@@ -1067,9 +986,9 @@ class ConditionEvaluator {
 public:
   ConditionEvaluator(const std::string &expr,
                      const std::unordered_map<std::string, macro_def> &macros,
-                     std::string &err, bool matrix_surface)
+                     std::string &err, const preprocessor_options &options)
       : expr_(expr), macros_(macros), err_(err), pos_(0),
-        matrix_surface_(matrix_surface) {}
+        options_(options) {}
 
   bool evaluate() {
     try {
@@ -1090,11 +1009,11 @@ private:
   const std::unordered_map<std::string, macro_def> &macros_;
   std::string &err_;
   size_t pos_;
-  bool matrix_surface_;
+  const preprocessor_options &options_;
 
   std::optional<bool> boolean_atom(std::string value) const {
     value = trim(value);
-    if (matrix_surface_)
+    if (options_.matrix_surface)
       for (auto &character : value)
         if (character >= 'A' && character <= 'Z') character += 'a' - 'A';
     if (value == "true" || value == "yes") return true;
@@ -1112,6 +1031,11 @@ private:
   bool match(const std::string &token) {
     skip_whitespace();
     if (expr_.compare(pos_, token.size(), token) == 0) {
+      // A keyword cannot consume the prefix of a macro such as "notebook".
+      const auto end = pos_ + token.size();
+      if (std::isalpha(static_cast<unsigned char>(token.front())) && end < expr_.size() &&
+          (matrix_name_part(expr_[end]) || (options_.matrix_surface && expr_[end] == '-')))
+        return false;
       pos_ += token.size();
       return true;
     }
@@ -1179,7 +1103,7 @@ private:
   std::string parse_value() {
     skip_whitespace();
     if (pos_ >= expr_.size())
-      return "";
+      throw std::runtime_error("Expected an operand in the condition");
 
     // Parentheses
     if (expr_[pos_] == '(') {
@@ -1204,6 +1128,7 @@ private:
       skip_whitespace();
       if (match("(")) {
         std::string name = parse_identifier();
+        if (name.empty()) throw std::runtime_error("Expected a macro name in defined(...)");
         skip_whitespace();
         if (!match(")"))
           throw std::runtime_error("Expected ')' after defined(...)");
@@ -1213,44 +1138,27 @@ private:
       }
     }
 
-    // cfg(key = "value") or cfg(key)
     if (match("cfg")) {
+      if (!match("(")) throw std::runtime_error("Expected '(' after cfg");
+      const auto key = parse_identifier();
+      if (!match("=")) throw std::runtime_error("Expected cfg(key = value)");
       skip_whitespace();
-      if (!match("("))
-        throw std::runtime_error("Expected '(' after cfg");
-
-      std::string key = parse_identifier();
-      skip_whitespace();
-
-      std::string value;
-      bool has_value = false;
-      if (match("=")) {
-        skip_whitespace();
-        if (pos_ < expr_.size() && expr_[pos_] == '"') {
-          value = parse_string_literal();
-        } else {
-          value = parse_identifier();
-        }
-        has_value = true;
+      const auto value = pos_ < expr_.size() && expr_[pos_] == '"'
+          ? parse_string_literal() : parse_identifier();
+      if (value.empty() || !match(")"))
+        throw std::runtime_error("Expected a nonempty cfg value and closing ')'");
+      if (key == "feature") {
+        if (!valid_cfg_feature(value) && !(options_.matrix_surface && valid_matrix_macro_name(value)))
+          throw std::runtime_error("Invalid cfg feature name '" + value + "'");
+        return (macros_.count(value) || options_.cfg_features.count(value)) ? "1" : "0";
       }
-
-      skip_whitespace();
-      if (!match(")"))
-        throw std::runtime_error("Expected ')' after cfg(...)");
-
-      // Evaluate cfg
-      // For now, we support a few hardcoded keys or check macros
-      if (key == "platform") {
-        // TODO: Get actual platform from build config
-        // For now, assume linux for tests
-        return (has_value && value == "linux") ? "1" : "0";
-      } else if (key == "arch") {
-        return (has_value && value == "x64") ? "1" : "0";
-      } else if (key == "feature") {
-        // Check if feature macro is defined? Or just return false for now
-        return "0";
-      }
-      return "0";
+      if (key != "platform" && key != "arch")
+        throw std::runtime_error("Unknown cfg key '" + key + "' (expected platform, arch or feature)");
+      const auto expected = key == "platform" ? platform_name(value) : arch_name(value);
+      if (expected.empty()) throw std::runtime_error("Unknown cfg " + key + " '" + value + "'");
+      const auto actual = key == "platform" ? options_.target.platform : options_.target.arch;
+      if (actual == "unknown") throw std::runtime_error("Cannot determine compiler target " + key);
+      return actual == expected ? "1" : "0";
     }
 
     // String literal
@@ -1270,6 +1178,8 @@ private:
 
     // Identifier / Keyword
     std::string id = parse_identifier();
+    if (id.empty() || id == "or" || id == "and")
+      throw std::runtime_error("Expected an operand in the condition");
     if (const auto boolean = boolean_atom(id)) return *boolean ? "1" : "0";
 
     // If it's a macro, we should probably expand it?
@@ -1292,6 +1202,12 @@ private:
   std::string parse_identifier() {
     skip_whitespace();
     size_t start = pos_;
+    if (options_.matrix_surface && pos_ < expr_.size() && matrix_name_start(expr_[pos_])) {
+      pos_ = matrix_name_end(expr_, pos_);
+      const auto name = expr_.substr(start, pos_ - start);
+      if (!valid_matrix_macro_name(name)) throw std::runtime_error("Invalid Matrix macro name");
+      return name;
+    }
     if (pos_ < expr_.size() &&
         (std::isalpha(static_cast<unsigned char>(expr_[pos_])) ||
          expr_[pos_] == '_')) {
@@ -1317,8 +1233,8 @@ private:
       res.push_back(expr_[pos_]);
       pos_++;
     }
-    if (pos_ < expr_.size())
-      pos_++; // skip closing quote
+    if (pos_ == expr_.size()) throw std::runtime_error("Unterminated string in condition");
+    pos_++; // skip closing quote
     return res;
   }
 
@@ -1337,7 +1253,7 @@ std::optional<bool>
 preprocessor::evaluate_condition(const std::string &expr,
                                  const std::string &filename, int line,
                                  std::string &err_message) const {
-  ConditionEvaluator eval(expr, macro_table_, err_message, options_.matrix_surface);
+  ConditionEvaluator eval(expr, macro_table_, err_message, options_);
   bool result = eval.evaluate();
   if (!err_message.empty())
     return std::nullopt;
@@ -1723,22 +1639,7 @@ std::string preprocessor::expand_macros(const std::string &text) const {
 }
 
 preprocessor make_default_preprocessor(const preprocessor_options &opts) {
-  preprocessor p(opts);
-
-  // The constructor supplies missing defaults in options(). Register that
-  // resolved map exactly once so explicit caller overrides retain precedence.
-  for (const auto &kv : p.options().builtin_macros) {
-    if (!p.lookup_macro(kv.first).has_value()) {
-      macro_def md;
-      md.name = kv.first;
-      md.function_like = false;
-      md.variadic = false;
-      md.replacement = kv.second;
-      p.define_macro(md);
-    }
-  }
-
-  return p;
+  return preprocessor(opts);
 }
 
 } // namespace ny

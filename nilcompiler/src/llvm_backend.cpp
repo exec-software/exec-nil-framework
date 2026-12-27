@@ -1579,7 +1579,7 @@ bool NativeCodegen::initialize() {
 #endif
   const std::string target_triple =
       cross_target ? llvm::Triple::normalize(impl_->requested_triple)
-                   : llvm::sys::getDefaultTargetTriple();
+                   : llvm::sys::getProcessTriple();
   std::string target_error;
   const llvm::Target *target =
       llvm::TargetRegistry::lookupTarget(target_triple, target_error);

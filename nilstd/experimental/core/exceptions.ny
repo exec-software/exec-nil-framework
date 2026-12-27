@@ -434,8 +434,8 @@ pub fn assert_ne<T>(actual: T, expected: T, message: text) where T: Eq + Debug
     end if
 end fn
 
-# Debug assert (only in debug builds)
-@if cfg(debug)
+# Debug assertion enabled by --cfg-feature=debug
+@if cfg(feature = "debug")
 pub fn debug_assert(condition: bool, message: text)
     if not condition then
         panic("Debug assertion failed: " + message)

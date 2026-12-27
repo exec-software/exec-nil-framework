@@ -449,8 +449,13 @@ parser::parser(const std::string &source, const parser_options &opts)
     // exposed to callers consistently.
     for (const auto &pd : pres_res.diagnostics) {
       diagnostic d;
+      d.kind = pd.kind;
       d.line = pd.line;
       d.message = pd.message;
+      if (pd.filename != filename_) {
+        d.message = pd.filename + ":" + std::to_string(pd.line) + ": " + d.message;
+        d.line = 0;
+      }
       if (pd.hint.has_value())
         d.hint = pd.hint;
       diagnostics_.push_back(d);

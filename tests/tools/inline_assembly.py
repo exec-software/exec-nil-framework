@@ -3,7 +3,6 @@
 
 import argparse
 import os
-import platform
 from pathlib import Path
 import re
 import subprocess
@@ -28,23 +27,30 @@ def require(result, expected=""):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("compiler", "interpreter", "assembler", "linker", "runtime", "source",
-                 "matrix-source"):
+    for name in ("compiler", "interpreter", "assembler", "linker", "runtime"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--llvm", choices=("ON", "OFF"), required=True)
-    parser.add_argument("--target", choices=("x86_64", "aarch64"), required=True)
     args = parser.parse_args()
+    # Python and CMake can both be running under another architecture on a
+    # translated or universal Mac. Exercise the compiler's active slice.
+    tests = Path(__file__).resolve().parents[1]
+    identity = run([args.compiler, "--print-target"], tests)
+    assert identity.returncode == 0 and not identity.stderr, identity
+    arch = identity.stdout.strip().split("/")[1]
+    if arch not in ("x86_64", "arm64"):
+        print(f"SKIP: inline assembly has no native fixture for {arch}")
+        raise SystemExit(77)
+    args.target = "aarch64" if arch == "arm64" else "x86_64"
+    suffix = "-aarch64" if arch == "arm64" else ""
+    args.source = tests / "language" / f"native-inline-assembly{suffix}.ny"
+    args.matrix_source = tests / "matrix" / "routes" / f"inline-assembly-called{suffix}.matrix"
     expected = ("578437695752307201\n768\n90\n258\n2\n259\n"
                 "-9223372036854775808\n9223372036854775807\n-1\n1\n251\n42\n251\n")
     if args.target == "aarch64":
         expected += ("36\n1\n-1\n-42\n-9223372036854775808\n"
                      "9223372036854775807\n6\n")
     base = [args.compiler, "--no-stdlib", "--quiet"]
-    machine = platform.machine().lower()
-    host = {"x86_64": "x86_64", "amd64": "x86_64",
-            "aarch64": "aarch64", "arm64": "aarch64"}.get(machine)
     native = args.llvm == "ON"
-    assert not native or host == args.target, ("fixture does not match native host", host, args.target)
     executions = 0
     with tempfile.TemporaryDirectory(prefix="ny-inline-asm-") as temporary:
         root = Path(temporary).resolve(strict=True)

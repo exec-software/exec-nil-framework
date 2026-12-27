@@ -1364,7 +1364,8 @@ int run_analysis_cli(int argc, char **argv, compilation_entry compile) {
         if (++i >= argc) throw std::runtime_error("missing value after " + a);
         if (a == "--emit-reflection") export_path = absolute_path(argv[i]);
         else { args.push_back("-I"); args.push_back(argv[i]); }
-      } else if (a == "--no-stdlib" || parse_compiler_feature(a, features)) args.push_back(a);
+      } else if (a == "--no-stdlib" || a.rfind("--cfg-target=", 0) == 0 ||
+                 parse_compiler_feature(a, features)) args.push_back(a);
       else if (!a.empty() && a.front() != '-') inputs.push_back(a);
       else throw std::runtime_error("unsupported analysis option: " + a);
     }

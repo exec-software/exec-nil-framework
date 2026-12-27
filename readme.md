@@ -148,6 +148,12 @@ are enabled by default. The [feature switches](docs/tools/index.md#language-feat
 let you select them independently in `nilcompiler`, `nilbuild` and `niltest`.
 Disabling proofs rejects code with proof contracts.
 
+Use `nilcompiler --print-target` to see which platform and CPU a build uses.
+Ny and Matrix share [conditional source selection](docs/language-reference/annotations.md#conditional-source-selection).
+For example, `nilcompiler --analyze --cfg-target=macos/arm64 main.ny`
+checks the Apple Silicon branch from another host. See the
+[tool guide](docs/tools/index.md#source-targets) for feature flags and output limits.
+
 ## Language and library behavior
 
 - The Matrix editor resolves names and completion suggestions in the current
