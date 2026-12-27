@@ -1,0 +1,7 @@
+book mx_first
+
+read hive_mid
+
+public relay receives raw as number returns number begin paragraph
+    give (hive_mid::relay with raw being raw) times 10 plus 4
+end paragraph

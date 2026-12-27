@@ -1,21 +1,21 @@
 # NIL Framework
 
 NIL is an open-source programming language framework for systems and application
-development. It brings together **Ny**, with its compact systems syntax, and
-**Matrix**, which expresses the same programming model in structured prose.
-Both languages share a type system, standard library, and runtime. Programs
+development. **Ny** uses compact systems syntax, **Matrix** uses structured
+prose, and **Hivemind** stores binary operations and data dependencies for
+machine authoring. They share a type system, standard library, and runtime. Programs
 can run in the NIL virtual machine or compile to native code through LLVM.
 
 This repository contains the compiler, runtime, standard library, debugger,
-and editor tools for both languages.
+and editor tools.
 
 [Documentation](docs/README.md) · [Getting started](docs/getting-started/index.md) ·
-[Ny](ny/README.md) · [Matrix](matrix/MATRIX-GUIDE.md) ·
+[Ny](ny/README.md) · [Matrix](matrix/MATRIX-GUIDE.md) · [Hivemind](hive/README.md) ·
 [Contributing](CONTRIBUTING.md)
 
 [![Support us on Ko-fi](https://img.shields.io/badge/Support_us-Ko--fi-FF5E5B?logo=kofi&logoColor=white)](https://ko-fi.com/execsoftware)
 
-## Ny and Matrix
+## Source languages
 
 ### Ny
 
@@ -61,12 +61,30 @@ The [Ny language reference](docs/language-reference/types.md) and
 The [Matrix design notes](matrix/README.md) explain the rationale behind its
 grammar.
 
+### Hivemind
+
+The experimental [Hivemind frontend](hive/README.md) takes binary `.hvb`
+source directly. The SDK provides graph functions and tests, checked edits
+on individual input edges, and live VM inspection by node ID. Ny and Matrix
+can include binary functions with `inline hive "file.hvb"`. All six module call
+directions work in the [live development session](hive/README.md#live-edits-and-probes). The [NIL binding example](hive/samples/nil_interop/README.md)
+also shows a handwritten NIL program calling a graph that calls back into NIL.
+The [SDK session API](hive/README.md#use-a-session-from-python) can apply
+a checked edit, rerun with new inputs and move a probe across languages in one VM.
+You can also [attach typed state](hive/README.md#adding-live-state) to an existing
+graph and preserve the running values across edits.
+The [live buffer](hive/README.md#stream-and-freeze-a-project) can try a
+revision, drive the application's own GTK controls, and export a previously
+accepted set of sources. The [postcard demo](hive/samples/panel/drive.py)
+checks the same result on screen and at a graph probe. An optional
+[source journal](hive/README.md#recover-a-checked-source-revision) keeps
+accepted revisions available for offline export or a fresh VM.
+
 ## The framework
 
-Ny and Matrix compile through a shared semantic core to **NIL**, a stack-based
+Ny, Matrix and Hivemind compile through a shared semantic core to **NIL**, a stack-based
 intermediate representation. The interpreter executes NIL directly; the native
-backend lowers it through LLVM. A common module system lets programs in either
-language use libraries written in the other.
+backend lowers it through LLVM. A common module system resolves imports across languages.
 
 The framework includes:
 
@@ -104,8 +122,9 @@ The framework includes:
   and analyzers written in Ny or Matrix.
 - **Opt-in runtime control.** Local AI/tool connections can pause, step and
   inspect the interpreter. Restricted deterministic VM programs support reusable
-  same-process execution checkpoints. External-state rollback and code hot
-  reload remain unsupported; see the [control contract](docs/design/NIL-0006-ai-module.md).
+  same-process execution checkpoints. The [control contract](docs/design/NIL-0006-ai-module.md)
+  excludes code replacement and external-state rollback. The separate
+  `hive.live` launcher handles VM code changes.
 - **Project tooling.** `nilbuild` shares project settings and default analyzer
   rules with VS Code, and checks applications before VM or native builds.
   Live editor analysis includes unsaved source dependencies through a shared

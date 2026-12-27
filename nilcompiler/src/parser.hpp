@@ -27,8 +27,14 @@
 #include "ast.hpp"
 #include "lexer.hpp"
 #include "preprocessor.hpp"
+#include <functional>
 
 namespace ny {
+
+// The driver owns source identity, dependency snapshots and binary decoding.
+// Parsers only recognize this directive in their top-level declaration loop.
+using inline_hive_loader = std::function<std::shared_ptr<ast_program>(
+    const std::string &path, int line)>;
 
 //
 // Parse diagnostic
@@ -61,6 +67,7 @@ struct parser_options {
   preprocessor_options preproc_options = {};
 
   std::string filename; // Optional filename for error messages.
+  inline_hive_loader load_inline_hive;
 };
 
 //

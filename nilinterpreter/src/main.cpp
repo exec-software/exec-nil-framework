@@ -40,6 +40,8 @@
 #endif
 
 #include "nil_loader.hpp"
+#include "live_session.hpp"
+#include <charconv>
 
 // NIL-0006: AI Module — Embedded Agent Command & Control Server
 // When launched with --ai, the interpreter starts a named pipe server before
@@ -371,6 +373,9 @@ int main(int argc, char *argv[]) {
   // Parse CLI arguments
   std::string input_file;
   ny::MemoryMode memory_mode = ny::MemoryMode::UNSAFE_MANUAL;  // Default to unsafe (manual)
+#ifndef _WIN32
+  int live_fd = -1;
+#endif
   bool ai_mode = false;
   bool ai_wait = false;
   bool strict_bounds = false;   // NIL-0006: --ai flag enables the embedded AI server
@@ -397,6 +402,20 @@ int main(int argc, char *argv[]) {
       return 0;
     }
 
+#ifndef _WIN32
+    if (arg == "--live-fd") {
+      const std::string text = i + 1 < argc ? argv[++i] : "";
+      int value = -1;
+      auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
+      if (live_fd >= 0 || parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size() ||
+          value < 3) {
+        std::cerr << "Invalid live descriptor\n";
+        return 1;
+      }
+      live_fd = value;
+      continue;
+    }
+#endif
     if (arg == "--ai") {
       ai_mode = true;
     } else if (arg == "--ai-wait") {
@@ -521,6 +540,22 @@ int main(int argc, char *argv[]) {
     return 1;
   }
 
+#ifndef _WIN32
+  std::unique_ptr<ny_live::Session> live;
+  if (live_fd >= 0) {
+    if (ai_mode || has_embedded) {
+      std::cerr << "Live mode requires standalone NIL without --ai\n";
+      return 1;
+    }
+    try {
+      live = std::make_unique<ny_live::Session>(live_fd, vm);
+      vm.setControlCallback([&](ny::VM &current) { live->boundary(current); });
+    } catch (const std::exception &e) {
+      std::cerr << "Live startup failed: " << e.what() << "\n";
+      return 1;
+    }
+  }
+#endif
   // Start only after endpoint creation/security succeeds. No server thread may
   // touch vm: all requests execute through the VM-owner safepoint callback.
   std::unique_ptr<ny_ai::Control> control;
@@ -568,6 +603,9 @@ int main(int argc, char *argv[]) {
   int exit_code = 0;
   try {
     vm.execute();
+#ifndef _WIN32
+    while (live && live->next_run(vm)) vm.execute(false);
+#endif
     exit_code = vm.getRequestedExitCode().value_or(
         static_cast<int>(vm.getProgramExitCode()));
   } catch (const ny::UncaughtFault &e) {

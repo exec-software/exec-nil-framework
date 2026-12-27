@@ -108,7 +108,21 @@ def main() -> None:
                 success(run([*base, "--native", "--output", executable, path]))
                 rejection(run([executable]), diagnostic)
 
-        for width in ("f32", "u64"):
+        # The scalar routes share the same unsigned CAST contract.
+        for width in ("u16", "u32", "u64"):
+            path = source("unsigned_" + width, "1 as " + width)
+            for flags in ([], ["--emit-binary-nil"]):
+                nil = root / (width + ".nil")
+                success(run([*base, "--no-bundle", *flags, "--output", nil, path]))
+                result = run([args.interpreter.resolve(), "--no-ai", nil])
+                assert (result.returncode, result.stdout, result.stderr) == (0, "1\n", ""), result
+            if native:
+                executable = root / (width + ".native")
+                success(run([*base, "--native", "--output", executable, path]))
+                result = run([executable])
+                assert (result.returncode, result.stdout, result.stderr) == (0, "1\n", ""), result
+
+        for width in ("f32", "i16"):
             path = source("unsupported_" + width, "1 as " + width)
             diagnostic = "CAST: unsupported scalar target '" + width + "'"
             source_diagnostic = "Unsupported scalar cast from"
@@ -131,7 +145,7 @@ def main() -> None:
                                "--output", protected, path]), diagnostic)
                 assert protected.read_bytes() == b"previous artifact"
 
-    print("scalar contracts passed: 8 source rejections, 14 runtime traps, 2 unsupported casts" +
+    print("scalar contracts passed: 8 source rejections, 14 runtime traps, 3 unsigned casts, 2 unsupported casts" +
           ("; native routes tested" if native else "; native routes unavailable"))
 
 

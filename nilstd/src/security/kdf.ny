@@ -4,9 +4,9 @@
 # =============================================================================
 #
 # The key-derivation layer the vault and warehouse key story is built on
-# (exec-startkit ADR 0005): a passphrase-wrapped root key needs PBKDF2 to turn
-# a passphrase into an unwrap key, and per-database keys need HKDF to derive
-# from the root key.  Both rest on HMAC-SHA256.
+# (exec-startkit decision record 0005): a passphrase-wrapped root key needs
+# PBKDF2 to turn a passphrase into an unwrap key, and per-database keys need
+# HKDF to derive from the root key.  Both rest on HMAC-SHA256.
 #
 # Pure Ny, built on the sha256_hex intrinsic in nil.std.io.  No native
 # dependency beyond SHA-256 itself.  Everything is expressed in lowercase hex,
@@ -227,7 +227,8 @@ end fn
 
 # PBKDF2-HMAC-SHA256(passphrase, salt, iterations, key_length_bytes), all the
 # passphrase and salt given as hex, the result as hex.  This turns a passphrase
-# into the key that unwraps the vault's root key (ADR 0005).
+# into the key that unwraps the vault's root key (exec-startkit decision
+# record 0005).
 #
 #   F(P, S, c, dkLen) = T1 || T2 || ... || TdkLen/hlen
 #   Ti = U1 ^ U2 ^ ... ^ Uc,  U1 = PRF(P, S || INT(i)),  U2 = PRF(P, U1), ...
@@ -377,7 +378,7 @@ end fn
 
 # HKDF(salt, ikm, info, length) -> output key material, as hex.  Extract then
 # expand, the two-step construction of RFC 5869.  This derives a per-database
-# key from the root key (ADR 0005).
+# key from the root key (exec-startkit decision record 0005).
 pub fn kdf_hkdf_hex(salt_hex: text, ikm_hex: text, info_hex: text, length: i32) -> Result<text, text>
     let prk = kdf_hkdf_extract_hex(salt_hex, ikm_hex)
     return kdf_hkdf_expand_hex(prk, info_hex, length)

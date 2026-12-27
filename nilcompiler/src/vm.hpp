@@ -327,6 +327,57 @@ public:
                    const std::unordered_map<std::string, Value> &constants);
   void execute(bool reset = true);
 
+  // Owner-thread only, at a control callback boundary. Rejecting a candidate
+  // leaves every observable part of the current VM unchanged.
+  bool dispatchingFault() const { return pending_fault_.has_value(); }
+  void beginLiveSession() { live_generation_ = live_run_ = 1; }
+  void endLiveSession() { live_generation_ = live_run_ = 0; }
+  std::int32_t liveGeneration() const { return live_generation_; }
+  std::int32_t liveRun() const { return live_run_; }
+  struct LiveMigration {
+    std::size_t preserved = 0;
+    std::vector<std::pair<std::string, std::string>> added; // qualified name, type
+  };
+  struct LiveStateError : std::runtime_error {
+    std::string reason, slot;
+    LiveStateError(const char *reason, const std::string &slot, const std::string &detail)
+        : std::runtime_error("global storage: " + detail + (slot.empty() ? "" : " '" + slot + "'")),
+          reason(reason), slot(slot) {}
+  };
+  LiveMigration replaceLiveProgram(const std::vector<Instruction> &program,
+                                   const std::unordered_map<std::string, Value> &constants);
+  struct LiveField {
+    std::string type;
+    bool writable;
+    const Value *value; // Borrowed until the VM resumes.
+  };
+  struct LiveUpdate {
+    std::string name;
+    std::variant<std::int64_t, double, bool, std::string> value;
+  };
+  std::vector<LiveField> liveFields(const std::vector<std::string> &names) const;
+  void rerunLiveProgram(std::optional<std::vector<std::string>> args,
+                        std::vector<LiveUpdate> updates = {});
+#ifdef __linux__
+  ui::Context &liveUI() {
+    if (!live_generation_) throw std::logic_error("no live UI session");
+    return ui_;
+  }
+#endif
+  const std::unordered_map<std::string, Value> &liveLocals() const {
+    if (call_stack_.empty()) throw std::logic_error("no active VM frame");
+    return call_stack_.back().locals;
+  }
+  // Borrowed only until execution resumes. No pointer arithmetic or general
+  // integer-to-address inspection is allowed through the live probe API.
+  struct LiveSequence {
+    const std::string &element_type;
+    const std::vector<Value> &values;
+    const std::vector<char> &bytes;
+  };
+  std::optional<LiveSequence> liveArray(const ArrayHandle &handle) const;
+  std::optional<LiveSequence> liveOwned(const DebugLocalBinding &binding) const;
+
   // Memory mode configuration
   void setMemoryMode(MemoryMode mode) { memory_mode_ = mode; }
   // NIL-0026. Out-of-bounds array access is silent in the original edition and
@@ -493,6 +544,12 @@ private:
   ControlCallback control_callback_;
   std::shared_ptr<const int> checkpoint_identity_ = std::make_shared<const int>(0);
   std::uint64_t checkpoint_generation_ = 0;
+  std::int32_t live_generation_ = 0;
+  std::int32_t live_run_ = 0;
+  LiveMigration stageLiveGlobals(VM &staged) const;
+  bool liveMainReturned() const;
+  size_t liveMainStart() const;
+  void resetLiveMain();
   void validateCheckpointAdmission() const;
   template <typename State>
   static std::shared_ptr<CheckpointState> cloneCheckpointState(

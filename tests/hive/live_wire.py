@@ -1,0 +1,301 @@
+#!/usr/bin/env python3
+"""Exercise the inherited live socket directly, independent of the watcher."""
+import argparse
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import socket
+import struct
+import subprocess
+import tempfile
+
+RERUN = 0xffffffff
+INSPECT = 0xfffffffe
+UPDATE = 0xfffffffd
+STOP = bytes(12)
+
+
+def rerun(data=None, path=b"", line=0):
+    length = RERUN if data is None else len(data)
+    return (struct.pack("!III", RERUN, len(path), line) + path +
+            struct.pack("!I", length) + (data or b""))
+
+
+def state_packet(body, *, write=False, argv=None):
+    header = struct.pack("!III", UPDATE if write else INSPECT, 0, 0)
+    if write:
+        header += struct.pack("!I", RERUN if argv is None else len(argv)) + (argv or b"")
+    return header + struct.pack("!I", len(body)) + body
+
+
+def name(raw):
+    return struct.pack("!H", len(raw)) + raw
+
+
+def records(*items):
+    return struct.pack("!I", len(items)) + b"".join(items)
+
+
+def compile_image(args, source, program):
+    source.write_text(program)
+    image = source.with_suffix(".nil")
+    subprocess.run([args.compiler, "-q", "--debug-info", "--no-bundle",
+                    "--emit-binary-nil", "-I", Path(__file__).resolve().parents[2] / "nilstd/src",
+                    source, "-o", image], cwd=source.parent,
+                   check=True, timeout=30)
+    return image
+
+
+@contextmanager
+def session(args, image, expected, startup=STOP, *, stop=STOP):
+    parent, child = socket.socketpair()
+    with parent, child, parent.makefile("rb") as events:
+        parent.settimeout(15)
+        with subprocess.Popen([args.interpreter, "--live-fd", str(child.fileno()),
+                               image, "--", "original"], cwd=image.parent,
+                              pass_fds=(child.fileno(),), stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE) as vm:
+            child.close()
+
+            def event(name, run=1, generation=1):
+                line = events.readline()
+                assert line, (name, run, generation, vm.poll())
+                e = json.loads(line)
+                assert (e["event"], e["run"], e["generation"], e["pid"]) == (
+                    name, run, generation, vm.pid), e
+                return e
+
+            try:
+                parent.sendall(startup)
+                yield parent.sendall, event
+                if stop:
+                    parent.sendall(stop)
+                out, err = vm.communicate(timeout=10)
+                assert (vm.returncode, out) == (0, expected), (out, err)
+            finally:
+                if vm.poll() is None:
+                    vm.kill()
+
+
+ORDINARY = """import nil.std.system.*
+let mut count: i32 = 0
+fn main() -> i32
+    count = count + 1
+    let iteration: i32 = count
+    println(iteration)
+    println(hotreload.version())
+    println(hotreload.run())
+    println(arg_count())
+    if arg_count() <= 3 then
+        let mut i: i64 = 0
+        while i < arg_count()
+            println(arg(i))
+            i = i + 1
+        end while
+    end if
+    return 0
+end fn
+"""
+
+
+def ordinary(args, root):
+    source = root / "arguments.ny"
+    image = compile_image(args, source, ORDINARY)
+    path = os.fsencode(source)
+    startup = struct.pack("!III", 0, len(path), 6) + path
+    raw = b"\0one two\0--$x\xff\0"
+    # Each group prints the persistent count, generation, run, argc and args.
+    expected = (b"1\n1\n1\n1\noriginal\n"
+                b"2\n1\n2\n1\noriginal\n"
+                b"3\n1\n3\n3\n\none two\n--$x\xff\n"
+                b"13\n2\n1\n3\n\none two\n--$x\xff\n"
+                b"23\n2\n2\n0\n"
+                b"33\n2\n3\n256\n")
+    with session(args, image, expected, startup) as (send, event):
+        assert not event("ready")["cooperative"]
+        assert event("probe")["locals"]["iteration"] == 1
+        assert event("waiting")["exitCode"] == 0
+
+        # Invalid bounded requests leave arguments, generation and run intact.
+        for packet in (rerun(b"bad\0missing"), rerun(b"\0" * 257), rerun(b"", path, 0)):
+            send(packet)
+            event("rejected")
+        send(rerun(None, path, 6))
+        assert not event("rerun", 2)["cooperative"]
+        assert event("probe", 2)["locals"]["iteration"] == 2
+        event("waiting", 2)
+        send(rerun(raw))
+        event("rerun", 3)
+        event("waiting", 3)  # (0, 0) disabled the previous probe.
+
+        # An edit starts run 1 of a new generation, retaining globals and args.
+        updated = compile_image(args, source, ORDINARY.replace("count + 1", "count + 10"))
+        data = updated.read_bytes()
+        send(struct.pack("!III", len(data), 0, 0) + data)
+        event("applied", 1, 2)
+        event("waiting", 1, 2)
+        send(rerun(b""))
+        event("rerun", 2, 2)
+        event("waiting", 2, 2)
+        send(rerun(b"x" * (65536 - 256) + b"\0" * 256))
+        event("rerun", 3, 2)
+        event("waiting", 3, 2)
+
+    # A length beyond the bound is terminal. Never wait for its missing body.
+    with session(args, image, b"10\n1\n1\n1\noriginal\n", stop=None) as (send, event):
+        event("ready")
+        event("waiting")
+        send(struct.pack("!IIII", RERUN, 0, 0, 65537))
+        event("rejected")
+
+
+def state_wire(args, root):
+    image = compile_image(args, root / "state.ny", """import nil.std.system.*
+let mut count: i32 = 4
+let mut gain: f64 = 2.25
+let mut enabled: bool = true
+let mut label: text = "start"
+fn main() -> i32
+    count = count + 1
+    println(count)
+    println(arg(0))
+    println(enabled)
+    println(label)
+    return 0
+end fn
+""")
+    count, gain, enabled, label = map(name, (b"count", b"gain", b"enabled", b"label"))
+    read = state_packet(records(count, gain, enabled, label))
+
+    def integer(value):
+        return struct.pack("!Bq", 1, value)
+
+    def double(value):
+        return struct.pack("!Bd", 2, value)
+
+    update = count + integer(90)
+    first = b"5\noriginal\n1\nstart\n"
+    expected = first + b"6\noriginal\n1\nstart\n41\naccepted\n0\na\0\xffz\n"
+    with session(args, image, expected) as (send, event):
+        event("ready")
+        event("waiting")
+
+        def snapshot(run, values):
+            send(read)
+            slots = event("state_snapshot", run)["slots"]
+            assert bytes.fromhex(slots.pop("label")["hex"]) == (b"a\0\xffz" if run == 3 else b"start")
+            assert {key: spec["value"] for key, spec in slots.items()} == dict(
+                zip(("count", "gain", "enabled"), values)), slots
+
+        snapshot(1, (5, 2.25, True))
+        # Reject malformed records inside a bounded body, then read the next
+        # packet on the same socket. Neither names nor values are C strings.
+        for body in (b"", b"\0\0\0", records(), struct.pack("!I", 65),
+                     records(name(b"")), records(name(b"a\0b")), records(name(b"\xff")),
+                     records(name(b"x" * 257)), records(count, count), records(count[:-1]),
+                     records(count) + b"trailing"):
+            send(state_packet(body))
+            event("rejected")
+        # The first record is valid. A bad second record must not install it.
+        for bad in (count + integer(-1), name(b"\xff") + integer(1), gain, gain + b"\x05",
+                    gain + double(float("nan")), gain + double(float("inf")),
+                    gain + double(0.5)[:-1], enabled + b"\x03\x02",
+                    label + struct.pack("!BI", 4, 9) + b"short"):
+            send(state_packet(records(update, bad), write=True, argv=b"discarded\0"))
+            event("rejected")
+        send(state_packet(records(update) + b"trailing", write=True))
+        event("rejected")
+        # A bounded bad argv still has a state body to consume.
+        send(state_packet(records(update), write=True, argv=b"missing terminator"))
+        event("rejected")
+        snapshot(1, (5, 2.25, True))
+        send(rerun())
+        event("rerun", 2)
+        event("waiting", 2)
+        snapshot(2, (6, 2.25, True))
+
+        # Recover with every supported value tag and a new argument tuple.
+        body = records(count + integer(40), gain + double(-3.5), enabled + b"\x03\0",
+                       label + struct.pack("!BI", 4, 4) + b"a\0\xffz")
+        send(state_packet(body, write=True, argv=b"accepted\0"))
+        event("rerun", 3)
+        event("waiting", 3)
+        snapshot(3, (41, -3.5, False))
+
+    # Oversized frames are terminal. No body follows, so this also tests
+    # that the reader checks the declared size before trying to read it.
+    for write in (False, True):
+        with session(args, image, first, stop=None) as (send, event):
+            event("ready")
+            event("waiting")
+            send(state_packet(b"", write=write)[:-4] + struct.pack("!I", 65537))
+            event("rejected")
+
+
+def cooperative(args, root):
+    source = root / "point.ny"
+    image = compile_image(args, source, """import nil.std.system.*
+fn main() -> i32
+    let mut count: i32 = 0
+    while true
+        let generation = hotreload.point()
+        if generation == 0 then
+            println(hotreload.run())
+            return 0
+        end if
+        count = count + 1
+        println(count)
+        println(generation)
+        println(hotreload.run())
+        println(arg(0))
+    end while
+    return 0
+end fn
+""")
+    expected = b"1\n1\n1\noriginal\n2\n1\n2\nnew\n3\n1\n3\nnew\n0\n"
+    with session(args, image, expected) as (send, event):
+        assert event("ready")["cooperative"]
+        assert "exitCode" not in event("waiting")
+        for run, data in ((2, b"new\0"), (3, None)):
+            send(rerun(data, os.fsencode(source), 11))
+            assert event("rerun", run)["cooperative"]
+            assert event("probe", run)["locals"]["count"] == run
+            event("waiting", run)
+
+
+def polling(args, root):
+    # Queue a request before the first automatic poll, while main is active.
+    image = compile_image(args, root / "active.ny", """import nil.std.system.*
+fn main() -> i32
+    let mut i: i32 = 0
+    while i < 2000
+        i = i + 1
+    end while
+    println(arg(0))
+    return 0
+end fn
+""")
+    with session(args, image, b"original\n", STOP + rerun(b"too early\0")) as (_, event):
+        event("ready")
+        assert "waiting" in event("rejected")["message"]
+        event("waiting")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    for name in ("compiler", "interpreter"):
+        parser.add_argument("--" + name, type=lambda p: Path(p).resolve(), required=True)
+    parser.add_argument("--assembler")
+    parser.add_argument("--llvm", choices=("ON", "OFF"))
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="live wire ") as folder:
+        root = Path(folder).resolve()
+        ordinary(args, root)
+        state_wire(args, root)
+        cooperative(args, root)
+        polling(args, root)
+
+
+if __name__ == "__main__":
+    main()

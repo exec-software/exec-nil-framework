@@ -47,7 +47,7 @@ fn aead_key() -> vec<u8>
     return aead_bytes(vals)
 end fn
 
-# RFC 8439 2.8.2 nonce: 00:00:00:00:00:00:00:4a:00:00:00:00 (0x4a at index 7).
+# Supplemental case, using the stream cipher example's nonce: 00:00:00:00:00:00:00:4a:00:00:00:00 (0x4a at index 7).
 fn aead_nonce() -> vec<u8>
     let mut vals: vec<i32> = vec<i32>.new()
     vals.push(0)
@@ -113,16 +113,16 @@ fn aead_check_range(data: vec<u8>, start: i32, expected: vec<i32>, count: i32) -
 end fn
 
 
-# Encrypt the RFC 8439 2.8.2 plaintext and check the ciphertext's first 16 bytes
-# and the tag against the published values.
-pub fn test_aead_rfc8439_282() -> bool
+# Keep the original four-byte AAD regression separately. It uses the
+# section 2.4.2 stream inputs, not the section 2.8.2 AEAD inputs.
+pub fn test_aead_short_aad() -> bool
     let key = aead_key()
     let nonce = aead_nonce()
     let aad = aead_aad()
     let plaintext = aead_message("Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.")
     let result = chacha20_poly1305_encrypt(key, nonce, aad, plaintext)
     if result.is_error() then
-        println("[FAIL] AEAD RFC 2.8.2 errored: " + result.unwrap_error())
+        println("[FAIL] AEAD short AAD errored: " + result.unwrap_error())
         return false
     end if
     let output = result.unwrap()
@@ -139,10 +139,10 @@ pub fn test_aead_rfc8439_282() -> bool
         ok = false
     end if
     if ok then
-        println("[pass] AEAD RFC 8439 2.8.2 vector")
+        println("[pass] AEAD four-byte AAD regression")
         return true
     else
-        println("[FAIL] AEAD RFC 8439 2.8.2 vector")
+        println("[FAIL] AEAD four-byte AAD regression")
         return false
     end if
 end fn
@@ -166,6 +166,39 @@ fn aead_bytes_vec_from(a: i32, b: i32, c: i32, d: i32, e: i32, f: i32, g: i32, h
     v.push(o)
     v.push(p)
     return v
+end fn
+
+# https://www.rfc-editor.org/rfc/rfc8439#section-2.8.2
+# Exercise the hex boundary used by Matrix with the complete published
+# ciphertext and tag. Check decryption of the literal reference too.
+pub fn test_aead_rfc8439_282() -> bool
+    let mut values: vec<i32> = vec<i32>.new()
+    let mut i: i32 = 128
+    while i < 160 do
+        values.push(i)
+        i = i + 1
+    end while
+    let k = hex_encode(aead_bytes(values))
+    let nonce = "070000004041424344454647"
+    let aad = "50515253c0c1c2c3c4c5c6c7"
+    let message = hex_encode(aead_message("Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it."))
+    let expected = "d31a8d34648e60db7b86afbc53ef7ec2a4aded51296e08fea9e2b5a736ee62d6" +
+                   "3dbea45e8ca9671282fafb69da92728b1a71de0a9e060b2905d6a5b67ecd3b36" +
+                   "92ddbd7f2d778b8c9803aee328091b58fab324e4fad675945585808b4831d7bc" +
+                   "3ff4def08e4b7a9de576d26586cec64b6116" +
+                   "1ae10b594f09e26a7e902ecbd0600691"
+    let enc = chacha20_poly1305_encrypt_hex(k, nonce, aad, message)
+    let dec = chacha20_poly1305_decrypt_hex(k, nonce, aad, expected)
+    if enc.is_error() or dec.is_error() then
+        println("[FAIL] AEAD RFC 8439 2.8.2 error")
+        return false
+    end if
+    if enc.unwrap() != expected or dec.unwrap() != message then
+        println("[FAIL] AEAD RFC 8439 2.8.2 mismatch")
+        return false
+    end if
+    println("[pass] AEAD RFC 8439 2.8.2 complete vector")
+    return true
 end fn
 
 # Decrypt recovers the plaintext.
@@ -245,6 +278,9 @@ end fn
 pub fn main() -> i32
     let mut all_ok = true
     if not test_aead_rfc8439_282() then
+        all_ok = false
+    end if
+    if not test_aead_short_aad() then
         all_ok = false
     end if
     if not test_aead_round_trip() then

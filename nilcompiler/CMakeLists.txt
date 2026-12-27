@@ -33,8 +33,12 @@ set(NILCOMPILER_CORE_SOURCES
     src/matrix_parser.cpp
     src/matrix_diagnostics.cpp
     src/matrix_hag_bridge.cpp
+    # Binary Hivemind source shares the Ny/Matrix checker and generator.
+    src/hive_binary.cpp
+    src/hive_codec.cpp
     src/codegen.cpp
     src/vm.cpp
+    src/live_program.cpp
     src/keyring_support.cpp
     src/preprocessor.cpp
     src/type_checker.cpp

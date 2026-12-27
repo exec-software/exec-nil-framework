@@ -552,6 +552,29 @@ std::shared_ptr<ast_program> parser::parse_program() {
   // Reset parser module context for a new translation unit parse.
   parser_current_module = std::nullopt;
   while (!is_at_end()) {
+    if (check(token_kind::identifier) && peek().lexeme == "inline" &&
+        check_ahead(token_kind::identifier) && tokens_[pos_ + 1].lexeme == "hive") {
+      const auto keyword = advance();
+      advance();
+      if (!check(token_kind::string_literal)) {
+        add_error(peek(), "Expected a quoted .hvb path after 'inline hive'");
+        break;
+      }
+      const auto path = advance();
+      if (!match(token_kind::semicolon) && !is_at_end() && peek().line == path.line) {
+        add_error(peek(), "Expected a newline or ';' after the inline hive path");
+        break;
+      }
+      if (!options_.load_inline_hive) {
+        add_error(keyword, "Inline hive requires a source loader");
+        break;
+      }
+      const auto fragment = options_.load_inline_hive(path.lexeme, keyword.line);
+      if (!fragment) break; // The loader diagnosed the failed dependency.
+      program->declarations.insert(program->declarations.end(),
+          fragment->declarations.begin(), fragment->declarations.end());
+      continue;
+    }
     auto decl = parse_declaration();
     if (decl) {
       program->declarations.push_back(decl);

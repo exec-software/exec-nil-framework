@@ -2,6 +2,8 @@
 #include "array_intrinsic.hpp"
 #include "binding_reference.hpp"
 #include "codegen.hpp"
+#include "nil_import.hpp"
+#include "builtin_call.hpp"
 #include "concurrency_contract.hpp"
 #include "owned_contract.hpp"
 #include "diagnostics.hpp"
@@ -800,17 +802,7 @@ native_builtin_argument_count(const nil_module &mod, const std::string &name) {
     if (function.name == name)
       return std::nullopt;
   }
-  if (name == "println" || name == "alloc" || name == "free" ||
-      name == "read_i32" || name == "panic" || name == "ny__lang__core__panic" ||
-      name == "array__len" || name == "array__length" ||
-      name == "String__len" || name == "String__length") {
-    return 1;
-  }
-  if (name == "write_i32" || name == "array__push" || name == "array__get")
-    return 2;
-  if (name == "array__set" || name == "String__substr")
-    return 3;
-  return std::nullopt;
+  return native_builtin_arity(name);
 }
 
 static std::optional<std::size_t>
@@ -1522,6 +1514,12 @@ bool NativeCodegen::initialize() {
 }
 
 bool NativeCodegen::generateModule(const nil_module &mod) {
+  for (const auto &fn : mod.functions) {
+    if (has_nil_import(fn.annotations)) {
+      std::cerr << "[NativeCodegen] " << unresolved_nil_import(fn.name) << "\n";
+      return false;
+    }
+  }
   struct LoweringScope {
     explicit LoweringScope(const nil_module *module) { lowering_module = module; }
     ~LoweringScope() { lowering_module = nullptr; }
@@ -5155,7 +5153,13 @@ bool NativeCodegen::generateModule(const nil_module &mod) {
           return false;
         }
 
-        if (is_legacy_builtin && callee_name == "println") {
+        if (is_legacy_builtin && live_builtin(callee_name)) {
+          // A standalone native image has no live VM host.
+          const bool enabled = callee_name == "__nil_live_is_enabled";
+          impl_->pushValue(llvm::ConstantInt::get(
+              enabled ? llvm::Type::getInt1Ty(ctx) : llvm::Type::getInt32Ty(ctx),
+              0), enabled ? "bool" : "i32");
+        } else if (is_legacy_builtin && callee_name == "println") {
           auto printf_type = llvm::FunctionType::get(
               llvm::Type::getInt32Ty(ctx), {llvm::PointerType::getUnqual(ctx)},
               true);
@@ -6380,12 +6384,16 @@ bool NativeCodegen::generateModule(const nil_module &mod) {
             return false;
           }
 
+          const unsigned unsigned_width =
+              normalized_target == "u8"  ? 8  :
+              normalized_target == "u16" ? 16 :
+              normalized_target == "u32" ? 32 :
+              normalized_target == "u64" ? 64 : 0;
           if (normalized_target != "bool" && normalized_target != "i32" &&
-              normalized_target != "i64" && normalized_target != "u8" &&
-              !target_is_float) {
+              normalized_target != "i64" && !unsigned_width && !target_is_float) {
             std::cerr << "[NativeCodegen] CAST: unsupported scalar target '"
                       << target_type
-                      << "'; supported targets are bool, i32, i64, u8, f64\n";
+                      << "'; supported targets are bool, i32, i64, u8, u16, u32, u64, f64\n";
             return false;
           }
 
@@ -6456,41 +6464,21 @@ bool NativeCodegen::generateModule(const nil_module &mod) {
                   val, llvm::Type::getInt64Ty(ctx), "ny.cast.integer_word");
               src_ty = val->getType();
             }
-            if (normalized_target == "u8") {
-              llvm::Value *word = nullptr;
-              if (src_ty->isIntegerTy()) {
-                word = src_ty->isIntegerTy(64)
-                           ? val
-                           : impl_->builder->CreateZExtOrTrunc(
-                                 val, llvm::Type::getInt64Ty(ctx),
-                                 "ny.cast.u8.source");
-              } else {
-                std::cerr << "[NativeCodegen] cannot cast value to "
-                          << target_type << " in function '" << fn.name
-                          << "'\n";
-                return false;
-              }
-              impl_->pushValue(
-                  impl_->builder->CreateAnd(
-                      word,
-                      llvm::ConstantInt::get(
-                          ctx, llvm::APInt(64, 255, false)),
-                      "ny.cast.u8"),
-                  normalized_target);
-              break;
-            }
-
-            llvm::Type *dest_llvm_ty = llvm::Type::getInt64Ty(ctx);
-            if (normalized_target == "i32")
-              dest_llvm_ty = llvm::Type::getInt32Ty(ctx);
-
             if (src_ty->isIntegerTy()) {
-              if (src_ty != dest_llvm_ty) {
-                impl_->pushValue(impl_->castInteger(val, dest_llvm_ty),
-                                 normalized_target);
-              } else {
-                impl_->pushValue(val, normalized_target);
+              // NIL carries unsigned casts in an i64 word. Widen signed
+              // sources before masking, so i32(-1) as u64 retains all 64
+              // bits. castInteger zero-extends i1 predicates.
+              auto *dest = normalized_target == "i32"
+                               ? llvm::Type::getInt32Ty(ctx)
+                               : llvm::Type::getInt64Ty(ctx);
+              auto *converted = impl_->castInteger(val, dest);
+              if (unsigned_width && unsigned_width < 64) {
+                auto *mask = llvm::ConstantInt::get(
+                    ctx, llvm::APInt::getLowBitsSet(64, unsigned_width));
+                converted = impl_->builder->CreateAnd(
+                    converted, mask, "ny.cast." + normalized_target);
               }
+              impl_->pushValue(converted, normalized_target);
             } else {
               std::cerr << "[NativeCodegen] cannot cast value to "
                         << target_type << " in function '" << fn.name << "'\n";

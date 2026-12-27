@@ -33,7 +33,7 @@ not assigned architecture identifiers.
 | NIL-0003 | [Serialized NIL is a toolchain boundary](../../notebook/decisions/NIL-0003-serialized-nil-is-a-toolchain-boundary.md) | Implemented as a preview |
 | NIL-0004 | [Debugger state belongs to the VM](../../notebook/decisions/NIL-0004-debugger-state-belongs-to-the-vm.md) | Implemented as a preview |
 | NIL-0005 | [Generated non-void fallthrough is explicit](../../notebook/decisions/NIL-0005-generated-nonvoid-fallthrough-is-explicit.md) | Implemented and verified |
-| NIL-0006 | [Opt-in AI control for NIL programs](NIL-0006-ai-module.md) | Implemented local Windows/Unix control, VM inspection and restricted same-process execution checkpoints; code hot reload remains unsupported |
+| NIL-0006 | [Opt-in AI control for NIL programs](NIL-0006-ai-module.md) | Implemented local Windows/Unix control, VM inspection and restricted same-process execution checkpoints. VM code replacement uses the separate live SDK host |
 | NIL-0007 | [Integer literal widths and range validation](NIL-0007-integer-literal-widths.md) | Implemented |
 | NIL-0008 | [Shared project context and default analysis](NIL-0008-project-tooling.md) | Implemented initial local-project profile |
 | NIL-0009 | [Workspace source snapshots for analysis](NIL-0009-workspace-analysis.md) | Implemented initial source-overlay contract |
@@ -65,7 +65,9 @@ not assigned architecture identifiers.
 | NIL-0035 | [Disambiguating a name two modules both export](NIL-0035-disambiguating-imported-names.md) | Proposed; nothing shipped |
 | NIL-0036 | [A multi-payload variant binds a tuple that cannot be read](NIL-0036-multi-payload-variant-patterns.md) | Proposed; nothing shipped |
 | NIL-0038 | [The terminal below the console](NIL-0038-the-terminal-below-the-console.md) | Implemented for POSIX, interpreter-backed; refused on Windows and the refusal names itself |
+| NIL-0039 | [Tree matching constructors in the Hivemind authoring library](NIL-0039-tree-matching-constructors.md) | Implemented in `hive/hvb.py`; no wire or compiler change |
 | NIL-0093 | [Executable context is artifact self-description](NIL-0093-executable-context.md) | Implemented within the documented inspection profile |
+| NIL-0180 | [Unsigned scalar widths are first-class](NIL-0180-unsigned-scalar-widths.md) | Implemented for u8, u16, u32 and u64; u64 text above 2^63 is a recorded limit |
 
 ## Retained Ny feature references
 
@@ -100,4 +102,5 @@ appear only in this crosswalk so that earlier development notes remain traceable
 | `Decision 0002` through `Decision 0005` | `NIL-0002` through `NIL-0005` |
 | `NYG-002` | `NIL-0006` (avoids a collision with the runtime-command record) |
 | `ADR 0093` | `NIL-0093` |
+| `ADR 0180` | `NIL-0180` |
 | `NYL-001`, `NYL-002`, `NYL-003`, `NYL-020`, `NYL-050` | `NY-001`, `NY-002`, `NY-003`, `NY-020`, `NY-050` |

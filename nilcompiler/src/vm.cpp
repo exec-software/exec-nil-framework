@@ -5,6 +5,8 @@
 #include "pattern_engine.hpp"
 #include "nildata.hpp"
 #include "codegen.hpp"
+#include "nil_import.hpp"
+#include "builtin_call.hpp"
 #include "array_intrinsic.hpp"
 #include "matrix_hag_bridge.hpp"
 #include "nil_contract.hpp"
@@ -53,6 +55,7 @@
 #include <pwd.h>
 #include <unistd.h>
 #include <sys/wait.h>
+#include <spawn.h>
 #include <poll.h>
 #include <signal.h>
 #else
@@ -72,6 +75,7 @@ extern char **environ;
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include "../../nilbuild/process.hpp" // UTF-16 argv quoting for foreground processes
 #else
 #include <dlfcn.h>
 #endif
@@ -383,46 +387,6 @@ static Value scalar_arithmetic(const Instruction &instruction,
   default: throw std::runtime_error("Invalid integer arithmetic operation");
   }
   return scalar_integer_bits(result, width, is_unsigned);
-}
-
-struct BuiltinCallArity {
-  std::size_t minimum;
-  std::size_t maximum;
-};
-
-static std::optional<BuiltinCallArity>
-builtin_call_arity(const std::string &name) {
-  if (name == "panic" || name == "ny__lang__core__panic") {
-    return BuiltinCallArity{1, 1};
-  }
-  if (name == "core__to_string" || name == "core__to_string_i64" ||
-      name == "core__to_string_f64" ||
-      name == "f64_to_str" ||
-      name.find("__f64_to_str") != std::string::npos ||
-      name.find("vm__get_address") != std::string::npos ||
-      name == "String__len" || name == "String__length" ||
-      name == "String__to_uppercase" || name == "String__to_upper" ||
-      name == "String__to_lowercase" || name == "String__to_lower" ||
-      name == "String__trim" || name == "array__len" ||
-      name == "array__length" || name == "__ritual_len" ||
-      name == "__ritual_iter" || name == "__ritual_next" ||
-      name == "__ritual_is_done" || name == "__ritual_value") {
-    return BuiltinCallArity{1, 1};
-  }
-  if (name == "String__contains" || name == "String__starts_with" ||
-      name == "String__ends_with" || name == "array__push" ||
-      name == "array__get" || name == "__ritual_index" ||
-      name == "__ritual_tuple_get") {
-    return BuiltinCallArity{2, 2};
-  }
-  if (name == "String__find" || name == "String__substring") {
-    return BuiltinCallArity{2, 3};
-  }
-  if (name == "String__substr" || name == "String__replace" ||
-      name == "array__set") {
-    return BuiltinCallArity{3, 3};
-  }
-  return std::nullopt;
 }
 
 static void validate_builtin_call_arity(const std::string &name,
@@ -842,6 +806,11 @@ void VM::resetRuntimeState(const std::string &root_function) {
 
 void VM::loadProgram(const std::vector<Instruction> &program,
                      const std::unordered_map<std::string, Value> &constants) {
+  for (const auto &ins : program) {
+    if (ins.is_function_entry && has_nil_import(ins.function_annotations))
+      throw std::runtime_error(unresolved_nil_import(
+          ins.args.empty() ? "<unnamed>" : ins.args.front()));
+  }
   validate_nil_parallel_contract(program);
   validate_nil_owned_contract(program);
   validate_nil_fault_contract(program);
@@ -849,6 +818,7 @@ void VM::loadProgram(const std::vector<Instruction> &program,
   if (checkpoint_generation_ == std::numeric_limits<std::uint64_t>::max())
     throw std::runtime_error("VM program generation exhausted");
   ++checkpoint_generation_;
+  endLiveSession();
   program_ = program;
   class_metadata_ = program.empty() ? nullptr : program.front().module_metadata;
   constants_ = constants;
@@ -2025,15 +1995,16 @@ void VM::executeInstruction(const Instruction &instr) {
       throw std::runtime_error("CALL: argument count must not be negative");
     requireStackValues(static_cast<size_t>(arg_count), "CALL " + fn_name);
 
-    // Debug Trace
-    // Debug Trace removed
+    if (live_builtin(fn_name)) {
+      auto result = live_generation_;
+      if (fn_name == "__nil_live_run") result = live_run_;
+      if (fn_name == "__nil_live_is_enabled") result = live_generation_ != 0;
+      pushStack(std::int64_t(result));
+      break;
+    }
 
-    // Built-in: print functions
-    // core__print / console__writeln: print string + newline
-    // println / console__write: print string (no extra newline)
-    bool is_println = (fn_name == "println" || fn_name == "core__print" ||
-                       fn_name == "console__writeln");
-    bool is_write   = (fn_name == "console__write" || fn_name == "console__sys_write");
+    const bool is_println = builtin_writes_line(fn_name);
+    const bool is_write = builtin_writes_text(fn_name);
     if (fn_name == "panic" || fn_name == "ny__lang__core__panic") {
       const Value message_value = popStack();
       const auto *message = std::get_if<std::string>(&message_value);
@@ -3657,10 +3628,13 @@ void VM::executeInstruction(const Instruction &instr) {
     // output of each stream is capped so a runaway child cannot exhaust memory;
     // a program that cannot be started is a Result error, distinct from one that
     // ran and exited non-zero.
-    if (lib_name == "intrinsic" && fn_name == "process.run") {
-      // Two shapes reach this intrinsic: run(program, args, timeout) and
-      // run_wait(program, args) — the latter is the no-timeout convenience.
-      // Accept both; a missing timeout means wait forever.
+    if (lib_name == "intrinsic" &&
+        (fn_name == "process.run" || fn_name == "process.run_foreground")) {
+      // Only the captured variant accepts a timeout. Foreground applications
+      // keep the caller's standard streams and terminal process group.
+      const bool foreground = fn_name == "process.run_foreground";
+      if (foreground && args.size() != 2)
+        throw std::runtime_error("process.run_foreground: expected 2 arguments");
       if (args.size() != 2 && args.size() != 3)
         throw std::runtime_error("process.run: expected 2 or 3 argument(s)");
       if (!std::holds_alternative<std::string>(args[0]))
@@ -3711,6 +3685,73 @@ void VM::executeInstruction(const Instruction &instr) {
         result.payloads.push_back(message);
         pushStack(result);
       };
+      if (foreground) {
+        argv.insert(argv.begin(), program);
+        if (program.empty() || std::any_of(argv.begin(), argv.end(),
+            [](const std::string &s) { return s.find('\0') != std::string::npos; })) {
+          push_error("process.run_foreground: invalid program or argument");
+          return;
+        }
+        std::cout.flush();
+        std::cerr.flush();
+        std::int64_t code = 0;
+#ifdef _WIN32
+        std::wstring command;
+        try {
+          command = nilbuild::detail::command_line(argv);
+        } catch (const std::exception &err) {
+          push_error(err.what());
+          return;
+        }
+        STARTUPINFOW startup{};
+        startup.cb = sizeof(startup);
+        PROCESS_INFORMATION child{};
+        if (!CreateProcessW(nullptr, command.data(), nullptr, nullptr, TRUE,
+                            0, nullptr, nullptr, &startup, &child)) {
+          const DWORD error = GetLastError();
+          push_error("process.run_foreground: cannot start '" + program +
+                     "': " + nilbuild::detail::last_error_message(error));
+          return;
+        }
+        CloseHandle(child.hThread);
+        DWORD status = 0;
+        const bool ok = WaitForSingleObject(child.hProcess, INFINITE) == WAIT_OBJECT_0 &&
+                        GetExitCodeProcess(child.hProcess, &status);
+        CloseHandle(child.hProcess);
+        if (!ok) {
+          push_error("process.run_foreground: cannot read child exit status");
+          return;
+        }
+        code = status;
+#else
+        std::vector<char *> raw;
+        for (auto &arg : argv) raw.push_back(arg.data());
+        raw.push_back(nullptr);
+        pid_t child = 0;
+        const int error = posix_spawnp(&child, raw.front(), nullptr, nullptr,
+                                       raw.data(), environ);
+        if (error != 0) {
+          push_error("process.run_foreground: cannot start '" + program +
+                     "': " + std::strerror(error));
+          return;
+        }
+        int status = 0;
+        pid_t done;
+        do {
+          done = waitpid(child, &status, 0);
+        } while (done < 0 && errno == EINTR);
+        if (done < 0 || (!WIFEXITED(status) && !WIFSIGNALED(status))) {
+          push_error("process.run_foreground: cannot read child exit status");
+          return;
+        }
+        code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+#endif
+        EnumValue result;
+        result.variant_name = "Result::Ok";
+        result.payloads.push_back(code);
+        pushStack(result);
+        return;
+      }
       auto push_result = [&](std::int64_t exit_code, const std::string &out,
                              const std::string &err) {
         StructValue record;
@@ -3864,10 +3905,14 @@ void VM::executeInstruction(const Instruction &instr) {
         bool out_open = true, err_open = true;
         char buffer[4096];
         while (out_open || err_open) {
-          struct pollfd pfds[2];
-          int nfds = 0;
-          if (out_open) { pfds[nfds].fd = fds[0]; pfds[nfds].events = POLLIN; nfds++; }
-          if (err_open) { pfds[nfds].fd = fds[1]; pfds[nfds].events = POLLIN; nfds++; }
+          // Keep the stream indices stable when one pipe closes first.
+          // poll ignores a negative descriptor. Compacting this array would
+          // route remaining stderr to stdout and never retire the stderr fd.
+          constexpr int nfds = 2;
+          struct pollfd pfds[nfds] = {
+            {out_open ? fds[0] : -1, POLLIN, 0},
+            {err_open ? fds[1] : -1, POLLIN, 0},
+          };
           auto now = std::chrono::steady_clock::now();
           if (now >= drain_deadline) { drain_timed_out = true; break; }
           auto wait_ms = std::chrono::duration_cast<std::chrono::milliseconds>(drain_deadline - now).count();
@@ -8924,7 +8969,7 @@ void VM::executeInstruction(const Instruction &instr) {
     // the low N bits on every route before the value reaches an array, pointer,
     // or file boundary.  This is what makes a u32 word wrap at 2^32 instead of
     // trapping or sign-extending, which is the behaviour fixed-width crypto
-    // arithmetic depends on (ADR 0180).
+    // arithmetic depends on (NIL-0180).
     if (target_type == "u8") {
       pushStack(static_cast<int64_t>(static_cast<std::uint8_t>(integer_word())));
     }

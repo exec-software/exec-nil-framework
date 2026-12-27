@@ -1594,7 +1594,7 @@ void test_vm_scalar_cast_boundaries() {
                           target + " does not silently preserve a scalar word");
     }
   }
-  // ADR 0180: the unsigned widths are now supported targets.  A cast retains
+  // NIL-0180: the unsigned widths are now supported targets.  A cast retains
   // the low N bits, so a value at or above the width wraps instead of being
   // rejected or sign-extended.
   struct unsigned_cast_case {

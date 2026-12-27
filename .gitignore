@@ -65,3 +65,7 @@ vscode/node_modules/
 vscode/dist/
 vscode/out-test/
 vscode/*.vsix
+
+# Local Hivemind source history and SQLite companion files
+*.hivejournal
+*.hivejournal-*

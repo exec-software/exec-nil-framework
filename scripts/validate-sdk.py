@@ -20,6 +20,7 @@ SCRIPT_DIRECTORY = Path(__file__).resolve().parent
 if str(SCRIPT_DIRECTORY) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIRECTORY))
 
+from hive_sdk import HIVE_ARCHIVE, validate_hive_zip
 from sdk_artifact_validation import (
     is_nil_library, is_nil_v2_library, is_static_archive,
     nil_library_format, nil_library_version,
@@ -181,6 +182,8 @@ def root_layout_errors(sdk: Path) -> list[str]:
         else:
             errors.append("SDK root contains a special entry: {}".format(entry.name))
     expected_files.update(executable_name(name) for name in inventory_tools(actual_files))
+    if HIVE_ARCHIVE in actual_files:
+        expected_files.add(HIVE_ARCHIVE)
     if actual_files != expected_files:
         errors.append(
             "SDK root files differ: missing={} extra={}".format(
@@ -289,6 +292,12 @@ def validate_exact_layout(
     expected_root_directories = set(SDK_DIRECTORIES)
     actual_root_files = {key for key in files if "/" not in key}
     actual_root_directories = {key for key in directories if "/" not in key}
+    if HIVE_ARCHIVE in files:
+        expected_root_files.add(HIVE_ARCHIVE)
+        try:
+            validate_hive_zip(files[HIVE_ARCHIVE])
+        except (OSError, ValueError) as error:
+            errors.append(str(error))
     if actual_root_files != expected_root_files:
         errors.append(
             "SDK root files differ: missing={} extra={}".format(
@@ -405,6 +414,14 @@ def validate_manifest_metadata(manifest: dict[str, Any], errors: list[str]) -> N
         "standard_library_source": "nilstd",
         "documentation": "docs",
     }
+    # Historical SDKs do not ship the Python frontend. Its declaration must
+    # agree with the sealed inventory, which validate_payload checks against disk.
+    payload = manifest.get("payload")
+    records = payload.get("files") if isinstance(payload, dict) else None
+    if isinstance(records, list) and any(
+        isinstance(record, dict) and record.get("path") == HIVE_ARCHIVE for record in records
+    ):
+        expected_layout["hivemind"] = HIVE_ARCHIVE
     if manifest.get("layout") != expected_layout:
         errors.append("manifest layout does not match the canonical SDK layout")
 

@@ -145,7 +145,13 @@ def check_design_records(root: Path) -> List[str]:
     # Limit this to the index and architecture records: prose elsewhere also
     # contains deliberately illustrative paths and generated-output links.
     for path, text in [(index, index_text)] + records:
-        for target in re.findall(r"\]\(([^)]+)\)", text):
+        # A record that documents a markup syntax quotes it. NIL-0037 shows
+        # Markdown's image construct as `![alt](src)`, and `src` is a
+        # placeholder, not a path this repository should contain. Strip code
+        # spans and fences first so only prose links are resolved.
+        prose = re.sub(r"^```.*?^```", "", text, flags=re.MULTILINE | re.DOTALL)
+        prose = re.sub(r"`[^`\n]*`", "", prose)
+        for target in re.findall(r"\]\(([^)]+)\)", prose):
             target = target.split("#", 1)[0]
             if not target or ":" in target:
                 continue

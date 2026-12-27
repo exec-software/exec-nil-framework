@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""Check binary sources, compact authoring, and failure-safe graph editing."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from hive import Binary, Call, Rejected, Source, cell, fn, ref, show, unit
+from hive.samples.generate import EXAMPLES, HERE
+
+
+def fails(kind, operation):
+    try:
+        operation()
+    except kind as error:
+        return error
+    raise AssertionError(f"expected {kind.__name__}")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    for tool in ("compiler", "assembler", "interpreter"):
+        parser.add_argument("--" + tool, required=True, type=Path)
+    parser.add_argument("--llvm", required=True, choices=("ON", "OFF"))
+    options = parser.parse_args()
+    compiler = options.compiler.resolve(strict=True)
+    assembler = options.assembler.resolve(strict=True)
+    interpreter = options.interpreter.resolve(strict=True)
+    tools = dict(compiler=compiler, assembler=assembler)
+
+    def run(*args, status=0):
+        result = subprocess.run(args, cwd=root, capture_output=True, timeout=60)
+        if result.returncode != status:
+            raise AssertionError((args, result.stdout, result.stderr))
+        return result.stdout.replace(b"\r\n", b"\n")
+
+    def execute(path, expected, native=False):
+        out = root / "test.nil"
+        run(compiler, "-q", "--no-stdlib", "--no-bundle", "--emit-binary-nil", path, "-o", out)
+        assert run(interpreter, "--strict-bounds", out) == expected, path
+        if native and options.llvm == "ON":
+            app = root / ("run.exe" if os.name == "nt" else "run")
+            run(compiler, "-q", "--no-stdlib", "--native", path, "-o", app)
+            assert run(app) == expected, path
+
+    with tempfile.TemporaryDirectory(prefix="hive samples ") as folder:
+        root = Path(folder)
+        outputs = (
+                "Hello, 世界 🌍\n", "568\n", "cleanup\n6\ncleanup\n0\n", "42\n",
+                "x=6 y=8 🌊{\\}\n5\n30\n48\n", "42\n43\n")
+        assert len(outputs) == len(EXAMPLES)
+        for (name, build), expected in zip(EXAMPLES.items(), outputs):
+            path = HERE / (name + ".hvb")
+            data = path.read_bytes()
+            assert data == build(), f"stale {path}"
+            duplicate = root / "copy.hvb"
+            run(assembler, "--hvb-roundtrip", path, "-o", duplicate)
+            assert duplicate.read_bytes() == data
+            execute(duplicate, expected.encode(), True)
+
+        path = root / "main.hvb"
+        path.write_bytes(EXAMPLES["04-multiply"]())
+        src = Source(path, **tools)
+        assert src.functions() == [("main", 6)]
+        assert src.node("main", 2)["value"] == 7
+        assert src.users("main", 2) == (3,)
+        assert src.node("main", 3)["operator"] == "*"
+        assert src.node("main", 6)["effect"] == 4
+        bad = fails(Rejected, lambda: src.edit("main", {2: b"wrong"}))
+        assert any(d.get("node") == 3 and d["function"] == "main" and d["code"] == "NIL0002"
+                   for d in bad.diagnostics), bad.diagnostics
+        assert path.read_bytes() == bytes(src)
+        fails(KeyError, lambda: src.edit("main", {999: 1}))
+        fails(TypeError, lambda: src.edit("main", {4: 1}))
+        fails(ValueError, lambda: src.edit("main", {3: Binary("+", 1, 999)}))
+        candidate = src.edit("main", {2: 9})
+        assert bytes(src) != bytes(candidate)
+        other = candidate.save(root / "other.hvb")
+        execute(other, b"54\n")
+        fails(FileExistsError, lambda: candidate.save(other))
+        larger = src.edit("main", {2: 11000, 3: Binary("-", 2, 1)})
+        assert larger.node("main", 3)["offset"] > src.node("main", 3)["offset"]
+        assert larger.node("main", 3)["users"] == (4,)
+        larger.save()
+        fails(RuntimeError, candidate.save)
+        execute(path, b"10994\n")
+
+        # Earlier compact-tree byte literal example, before graph v1.
+        path.write_bytes(bytes.fromhex("1201046d61696e01036933321a1c2a0f2f03062f030700001b2f0300000000"))
+        Source(path, **tools).replace_operand("main", 1, 9).save()
+        execute(path, b"54\n")
+
+        @fn
+        def swap(a:ref, b:ref):
+            a.v, b.v = b.v, a.v
+
+        @fn
+        def add(a, b):
+            return a + b
+
+        @fn
+        def subtract(a, b):
+            return a - b
+
+        @fn
+        def main():
+            a, b = cell(3), cell(8)
+            swap(a, b)
+            show(add(a.v, b.v))
+            return 0
+
+        path.write_bytes(unit(swap, add, subtract, main))
+        execute(path, b"11\n", True)
+        src = Source(path, **tools)
+        call = next(n["id"] for n in src.nodes("main") if n["name"] == "g_call")
+        assert src.node("main", call)["target"] == "add"
+        src.edit("main", {call: Call("subtract")}).save()
+        execute(path, b"5\n")
+        fails(RuntimeError, lambda: add(2, 3))
+        env = dict(os.environ, NIL_SDK=str(compiler.parent), PYTHONPATH=str(ROOT))
+        cmd = [sys.executable, "-B", "-m", "hive", str(path), "main", str(call)]
+        before = path.read_bytes()
+        for flags in ([], ["--call", "add"], ["--call", "add", "--apply"]):
+            response = subprocess.check_output([*cmd, *flags], cwd=root, env=env, timeout=30)
+            assert json.loads(response)["target"] == ("add" if flags else "subtract")
+            assert (path.read_bytes() != before) == ("--apply" in flags)
+        execute(path, b"11\n")
+
+
+if __name__ == "__main__":
+    main()

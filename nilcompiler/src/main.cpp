@@ -26,6 +26,8 @@
 
 #include "matrix_diagnostics.hpp"
 #include "matrix_parser.hpp"
+#include "hive_binary.hpp"
+#include "hive_inline.hpp"
 #include "parser.hpp"
 #include "type_checker.hpp"
 #include "test_harness.hpp"
@@ -373,16 +375,19 @@ static std::string quote_posix_shell_argument(const std::string &argument) {
 
 static void print_usage(std::ostream &out = std::cerr) {
   out << "Usage:\n"
-      << "  nilcompiler [options] -o <output> <input1.ny> [<input2.ny> ...]\n"
-      << "  nilcompiler [options] <input1.ny> [<input2.ny> ...] out.nil\n"
-      << "  nilcompiler --analyze [--source-stdin | --workspace-stdin] [-I <root>] <input.ny|matrix>\n"
+      << "  nilcompiler [options] -o <output> <source> [<source> ...]\n"
+      << "  nilcompiler [options] <source> [<source> ...] out.nil\n"
+      << "  Sources: Ny (.ny), Matrix (.matrix, .mat), Hivemind (.hvb binary)\n"
+      << "  nilcompiler --analyze [--source-stdin | --workspace-stdin] [-I <root>] <source>\n"
+      << "              Hivemind accepts raw --source-stdin and reports zero-based byte offsets.\n"
+      << "              Workspace overlays and editor queries require text sources.\n"
       << "              [--semantic-index]  Include checked source bindings for editor navigation\n"
       << "              [--completion-at <byte-offset>]  Query visible values at an identifier\n"
       << "              [--signature-at <byte-offset>]   Query a resolved call signature\n"
       << "              [--emit-reflection <analysis_snapshot.ny>]\n"
       << "              [--disable-rule <code>] [--warnings-as-errors]\n"
       << "  nilcompiler --list-analysis-rules  List built-in analyzer rules as JSON\n"
-      << "  nilcompiler --test-list [options] <input.ny|matrix> [...]\n"
+      << "  nilcompiler --test-list [options] <source> [...]\n"
       << "              Discover checked tests as JSON without executing user code\n"
       << "  nilcompiler --to-nildata <input.json>\n"
       << "  nilcompiler --to-json <input.nildata>\n"
@@ -651,14 +656,6 @@ resolve_import_to_known_module(const std::string &importpath,
   return std::nullopt;
 }
 
-// A page whose name ends in a Matrix extension is Matrix source. The
-// extension is the only selector: both front ends emit the same AST, so
-// nothing downstream needs to know which surface produced it.
-//
-// '.mat' is accepted alongside '.matrix' as the short form. Getting this
-// wrong is quietly confusing rather than loudly wrong -- an unrecognised
-// extension sends the page to the Ny parser, which reports
-// "Undefined identifier 'book'" and says nothing about the real problem.
 // Colour is only emitted when stderr is a terminal, so redirected output and
 // test fixtures stay plain.
 static bool ny_stderr_is_terminal() {
@@ -670,16 +667,12 @@ static bool ny_stderr_is_terminal() {
 }
 
 static bool is_matrix_source(const std::string &path) {
-  const auto dot = path.find_last_of('.');
-  if (dot == std::string::npos)
-    return false;
-  std::string extension = path.substr(dot);
-  // Match editor source routing on every host, including case-sensitive
-  // filesystems. Only the suffix is folded; the actual path stays unchanged.
-  for (char &ch : extension)
-    if (ch >= 'A' && ch <= 'Z')
-      ch = static_cast<char>(ch - 'A' + 'a');
+  const auto extension = ny::source_extension(path);
   return extension == ".matrix" || extension == ".mat";
+}
+
+static bool is_hive_source(const std::string &path) {
+  return ny::source_extension(path) == ".hvb";
 }
 
 static int convert_nildata(const std::string &operation, const std::string &path) {
@@ -1002,6 +995,7 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
     std::shared_ptr<ny::ast_program> program;
     std::string module_name;
     std::vector<std::string> imports;
+    std::vector<ny::nil_embedded_source> fragments;
     bool primary = false;
     bool original_spans_available = true;
   };
@@ -1016,6 +1010,9 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
     primary_paths.insert(primary_error ? input : canonical.string());
   }
   std::unordered_map<std::string, std::string> embedded_sources;
+  std::unordered_map<std::string, std::string> embedded_roots;
+  std::unordered_set<std::string> inline_paths;
+  hive::inline_origins inline_origins;
   std::unordered_set<std::string> loaded_libraries;
   std::unordered_set<std::string> resolved_import_paths;
   // A compilation keeps the first source selected for each exact import.
@@ -1072,7 +1069,7 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
     // everything from geo.point" did not, and every page had to be named on
     // the command line. '.ny' stays first so an existing layout resolves
     // exactly as it did before.
-    static const char *const source_extensions[] = {".ny", ".matrix", ".mat"};
+    static const char *const source_extensions[] = {".ny", ".matrix", ".mat", ".hvb"};
     // Matrix joins words in a name with '-', and a book path carries that
     // spelling: 'oculus.window.geometry.rectangle-ext' is a NIL module named
     // '...::rectangle_ext', because NIL identifiers admit no hyphen. The file
@@ -1185,9 +1182,11 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
           std::string library_digest;
           const auto metadata = ny::parseBinaryLibraryMetadata(library, analysis ? &library_digest : nullptr);
           if (analysis) analysis->record_dependency_digest(library_key, library_digest);
+          const auto start = worklist.size();
+          const auto root = "nillib://" + ny::canonical_std_namespace(metadata.module_name) + "/";
           for (const auto &source : metadata.sources) {
-            const std::string source_key =
-                "nillib://" + ny::canonical_std_namespace(metadata.module_name) + "/" + source.path;
+            const auto source_key = root + source.path;
+            embedded_roots.emplace(source_key, root);
             auto inserted =
                 embedded_sources.emplace(source_key, source.contents);
             if (!inserted.second && inserted.first->second != source.contents) {
@@ -1199,6 +1198,9 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
             if (inserted.second && !parsed_paths.count(source_key))
               worklist.push_back(source_key);
           }
+          // Pop text pages before binary entries. Fragments consumed by a
+          // directive must not also be compiled as standalone library pages.
+          std::stable_partition(worklist.begin() + start, worklist.end(), is_hive_source);
         } catch (const std::exception &error) {
           std::cerr << "Error: invalid NIL library " << path << ": "
                     << error.what() << "\n";
@@ -1223,6 +1225,11 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
         p = canonical.string();
     }
 
+    if (inline_paths.count(p)) {
+      if (embedded != embedded_sources.end()) continue;
+      hive::include_error(analysis, p, 0, "inline hive source also used as a standalone page");
+      return 1;
+    }
     if (parsed_paths.count(p)) {
       continue;
     }
@@ -1272,9 +1279,11 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
       }
     }
 
+    const bool hive_page = analysis ? analysis->is_hive_source(p) : is_hive_source(p);
     if (analysis) {
       if (embedded == embedded_sources.end()) analysis->record_dependency(p, src);
-      ny::validate_analysis_utf8(src);
+      if (hive_page) analysis->semantic_binary_dependencies = true;
+      else ny::validate_analysis_utf8(src);
       if (units.size() >= 256) throw std::runtime_error("analysis exceeds 256 source units");
       if (analysis->workspace_stdin || analysis->semantic_requested || analysis->completion_cursor || analysis->signature_cursor)
         analysis->record_workspace_source(p, src);
@@ -1287,10 +1296,8 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
     const std::string diagnostic_path =
         embedded == embedded_sources.end() ? p : std::string();
 
-    // Two surfaces, one semantic core: a '.matrix' page goes through the
-    // Matrix front end, everything else through Ny's. Both produce the same
-    // ast.hpp program, so the type checker, codegen and every contract
-    // checker below run unchanged.
+    // Ny, Matrix and Hivemind feed the same checker and code generator.
+    // Only the two text front ends use the preprocessor.
     const auto configure_preprocessing = [&](ny::preprocessor_options &preprocessing) {
       if (analysis) preprocessing.source_read = [analysis](const std::filesystem::path &path,
                                                           const std::string &source) {
@@ -1313,9 +1320,79 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
     std::shared_ptr<ny::ast_program> prog;
     bool parse_failed = false;
     bool original_spans_available = true;
-    if (analysis && p == analysis->primary_path ? analysis->language == "matrix" : is_matrix_source(p)) {
+    std::vector<ny::nil_embedded_source> fragments;
+    bool inline_failed = false;
+    const ny::inline_hive_loader load_inline_hive =
+        [&](const std::string &relative, int line) -> std::shared_ptr<ny::ast_program> {
+      namespace fs = std::filesystem;
+      const auto fail = [&](const std::string &message) -> std::shared_ptr<ny::ast_program> {
+        hive::include_error(analysis, p, line, message);
+        inline_failed = true;
+        return nullptr;
+      };
+      if (relative.empty() || std::any_of(relative.begin(), relative.end(),
+                                         [](unsigned char c) { return c < 32; }) ||
+          fs::path(relative).has_root_path() || !is_hive_source(relative))
+        return fail("inline hive requires a relative .hvb path");
+      std::string path, bytes;
+      const bool packaged = embedded != embedded_sources.end();
+      if (packaged) {
+        const auto &root = embedded_roots.at(p);
+        const auto entry = hive::fragment_entry(p.substr(root.size()), relative);
+        path = root + entry;
+        const auto found = embedded_sources.find(path);
+        if (entry.empty() || found == embedded_sources.end())
+          return fail("missing inline hive library entry '" + relative + "'");
+        bytes = found->second;
+        if (analysis) analysis->record_workspace_source(path, bytes);
+      } else {
+        std::error_code ec;
+        const auto requested = fs::path(p).parent_path() / relative;
+        path = fs::weakly_canonical(requested, ec).string();
+        if (ec || !is_hive_source(path))
+          return fail("cannot resolve inline hive source '" + relative + "'");
+        if (analysis) {
+          const auto source = analysis->read_workspace_source(path);
+          if (!source) return fail("cannot read inline hive source '" + relative + "'");
+          bytes = *source;
+          analysis->record_dependency(path, bytes);
+        } else {
+          const auto source = ny::detail::read_regular_file_bounded(
+              path, std::numeric_limits<int>::max());
+          if (!source.ok)
+            return fail("cannot read inline hive source '" + relative + "': " + source.error);
+          bytes.assign(source.bytes.begin(), source.bytes.end());
+        }
+      }
+      if (parsed_paths.count(path) || primary_paths.count(path))
+        return fail("inline hive source also used as a standalone page: " + path);
+      auto fragment = hive::decode_source(bytes, path, packaged, analysis);
+      if (!fragment) {
+        inline_failed = true;
+        return nullptr;
+      }
+      for (const auto &decl : fragment->declarations) {
+        const auto fn = std::dynamic_pointer_cast<ny::ast_function_decl>(decl);
+        if (!fn || !fn->body) {
+          hive::include_error(analysis, path, decl->line,
+                              "inline hive accepts only function definitions without a module header");
+          inline_failed = true;
+          return nullptr;
+        }
+        inline_origins.emplace(fn.get(), path);
+      }
+      inline_paths.insert(path);
+      if (emit_library && !packaged) fragments.push_back({relative, std::move(bytes)});
+      return fragment;
+    };
+    if (hive_page) {
+      original_spans_available = false;
+      prog = hive::decode_source(src, p, embedded != embedded_sources.end(), analysis);
+      parse_failed = !prog;
+    } else if (analysis && p == analysis->primary_path ? analysis->language == "matrix" : is_matrix_source(p)) {
       matrix::parser_options matrix_options;
       matrix_options.filename = diagnostic_path;
+      matrix_options.load_inline_hive = load_inline_hive;
       configure_preprocessing(matrix_options.preproc_options);
       if (analysis && p == analysis->primary_path) matrix_options.signature_cursor = analysis->signature_cursor;
       matrix::parser matrix_parser(src, matrix_options);
@@ -1354,6 +1431,7 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
     } else {
       ny::parser_options parse_options;
       parse_options.filename = diagnostic_path;
+      parse_options.load_inline_hive = load_inline_hive;
       configure_preprocessing(parse_options.preproc_options);
       ny::parser parser(src, parse_options);
       prog = parser.parse_program();
@@ -1366,7 +1444,9 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
         parse_failed = true;
       }
     }
-    if (parse_failed)
+    if (parse_failed || inline_failed)
+      return 1;
+    if (is_matrix_source(p) && !hive::check_inline_names(*prog, inline_origins, true, analysis))
       return 1;
 
     for (auto &declaration : prog->declarations)
@@ -1376,6 +1456,7 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
     u.path = p;
     u.source = src;
     u.program = prog;
+    u.fragments = std::move(fragments);
     u.module_name = find_module_name(prog, p);
     u.imports = collect_import_paths(prog);
     u.primary = primary_paths.count(p) != 0;
@@ -1535,6 +1616,8 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
     }
   }
 
+  if (!hive::check_inline_names(*combined, inline_origins, false, analysis)) return 1;
+
   // Analysis retains test declarations for editor checking. Production removes
   // them before semantic checking so no test-only symbols or bodies can leak
   // into an ordinary artifact; explicit discovery/build checks the full suite.
@@ -1612,7 +1695,10 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
     if (!any_matrix_input) std::cerr << heading << "\n";
     if (!any_matrix_input) {
       for (const auto &diag : checker.get_diagnostics()) {
-        std::cerr << "  " << (diag.source_file.empty() ? "line " : diag.source_file + ":")
+        const auto path = diag.source_file.empty() && only_page ? only_page->path : diag.source_file;
+        if (is_hive_source(path) && diag.line > 0)
+          std::cerr << "  " << path << ": byte " << diag.line - 1 << ": " << diag.message << "\n";
+        else std::cerr << "  " << (diag.source_file.empty() ? "line " : diag.source_file + ":")
                   << diag.line << ": " << diag.message << "\n";
         if (!diag.hint.empty())
           std::cerr << "      help: " << diag.hint << "\n";
@@ -1633,6 +1719,13 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
       if (!diag.source_file.empty()) {
         owner = nullptr;
         for (const auto &u : units) if (u.path == diag.source_file) { owner = &u; break; }
+      }
+      const auto &path = owner ? owner->path : diag.source_file;
+      if (is_hive_source(path) && diag.line > 0) {
+        std::cerr << "  " << path << ": byte " << diag.line - 1
+                  << ": " << diag.message << "\n";
+        if (!diag.hint.empty()) std::cerr << "      help: " << diag.hint << "\n";
+        continue;
       }
       if (owner && !owner->original_spans_available) rich.primary.line = 0;
       std::cerr << matrix::render_diagnostic(
@@ -1704,8 +1797,9 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
       const auto message = matrix_diagnostic
           ? matrix::to_surface_vocabulary(d.message) : d.message;
       int line = d.line;
-      for (const auto &u : units)
-        if (u.path == path && !u.original_spans_available) line = 0;
+      if (!analysis->is_hive_source(path))
+        for (const auto &u : units)
+          if (u.path == path && !u.original_spans_available) line = 0;
       analysis->add("NIL0002", "error", message, path, line, 0, 0,
                     matrix_diagnostic ? matrix::to_surface_vocabulary(d.hint)
                                       : d.hint);
@@ -1776,6 +1870,16 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
         return 1;
       }
       library_sources.push_back({logical_name, source_unit.source});
+      for (const auto &fragment : source_unit.fragments) {
+        const auto entry = hive::fragment_entry(logical_name, fragment.path);
+        if (entry.empty() || !source_names.insert(entry).second ||
+            fragment.contents.size() > 16U * 1024U * 1024U) {
+          std::cerr << "Error: invalid, duplicate or oversized inline hive library entry: "
+                    << fragment.path << "\n";
+          return 1;
+        }
+        library_sources.push_back({entry, fragment.contents});
+      }
     }
 
     if (module_names.size() != 1U || library_sources.empty()) {
@@ -1963,7 +2067,12 @@ static int compile_main(int argc, char *argv[], ny::analysis_session *analysis) 
       std::cerr << "Code generation warnings/errors:\n";
       for (const auto &diag : codegen_diags) {
         if (renders_as_matrix(diag)) continue;
-        std::cerr << "  line " << diag.line << ": " << diag.message;
+        const auto *owner = owning_unit(diag);
+        const auto &path = owner ? owner->path : diag.source_file;
+        if (is_hive_source(path) && diag.line > 0)
+          std::cerr << "  " << path << ": byte " << diag.line - 1 << ": " << diag.message;
+        else
+          std::cerr << "  line " << diag.line << ": " << diag.message;
         if (!diag.hint.empty())
           std::cerr << " (" << diag.hint << ")";
         std::cerr << "\n";

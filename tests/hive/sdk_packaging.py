@@ -1,0 +1,179 @@
+#!/usr/bin/env python3
+"""Regression tests for sealed SDKs with and without the Hivemind package."""
+
+import importlib.util
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+from hive_sdk import HIVE_ARCHIVE, HIVE_SOURCES, validate_hive_zip, write_hive_zip
+
+spec = importlib.util.spec_from_file_location("validator", ROOT / "scripts/validate-sdk.py")
+validator = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(validator)
+
+
+class HivePackagingTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="hive sdk ")
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.sdk = self.root / "installed"
+        self.sdk.mkdir()
+        self.archive = self.sdk / HIVE_ARCHIVE
+
+    def test_reproducible_explicit_inventory(self):
+        write_hive_zip(ROOT, self.archive)
+        first = self.archive.read_bytes()
+        write_hive_zip(ROOT, self.archive)
+        self.assertEqual(self.archive.read_bytes(), first)
+        validate_hive_zip(self.archive)
+        with zipfile.ZipFile(self.archive) as package:
+            self.assertEqual(
+                package.namelist(),
+                sorted(
+                    "hive/" + name
+                    for name in (
+                        "__init__.py",
+                        "__main__.py",
+                        "_rerun.py",
+                        "author.py",
+                        "debug.py",
+                        "editor.py",
+                        "graph.py",
+                        "hvb.py",
+                        "journal.py",
+                        "recover.py",
+                        "live.py",
+                        "session.py",
+                        "stream.py",
+                        "ui.py",
+                        "README.md",
+                        "hive_opcodes.def",
+                    )
+                ),
+            )
+            for name, path in HIVE_SOURCES.items():
+                self.assertEqual(package.read(name), (ROOT / path).read_bytes())
+
+    def test_import_outside_checkout_without_modifying_sdk(self):
+        write_hive_zip(ROOT, self.archive)
+        original = self.archive.read_bytes()
+        environment = dict(os.environ, PYTHONPATH=str(self.archive))
+        for name in ("NIL_SDK", "PYTHONDONTWRITEBYTECODE", "PYTHONPYCACHEPREFIX"):
+            environment.pop(name, None)
+        # Normal Python imports, with bytecode writes enabled, must leave the
+        # sealed payload alone. Check both SDK discovery and an explicit override.
+        consumer = """
+from pathlib import Path
+import os, sys
+from hive import fn, kernel, unit
+from hive.editor import _sdk_root
+from hive.graph import OP
+assert not sys.dont_write_bytecode
+assert _sdk_root() == Path.cwd() / 'installed'
+@fn
+def distance(x):
+    return (x < 0).select(-x, x)
+assert unit(distance) == kernel('distance', ['x'], lambda x: (x < 0).select(-x, x))
+assert unit(distance)[0] == OP['function_decl']
+os.environ['NIL_SDK'] = str(Path.cwd())
+assert _sdk_root() == Path.cwd()
+"""
+        subprocess.run(
+            [sys.executable, "-S", "-c", consumer],
+            env=environment,
+            cwd=self.root,
+            check=True,
+            timeout=30,
+        )
+        self.assertEqual(list(self.sdk.iterdir()), [self.archive])
+        self.assertEqual(self.archive.read_bytes(), original)
+
+    def test_reject_unexpected_members_and_stale_stage(self):
+        write_hive_zip(ROOT, self.archive)
+        write_hive_zip(ROOT, self.archive, check_existing=True)
+        with zipfile.ZipFile(self.archive, "a") as package:
+            package.writestr("hive/__pycache__/graph.pyc", b"cache")
+        with self.assertRaisesRegex(ValueError, "expected Hivemind files"):
+            validate_hive_zip(self.archive)
+        with self.assertRaisesRegex(ValueError, "differs"):
+            write_hive_zip(ROOT, self.archive, check_existing=True)
+        self.archive.write_bytes(b"truncated")
+        with self.assertRaisesRegex(ValueError, "invalid hive.zip"):
+            validate_hive_zip(self.archive)
+
+    def test_legacy_and_current_layout(self):
+        for d in ("docs", "nilstd", "nillib/native"):
+            (self.sdk / d).mkdir(parents=True)
+        for name in validator.REQUIRED_TOOLS:
+            tool = self.sdk / validator.executable_name(name)
+            tool.touch(mode=0o755)
+        for name in (
+            "manifest.json",
+            "LICENSE",
+            "nillib/native/libnil.a",
+            "nillib/native/libnil.so",
+        ):
+            (self.sdk / name).touch()
+
+        def check():
+            errors = validator.root_layout_errors(self.sdk)
+            files, dirs = validator.inventory_tree(self.sdk, errors)
+            validator.validate_exact_layout(self.sdk, files, dirs, errors)
+            return errors
+
+        self.assertEqual(check(), [])
+        write_hive_zip(ROOT, self.archive)
+        self.assertEqual(check(), [])
+        self.archive.write_bytes(b"invalid")
+        self.assertTrue(any("hive.zip" in error for error in check()))
+        self.archive.rename(self.sdk / "unlisted.zip")
+        self.assertTrue(any("unlisted.zip" in error for error in check()))
+
+    def test_manifest_declares_archive_only_if_sealed(self):
+        layout = {
+            "tools": ".",
+            "compiled_standard_library": "nillib",
+            "standard_library_source": "nilstd",
+            "documentation": "docs",
+        }
+        records = []
+        manifest = {
+            "schema": "nil.sdk.v1",
+            "source": {"revision": "0" * 40, "worktree_dirty": False},
+            "host": {"system": "test", "machine": "test"},
+            "build": {"type": "Release", "llvm": "OFF"},
+            "qualification": {},
+            "layout": layout,
+            "tools": [],
+            "native_runtime": {},
+            "native_shared_runtime": {},
+            "native_freestanding_runtime": {},
+            "standard_library": {},
+            "documentation": {},
+            "payload": {"files": records},
+        }
+
+        def check():
+            errors = []
+            validator.validate_manifest_metadata(manifest, errors)
+            return errors
+
+        self.assertEqual(check(), [])
+        records.append({"path": HIVE_ARCHIVE})
+        self.assertTrue(check())
+        layout["hivemind"] = HIVE_ARCHIVE
+        self.assertEqual(check(), [])
+        records.clear()
+        self.assertTrue(check())
+
+
+if __name__ == "__main__":
+    unittest.main()

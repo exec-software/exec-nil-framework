@@ -1,0 +1,77 @@
+book stillwater.panel
+
+read caption
+read nil.std.ui
+read nil.std.core.option
+read nil.std.core.result
+read nil.std.threading
+
+ui-value of type T receives outcome as Result of T, text, operation as text returns T begin paragraph
+    consider outcome
+        when Result.Ok holding found then give found
+        when Result.Error holding failure then evaluate panic with (operation plus ": " plus failure)
+    end consider
+end paragraph
+
+main returns override integer begin paragraph
+    value surface is ui-value of Window with (create-window with "Stillwater Postcards", 480, 196), "open window"
+    value root is window-root with surface
+    evaluate ui-value of boolean with (set-margin with root, 20), "set margins"
+    evaluate ui-value of boolean with (set-spacing with root, 14), "space rows"
+
+    value initial is caption::postcard with "Mira", no
+    value preview is ui-value of Widget with (create-label with root, initial), "create preview"
+    value divider is ui-value of Widget with (create-separator with root), "separate preview"
+    value fields is ui-value of Widget with (create-row with root), "create fields"
+    evaluate ui-value of boolean with (set-spacing with fields, 12), "space fields"
+    value prompt is ui-value of Widget with (create-label with fields, "Recipient"), "label recipient"
+    value recipient is ui-value of Widget with (create-entry with fields, "Mira"), "create recipient"
+    evaluate ui-value of boolean with (set-placeholder with recipient, "Leave blank for everyone"), "hint recipient"
+    evaluate ui-value of boolean with (set-expansion with recipient, yes, no), "expand recipient"
+    value twilight is ui-value of Widget with (create-checkbox with fields, "At sunset"), "create sunset choice"
+
+    value actions is ui-value of Widget with (create-row with root), "create actions"
+    evaluate ui-value of boolean with (set-spacing with actions, 8), "space actions"
+    value status is ui-value of Widget with (create-label with actions, "Edition 1"), "create edition"
+    evaluate ui-value of boolean with (set-expansion with status, yes, no), "expand edition"
+    value commit is ui-value of Widget with (create-button with actions, "Apply"), "create apply button"
+    value finish is ui-value of Widget with (create-button with actions, "Close"), "create close button"
+    evaluate ui-value of boolean with (show-window with surface), "show postcards"
+    evaluate ui-value of boolean with (focus-widget with recipient), "focus recipient"
+
+    variable edition as number is 1
+    variable running as boolean is yes
+    value live-session is hotreload.is-enabled with nothing
+    repeat while running
+        !!! The first point releases the initial frame. Later points park even
+        !!! when GTK had no notifications. A stopped session releases with zero.
+        when live-session then
+            when (hotreload.point with nothing) equals 0 then set running to no end when
+        end when
+        variable draining as boolean is running
+        repeat while draining
+            value pending is ui-value of PendingEvent with (poll-event with surface), "poll postcards"
+            consider pending
+                when Option.None then set draining to no
+                when Option.Some holding notification then begin block
+                    when (is-close-request with notification) or ((is-click with notification) and (event-for with notification, finish)) then
+                        set running to no
+                        set draining to no
+                    otherwise when (is-click with notification) and (event-for with notification, commit) then
+                        !!! Programmatic setters need not generate change events.
+                        !!! Read both current widget values on the actual click.
+                        value name is ui-value of text with (widget-text with recipient), "read recipient"
+                        value sunset is ui-value of boolean with (widget-checked with twilight), "read sunset choice"
+                        value card is caption::postcard with name, sunset
+                        evaluate ui-value of boolean with (set-widget-text with preview, card), "update preview"
+                        set edition to edition plus 1
+                        evaluate ui-value of boolean with (set-widget-text with status, formatted "Edition {edition}"), "update edition"
+                    end when
+                end block
+            end consider
+        end repeat
+        when running and not live-session then evaluate sleep-ms with 16 end when
+    end repeat
+    evaluate ui-value of boolean with (close-window with surface), "close postcards"
+    give 0
+end paragraph

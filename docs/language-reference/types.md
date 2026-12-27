@@ -18,11 +18,12 @@ scalar contract; the release profile remains a separate qualification decision.
 | `text` / `String` | Text value; not an integer or pointer |
 | `void` | No result from a function |
 
-Other recognized spellings, including `i8`, `i16`, `u16`, `u32`, `u64`, and
-`f32`, do **not** yet have a consistent cross-route scalar implementation.
-Scalar casts to these targets fail explicitly. Do not use their acceptance in
-a declaration as evidence of supported arithmetic or layout. `char`, general
-references, and arbitrary foreign types also need independent qualification.
+The VM and LLVM support explicit numeric casts to `u16`, `u32` and `u64`.
+Plain `println` displays a 64-bit word as signed, so `println((-1) as u64)`
+prints `-1`. Native arithmetic and formatted text for these wider unsigned
+types remain unsupported. Casts to `i8`, `i16` and `f32` fail during type
+checking. Storage, general references and foreign layouts need independent
+qualification.
 
 Decimal integer literals infer `i32` when representable, otherwise `i64`.
 Negated literal boundaries include `-2147483648` (`i32`) and
@@ -59,11 +60,14 @@ Integer division truncates toward zero. Division and remainder reject zero
 divisors and signed minimum divided by minus one. These checks prevent host
 undefined behavior; they are not recoverable Ny exceptions.
 
-`as` supports scalar targets `bool`, `i32`, `i64`, `u8`, and `f64`:
+Numeric `as` conversions support `bool`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`
+and `f64`.
 
 - Numeric-to-boolean conversion accepts only `0` and `1` (including `0.0`,
   `-0.0`, and `1.0`). Other numbers, NaN, and infinity are errors.
-- Integer narrowing keeps the low bits; `i32` interprets them as signed.
+- Integer narrowing keeps the low bits. `i32` interprets them as signed.
+  Unsigned casts retain the low 8, 16, 32 or 64 bits of the integer word.
+  For example, `(-1) as u32` gives `4294967295`.
 - Floating-to-integer conversion first requires a finite value in
   `[-2^63, 2^63)`, truncates toward zero to `i64`, then narrows if requested.
   Out-of-range values and NaN fail; they are not silently clamped.
@@ -74,7 +78,7 @@ See the executable `scalar-arithmetic-contract.ny` and
 The interpreted routes also support explicit text conversions:
 
 - Text to integer requires a complete signed decimal `i64`, then applies the
-  same narrowing rules for `i32` or `u8`.
+  same narrowing rules for `i32` and unsigned targets.
 - Text to `f64` requires a complete finite number. Whitespace, trailing junk,
   overflow, and nonfinite values are rejected.
 - Text to `bool` accepts case-insensitive `true`, `1`, `yes`, `on`, `false`,

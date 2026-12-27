@@ -431,13 +431,13 @@ nilagent
 commands from stdin and writes responses to stdout; this command surface does
 not open a network port or implement authentication. Window control uses
 platform-specific backends. Screenshot methods still write placeholders, not
-captured images, and code hot reload remains unsupported.
+captured images. This utility does not load code revisions.
 
 Local interpreter control now includes explicit `app.pause`, `app.resume`,
 `app.step`, `app.state.inspect`, `app.state.snapshot` and `app.state.restore`.
 Snapshots/restores require a paused interpreter and the negotiated restricted
 same-process checkpoint profile; restore takes the returned string `checkpoint`
-ID. Code hot reload remains unsupported. See
+ID. For code replacement on POSIX, use the separate [live SDK host](../../hive/README.md#live-edits-and-probes). See
 [NIL-0006](../design/NIL-0006-ai-module.md) for the exact boundary.
 
 These interpreter connections use the implemented Windows named-pipe or Unix

@@ -79,6 +79,32 @@ packages/ny.ui.mimic/
 Other opt-in experiments, including `ny.godot`, also live under
 `packages`. `nilaix` is a separate UI/AI integration sandbox.
 
+## Security reference tests
+
+Run `ctest --test-dir build -R '^nil[.]crypto-vectors$' --output-on-failure`
+after building the compiler and interpreter. The test requires explicit results
+from the Ny ChaCha20, Poly1305, AEAD and key derivation suites. To include
+the embedded VM that Djinn uses, run this from a Linux framework checkout.
+
+```sh
+python3 -I tests/tools/crypto_vectors_contract.py --also-bundle \
+  --compiler build/bin/nilcompiler --interpreter build/bin/nilinterpreter \
+  --nilstd nilstd/src --tests nilstd/tests
+```
+
+The stream example now checks all 114 ciphertext bytes. The former AEAD
+example used a four-byte associated-data field and stream-cipher inputs.
+It remains a supplemental test. The
+[RFC 8439 example](https://www.rfc-editor.org/rfc/rfc8439#section-2.8.2)
+now checks the complete ciphertext and tag and decrypts the published bytes
+through the same hex interface that Matrix uses. The key derivation suite
+uses the 131-byte [HMAC input](https://www.rfc-editor.org/rfc/rfc4231#section-4.7),
+both output blocks of the [PBKDF2 example](https://www.rfc-editor.org/rfc/rfc7914#section-11)
+and the repeated input byte from [HKDF case 1](https://www.rfc-editor.org/rfc/rfc5869#appendix-A.1).
+The previous 80-byte HMAC and incremental HKDF inputs remain additional tests. These checks establish
+agreement on the tested inputs. They do not certify applications or other
+backends.
+
 ## Testing
 
 `nil.std.testing` provides Boolean and scalar checks plus `require-some` and
