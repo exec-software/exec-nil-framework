@@ -212,9 +212,14 @@ def calls(sdk):
                     stdout=subprocess.DEVNULL) as live:
         vm = live.vm
         # Warm runs avoid counting the VM's synthetic entry in only one frame.
-        frame(vm, live.wait(timeout=TIMEOUT))
+        cold = frame(vm, live.wait(timeout=TIMEOUT))
         before = frame(vm, vm.rerun(timeout=TIMEOUT))
         check_calls(rank(before, sort="calls", function="main"), 3)
+        identity = dict(file=name, function="main", target="accept")
+        targets = vm.profile(group="target")
+        assert targets["hotspots"] == [dict(identity, total=6, mean=3)]
+        assert targets["unattributed"] == cold["totals"]["calls"] + before["totals"]["calls"] - 6
+        assert vm.run == 2
         # Change only the threshold. The call still exists at node 9, but
         # none of the five loop iterations should execute it after this edit.
         candidate = live.source(name).edit("main", {1: 0})
@@ -223,6 +228,10 @@ def calls(sdk):
         assert (after["pid"], after["generation"]) == (before["pid"], before["generation"] + 1)
         check_calls(rank(after, sort="calls", function="main"), 0)
         check_call_diff(compare(before, after, sort="calls"))
+        edited = vm.profile(group="target")
+        assert edited["hotspots"] == [] and edited["unattributed"] == after["totals"]["calls"]
+        assert edited["changes"] == [dict(identity, before=3, after=0, delta=-3)]
+        assert before(group="target") == targets
         # Regenerating a graph can renumber or split the same call. The
         # target view can still answer whether the number of calls changed.
         split = json.loads(json.dumps(before))
