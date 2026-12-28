@@ -1,0 +1,441 @@
+#!/usr/bin/env python3
+"""Exercise live windows without relying on the clock or a running guest."""
+
+import json
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from hive import FrameWindow, NodeCosts, OriginMap
+from hive.profile import FRAME_SCHEMA, summary
+
+
+def frame(run=1, generation=1, *, size=10, timed=True, name="draw", node=1):
+    def site(file, function, index, count):
+        row = dict(file=file, function=function, id=index, instructions=count,
+                   allocated_bytes=count * 4, allocated_objects=1, calls=1, raises=0,
+                   rethrows=0, errors=0)
+        if timed:
+            row["ns"] = 10 * count
+        return row
+
+    sites = [site("scene.hvb", name, node, size), site("scene.hvb", name, node + 1, 3),
+             site("scene.hvb", "fill", 1, 4), site("sky.hvb", name, 1, 2),
+             site("waves.ny", None, None, 5), site("<vm>", None, None, 1)]
+    fields = set(sites[0]) - {"file", "function", "id"}
+    totals = {k: sum(s[k] for s in sites) for k in fields}
+    return dict(schema=FRAME_SCHEMA, status="completed", exit_code=0, generation=generation,
+                pid=27, run=run, totals=totals, sites=sites, truncated=False,
+                unresolved_graphs=[], timing=timed,
+                untimed_instructions=0 if timed else totals["instructions"],
+                boundary=dict(elapsed_ns=run * 1_000_000, live_bytes=400 + run,
+                              live_objects=5, collections=run % 2))
+
+
+def generator_map(digest, node):
+    bound = Mock(spec=OriginMap)
+    bound.digest = digest
+    point = dict(path="tools/draw.py", helper="pixels", line=23,
+                 via=[dict(path="caller.py", helper="setup", line=57)])
+    bound.locate.side_effect = lambda name, key: (
+        point if name == "draw" and key in (node, node + 1) else None)
+    return bound
+
+
+class MeasuredNodes(unittest.TestCase):
+    def setUp(self):
+        self.bound = generator_map("a" * 64, 1)
+        self.maps = {"scene.hvb": self.bound}
+
+    def receipt(self, run=1, *, size=1, timed=False):
+        raw = frame(run, timed=timed, size=size)
+        raw["graph_digests"] = {"scene.hvb": self.bound.digest}
+        for site, op in zip(raw["sites"], ("binary", "branch", "call", "write")):
+            site["op"] = op
+        return raw
+
+    def test_rank_measured_nodes_only(self):
+        history, costs = FrameWindow(origins=self.maps), NodeCosts(origins=self.maps)
+        for run, size in ((2, 1), (3, 3)):
+            raw = self.receipt(run, size=size)
+            raw["sites"][0].update(operator="+", value="private")
+            raw["sites"].reverse()
+            costs.record(history.record(raw))
+            raw["sites"].clear()
+        row, = history(group="origin")["hotspots"]
+        best = dict(id=2, op="branch", total=6, mean=3)
+        other = dict(id=1, op="binary", operator="+", total=4, mean=2)
+        self.assertEqual(costs.at(row, limit=1),
+                         dict(nodes=[best], total=10, remainder=4, truncated=True))
+        self.assertEqual(costs.at(row),
+                         dict(nodes=[best, other], total=10, remainder=0, truncated=False))
+        # Both the line and the frame count must match the measured interval.
+        for bad in (dict(row, total=9), dict(row, mean=10), dict(row, line=24),
+                    dict(row, function="other"), dict(row, file="other.hvb"), {}, None):
+            with self.assertRaises(ValueError):
+                costs.at(bad)
+        for limit in (True, 0, 129):
+            with self.assertRaises(ValueError):
+                costs.at(row, limit=limit)
+
+    def test_metric_ties_and_zero_work(self):
+        raw = self.receipt(timed=True)
+        # One graph operation did not call anything. Never list it in a calls
+        # ranking, even when the generator emitted it before the actual call.
+        raw["sites"][0]["calls"] = 0
+        raw["totals"]["calls"] -= 1
+        history = FrameWindow(origins=self.maps)
+        history.record(raw)
+        for sort, expected in ((None, [(2, 30), (1, 10)]), ("instructions", [(2, 3), (1, 1)]),
+                               ("objects", [(1, 1), (2, 1)]), ("allocated", [(2, 12), (1, 4)]),
+                               ("calls", [(2, 1)])):
+            costs = NodeCosts(origins=self.maps, sort=sort)
+            costs.record(raw)
+            row, = history(group="origin", sort=sort)["hotspots"]
+            nodes = costs.at(row)["nodes"]
+            self.assertEqual([(n["id"], n["total"]) for n in nodes], expected)
+        for sort in ("peak", "live", "instructions/sec", []):
+            with self.assertRaises(ValueError):
+                NodeCosts(origins=self.maps, sort=sort)
+        with self.assertRaises(ValueError):
+            NodeCosts(origins=self.maps, sort="time").record(self.receipt())
+        with self.assertRaises(ValueError):
+            NodeCosts(origins=None)
+
+    def test_rejects_incomplete_or_changed_receipts_atomically(self):
+        second = generator_map("b" * 64, 1)
+        costs = NodeCosts(origins={"scene.hvb": (self.bound, second)})
+        with self.assertRaises(ValueError):
+            costs.at({})
+        costs.record(self.receipt())
+        for change in (lambda r: r.update(pid=28), lambda r: r.update(generation=2),
+                       lambda r: r.update(run=1), lambda r: r.update(run=3),
+                       lambda r: r.update(truncated=True), lambda r: r.update(status="fault"),
+                       lambda r: r.update(unresolved_graphs=["sky.hvb"]),
+                       lambda r: r["sites"][1].update(id=1),
+                       lambda r: r["sites"][1].update(op="call"),
+                       lambda r: r["sites"][0].update(operator="-"),
+                       lambda r: r["sites"][0].update(operator=True),
+                       lambda r: r["sites"][1].pop("op"),
+                       lambda r: r["totals"].update(allocated_objects=0),
+                       lambda r: r.pop("graph_digests"),
+                       lambda r: r["graph_digests"].update({"scene.hvb": second.digest}),
+                       lambda r: r["graph_digests"].update({"scene.hvb": "c" * 64})):
+            bad = self.receipt(2)
+            change(bad)
+            with self.assertRaises(ValueError):
+                costs.record(bad)
+        with self.assertRaises(ValueError):
+            costs.record(self.receipt(2, timed=True))
+        costs.record(self.receipt(2))
+        row = dict(file="scene.hvb", function="draw", path="tools/draw.py",
+                   helper="pixels", line=23, total=8, mean=4)
+        self.assertEqual(costs.at(row)["total"], 8)
+
+    def test_node_storage_limits(self):
+        costs = NodeCosts(origins=self.maps)
+        with patch("hive.frames._MAX_NAMES", 70):
+            with self.assertRaisesRegex(ValueError, "history limit"):
+                costs.record(self.receipt())
+        with patch("hive.frames._MAX_SITES", 6):
+            # Each frame fits individually. Across the batch, all seven
+            # distinct positive-cost IDs cannot fit in this test budget.
+            self.bound.locate.side_effect = lambda f, k: dict(
+                path="tools/draw.py", helper="pixels", line=23)
+            for run in (1, 2):
+                raw = self.receipt(run)
+                raw["sites"][0]["id"] = run * 2 + 1
+                raw["sites"][1]["id"] = run * 2 + 2
+                costs.record(raw)
+            raw = self.receipt(3)
+            raw["sites"][0]["id"] = 7
+            raw["sites"][1]["id"] = 8
+            with self.assertRaisesRegex(ValueError, "history limit"):
+                costs.record(raw)
+        for run in range(3, 121):
+            costs.record(self.receipt(run))
+        with self.assertRaisesRegex(ValueError, "120"):
+            costs.record(self.receipt(121))
+
+
+class Windows(unittest.TestCase):
+    def test_window_and_budget(self):
+        history = FrameWindow()
+        first = history.record(frame())
+        self.assertEqual(json.loads(json.dumps(first)), frame())
+        self.assertNotIn("boundary", summary(first))
+        for i in range(2, 122):
+            history.record(frame(i, size=i))
+        view = history(budget_ms=120, sort="instructions")
+        self.assertEqual((view["first_run"], view["last_run"], view["frames"]), (2, 121, 120))
+        self.assertEqual(view["metrics"]["elapsed_ns"], dict(
+            mean=61500000, max=121000000, p50=61000000, p95=115000000, p99=120000000))
+        self.assertEqual(view["slowest_run"], 121)
+        self.assertEqual(view["metrics"]["live_bytes"]["max"], 521)
+        self.assertEqual(view["metrics"]["collections"]["mean"], 0.5)
+        self.assertEqual(view["missed"], 1)
+        self.assertEqual(view["missed_unattributed"], 6)
+        self.assertEqual(view["missed_hotspots"][0], dict(
+            file="scene.hvb", function="draw", mean=124, total=124))
+        self.assertEqual(view["unattributed"], 720)
+        self.assertEqual(history(budget_ms=121)["missed_hotspots"], [])
+        self.assertEqual(first()["frames"], 1)
+        self.assertEqual(first()["metric"], "ns")
+        first["sites"].clear()
+        self.assertEqual(first()["hotspots"][0]["total"], 130)
+        files = history(frames=1, group="file", sort="allocated", limit=2)
+        self.assertEqual(files["hotspots"], [dict(file="scene.hvb", mean=512, total=512),
+                                            dict(file="waves.ny", mean=20, total=20)])
+        self.assertEqual((files["truncated"], files["groups"], files["unattributed"]), (True, 3, 4))
+
+    def test_reload(self):
+        history = FrameWindow()
+        history.record(frame(size=9))
+        history.record(frame(2, size=11))
+        current = history.record(frame(generation=2, size=14, node=45))
+        result = current(sort="instructions")
+        self.assertEqual(result["previous"]["frames"], 2)
+        self.assertEqual(result["changes"], [dict(file="scene.hvb", function="draw",
+                                                  before=13, after=17, delta=4)])
+        self.assertEqual(result["mean_delta"]["allocated_bytes"], 16)
+        self.assertNotIn("previous", current(compare=False))
+        history.record(frame(generation=3, name="paint"))
+        changes = history(sort="instructions")["changes"]
+        self.assertEqual([c["delta"] for c in changes], [-17, 13, -2, 2])
+        self.assertEqual(current(sort="instructions"), result)
+        history.record(frame(generation=5))
+        self.assertNotIn("previous", history())
+
+    def test_call_targets(self):
+        history = FrameWindow()
+        for run in (1, 2):
+            raw = frame(run, node=run * 10)
+            for row in raw["sites"]:
+                row["target"] = "shade"
+            measured = history.record(raw)
+        # A target spelling alone cannot distinguish callers, and a target
+        # on a host or VM row cannot establish a graph identity.
+        draw = dict(file="scene.hvb", function="draw", target="shade")
+        view = measured(group="target", budget_ms=1)
+        self.assertEqual((view["metric"], view["group"]), ("calls", "target"))
+        self.assertEqual(view["hotspots"], [
+            dict(draw, total=4, mean=2), dict(draw, function="fill", total=2, mean=1),
+            dict(draw, file="sky.hvb", total=2, mean=1)])
+        self.assertEqual(view["missed_hotspots"][0], dict(draw, total=2, mean=2))
+        self.assertEqual((view["unattributed"], view["missed_unattributed"]), (4, 2))
+        self.assertEqual(view, measured(group="target", sort="calls", budget_ms=1))
+        self.assertTrue(measured(group="target", limit=1)["truncated"])
+        for sort in ("instructions", "time", "allocated"):
+            with self.assertRaisesRegex(ValueError, "calls"):
+                measured(group="target", sort=sort)
+
+        # Regenerate both call sites, switching just one target. Total VM
+        # dispatches are unchanged, even though the per-target means move.
+        edited = frame(generation=2, node=501)
+        for row in edited["sites"][:4]:
+            row["target"] = "shade"
+        edited["sites"][1]["target"] = "paint"
+        history.record(edited)
+        result = history(group="target")
+        self.assertEqual(result["previous"]["frames"], 2)
+        self.assertEqual(result["mean_delta"]["calls"], 0)
+        self.assertEqual(result["changes"], [
+            dict(draw, target="paint", before=0, after=1, delta=1),
+            dict(draw, before=2, after=1, delta=-1)])
+        self.assertEqual(measured(group="target", budget_ms=1), view)
+
+    def test_modes(self):
+        history = FrameWindow()
+        counts = history.record(frame(timed=False))
+        self.assertEqual(counts(budget_ms=0.5)["missed"], 1)
+        self.assertNotIn("ns", counts()["metrics"])
+        self.assertEqual(counts()["metric"], "instructions")
+        self.assertEqual(counts(sort="calls")["hotspots"][0]["total"], 2)
+        targets = counts(group="target")
+        self.assertEqual((targets["hotspots"], targets["unattributed"]), ([], 6))
+        self.assertEqual(counts(sort="errors")["hotspots"], [])
+        with self.assertRaises(ValueError):
+            counts(sort="time")
+        old = frame(2, timed=False)
+        del old["boundary"]
+        old["totals"].pop("calls")
+        for row in old["sites"]:
+            del row["calls"]
+        history.record(old)
+        self.assertNotIn("slowest_run", history(frames=1))
+        with self.assertRaisesRegex(ValueError, "call counts"):
+            history(group="target")
+        for options in ({}, dict(frames=1, budget_ms=20), dict(frames=1, sort="calls")):
+            with self.assertRaises(ValueError):
+                history(**options)
+        history.record(frame(generation=2))
+        with self.assertRaises(ValueError):
+            history(frames=1, sort="instructions")
+        with self.assertRaisesRegex(ValueError, "call counts"):
+            history(frames=1, group="target")
+        self.assertEqual(history(compare=False)["frames"], 1)
+
+    def test_origin_revisions(self):
+        file = "scene.hvb"
+        first, second = generator_map("a" * 64, 1), generator_map("b" * 64, 50)
+        history = FrameWindow(origins={file: (first, second)})
+        for run in (1, 2):
+            raw = frame(run, timed=False)
+            raw["graph_digests"] = {file: first.digest}
+            receipt = history.record(raw)
+        location = dict(file=file, function="draw", path="tools/draw.py", helper="pixels", line=23)
+        view = receipt(group="origin", budget_ms=1)
+        self.assertEqual(view["hotspots"], [dict(location, total=26, mean=13)])
+        self.assertEqual(view["missed_hotspots"], [dict(location, total=13, mean=13)])
+        # One unmapped graph function, another file, Ny and VM instructions.
+        self.assertEqual((view["unattributed"], view["missed_unattributed"]), (24, 12))
+        self.assertNotIn("graph_digests", summary(receipt))
+        self.assertNotIn("caller.py", json.dumps(view))
+        self.assertNotIn("tools/draw.py", json.dumps(receipt))
+        raw["sites"].clear()
+        self.assertEqual(receipt(group="origin", budget_ms=1), view)
+
+        edited = frame(generation=2, size=7, node=50, timed=False)
+        edited["graph_digests"] = {file: second.digest}
+        history.record(edited)
+        comparison = history(group="origin", sort="allocated")
+        self.assertEqual(comparison["changes"], [dict(location, before=52, after=40, delta=-12)])
+        self.assertEqual(comparison["previous"]["frames"], 2)
+        self.assertEqual(history(group="origin", sort="calls")["hotspots"][0]["total"], 2)
+
+    def test_helper_ignores_moved_lines(self):
+        first, second = generator_map("a" * 64, 1), generator_map("b" * 64, 50)
+        history = FrameWindow(origins={"scene.hvb": (first, second)})
+        def moved(name, key):
+            if name == "draw":
+                return dict(path="tools/draw.py", helper="pixels", line=key, via=[])
+        second.locate.side_effect = moved
+        for generation, bound, node in ((1, first, 1), (2, second, 50)):
+            raw = frame(generation=generation, node=node, timed=False)
+            raw["graph_digests"] = {"scene.hvb": bound.digest}
+            history.record(raw)
+        self.assertEqual(history(group="origin")["changed_groups"], 3)
+        view = history(group="helper", budget_ms=0.5)
+        self.assertEqual(view["hotspots"], [dict(file="scene.hvb", function="draw",
+                         path="tools/draw.py", helper="pixels", total=13, mean=13)])
+        self.assertEqual(view["missed_hotspots"], view["hotspots"])
+        self.assertEqual((view["unattributed"], view["changes"]), (12, []))
+
+    def test_origin_validation(self):
+        file = "scene.hvb"
+        bound = generator_map("a" * 64, 1)
+        for invalid in ({file: ()}, {file: (bound, bound)}, {"bad.ny": bound},
+                        {file: generator_map("broken", 1)}, {}):
+            with self.assertRaises(ValueError):
+                FrameWindow(origins=invalid)
+        with self.assertRaises(TypeError):
+            FrameWindow(origins={file: object()})
+        with self.assertRaisesRegex(ValueError, "origins"):
+            FrameWindow().record(frame())(group="origin")
+        for metadata in ({}, {"graph_digests": {file: "b" * 64}}):
+            history = FrameWindow(origins={file: bound})
+            receipt = history.record({**frame(), **metadata})
+            with self.assertRaisesRegex(ValueError, "digest"):
+                receipt(group="origin")
+            for group in ("file", "function", "target"):
+                self.assertEqual(receipt(group=group)["frames"], 1)
+        bound.locate.assert_not_called()
+        # A selected map that has no matching file in the capture is harmless.
+        other = FrameWindow(origins={"other/scene.hvb": bound}).record(frame())
+        self.assertEqual(other(group="origin")["unattributed"], other["totals"]["ns"])
+        # Oversized generator groups must leave the base measurements usable.
+        history = FrameWindow(origins={file: bound})
+        with patch("hive.frames._MAX_GROUPS", 5):
+            measured = history.record(dict(frame(), graph_digests={file: bound.digest}))
+            self.assertEqual(measured()["frames"], 1)
+            with self.assertRaisesRegex(ValueError, "history limit"):
+                measured(group="origin")
+
+    def test_counter_precision(self):
+        history = FrameWindow()
+        history.record(frame(size=2**53))
+        history.record(frame(generation=2, size=2**53 + 1))
+        result = history(sort="instructions")
+        self.assertEqual(result["mean_delta"]["instructions"], 1)
+        self.assertEqual(result["changes"][0]["delta"], 1)
+
+    def test_invalid(self):
+        history = FrameWindow()
+        with self.assertRaises(ValueError):
+            history()
+        history.record(frame())
+        for options in (dict(frames=True), dict(frames=121), dict(frames=0), dict(limit=False),
+                        dict(limit=129), dict(budget_ms=float("nan")), dict(budget_ms=-2),
+                        dict(budget_ms=True), dict(group="node"), dict(sort="live"), dict(compare=1)):
+            with self.assertRaises(ValueError):
+                history(**options)
+        for overrides in (dict(schema="nil.profile.v1"), dict(pid=28), dict(run=1), dict(run=3),
+                          dict(generation=0), dict(pid=True)):
+            with self.assertRaises(ValueError):
+                history.record({**frame(2), **overrides})
+        history.record(frame(generation=2))
+        with self.assertRaises(ValueError):
+            history.record(frame(2))
+        for change in (lambda x: x.update(truncated=True), lambda x: x.update(site_count=4),
+                       lambda x: x.update(unresolved_graphs=["scene.hvb"]),
+                       lambda x: x["sites"][1].update(id=1),
+                       lambda x: x["boundary"].pop("collections"),
+                       lambda x: x["totals"].update(allocated_bytes=10),
+                       lambda x: x["sites"][1].update(raises=False)):
+            history = FrameWindow()
+            raw = frame()
+            change(raw)
+            invalid = history.record(raw)
+            self.assertEqual(invalid, raw)
+            history.record(frame(2))
+            with self.assertRaises(ValueError):
+                history()
+            self.assertEqual(history(frames=1)["last_run"], 2)
+
+    def test_memory_limits(self):
+        history = FrameWindow()
+        with patch("hive.frames._MAX_GROUPS", 8):
+            history.record(frame())
+            history.record(frame(2))
+            self.assertEqual(history()["frames"], 1)
+        with patch("hive.frames._MAX_NAMES", 10):
+            history.record(frame(3))
+            with self.assertRaises(ValueError):
+                history(frames=1)
+        with patch("hive.frames._MAX_SITES", 5):
+            with self.assertRaises(ValueError):
+                history.record(frame(4))(frames=1)
+        invalid = frame(5)
+        invalid["sites"][-1]["calls"] = 2
+        invalid["sites"][0]["calls"] = 0
+        with self.assertRaises(ValueError):
+            history.record(invalid)(frames=1)
+        self.assertEqual(history.record(frame(6))(frames=1)["last_run"], 6)
+
+    def test_target_limits(self):
+        # Five function groups fit twice. One extra target in each frame
+        # forces eviction, even when two graph sites share that target.
+        history = FrameWindow()
+        with patch("hive.frames._MAX_GROUPS", 10):
+            for run in (1, 2):
+                raw = frame(run)
+                for row in raw["sites"][:2]:
+                    row["target"] = "shade"
+                history.record(raw)
+            self.assertEqual(history(group="target")["frames"], 1)
+        with patch("hive.frames._MAX_NAMES", 128):
+            raw = frame(3)
+            raw["sites"][0]["target"] = "é" * 40
+            with self.assertRaisesRegex(ValueError, "history limit"):
+                history.record(raw)(frames=1, group="target")
+            raw["run"] = 4
+            raw["sites"][0]["calls"] = 0
+            raw["totals"]["calls"] -= 1
+            untaken = history.record(raw)(frames=1, group="target")
+            self.assertEqual((untaken["groups"], untaken["unattributed"]), (0, 5))
+
+
+if __name__ == "__main__":
+    unittest.main()

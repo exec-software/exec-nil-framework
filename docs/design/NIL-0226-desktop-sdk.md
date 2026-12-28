@@ -35,6 +35,19 @@ the SDK archive layout unchanged. Verify the Linux durable file evidence
 including both versioned lock cases, and keep the other platform inventories
 separate.
 
+The desktop runtime and Hivemind live profiling change two shared
+components. Pin combined compiler and interpreter commits so live frame
+metrics and the desktop API set remain available together. Verify both
+families of tests before updating the SDK.
+
+The detached-process fixture publishes its complete PID record with a
+same-directory rename. The VM can end a child immediately after seeing
+the marker. Writing directly to the marker let it end the child before
+the JSON was complete. A temporary file adds one rename per launch and
+keeps the original process lifetime checks and deadlines intact. Set the
+shared log fixture to mode `0755` explicitly so even a restrictive umask
+exercises the expected refusal of a non-private log directory.
+
 ## Tradeoffs
 
 A desktop SDK takes additional dependencies and more verification time.
@@ -66,6 +79,10 @@ python3 -B -m unittest discover -s tests -p 'test_nilf_*.py'
 ./djinn setup
 ./djinn package --offline --all-units
 ```
+
+Run the detached launch checks repeatedly with
+`ctest --test-dir build -R '^process[.]logged-detached-contract$' --repeat until-fail:3`.
+Verify live profiling with `ctest --test-dir build -R '^hive[.]'`.
 
 The ASCII case test exercises every nonzero byte with both interpreter
 encodings, bundles and enabled LLVM routes. The separate standard library

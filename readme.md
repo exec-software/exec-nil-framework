@@ -6,7 +6,7 @@ all three share one type system and one semantic core, and can run on the NIL
 virtual machine or compile to native code through LLVM.
 
 [Build the SDK](#build-the-sdk) · [Ny reference](ny/README.md) ·
-[Matrix guide](matrix/MATRIX-GUIDE.md) · [Hivemind](https://github.com/exec-software/exec-nilf-hive/blob/d4261fc7f9f37e7ab09f2349162d14fdc96bc6a0/README.md) ·
+[Matrix guide](matrix/MATRIX-GUIDE.md) · [Hivemind](https://github.com/exec-software/exec-nilf-hive/blob/9348b41e96dc330bb97cf83a9477369b094004c0/README.md) ·
 [Standard library](docs/standard-library/index.md) ·
 [Developer tools](docs/tools/index.md) ·
 [Support Execute Software on Ko-fi](https://ko-fi.com/execsoftware)
@@ -57,10 +57,24 @@ directly, and Ny and Matrix can embed a graph with
 
 The SDK exposes graph functions and tests, checked edits to individual input
 edges, typed state that survives an edit, and live inspection by node ID,
-including a [node profiler](https://github.com/exec-software/exec-nilf-hive/blob/d4261fc7f9f37e7ab09f2349162d14fdc96bc6a0/README.md#profile-graph-nodes) that ranks
-time, calls, logical allocations and faults. See the
-[Hivemind guide](https://github.com/exec-software/exec-nilf-hive/blob/d4261fc7f9f37e7ab09f2349162d14fdc96bc6a0/README.md) and the
-[NIL binding example](https://github.com/exec-software/exec-nilf-hive/blob/d4261fc7f9f37e7ab09f2349162d14fdc96bc6a0/samples/nil_interop/README.md), which shows a
+including a [node profiler](https://github.com/exec-software/exec-nilf-hive/blob/9348b41e96dc330bb97cf83a9477369b094004c0/README.md#profile-graph-nodes) that ranks
+time, calls, logical allocations and faults. Use `nilprofile --by-function`
+to compare regenerated functions and `python3 -m hive FILE FUNCTION --find-int N`
+to find a constant's current IDs. Use `@fn(defer=True)` for forward helpers
+and `writer` for checked records in shared arrays. In a profiled live VM,
+`vm.profile(frames=120, group="function", budget_ms=16.67)` reports
+percentiles, heap readings, missed frames and changes since the last
+accepted edit. Inspect `python3 -m hive FILE FUNCTION --eager-calls`
+for calls evaluated before a selection. Use `condition.choose(yes_fn, no_fn)`
+when only the chosen arm should run, then compare measured calls with
+`vm.profile(group="target")`. For generated graphs, use `trace_origins`
+and `--origins MAP` to follow a node back to its builder. Compare costs
+by generator line or helper with `group="origin"` or `group="helper"`.
+Use `NodeCosts` to rank the operations that contributed to a hot line.
+Use `@fn(share_literals=True)` to reuse visible integer and Boolean
+operands while keeping explicit tuning points independent. See the
+[Hivemind guide](https://github.com/exec-software/exec-nilf-hive/blob/9348b41e96dc330bb97cf83a9477369b094004c0/README.md) and the
+[NIL binding example](https://github.com/exec-software/exec-nilf-hive/blob/9348b41e96dc330bb97cf83a9477369b094004c0/samples/nil_interop/README.md), which shows a
 handwritten NIL program calling a graph that calls back into NIL.
 
 Live profiling requires a POSIX host.

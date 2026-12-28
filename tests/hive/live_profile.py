@@ -10,7 +10,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / "scripts")]
-from hive import LiveBuffer, LiveError
+from hive import FrameWindow, LiveBuffer, LiveError, NodeCosts, Source, fn, owned, show, trace_origins, unit
 from hive.profile import _Frame, _Sources, call_targets, compare, rank, read, save, summary
 from hive_sdk import write_hive_zip
 from live import cooperative
@@ -36,13 +36,25 @@ def transport():
 
     old = decode(chunk, end)
     assert "calls" not in old["totals"] and "calls" not in old["sites"][0]
+    assert "boundary" not in old
     assert rank(old)["sort"] == "time"
     assert rank(old, sort="instructions")["totals"]["instructions"] == 2
     untimed = dict(chunk, rows=[[0, 0, 2, 0, 0, 0, 0]])
     counts_end = dict(end, timing=False, untimed_instructions=2)
-    check_counts_only(old, decode(untimed, counts_end))
+    old_counts = decode(untimed, counts_end)
+    check_counts_only(old, old_counts)
+    assert "boundary" not in old_counts
+    # A counts-only VM can measure elapsed time once per frame, even though
+    # the instruction rows must still carry zeroes in their timing column.
+    boundary = dict(elapsed_ns=123, live_bytes=4, live_objects=1, collections=0)
+    assert decode(untimed, dict(counts_end, **boundary))["boundary"] == boundary
+    for key in boundary:
+        partial = dict(end, **boundary)
+        del partial[key]
+        with raises(ValueError):
+            decode(chunk, partial)
     with raises(ValueError):
-        decode(chunk, counts_end)  # A counts-only frame cannot contain elapsed time.
+        decode(chunk, counts_end)
     with raises(ValueError):
         decode(untimed, dict(counts_end, untimed_instructions=1))
 
@@ -62,6 +74,11 @@ def frame(vm, receipt):
     assert report["schema"] == "nil.frame-profile.v1" and not report["truncated"]
     for key in ("pid", "generation", "run"):
         assert report[key] == receipt[key] == getattr(vm, key)
+    boundary = report["boundary"]
+    assert set(boundary) == {"elapsed_ns", "live_bytes", "live_objects", "collections"}
+    assert all(type(n) is int and n >= 0 for n in boundary.values())
+    assert boundary["elapsed_ns"] >= report["totals"]["ns"]
+    assert boundary.keys().isdisjoint(report["totals"])
     assert "activity-must-stay-private" not in json.dumps(report)
     for field in ("instructions", "calls", "ns", "allocated_bytes", "allocated_objects",
                   "raises", "rethrows", "errors"):
@@ -118,6 +135,8 @@ def normal(sdk):
     with LiveBuffer(name, {name: pure()}, sdk=sdk, stdout=subprocess.DEVNULL) as live:
         live.wait(timeout=TIMEOUT)
         assert live.vm.profile is None
+        with raises(RuntimeError):
+            live.vm.profile_frames()
 
     with LiveBuffer(name, {name: typed()}, sdk=sdk, profile=True, stdout=subprocess.DEVNULL) as live:
         vm = live.vm
@@ -128,6 +147,14 @@ def normal(sdk):
         counted_frame(vm, vm.rerun(timeout=TIMEOUT), 3)
         repeated = vm.profile
         assert (vm.generation, vm.run) == (1, 2)
+        history = vm.profile(budget_ms=1)
+        assert history == vm.profile_frames(budget_ms=1)
+        assert (history["first_run"], history["last_run"], history["frames"]) == (1, 2, 2)
+        elapsed = [report["boundary"]["elapsed_ns"] for report in (original, repeated)]
+        assert history["metrics"]["elapsed_ns"]["max"] == max(elapsed) > 0
+        assert history["missed"] == sum(n > 1_000_000 for n in elapsed)
+        assert vm.profile(frames=1)["first_run"] == 2
+        assert original()["frames"] == 1
 
         # A wider integer shifts subsequent debug positions while preserving IDs.
         candidate = live.source(name).edit("main", {4: 65})
@@ -136,13 +163,23 @@ def normal(sdk):
         assert changed["line"] > first["line"]
         assert (vm.generation, vm.run) == (2, 1)
         comparison(sdk, original, vm.profile)
+        window = vm.profile(sort="allocated")
+        assert (window["frames"], window["previous"]["frames"]) == (1, 2)
+        assert window["mean_delta"]["allocated_bytes"] == 992
+        change, = window["changes"]
+        assert (change["function"], change["before"], change["after"]) == ("main", 56, 1048)
         accepted = json.dumps(vm.profile, sort_keys=True)
         with raises(LiveError):
             live.push(name, b"\xff", timeout=TIMEOUT)
         assert json.dumps(vm.profile, sort_keys=True) == accepted
+        assert vm.profile(sort="allocated") == window
         restored = counted_frame(vm, live.restore(1, timeout=TIMEOUT), 3)
         assert restored["line"] == first["line"]
         assert (vm.pid, vm.generation, vm.run) == (original["pid"], 3, 1)
+        restored_window = vm.profile(sort="allocated")
+        assert restored_window["previous"]["generation"] == 2
+        assert restored_window["mean_delta"]["allocated_bytes"] == -992
+        assert repeated(budget_ms=1) == history
         assert json.dumps(original, sort_keys=True) == frozen
 
     # Compare corresponding windows. The cold VM entry can add an
@@ -158,6 +195,11 @@ def normal(sdk):
         live.push(name, candidate, timeout=TIMEOUT)
         assert (vm.pid, vm.generation, vm.run) == (first["pid"], 2, 1)
         check_counts_only(edited, vm.profile)
+        counts = vm.profile(budget_ms=1)
+        assert counts["metric"] == "instructions" and "ns" not in counts["metrics"]
+        assert counts["metrics"]["elapsed_ns"]["max"] == vm.profile["boundary"]["elapsed_ns"] > 0
+        assert counts["mean_delta"]["allocated_bytes"] == 992
+        assert counts["mean_delta"]["errors"] == 124
         assert compare(repeated, vm.profile, sort="errors")["delta"] == 124
         exported = summary(vm.profile)
         assert exported["timing"] is False and exported["totals"] == vm.profile["totals"]
@@ -170,9 +212,14 @@ def calls(sdk):
                     stdout=subprocess.DEVNULL) as live:
         vm = live.vm
         # Warm runs avoid counting the VM's synthetic entry in only one frame.
-        frame(vm, live.wait(timeout=TIMEOUT))
+        cold = frame(vm, live.wait(timeout=TIMEOUT))
         before = frame(vm, vm.rerun(timeout=TIMEOUT))
         check_calls(rank(before, sort="calls", function="main"), 3)
+        identity = dict(file=name, function="main", target="accept")
+        targets = vm.profile(group="target")
+        assert targets["hotspots"] == [dict(identity, total=6, mean=3)]
+        assert targets["unattributed"] == cold["totals"]["calls"] + before["totals"]["calls"] - 6
+        assert vm.run == 2
         # Change only the threshold. The call still exists at node 9, but
         # none of the five loop iterations should execute it after this edit.
         candidate = live.source(name).edit("main", {1: 0})
@@ -181,6 +228,10 @@ def calls(sdk):
         assert (after["pid"], after["generation"]) == (before["pid"], before["generation"] + 1)
         check_calls(rank(after, sort="calls", function="main"), 0)
         check_call_diff(compare(before, after, sort="calls"))
+        edited = vm.profile(group="target")
+        assert edited["hotspots"] == [] and edited["unattributed"] == after["totals"]["calls"]
+        assert edited["changes"] == [dict(identity, before=3, after=0, delta=-3)]
+        assert before(group="target") == targets
         # Regenerating a graph can renumber or split the same call. The
         # target view can still answer whether the number of calls changed.
         split = json.loads(json.dumps(before))
@@ -223,6 +274,12 @@ def suspended(sdk):
         assert third["totals"]["allocated_bytes"] == 0
         assert vm.probe["values"]["3"] == 53
         assert (vm.pid, vm.generation, vm.run) == (first["pid"], 2, 1)
+        for report in (first, second, third):
+            boundary = report["boundary"]
+            assert (boundary["live_bytes"], boundary["live_objects"]) == (4, 1)
+        window = vm.profile(sort="allocated")
+        assert window["mean_delta"]["live_bytes"] == 0
+        assert window["mean_delta"]["allocated_bytes"] == -2
 
 
 def growth(sdk):
@@ -243,6 +300,97 @@ end fn
             assert (site["allocated_bytes"], site["allocated_objects"]) == (4, 0)
 
 
+def origins(sdk):
+    name = "scene.hvb"
+    assembler = sdk / "nilassembler"
+
+    def pixels(count):
+        return owned("i32", count)
+
+    def build(count):
+        with trace_origins(root=Path(__file__).parent) as trace:
+            @fn
+            def main():
+                data = pixels(count)
+                show(data[0])
+                return 0
+
+            path = sdk.parent / name
+            path.write_bytes(unit(main))
+        source = Source(path, assembler=assembler)
+        return bytes(source), trace.bind(source)
+
+    initial, small = build(1)
+    changed, large = build(5)
+    unknown, _ = build(3)
+    maps = {name: (small, large)}
+    spot = dict(file=name, function="main", path=Path(__file__).name,
+                helper="pixels", line=pixels.__code__.co_firstlineno + 1)
+    with raises(ValueError):
+        LiveBuffer(name, {name: initial}, sdk=sdk, origins=maps)
+    with LiveBuffer(name, {name: initial}, sdk=sdk, profile="counts", origins=maps,
+                    stdout=subprocess.DEVNULL) as live:
+        vm = live.vm
+        live.wait(timeout=TIMEOUT)
+        assert vm.profile["graph_digests"] == {name: small.digest}
+        assert "graph_digests" not in summary(vm.profile)
+        saved = sdk.parent / "generator.json"
+        save(saved, vm.profile)
+        assert "pixels" not in saved.read_text()
+        costs = NodeCosts(origins=maps, sort="allocated")
+        costs.record(read(saved))
+        vm.rerun(timeout=TIMEOUT)
+        costs.record(vm.profile)
+        before = vm.profile(group="origin", sort="allocated")
+        assert before["hotspots"] == [dict(spot, total=8, mean=4)]
+        detail = costs.at(before["hotspots"][0])
+        node, = detail["nodes"]
+        assert (node["op"], node["total"], node["mean"], detail["remainder"]) == ("owned", 8, 4, 0)
+        assert small.locate("main", node["id"])["line"] == spot["line"]
+        live.push(name, changed, timeout=TIMEOUT)
+        with raises(ValueError):
+            costs.record(vm.profile)
+        assert costs.at(before["hotspots"][0]) == detail
+        assert vm.profile["graph_digests"] == {name: large.digest}
+        after = vm.profile(group="origin", sort="allocated")
+        assert after["changes"] == [dict(spot, before=4, after=20, delta=16)]
+        assert after["previous"]["frames"] == 2
+
+        live.push(name, unknown, timeout=TIMEOUT)
+        with raises(ValueError):
+            vm.profile(group="origin")
+        assert vm.profile(sort="allocated")["mean_delta"]["allocated_bytes"] == -8
+        live.restore(1, timeout=TIMEOUT)
+        # A stale preceding generation only matters when comparison is requested.
+        with raises(ValueError):
+            vm.profile(group="origin")
+        restored = vm.profile(group="origin", sort="allocated", compare=False)
+        assert restored["hotspots"] == [dict(spot, total=4, mean=4)]
+        assert (vm.generation, vm.run) == (4, 1)
+
+    replay = FrameWindow(origins={name: small}).record(read(saved))
+    assert replay(group="origin", sort="allocated")["hotspots"] == [dict(spot, total=4, mean=4)]
+
+    # A project path and a library path can share a display name. Neither
+    # digest can safely identify every row if the two graphs differ.
+    project, library = sdk.parent / "project", sdk.parent / "library"
+    local, external = project / "nilstd" / name, library / name
+    local.parent.mkdir(parents=True)
+    library.mkdir()
+    local.write_bytes(initial)
+    external.write_bytes(changed)
+    sources = _Sources(project / "main.ny", assembler, library, None,
+                       digests={local: small.digest, external: large.digest})
+    for path in (local, external):
+        assert sources.location(str(path), 0)["file"] == "nilstd/" + name
+    identity = dict(pid=1, generation=1, run=1)
+    capture = _Frame(sources, identity)
+    capture.consume(dict(identity, event="profile_chunk", file=str(local),
+                         rows=[[0, 100, 2, 0, 0, 0, 0]]))
+    capture.consume(dict(identity, event="profile_end", untimed_instructions=0, truncated=False))
+    assert not capture.finish(identity).get("graph_digests")
+
+
 def main():
     parser = argparse.ArgumentParser()
     tools = ("compiler", "assembler", "interpreter")
@@ -261,6 +409,7 @@ def main():
         calls(sdk)
         suspended(sdk)
         growth(sdk)
+        origins(sdk)
 
 
 if __name__ == "__main__":

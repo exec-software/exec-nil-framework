@@ -60,7 +60,11 @@ def fixture(workspace):
         "        Path('other-group-finished').touch()\n"
         "        sys.exit(0)\n"
         "    while not Path('other-group-ready').is_file(): time.sleep(.01)\n"
-        "Path('ready').write_text(json.dumps(dict(pid=os.getpid(), child=child, payload=payload)))\n"
+        # The VM can terminate an abandoned child as soon as ready appears.
+        # Publish the complete PID record before making that signal visible.
+        "pending = Path('ready.pending')\n"
+        "pending.write_text(json.dumps(dict(pid=os.getpid(), child=child, payload=payload)))\n"
+        "pending.replace('ready')\n"
         "if mode == 'early-descendant': sys.exit(19)\n"
         "deadline = time.monotonic() + (80 if mode == 'expire' else 8)\n"
         "while time.monotonic() < deadline and not Path('release').exists(): time.sleep(.02)\n"
@@ -113,6 +117,7 @@ def verify(interpreter, compiled, workspace, *, check_expiry):
     symlink_root.symlink_to(log_root, target_is_directory=True)
     public_root = workspace.parent / "shared logs"
     public_root.mkdir(mode=0o755)
+    public_root.chmod(0o755)  # A restrictive umask would make this rejection fixture private.
     stale_root = workspace.parent / "replaced logs"
     stale_root.mkdir(mode=0o700)
     before = identity(stale_root)
