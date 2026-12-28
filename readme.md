@@ -198,6 +198,16 @@ For example, `nilcompiler --analyze --cfg-target=macos/arm64 main.ny`
 checks the Apple Silicon branch from another host. See the
 [tool guide](docs/tools/index.md#source-targets) for feature flags and output limits.
 
+## Interactive Matrix
+
+Run `nilcompiler --matrix-shell` to keep immutable bindings between
+submissions. Enter `value amount is 40` and then `amount plus 2`.
+The second result is `42`. Use `:quit` to end the session.
+
+For a script or an editor, the [submission commands](docs/tools/matrix-submissions.md)
+accept Matrix source or a structured NILData request and return JSON.
+The hosted evaluator accepts pure expressions and local bindings.
+
 ## Language and library behavior
 
 - A [bundled program](docs/design/NIL-0051-bundle-entry.md) needs exactly one

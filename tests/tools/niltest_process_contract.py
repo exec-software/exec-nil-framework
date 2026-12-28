@@ -241,13 +241,18 @@ sys.exit(case.get("exit", 77))
             compilations = [json.loads(line) for line in log.read_text().splitlines()]
             assert sum("--test" in command for command in compilations) == 2
 
-            configure({"slow": {"action": "timeout-descendant", "pidFile": "timeout.pid", "childFile": "timeout-child.pid"}, "after-timeout": {}})
-            # The deadline includes process/launcher startup, which is much
-            # slower on Windows. Both values remain far below the 60s sleep.
-            document = run("--timeout", "2" if os.name == "nt" else "0.15", "--jobs", "1", status=1)
+            configure({
+                "slow": {"action": "timeout-descendant", "pidFile": "timeout.pid", "childFile": "timeout-child.pid"},
+                "after-timeout": {"stdout": "next case ran\n"},
+            })
+            # Each deadline includes Python startup, which can exceed 150 ms
+            # under parallel builds. The first case sleeps for 60 seconds.
+            document = run("--timeout", "2.0", "--jobs", "1", status=1)
             cases = {case["id"]: case for case in document["tests"]}
-            assert cases["slow"]["status"] == "timeout" and cases["slow"]["timedOut"]
-            assert cases["after-timeout"]["status"] == "passed"
+            slow, following = cases["slow"], cases["after-timeout"]
+            assert slow["status"] == "timeout" and slow["timedOut"], slow
+            assert following["status"] == "passed" and not following["timedOut"], following
+            assert following["exitCode"] == 77 and following["stdout"] == "next case ran\n", following
             assert_stopped(wait_pid("timeout.pid"))
             assert_stopped(wait_pid("timeout-child.pid"))
 

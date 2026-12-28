@@ -51,7 +51,10 @@ def main():
         root = pathlib.Path(directory)
         (root / 'picture.png').write_bytes(png(4, 3))
         reading, writing = os.pipe()
-        display = subprocess.Popen([server, '-displayfd', str(writing), '-screen', '0', '800x600x24', '-nolisten', 'tcp'],
+        # Closing the only game window disconnects the last X client. Keep the
+        # server ready for the immediate reopen and the later route processes.
+        display = subprocess.Popen([server, '-displayfd', str(writing), '-noreset',
+                                    '-screen', '0', '800x600x24', '-nolisten', 'tcp'],
                                    pass_fds=[writing], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         os.close(writing)
         try:

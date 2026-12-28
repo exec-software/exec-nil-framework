@@ -42,7 +42,11 @@ def tree_entries(repo, rev):
         if line.strip():
             meta, name = line.split("\t", 1)
             mode, _, oid = meta.split()
-            (links if mode == "160000" else out)[name] = oid
+            if mode == "160000":
+                links[name] = oid
+            else:
+                # A script can keep its exact blob and still stop working.
+                out[name] = (mode, oid)
     return out, links
 
 
@@ -153,12 +157,13 @@ def main():
                 rev = "HEAD"
             held, _ = tree_entries(clone, rev)
 
-        for path, digest in projected.items():
+        for path, entry in projected.items():
             rel = path[len(upath) + 1:]
             if rel not in held:
                 missing.append(path)
-            elif held[rel] != digest:
-                drifted.append(path)
+            elif held[rel] != entry:
+                detail = f" (mode {entry[0]} -> {held[rel][0]})" if entry[0] != held[rel][0] else ""
+                drifted.append(path + detail)
 
     print(f"units checked: {len(units) if not args.only else 1}"
           f"   comparing: {'pinned commit' if args.pinned else 'unit branch'}")
