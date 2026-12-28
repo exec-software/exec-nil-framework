@@ -4305,6 +4305,15 @@ if(BUILD_TESTING)
             --compiler-arg=${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src
         )
         add_ny_route_test(
+            ny.routes.ascii-case
+            --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/ascii-case.ny"
+            --expected-stdout "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/ascii-case.stdout"
+            --expected-exit 0
+            --routes all
+            --compiler-arg=--sdk-path
+            --compiler-arg=${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src
+        )
+        add_ny_route_test(
             ny.routes.file-stream-runtime
             --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/file-stream-runtime.ny"
             --expected-stdout "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/file-stream-runtime.stdout"

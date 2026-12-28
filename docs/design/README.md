@@ -112,7 +112,7 @@ not assigned architecture identifiers.
 | NIL-0221 | [Inspect workspace modules without running them](https://github.com/exec-software/exec-nilf-interpreter/blob/ac6150033ccb3d4bdd4234a76683d8c38eb1f8c2/docs/design/NIL-0221-inspect-workspace-modules.md) | nilinterpreter component |
 | NIL-0222 | [Link the configured YAML library into native programs](https://github.com/exec-software/exec-nilf-linker/blob/e70f3e68d63590109767b5bfd450add106d94682/docs/design/NIL-0222-link-native-yaml-dependency.md) | nillinker component |
 | NIL-0223 | [Honor strict array bounds on DAP launch](https://github.com/exec-software/exec-nilf-debugger/blob/047ff7900c16b2e749cf8030ac7ce88e53d78d0b/docs/design/NIL-0223-honor-strict-bounds-on-dap-launch.md) | nildebugger component |
-| NIL-0224 | [Bounded desktop operations in the standard library](https://github.com/exec-software/exec-nilf-std/blob/47ac224359fa2e9e5c3ac89779c9483549534fc8/docs/design/NIL-0224-desktop-library.md) | nilstd component |
+| NIL-0224 | [Bounded desktop operations in the standard library](https://github.com/exec-software/exec-nilf-std/blob/1c8151bed149cf11e7ac56447f5af26d345a5f48/docs/design/NIL-0224-desktop-library.md) | nilstd component |
 | NIL-0225 | [Guarded project and standalone builds](https://github.com/exec-software/exec-nilf-build/blob/d8f274bc2f6486a8286fe09cc3091187e85eb774/docs/design/NIL-0225-guarded-project-builds.md) | nilbuild component |
 | NIL-0226 | [Build a consistent Linux desktop SDK](NIL-0226-desktop-sdk.md) | Runtime, source packages and application verification |
 

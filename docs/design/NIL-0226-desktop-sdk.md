@@ -61,10 +61,16 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
 cmake --build build --parallel 4
 ctest --test-dir build --output-on-failure
 python3 -B nilstd/tests/desktop/run.py build/bin
+ctest --test-dir build --output-on-failure -R '^ny.routes.ascii-case$'
 python3 -B -m unittest discover -s tests -p 'test_nilf_*.py'
 ./djinn setup
 ./djinn package --offline --all-units
 ```
+
+The ASCII case test exercises every nonzero byte with both interpreter
+encodings, bundles and enabled LLVM routes. The separate standard library
+fixture checks embedded zero on the interpreter. Shared HTTP header scans
+rely on the same byte ordering and unchanged non-ASCII bytes on each route.
 
 Repeat the VM tests in a separate build with LLVM disabled and default
 feature switches. Verify the Web suite against the tools and source library

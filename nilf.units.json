@@ -88,7 +88,7 @@
   "nilstd": {
     "repository": "exec-nilf-std",
     "version": "v1-rc.1",
-    "commit": "47ac224359fa2e9e5c3ac89779c9483549534fc8"
+    "commit": "1c8151bed149cf11e7ac56447f5af26d345a5f48"
   },
   "niltest": {
     "repository": "exec-nilf-test",
