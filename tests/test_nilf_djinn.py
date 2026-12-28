@@ -40,8 +40,6 @@ exit "${DRIVER_STATUS:-0}"
         self.pin = git(self.kit, "rev-parse", "HEAD")
         self.calls = self.home / "calls"
         self.output = self.root / ".execute/djinn-void"
-        self.root_canon = self.root / "djinn.nilf.nildata"
-        self.root_canon.write_text(f'units is an array\n  item is "{MOUNT}"\nend array\n')
         os.environ["DJINN_KIT"] = str(self.kit)
         os.environ["XDG_CACHE_HOME"] = str(self.home / "cache")
         for key in ("NIL_SDK_DIR", "NY_SDK_DIR", "NIL_BUILD_DIR", "NY_BUILD_DIR", "DRIVER_STATUS"):

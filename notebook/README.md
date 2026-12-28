@@ -11,6 +11,8 @@ and explicit about evidence, uncertainty, and implementation status.
 
 ## Contents
 
+- [Verifying a source-unit migration](2026-12-28-source-units.md)
+  covers pinned checkouts, installed SDK checks and consumer results.
 - [Source targets, inferred variants and imports](2026-12-27-portable-compiler.md)
   records the regression cases, fixes and remaining portability boundaries.
 

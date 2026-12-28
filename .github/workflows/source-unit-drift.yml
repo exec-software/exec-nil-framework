@@ -11,6 +11,7 @@ name: Source unit drift
     paths: &unit_paths
       - .gitmodules
       - nilf.units.json
+      - djinn.nilf.nildata
       - nilf.projection.json
       - scripts/nilf_units.py
       - scripts/check_unit_drift.py

@@ -64,7 +64,39 @@ def read_file(root: Path, path: str) -> str:
     return source.read_text(encoding="utf-8")
 
 
-def validate_pins(inventory: str, modules: str, links: dict[str, str]) -> dict:
+def project_fields(canon: str, name: str):
+    """Walk the simple project declarations used during bootstrap, before Djinn is available."""
+    lines = [line.strip() for line in canon.splitlines() if line.strip()]
+    if lines[:2] != ["nildata 1", "object"] or lines[-1:] != ["end object"]:
+        raise ValueError(f"Invalid Djinn project for {name}")
+    stack = []
+    for line in lines[2:-1]:
+        if line in ("end object", "end array"):
+            if not stack or not stack.pop().endswith(" is an " + line.split()[-1]):
+                raise ValueError(f"Invalid Djinn nesting for {name}")
+        else:
+            yield tuple(stack), line
+            if line.endswith((" is an array", " is an object")):
+                stack.append(line)
+    if stack:
+        raise ValueError(f"Unclosed Djinn field for {name}")
+
+
+def validate_mounts(canon: str) -> None:
+    """Only the root project's direct build.units list selects component inputs."""
+    build = "build is an object"
+    units = "units is an array"
+    fields = list(project_fields(canon, "djinn.nilf.nildata"))
+    builds = [line for path, line in fields if not path and line.startswith("build ")]
+    lists = [line for path, line in fields if path == (build,) and line.startswith("units ")]
+    items = [line for path, line in fields if path == (build, units)]
+    expected = [f'item is "{mount}"' for mount in UNITS]
+    if builds != [build] or lists != [units] or sorted(items) != sorted(expected):
+        raise ValueError("Review djinn.nilf.nildata against the NIL unit list")
+
+
+def validate_pins(inventory: str, modules: str, links: dict[str, str], project: str) -> dict:
+    validate_mounts(project)
     if modules != declaration():
         raise ValueError("Review .gitmodules against the public NIL unit registry")
 
@@ -107,7 +139,8 @@ def pins(root: Path) -> dict:
             raise ValueError("Resolve index conflicts before selecting packages")
         if mode == "160000":
             links[path] = commit
-    return validate_pins(read_file(root, "nilf.units.json"), read_file(root, ".gitmodules"), links)
+    return validate_pins(read_file(root, "nilf.units.json"), read_file(root, ".gitmodules"),
+                         links, read_file(root, "djinn.nilf.nildata"))
 
 
 def verify_unit(child: Path, entry: dict) -> None:
@@ -129,22 +162,7 @@ def verify_unit(child: Path, entry: dict) -> None:
     canon = read_file(child, f"djinn.{project}.nildata")
     # Only the direct fields of the project define its identity. Djinn
     # checks the complete document before checking or packaging sources.
-    lines = [line.strip() for line in canon.splitlines() if line.strip()]
-    if lines[:2] != ["nildata 1", "object"] or lines[-1:] != ["end object"]:
-        raise ValueError(f"Invalid Djinn project for {name}")
-    stack = []
-    direct = []
-    for line in lines[2:-1]:
-        if line in ("end object", "end array"):
-            if not stack or stack.pop() != line:
-                raise ValueError(f"Invalid Djinn nesting for {name}")
-        else:
-            if not stack:
-                direct.append(line)
-            if line.endswith((" is an array", " is an object")):
-                stack.append("end " + line.split()[-1])
-    if stack:
-        raise ValueError(f"Unclosed Djinn field for {name}")
+    direct = [line for path, line in project_fields(canon, name) if not path]
     for key, value in (("schema", "djinn.project.v1"), ("name", project), ("version", version)):
         fields = [line for line in direct if line.startswith(key + " ")]
         if fields != [f'{key} is "{value}"']:

@@ -1,5 +1,14 @@
 cmake_minimum_required(VERSION 3.20)
 
+option(NIL_BUILD_EXPERIMENTAL_TOOLS
+       "Build experimental schema-extractor and agent tools"
+       ON)
+
+# A non-recursive clone has empty component directories. Diagnose them
+# together without fetching dependencies or requiring Git at configure time.
+include(cmake/NilSourceUnits.cmake)
+nil_check_source_units("${CMAKE_CURRENT_SOURCE_DIR}")
+
 include(cmake/NilVersion.cmake)
 project(NILFramework
     VERSION "${NIL_VERSION_NUMERIC}"
@@ -11,9 +20,6 @@ include(GNUInstallDirs)
 include(CTest)
 
 option(NIL_ENABLE_LLVM "Enable the optional LLVM native backend" ON)
-option(NIL_BUILD_EXPERIMENTAL_TOOLS
-       "Build experimental schema-extractor and agent tools"
-       ON)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -1293,6 +1299,10 @@ if(BUILD_TESTING)
                     --compiler $<TARGET_FILE:nilcompiler>
                     --interpreter $<TARGET_FILE:nilinterpreter>
         )
+        add_test(NAME nil.source-unit-checkout
+            COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/source_unit_checkout.py"
+                    --cmake "${CMAKE_COMMAND}")
+        set_tests_properties(nil.source-unit-checkout PROPERTIES LABELS "policy" TIMEOUT 60)
         add_test(
             NAME ny.repository-policy
             COMMAND "${Python3_EXECUTABLE}"

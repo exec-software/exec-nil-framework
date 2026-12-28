@@ -90,6 +90,7 @@ not assigned architecture identifiers.
 | NIL-0188 | [Short-circuit graph conditions and call counts](NIL-0188-graph-conditions-and-call-counts.md) | Implemented in Hivemind, the live VM and `nilprofile` |
 | NIL-0189 | [Counts-only profiling and aggregate exports](NIL-0189-counts-and-profile-summaries.md) | Implemented in the development SDK |
 | NIL-0190 | [Assemble the pinned framework on first use](NIL-0190-first-run.md) | Implemented in the framework launcher and SDK checks |
+| NIL-0195 | [Check the same component list before every framework build](NIL-0195-build-inputs.md) | Shared Djinn mount verification and CMake checkout diagnostics |
 
 ## Retained Ny feature references
 
