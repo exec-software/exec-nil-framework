@@ -1,4 +1,4 @@
-# NIL-0211 — Query regenerated Hivemind graphs
+# NIL-0211: Query regenerated Hivemind graphs
 
 **Status** Implemented in the Hivemind unit and tested through Djinn.
 
@@ -12,15 +12,15 @@ obscured the cost of changing a drawing loop.
 
 ## Decision
 
-Pin [Hivemind 648799a](https://github.com/exec-software/exec-nilf-hive/tree/648799a375e1097757f320a926b9194eff3acca8)
+Pin [Hivemind a185bcb](https://github.com/exec-software/exec-nilf-hive/tree/a185bcb6aac267fe1fcea6b2d356b809b230209c)
 in the inventory and Git tree together. Ship both additions through the
 existing `hive.zip` and `nilprofile` entry points. The language revision,
 graph encoding and full capture schemas stay unchanged.
 
-- [Typed queries](https://github.com/exec-software/exec-nilf-hive/blob/648799a375e1097757f320a926b9194eff3acca8/docs/adr/0001-literal-queries.md)
+- [Typed queries](https://github.com/exec-software/exec-nilf-hive/blob/a185bcb6aac267fe1fcea6b2d356b809b230209c/docs/adr/0001-literal-queries.md)
   compare encoded literals within a selected function. A checked edit
   requires exactly one match. CLI queries page integer IDs.
-- [Function profiles](https://github.com/exec-software/exec-nilf-hive/blob/648799a375e1097757f320a926b9194eff3acca8/docs/adr/0002-profile-by-function.md)
+- [Function profiles](https://github.com/exec-software/exec-nilf-hive/blob/a185bcb6aac267fe1fcea6b2d356b809b230209c/docs/adr/0002-profile-by-function.md)
   group additive site counters by source file and graph function. Keep
   non-graph work visible in a separate subtotal.
 
