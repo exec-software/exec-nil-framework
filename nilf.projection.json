@@ -1,0 +1,49 @@
+{
+  "_comment": [
+    "How a source unit is built from the framework tree. The unit directory is",
+    "projected from the framework and is never edited in the unit. Root-level",
+    "guides and notebooks are hand-written excerpts that cannot be derived, so",
+    "they are kept from the unit. Kit files belong to the unit. Transforms are",
+    "the few places where a correct value differs between the two layouts."
+  ],
+  "projected_from_framework": ["<unit directory>/**"],
+  "kept_from_unit": [
+    "LICENSE", "SECURITY.md", "contributors.md", "readme.md", "version",
+    ".gitignore", "THIRD_PARTY.md", ".github/**", "djinn.*.nildata",
+    "docs/**", "notebook/**"
+  ],
+  "transforms": {
+    "vscode": [
+      {
+        "file": "package.json",
+        "reason": "the unit is its own repository, so the manifest names it rather than the framework and a subdirectory",
+        "replace": [
+          { "from": "\"url\": \"https://github.com/exec-software/exec-nil-framework.git\",\n    \"directory\": \"vscode\"", "to": "\"url\": \"https://github.com/exec-software/exec-nilf-vscode.git\"" },
+          { "from": "https://github.com/exec-software/exec-nil-framework/issues", "to": "https://github.com/exec-software/exec-nilf-vscode/issues" }
+        ]
+      },
+      {
+        "file": "src/test/assets.test.ts",
+        "reason": "the test asserts the manifest's own URLs, so it moves with them",
+        "replace": [
+          { "from": "https://github.com/exec-software/exec-nil-framework.git", "to": "https://github.com/exec-software/exec-nilf-vscode.git" },
+          { "from": "https://github.com/exec-software/exec-nil-framework/issues", "to": "https://github.com/exec-software/exec-nilf-vscode/issues" }
+        ]
+      },
+      {
+        "file": ".vscodeignore",
+        "reason": "the unit carries its own docs, notebook, version and manifest, none of which belong in the extension package",
+        "append_lines": [".github/**", ".execute/**", "docs/**", "notebook/**", "djinn.*.nildata", "version", "contributors.md", "SECURITY.md"]
+      }
+    ],
+    "sdkinstaller": [
+      {
+        "file": "src/installer/workload.matrix",
+        "reason": "the standard library's guides sit at the framework root here and inside the nilstd unit once split, so the path gains that directory",
+        "replace": [
+          { "from": "sourcePath being \"docs/standard-library/", "to": "sourcePath being \"nilstd/docs/standard-library/" }
+        ]
+      }
+    ]
+  }
+}

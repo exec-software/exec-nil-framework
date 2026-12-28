@@ -1,0 +1,84 @@
+[submodule "exec-nilf-aperture"]
+	path = aperture
+	url = https://github.com/exec-software/exec-nilf-aperture.git
+	branch = main
+[submodule "exec-nilf-check"]
+	path = framework/nilcheck
+	url = https://github.com/exec-software/exec-nilf-check.git
+	branch = main
+[submodule "exec-nilf-goblin"]
+	path = goblin
+	url = https://github.com/exec-software/exec-nilf-goblin.git
+	branch = main
+[submodule "exec-nilf-hive"]
+	path = hive
+	url = https://github.com/exec-software/exec-nilf-hive.git
+	branch = main
+[submodule "exec-nilf-agent"]
+	path = nilagent
+	url = https://github.com/exec-software/exec-nilf-agent.git
+	branch = main
+[submodule "exec-nilf-aix"]
+	path = nilaix
+	url = https://github.com/exec-software/exec-nilf-aix.git
+	branch = main
+[submodule "exec-nilf-assembler"]
+	path = nilassembler
+	url = https://github.com/exec-software/exec-nilf-assembler.git
+	branch = main
+[submodule "exec-nilf-build"]
+	path = nilbuild
+	url = https://github.com/exec-software/exec-nilf-build.git
+	branch = main
+[submodule "exec-nilf-compiler"]
+	path = nilcompiler
+	url = https://github.com/exec-software/exec-nilf-compiler.git
+	branch = main
+[submodule "exec-nilf-debugger"]
+	path = nildebugger
+	url = https://github.com/exec-software/exec-nilf-debugger.git
+	branch = main
+[submodule "exec-nilf-interpreter"]
+	path = nilinterpreter
+	url = https://github.com/exec-software/exec-nilf-interpreter.git
+	branch = main
+[submodule "exec-nilf-linker"]
+	path = nillinker
+	url = https://github.com/exec-software/exec-nilf-linker.git
+	branch = main
+[submodule "exec-nilf-lsp"]
+	path = nillsp
+	url = https://github.com/exec-software/exec-nilf-lsp.git
+	branch = main
+[submodule "exec-nilf-notebook"]
+	path = nilnotebook
+	url = https://github.com/exec-software/exec-nilf-notebook.git
+	branch = main
+[submodule "exec-nilf-profile"]
+	path = nilprofile
+	url = https://github.com/exec-software/exec-nilf-profile.git
+	branch = main
+[submodule "exec-nilf-runtime-freestanding"]
+	path = nilruntime-freestanding
+	url = https://github.com/exec-software/exec-nilf-runtime-freestanding.git
+	branch = main
+[submodule "exec-nilf-schema"]
+	path = nilschema
+	url = https://github.com/exec-software/exec-nilf-schema.git
+	branch = main
+[submodule "exec-nilf-std"]
+	path = nilstd
+	url = https://github.com/exec-software/exec-nilf-std.git
+	branch = main
+[submodule "exec-nilf-test"]
+	path = niltest
+	url = https://github.com/exec-software/exec-nilf-test.git
+	branch = main
+[submodule "exec-nilf-sdk-installer"]
+	path = sdkinstaller
+	url = https://github.com/exec-software/exec-nilf-sdk-installer.git
+	branch = main
+[submodule "exec-nilf-vscode"]
+	path = vscode
+	url = https://github.com/exec-software/exec-nilf-vscode.git
+	branch = main
