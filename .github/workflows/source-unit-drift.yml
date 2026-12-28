@@ -1,0 +1,59 @@
+# Copyright (C) 2008 - 2026 Execute Software.  All rights reserved.
+# SPDX-License-Identifier: MIT
+
+name: Source unit drift
+
+# A unit's own directory is projected from this tree. If a projected file is
+# edited in the unit instead, the two diverge quietly and the work is found
+# only when somebody next reconciles them. This looks for that, on a change
+# to the inventory or the projection rules and on a daily schedule, so drift
+# surfaces while it is still one commit.
+
+"on":
+  push:
+    paths:
+      - nilf.units.json
+      - nilf.projection.json
+      - scripts/check_unit_drift.py
+      - scripts/project_units.py
+      - .github/workflows/source-unit-drift.yml
+  pull_request:
+    paths:
+      - nilf.units.json
+      - nilf.projection.json
+      - scripts/check_unit_drift.py
+      - scripts/project_units.py
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+    inputs:
+      pinned:
+        description: Compare the commit the inventory records instead of each unit's branch
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: source-unit-drift-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  drift:
+    name: Projected files match the framework
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: false
+
+      - name: Compare every unit's projected files with this tree
+        run: |
+          set -euo pipefail
+          if [ "${{ inputs.pinned }}" = "true" ]; then
+            python3 -I scripts/check_unit_drift.py --rev HEAD --pinned
+          else
+            python3 -I scripts/check_unit_drift.py --rev HEAD
+          fi

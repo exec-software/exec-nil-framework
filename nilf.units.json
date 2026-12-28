@@ -1,0 +1,108 @@
+{
+  "aperture": {
+    "repository": "exec-nilf-aperture",
+    "version": "v1-rc.1",
+    "commit": "5b9b6a0dd35704ce965ddbc590f594328ad92f00"
+  },
+  "framework/nilcheck": {
+    "repository": "exec-nilf-check",
+    "version": "v1-rc.1",
+    "commit": "ca9d74bf95a68a29516f612b19dd52caac7f5f57"
+  },
+  "goblin": {
+    "repository": "exec-nilf-goblin",
+    "version": "v1-rc.1",
+    "commit": "a2e359e3d7d388d9e1ece78a827c43fdf5964554"
+  },
+  "hive": {
+    "repository": "exec-nilf-hive",
+    "version": "v1-rc.1",
+    "commit": "d4261fc7f9f37e7ab09f2349162d14fdc96bc6a0"
+  },
+  "nilagent": {
+    "repository": "exec-nilf-agent",
+    "version": "v1-rc.1",
+    "commit": "c41c78ead57c460d8c616a4bab1be61e2f09e3ff"
+  },
+  "nilaix": {
+    "repository": "exec-nilf-aix",
+    "version": "v1-rc.1",
+    "commit": "bb11898dbbcb20ad9e34a8fd2836d25a0805dcf5"
+  },
+  "nilassembler": {
+    "repository": "exec-nilf-assembler",
+    "version": "v1-rc.1",
+    "commit": "d6bcafc95c62d8dcf3e83a1a73c88ebf2bb2a88c"
+  },
+  "nilbuild": {
+    "repository": "exec-nilf-build",
+    "version": "v1-rc.1",
+    "commit": "79cbdc841caaaea607ab7e4e86873e853f8fa7f2"
+  },
+  "nilcompiler": {
+    "repository": "exec-nilf-compiler",
+    "version": "v1-rc.1",
+    "commit": "fef26d2f954c104fbeffda40ef7a7c90e0804f43"
+  },
+  "nildebugger": {
+    "repository": "exec-nilf-debugger",
+    "version": "v1-rc.1",
+    "commit": "04ef1476ae33ce2380e99b9147bcae172ee5cf42"
+  },
+  "nilinterpreter": {
+    "repository": "exec-nilf-interpreter",
+    "version": "v1-rc.1",
+    "commit": "988ebc6a4ee82c95995861c477124c72e95deac9"
+  },
+  "nillinker": {
+    "repository": "exec-nilf-linker",
+    "version": "v1-rc.1",
+    "commit": "5f9151b36ebd161c22bea75d488ff5600d22b188"
+  },
+  "nillsp": {
+    "repository": "exec-nilf-lsp",
+    "version": "v1-rc.1",
+    "commit": "0ac41dd50276a73fc95e6f4bc6cc3f53b99949ba"
+  },
+  "nilnotebook": {
+    "repository": "exec-nilf-notebook",
+    "version": "v1-rc.1",
+    "commit": "334a715ccca687139a159e6208e1172f7ef00837"
+  },
+  "nilprofile": {
+    "repository": "exec-nilf-profile",
+    "version": "v1-rc.1",
+    "commit": "62206090490dcce7c34ee3c8736ce19a3b33b16a",
+    "target": "nilprofile"
+  },
+  "nilruntime-freestanding": {
+    "repository": "exec-nilf-runtime-freestanding",
+    "version": "v1-rc.1",
+    "commit": "dfa3a5abaca0db09328dd6185a3633ffe91c02cf"
+  },
+  "nilschema": {
+    "repository": "exec-nilf-schema",
+    "version": "v1-rc.1",
+    "commit": "55785ac5d3e3b407bdd22b04f68f225c3cd2935d"
+  },
+  "nilstd": {
+    "repository": "exec-nilf-std",
+    "version": "v1-rc.1",
+    "commit": "76254a737ca7e31b42025ab539d38e602d411d62"
+  },
+  "niltest": {
+    "repository": "exec-nilf-test",
+    "version": "v1-rc.1",
+    "commit": "0ccc96889c70fee1dde572d6de917f3845639ef3"
+  },
+  "sdkinstaller": {
+    "repository": "exec-nilf-sdk-installer",
+    "version": "v1-rc.1",
+    "commit": "0b99436e8a30cf714d50827c2f65052187ddd356"
+  },
+  "vscode": {
+    "repository": "exec-nilf-vscode",
+    "version": "v1-rc.1",
+    "commit": "b322b6305b256528ee6f9c81be3e7f7b563e03c1"
+  }
+}
