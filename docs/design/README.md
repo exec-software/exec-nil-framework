@@ -123,6 +123,7 @@ not assigned architecture identifiers.
 | NIL-0224 | [Bounded desktop operations in the standard library](https://github.com/exec-software/exec-nilf-std/blob/1c8151bed149cf11e7ac56447f5af26d345a5f48/docs/design/NIL-0224-desktop-library.md) | nilstd component |
 | NIL-0225 | [Guarded project and standalone builds](https://github.com/exec-software/exec-nilf-build/blob/d8f274bc2f6486a8286fe09cc3091187e85eb774/docs/design/NIL-0225-guarded-project-builds.md) | nilbuild component |
 | NIL-0226 | [Build a consistent Linux desktop SDK](NIL-0226-desktop-sdk.md) | Runtime, source packages and application verification |
+| NIL-0227 | [Group measured operations and short-circuit record validation](NIL-0227-hivemind-operation-costs.md) | Hivemind profiling and checked array writes |
 
 ## Retained Ny feature references
 

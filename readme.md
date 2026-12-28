@@ -6,7 +6,7 @@ all three share one type system and one semantic core, and can run on the NIL
 virtual machine or compile to native code through LLVM.
 
 [Build the SDK](#build-the-sdk) · [Ny reference](ny/README.md) ·
-[Matrix guide](matrix/MATRIX-GUIDE.md) · [Hivemind](https://github.com/exec-software/exec-nilf-hive/blob/a82a9c95264bf91f29a07444fd3b5b4336c83f07/README.md) ·
+[Matrix guide](matrix/MATRIX-GUIDE.md) · [Hivemind](https://github.com/exec-software/exec-nilf-hive/blob/7493f0e24efcb5c218f810b77614f2052cb92022/README.md) ·
 [Standard library](docs/standard-library/index.md) ·
 [Developer tools](docs/tools/index.md) ·
 [Support Execute Software on Ko-fi](https://ko-fi.com/execsoftware)
@@ -57,7 +57,7 @@ directly, and Ny and Matrix can embed a graph with
 
 The SDK exposes graph functions and tests, checked edits to individual input
 edges, typed state that survives an edit, and live inspection by node ID,
-including a [node profiler](https://github.com/exec-software/exec-nilf-hive/blob/a82a9c95264bf91f29a07444fd3b5b4336c83f07/README.md#profile-graph-nodes) that ranks
+including a [node profiler](https://github.com/exec-software/exec-nilf-hive/blob/7493f0e24efcb5c218f810b77614f2052cb92022/README.md#profile-graph-nodes) that ranks
 time, calls, logical allocations and faults. Use `nilprofile --by-function`
 to compare regenerated functions and `python3 -m hive FILE FUNCTION --find-int N`
 to find a constant's current IDs. Use `@fn(defer=True)` for forward helpers
@@ -70,15 +70,18 @@ when only the chosen arm should run, then compare measured calls with
 `vm.profile(group="target")`. For generated graphs, use `trace_origins`
 and `--origins MAP` to follow a node back to its builder. Compare costs
 by generator line or helper with `group="origin"` or `group="helper"`.
-Use `NodeCosts` to rank the operations that contributed to a hot line.
+Use `NodeCosts.at(row)` to find the costliest IDs on a generator line
+and `NodeCosts.operations(row)` to group work by operation and operator.
+For frequently emitted records, `writer(out, shape, short_circuit=True)`
+stops at the first failed check before writing any field.
 Use `@fn(share_literals=True)` to reuse visible integer and Boolean
 operands while keeping explicit tuning points independent. Try
 `@loop(hoist_literals=True)` to bind implicit constants before a hot
 loop. Replay the same inputs after a live edit and use
 `vm.profile(frames=120, paired=True)` to count improvements and
 regressions across matching runs. See the
-[Hivemind guide](https://github.com/exec-software/exec-nilf-hive/blob/a82a9c95264bf91f29a07444fd3b5b4336c83f07/README.md) and the
-[NIL binding example](https://github.com/exec-software/exec-nilf-hive/blob/a82a9c95264bf91f29a07444fd3b5b4336c83f07/samples/nil_interop/README.md), which shows a
+[Hivemind guide](https://github.com/exec-software/exec-nilf-hive/blob/7493f0e24efcb5c218f810b77614f2052cb92022/README.md) and the
+[NIL binding example](https://github.com/exec-software/exec-nilf-hive/blob/7493f0e24efcb5c218f810b77614f2052cb92022/samples/nil_interop/README.md), which shows a
 handwritten NIL program calling a graph that calls back into NIL.
 
 Live profiling requires a POSIX host.
