@@ -193,7 +193,8 @@ For paths below a trusted directory, [`read_rooted_snapshot`](rooted-file-snapsh
 also rejects links in descendant directories and returns the exact byte array,
 descriptor-observed modification time, and SHA-256 together.
 Linux VM and hosted native applications can also
-[verify a workspace identity](rooted-workspace.md) before reading a snapshot.
+[verify a workspace identity](rooted-workspace.md) when listing a directory,
+reading a snapshot or saving an edit against the digest of the original bytes.
 `write_bytes_atomic` stages and flushes bytes in the destination directory,
 then atomically publishes them; `replace=false` cannot clobber an existing
 entry (including a dangling symlink), while `replace=true` only replaces a

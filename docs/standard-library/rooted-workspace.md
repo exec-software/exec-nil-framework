@@ -2,11 +2,16 @@
 
 Import `nil.std.io.file` from Matrix or Ny. On Linux, the interpreter,
 bundled applications, LLVM JIT and hosted native executables can inspect a
-workspace and read a verified snapshot. Pass the returned physical path
-and identity together on every verified read. An empty or stale identity
-returns an error. Listing and conditional replacement still require the
-interpreter. See the [Ny](../../tests/tools/verified_rooted_snapshot.ny)
-and [Matrix](../../tests/tools/verified_rooted_snapshot.matrix) examples.
+workspace, list directories, read snapshots and conditionally save edits.
+Pass the returned physical path and identity together on every verified
+operation. An empty or stale identity returns an error. Other platforms
+return an availability error for workspace admission, listing, verified
+reads and conditional replacement.
+
+The [Matrix example](../../tests/matrix/io/rooted-workspace.matrix) uses
+verified calls. The [Ny example](../../tests/tools/rooted_workspace.ny)
+shows the ordinary listing and replacement calls. For a verified read
+in Ny, see [verified_rooted_snapshot.ny](../../tests/tools/verified_rooted_snapshot.ny).
 
 | Operation | Successful result |
 | --- | --- |
@@ -47,7 +52,7 @@ content or namespace check reports `file.replace_rooted_snapshot: content
 changed`. An in-use cooperative lock reports `file.replace_rooted_snapshot:
 destination is busy`.
 
-The interpreter stages content in the target's directory and preserves its
+The shared Linux implementation stages content in the target's directory and preserves its
 ordinary permissions, owner, group, and access ACL. Other extended attributes
 are outside the replacement contract. After staging, it hashes the current
 file through its pinned descriptor, checks that the directory and target names

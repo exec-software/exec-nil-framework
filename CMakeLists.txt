@@ -1716,12 +1716,17 @@ if(BUILD_TESTING)
                     --runtime $<TARGET_FILE:nilruntime> --nilstd "${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src"
                     --llvm "${NIL_ENABLE_LLVM}")
             set_tests_properties(io.verified-rooted-snapshot-routes PROPERTIES LABELS "io;routes;rc" TIMEOUT 240)
+            add_test(NAME io.rooted-workspace-runtime
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/rooted_workspace_runtime.py"
+                    $<TARGET_FILE:nilruntime_shared>)
+            set_tests_properties(io.rooted-workspace-runtime PROPERTIES LABELS "io;native;rc" TIMEOUT 30)
             add_test(NAME io.rooted-workspace-contract
                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/rooted_workspace_contract.py"
-                        --compiler $<TARGET_FILE:nilcompiler>
-                        --interpreter $<TARGET_FILE:nilinterpreter>
-                        --root "${CMAKE_CURRENT_SOURCE_DIR}")
-            set_tests_properties(io.rooted-workspace-contract PROPERTIES LABELS "io;routes" TIMEOUT 60)
+                    --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
+                    --assembler $<TARGET_FILE:nilassembler> --linker $<TARGET_FILE:nillinker>
+                    --runtime $<TARGET_FILE:nilruntime> --nilstd "${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src"
+                    --llvm "${NIL_ENABLE_LLVM}")
+            set_tests_properties(io.rooted-workspace-contract PROPERTIES LABELS "io;routes;rc" TIMEOUT 300)
         endif()
         add_test(NAME nil.file-modified-at-contract
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/file_modified_at_contract.py"
