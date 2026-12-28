@@ -11,6 +11,9 @@ virtual machine or compile to native code through LLVM.
 [Developer tools](docs/tools/index.md) ·
 [Support Execute Software on Ko-fi](https://ko-fi.com/execsoftware)
 
+The SDK also ships [`nilcc`](docs/tools/index.md#nilcc) for C and C++ objects
+that link with native NIL programs. It needs an external Clang installation.
+
 ## One program, written three ways
 
 Ny and Matrix are the two source languages a person writes by hand; Hivemind,

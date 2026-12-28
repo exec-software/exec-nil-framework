@@ -21,10 +21,10 @@ from sdk_runtime import STATIC_NAMES, SHARED_NAMES, RUNTIME_PAIRS
 LEGACY_TOOLS = ("nilcompiler", "nilinterpreter", "nilassembler", "nillinker", "nillsp",
                 "nildebugger", "nilschema", "nilagent", "nilbuild")
 # Historical sealed SDKs retain their original tool manifest/evidence contract.
-# The latest SDK pairs the native profiler with its Python frontend.
 APERTURE_TOOLS = LEGACY_TOOLS + ("aperture",)
 NILTEST_TOOLS = APERTURE_TOOLS + ("niltest",)
-TOOLS = NILTEST_TOOLS + ("nilprofile",)
+NILPROFILE_TOOLS = NILTEST_TOOLS + ("nilprofile",)
+TOOLS = NILPROFILE_TOOLS + ("nilcc",)
 DIGEST = re.compile(r"[0-9a-f]{64}")
 
 
@@ -322,7 +322,7 @@ def qualification_errors(manifest: dict[str, Any], require_rc: bool = False,
     tools = manifest.get("tools") if isinstance(manifest.get("tools"), list) else []
     expected_tools = {tool.get("name"): tool.get("sha256") for tool in tools
                       if isinstance(tool, dict) and isinstance(tool.get("name"), str)}
-    inventories = (LEGACY_TOOLS, APERTURE_TOOLS, NILTEST_TOOLS, TOOLS)
+    inventories = (LEGACY_TOOLS, APERTURE_TOOLS, NILTEST_TOOLS, NILPROFILE_TOOLS, TOOLS)
     if evidence.get("tools") != expected_tools or not any(set(expected_tools) == set(names) for names in inventories):
         errors.append("qualification tool hashes differ from the packaged tools")
     if evidence.get("runtime_sha256") != runtime.get("sha256"):

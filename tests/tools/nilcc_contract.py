@@ -1,0 +1,106 @@
+"""Exercise the installed driver, including the freestanding ABI."""
+from __future__ import annotations
+
+import argparse
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--driver", type=Path, required=True)
+    driver = parser.parse_args().driver.resolve(strict=True)
+    with tempfile.TemporaryDirectory(prefix="nilcc build ") as directory:
+        root = Path(directory)
+
+        def invoke(*args, success=True, stdin="", **overrides):
+            env = os.environ.copy()
+            env.pop("NIL_CLANG", None)
+            env.update(overrides)
+            result = subprocess.run([driver, *args], input=stdin, text=True, cwd=root,
+                                    capture_output=True, timeout=30, env=env)
+            if (result.returncode == 0) != success:
+                raise AssertionError(f"{args} exited {result.returncode}\n{result.stdout}{result.stderr}")
+            return result
+
+        assert invoke("--help").stdout.startswith("Usage: nilcc ")
+        assert invoke("--version").stdout.startswith("nilcc ")
+        assert invoke("rust", success=False).returncode == 2
+        c = "checked; echo unexpected.c"
+        cpp = "call checked.cpp"
+        (root / c).write_text("""
+#include <stdint.h>
+#include <stdckdint.h>
+static_assert(__STDC_VERSION__ >= 202311L);
+int checked(int x) {
+    int sum;
+    return ckd_add(&sum, x, 1) ? -1 : sum;
+}
+""", encoding="ascii")
+        (root / cpp).write_text("""
+#include <array>
+#include <bit>
+#include <limits>
+#include <vector>
+static_assert(__cplusplus >= 202302L);
+extern "C" int checked(int);
+int main() {
+    const std::vector<int> values = {41, std::numeric_limits<int>::max()};
+    const std::array<int, 2> sums = {checked(values.at(0)), checked(values.at(1))};
+    return sums[0] == 42 && sums[1] == -1 && std::popcount(42u) == 3 ? 0 : 1;
+}
+""", encoding="ascii")
+        invoke("cc", "-c", c, "-o", "C object.o")
+        invoke("c++", cpp, "C object.o", "-o", "C++ app")
+        subprocess.run([root / "C++ app"], cwd=root, check=True, timeout=10)
+        assert not (root / "unexpected.c").exists()
+
+        def target(language, *args, **kwargs):
+            return invoke(language, "--freestanding", *args, **kwargs)
+
+        target("cc", "-c", c, "-o", "checked.o")
+        header = (root / "checked.o").read_bytes()
+        assert header[:6] == b"\x7fELF\x02\x01" and header[16:20] == b"\x01\x00\x3e\x00"
+        for language, standard in (("cc", "__STDC_VERSION__ 202311L"), ("c++", "__cplusplus 202302L")):
+            defines = target(language, "-E", "-dM", "-").stdout
+            assert standard in defines and "#define __STDC_HOSTED__ 0" in defines
+            for macro in ("__linux__", "__SSE__", "__MMX__", "__PIC__", "__cpp_exceptions", "__cpp_rtti"):
+                assert f"#define {macro} " not in defines, macro
+        target("cc", "-std=c11", "-fsyntax-only", "-", stdin='_Static_assert(__STDC_VERSION__ == 201112L, "C11");')
+        target("c++", "-std=c++20", "-fsyntax-only", "-", stdin="static_assert(__cplusplus == 202002L);")
+        source = 'extern "C" int checked(int); extern "C" int answer() { return checked(41); }'
+        ir = target("c++", "-S", "-emit-llvm", "-", "-o", "-", stdin=source).stdout
+        assert 'target triple = "x86_64-unknown-none-elf"' in ir and "noredzone" in ir
+        assert '"Code Model", i32 4' in ir and "@checked" in ir
+        target("c++", "-c", "-emit-llvm", "-", "-o", "app.bc", stdin=source)
+        assert (root / "app.bc").read_bytes()[:4] == b"BC\xc0\xde"
+
+        # A host search path must not supply an implicit target library.
+        include = root / "external headers"
+        include.mkdir()
+        (include / "only_here.h").write_text("#define TEST_VALUE 17\n", encoding="ascii")
+        probe = "#include <only_here.h>\nstatic_assert(TEST_VALUE == VALUE);\n"
+        target("cc", "-fsyntax-only", "-", stdin=probe, CPATH=str(include),
+               C_INCLUDE_PATH=str(include), success=False)
+        target("cc", "-I", str(include), "-DVALUE=17", "-fsyntax-only", "-", stdin=probe)
+        target("cc", "-fsyntax-only", "-", stdin="#include <stdio.h>", success=False)
+        target("c++", "-fsyntax-only", "-", stdin="#include <iostream>", success=False)
+        target("c++", "-c", "-", stdin="void f() { throw 42; }", success=False)
+        target("c++", "-c", "-", stdin="int f(); int number = f();", success=False)
+        (root / "override").write_text("-mred-zone\n", encoding="ascii")
+        for args in (("-c", "@override"), ("-c", "-I", "@override"), ("-c", "-Xclang"),
+                     ("-c", "-fPIC"), ("-c", "--target=x86_64-linux-gnu"), ("-c", "-mred-zone"),
+                     ("-c", "-I"), ("-c", "-o"), ("-c", "-S"), ("-c", "-o", c),
+                     ("-c", "more.c"), ("-emit-llvm", "-E"), ()):
+            assert target("cc", c, *args, success=False).returncode == 2, args
+        assert not (root / "a.out").exists()
+        assert "error:" in target("cc", "-c", "-", stdin="return;", success=False).stderr
+        missing = invoke("cc", "-c", c, success=False, NIL_CLANG=str(root / "no such clang"))
+        assert missing.returncode == 127 and "no such clang" in missing.stderr
+        print("nilcc passed hosted C/C++ execution and freestanding object, IR, isolation and error checks")
+
+
+if __name__ == "__main__":
+    main()

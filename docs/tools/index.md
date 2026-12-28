@@ -24,7 +24,7 @@ A complete SDK has the following top-level shape:
 nilcompiler  nilinterpreter  nilassembler  nillinker
 nillsp       nildebugger     nilschema     nilagent
 nilbuild     aperture        niltest       nilprofile
-hive.zip
+nilcc        hive.zip
 nillib/      nilstd/         docs/         manifest.json
 ```
 
@@ -45,9 +45,44 @@ step, so `nillib` is a source-independent distribution today, not yet a
 zero-recompilation module cache.
 
 Validation continues to accept earlier sealed `nil.sdk.v1` generations with
-nine, ten or eleven commands. New SDKs include twelve commands and a matching
+nine through twelve commands. New SDKs include thirteen commands and a matching
 `hive.zip`. Packaging checks tool identities and hashes. Aperture retains
 its own preview version.
+
+## `nilcc`
+
+Use Clang to compile C and C++ alongside native NIL code. Install Clang
+18 or later and the host development libraries. Set `NIL_CLANG` to a
+single executable path to select a different Clang. The SDK includes the
+driver, while Clang and the C and C++ libraries come from your toolchain.
+The default modes are C23 and C++23. Use `-std=` to select another mode
+supported by that installation. Check individual language and library
+features on the target you intend to ship.
+
+```sh
+nilcc cc -c sum.c -o sum.o
+nilcc c++ main.cpp sum.o -o demo
+nilcc cc --freestanding -c sum.c -o sum-vessel.o
+nilcc c++ --freestanding -S -emit-llvm worker.cpp -o worker.ll
+```
+
+Hosted invocations pass arguments to the corresponding Clang driver and
+inherit its normal system headers and libraries. Use C linkage for symbols
+shared with Ny. A hosted C++ final link can also accept native NIL objects
+when you supply their runtime dependencies.
+
+Place `--freestanding` immediately after `cc` or `c++` for a single
+x86-64 ELF translation unit. Select `-c`, `-S`, `-E` or `-fsyntax-only`.
+Combine `-emit-llvm` with `-c` for bitcode or `-S` for textual IR.
+The default is `-Os`. See `nilcc --help` for include, macro, optimization
+and warning options. Use `-I` or `-isystem` only with target-compatible
+headers. The profile keeps Clang resource headers and excludes ambient
+host headers, response files and driver configuration. It disables the
+red zone, vector and floating-point registers, PIE, unwind tables, C++
+exceptions, RTTI and thread-safe static initialization. It uses the large
+code model to match `nilassembler --freestanding --no-red-zone --code-model large`.
+Provide startup and a linker script on the target. Clang may still emit
+calls to memory routines or other helpers that the final link must resolve.
 
 ## `nilprofile`
 
