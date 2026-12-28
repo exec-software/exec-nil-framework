@@ -33,8 +33,9 @@ class RepositoryPolicyTests(unittest.TestCase):
             result = policy.main()
         return result, stdout.getvalue(), stderr.getvalue()
 
-    def test_generated_validation_trees_are_not_entered_or_read(self):
+    def test_generated_trees_are_not_entered_or_read(self):
         generated = [self.root / name for name in (
+            ".execute/djinn-void",
             "validation/ny-3d/work", "validation/ny-3d/reports",
             "validation/matrix-3d/work", "validation/matrix-3d/reports",
         )]
@@ -56,6 +57,15 @@ class RepositoryPolicyTests(unittest.TestCase):
             result, _, stderr = self.run_policy()
         self.assertEqual(attempted, [])
         self.assertEqual((result, stderr), (0, ""))
+
+    def test_djinn_exclusion_only_applies_to_the_root_output(self):
+        paths = (".execute/config.ny", "src/.execute/djinn-void/source.ny")
+        for path in paths:
+            self.write(path, "ny" + "vm")
+        result, _, stderr = self.run_policy()
+        self.assertNotEqual(result, 0)
+        for path in paths:
+            self.assertIn(Path(path).name, stderr)
 
     def test_existing_build_exclusion_is_pruned_before_descent(self):
         directory = self.root / "component/build"

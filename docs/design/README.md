@@ -45,6 +45,7 @@ not assigned architecture identifiers.
 | NIL-0015 | [Structural tuples](NIL-0015-structural-tuples.md) | Implemented nonempty typed values and local destructuring |
 | NIL-0016 | [Shared text patterns and collected queries](NIL-0016-patterns-and-queries.md) | Implemented initial byte-pattern and eager array-query profiles |
 | NIL-0017 | [Versioned NILData and one shared value model](NIL-0017-nildata.md) | Implemented initial bounded document profile |
+| NIL-0018 | [A Matrix profile for interactive shell work](NIL-0018-matrix-shell-profile.md) | Pure checking, bounded hosted evaluation and immutable sessions implemented; host commands and Anomalous execution proposed |
 | NIL-0019 | [Explicit binding-reference parameters](NIL-0019-binding-reference-parameters.md) | Accepted; initial scalar/text implementation |
 | NIL-0020 | [Declaration annotations as shared metadata](NIL-0020-declaration-annotations.md) | Accepted; initial scalar metadata profile |
 | NIL-0021 | [Switch statements and expressions with automatic fallthrough](NIL-0021-fallthrough-switch.md) | Accepted; initial literal and payload-free enum selector profile |
@@ -92,7 +93,17 @@ not assigned architecture identifiers.
 | NIL-0190 | [Materialize pinned source units before building](NIL-0190-materialize-pinned-source-units.md) | Framework source checkout and hosted build jobs |
 | NIL-0194 | [Pin include-safe source units](NIL-0194-pin-include-safe-source-units.md) | Framework integration and Djinn validation |
 | NIL-0195 | [Assemble the pinned framework on first use](NIL-0195-first-run.md) | Implemented in the framework launcher and SDK checks |
+| NIL-0196 | [Portable assertion paths in compiled libraries](https://github.com/exec-software/exec-nilf-compiler/blob/f49d55404dca5eee43d2fe2e33f7defddf47640b/docs/design/NIL-0196-library-assertion-paths.md) | Compiler component and SDK packaging |
 | NIL-0197 | [Check the same component list before every framework build](NIL-0197-build-inputs.md) | Shared Djinn mount verification and CMake checkout diagnostics |
+| NIL-0198 | [Reserve stack space for Windows compilation](https://github.com/exec-software/exec-nilf-compiler/blob/f4fd311478befb46e7007431080bbf4a38d017ae/docs/design/NIL-0198-windows-compiler-stack.md) | Windows compiler |
+| NIL-0199 | [Verify history and file modes when recovering the source split](NIL-0199-mainline-recovery.md) | Framework integration and drift checks |
+| NIL-0200 | [Preserve the nilcheck build script's executable mode](https://github.com/exec-software/exec-nilf-check/blob/4ba72cefc6db3c91881ea41032fe8b002c767dbd/docs/design/NIL-0200-executable-build-script.md) | nilcheck source archive |
+| NIL-0201 | [Preserve executable build and test scripts](https://github.com/exec-software/exec-nilf-goblin/blob/5fc892c15e943d33dd7c7423393ce50397b08140/docs/design/NIL-0201-executable-scripts.md) | Goblin source archive |
+| NIL-0202 | [Preserve the standard-library guides](https://github.com/exec-software/exec-nilf-std/blob/7b16e2d247e6a6b0f9e8ed54bf252e9523900c00/docs/design/NIL-0202-standard-library-guides.md) | Standard library |
+| NIL-0203 | [Document the freestanding host buffer contract](https://github.com/exec-software/exec-nilf-runtime-freestanding/blob/d6cea9b70edd95f6417f414ba242484b255c5780/docs/design/NIL-0203-freestanding-host-buffers.md) | Freestanding runtime |
+| NIL-0204 | [Keep the game test display available between windows](NIL-0204-game-test-display.md) | Linux game display contract and private Xvfb lifetime |
+| NIL-0205 | [Check that niltest continues after a timeout](NIL-0205-niltest-timeout-fixture.md) | Per-case process fixture deadline and post-timeout evidence |
+| NIL-0206 | [Restore hosted Matrix submissions in the compiler unit](https://github.com/exec-software/exec-nilf-compiler/blob/f4fd311478befb46e7007431080bbf4a38d017ae/docs/design/NIL-0206-matrix-sessions.md) | Hosted compiler and VM |
 
 ## Retained Ny feature references
 

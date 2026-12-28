@@ -7,12 +7,12 @@
   "framework/nilcheck": {
     "repository": "exec-nilf-check",
     "version": "v1-rc.1",
-    "commit": "ca9d74bf95a68a29516f612b19dd52caac7f5f57"
+    "commit": "4ba72cefc6db3c91881ea41032fe8b002c767dbd"
   },
   "goblin": {
     "repository": "exec-nilf-goblin",
     "version": "v1-rc.1",
-    "commit": "a2e359e3d7d388d9e1ece78a827c43fdf5964554"
+    "commit": "5fc892c15e943d33dd7c7423393ce50397b08140"
   },
   "hive": {
     "repository": "exec-nilf-hive",
@@ -42,7 +42,7 @@
   "nilcompiler": {
     "repository": "exec-nilf-compiler",
     "version": "v1-rc.1",
-    "commit": "fef26d2f954c104fbeffda40ef7a7c90e0804f43"
+    "commit": "f4fd311478befb46e7007431080bbf4a38d017ae"
   },
   "nildebugger": {
     "repository": "exec-nilf-debugger",
@@ -78,7 +78,7 @@
   "nilruntime-freestanding": {
     "repository": "exec-nilf-runtime-freestanding",
     "version": "v1-rc.1",
-    "commit": "dfa3a5abaca0db09328dd6185a3633ffe91c02cf"
+    "commit": "d6cea9b70edd95f6417f414ba242484b255c5780"
   },
   "nilschema": {
     "repository": "exec-nilf-schema",
@@ -88,7 +88,7 @@
   "nilstd": {
     "repository": "exec-nilf-std",
     "version": "v1-rc.1",
-    "commit": "76254a737ca7e31b42025ab539d38e602d411d62"
+    "commit": "7b16e2d247e6a6b0f9e8ed54bf252e9523900c00"
   },
   "niltest": {
     "repository": "exec-nilf-test",

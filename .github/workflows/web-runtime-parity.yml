@@ -50,6 +50,9 @@ name: Web runtime platform checks
       - 'tests/language/markup*'
       - 'tests/routes/ny_route_matrix.py'
       - 'tests/matrix/**'
+      - 'tests/matrix_session_contract.py'
+      - 'tests/matrix_submission_contract.py'
+      - 'tests/tools/windows_compiler_stack.py'
   workflow_dispatch:
 
 permissions:
@@ -129,6 +132,14 @@ jobs:
                      nil_console_input_state_tests nil_durable_file_io_tests \
                      nil_durable_vm_lifecycle_tests nilruntime "${nil_windows_targets[@]}" \
             2>&1 | tee build/web-parity-evidence/build.log
+      - name: Check Windows compiler stack reserve
+        if: runner.os == 'Windows'
+        run: |
+          "$NIL_CI_PYTHON" tests/tools/windows_compiler_stack.py build/web-parity/bin/Release/nilcompiler.exe
+      - name: Exercise the restored Matrix submission commands
+        run: |
+          ctest --test-dir build/web-parity -C Release --no-tests=error --output-on-failure \
+            -R '^matrix[.](session|submission)-contract$'
       - name: Run real peer and language contracts
         timeout-minutes: 8
         run: |

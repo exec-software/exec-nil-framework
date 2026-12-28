@@ -30,7 +30,9 @@ SKIP_DIRECTORIES = {
 # local .gitignore files. They retain executables and diagnostic evidence from
 # other users/sessions, not repository source. Keep the exclusions precise:
 # a source directory named "work" or "reports" elsewhere still needs checking.
-GENERATED_VALIDATION_DIRECTORIES = {
+GENERATED_DIRECTORIES = {
+    # Djinn creates and removes test directories while CTest runs in parallel.
+    Path(".execute/djinn-void"),
     Path("validation/ny-3d/work"),
     Path("validation/ny-3d/reports"),
     Path("validation/matrix-3d/work"),
@@ -59,7 +61,7 @@ def iter_repository_files(root: Path):
             name
             for name in directories
             if not skipped(relative_parent / name)
-            and relative_parent / name not in GENERATED_VALIDATION_DIRECTORIES
+            and relative_parent / name not in GENERATED_DIRECTORIES
         ]
         for name in filenames:
             relative = relative_parent / name

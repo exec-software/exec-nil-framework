@@ -140,6 +140,16 @@ class DriftTests(unittest.TestCase):
         self.assertEqual(self.check("--pinned", "--rev", self.legacy,
                                     "--transforms", str(self.transforms)), 0)
 
+    def test_historical_comparison_catches_lost_executable_bit(self):
+        # Write the mode in the Git index so this works even on hosts
+        # without a POSIX executable bit.
+        git(self.unit, "update-index", "--chmod=+x", "code")
+        git(self.unit, "commit", "-qm", "Change only the script mode")
+        self.entry["commit"] = git(self.unit, "rev-parse", "HEAD")
+        self.record()
+        self.assertEqual(self.check("--pinned", "--rev", self.legacy,
+                                    "--transforms", str(self.transforms)), 1)
+
     def test_old_tools_refuse_to_replace_work(self):
         source = self.unit / "code"
         source.write_text("uncommitted")
