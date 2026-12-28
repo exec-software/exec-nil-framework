@@ -10524,8 +10524,23 @@ type_checker::resolve_source_global(const std::string &name, int line) {
     if (!import->names.empty() &&
         std::find(import->names.begin(), import->names.end(), name) == import->names.end())
       continue;
-    const auto candidate = export_target(import->module_path + "::" + name);
-    if (global_declarations_.count(candidate)) candidates.insert(candidate);
+    const bool named = !import->names.empty();
+    const auto candidate = export_target(
+        import->module_path.empty() ? name : import->module_path + "::" + name);
+    const auto declaration = global_declarations_.find(candidate);
+    if (declaration == global_declarations_.end()) continue;
+    // A whole-module import does not introduce another module's private
+    // storage into the caller's namespace. Let identifier resolution bind the
+    // caller's own function; explicit private access diagnostics and the
+    // ambiguity checks for exported globals are unaffected.
+    if (!named &&
+        declaration->second->get_visibility() == visibility_kind::visibility_private) {
+      const auto *own = symbols_.lookup(local);
+      if (own && own->kind == symbol_kind::function_symbol &&
+          own->module == current_module_)
+        continue;
+    }
+    candidates.insert(candidate);
   }
   if (candidates.size() > 1) {
     add_error(line, "Ambiguous imported global '" + name + "'; qualify its module explicitly");
