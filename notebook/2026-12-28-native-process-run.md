@@ -1,4 +1,6 @@
-# Native process capture remains open
+# Native process capture in the hosted SDK
+
+## Original failure
 
 A minimal Matrix call to `nil.std.system.process::run` exposed a lowering
 gap when testing a Linux desktop consumer. The 2026-12-28 Linux development
@@ -39,7 +41,14 @@ library=nilstd
 "$NIL_SDK/nilcompiler" --native -I "$NIL_SDK/$library" -o probe process-run.matrix
 ```
 
-The native diagnostic identifies an unsupported reachable
-`@intrinsic("process.run")`. The failure occurs before linking and
-before any child runs. [NIL-0229](../docs/design/NIL-0229-native-process-run.md)
-records the acceptance criteria for future native support.
+The original native diagnostic identified an unsupported reachable
+`@intrinsic("process.run")`. It occurred before linking or starting a child.
+
+## Corrected behavior
+
+The same commands now produce an object and a runnable native executable.
+Run `./probe` and check for exit zero. The two library formats use the same
+hosted runtime. The regression suite also caught a second timeout budget
+after pipe EOF and now tests the original deadline through child exit.
+ [NIL-0229](../docs/design/NIL-0229-native-process-run.md)
+records the capture contract. See the [process reference](../docs/standard-library/process.md) for limits.

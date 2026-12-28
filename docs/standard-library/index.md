@@ -306,8 +306,12 @@ textual and binary NIL, but those fixtures establish selected behavior rather
 than every declaration in a family. The [public export contract](../../tests/tools/public_exports_contract.py)
 checks both languages against the explicit `prelude`. JSON, broad
 concurrency/threading, compression, cryptographic hashing and encryption remain
-experimental, and active `nil.std.system` does not include subprocess execution
-or agent messaging.
+experimental. Agent messaging remains outside the active system library.
+
+[Process capture](process.md) is available through `nil.std.system.process`
+on the hosted VM and LLVM routes. Ny and Matrix can use `run` with a
+deadline or `run_wait` without one. Interactive `run_foreground` remains
+VM-only.
 
 TCP stream sockets are active as of `nil.std.net.socket`, and secure random
 values as of `nil.std.security.random`; their contracts are checked by

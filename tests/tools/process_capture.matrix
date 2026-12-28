@@ -1,0 +1,45 @@
+!!! Pair with process_capture.ny to cover both public language frontends.
+book nil.tests.process_capture
+read everything from nil.std.core
+read arg, arg_count from nil.std.system
+read nil.std.system.process
+read byte_at from nil.std.text
+
+main returns override integer begin paragraph
+    value mode is arg with 0
+    value program is arg with 1
+    variable args as array of text is []
+    repeat for index from 2 to (arg_count with nothing)
+        append (arg with index) to args
+    end repeat
+    when mode equals "wait" then
+        value waited is (nil.std.system.process::run_wait with program, args).unwrap with nothing
+        say waited.exit_code
+        say waited.stdout
+        say waited.stderr
+        give 0
+    end when
+
+    variable deadline as number is 15000
+    when mode equals "timeout" then set deadline to 1000 end when
+    when mode equals "negative" then set deadline to minus 1 end when
+    value captured is nil.std.system.process::run with program, args, deadline
+    when captured.is_error with nothing then
+        say captured.unwrap_error with nothing
+        give 0
+    end when
+    value result is captured.unwrap with nothing
+    say result.exit_code
+    when mode equals "cap" then
+        say the length of result.stdout
+        say byte_at with result.stdout, 0
+        say byte_at with result.stdout, 16777215
+        say the length of result.stderr
+        say byte_at with result.stderr, 0
+        say byte_at with result.stderr, 16777215
+    otherwise
+        say result.stdout
+        say result.stderr
+    end when
+    give 0
+end paragraph

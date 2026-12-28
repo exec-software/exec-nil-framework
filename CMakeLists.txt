@@ -885,6 +885,20 @@ if(BUILD_TESTING)
                 --nilstd "${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src" --runtime $<TARGET_FILE:nilruntime>
                 --llvm "${NIL_ENABLE_LLVM}" --output "${CMAKE_BINARY_DIR}/durable-io-evidence")
         set_tests_properties(nil.durable-file-io-routes PROPERTIES LABELS "storage;stl;routes;rc" TIMEOUT 300)
+        add_test(NAME nil.process-capture-routes
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/process_capture_contract.py"
+                --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
+                --assembler $<TARGET_FILE:nilassembler> --linker $<TARGET_FILE:nillinker>
+                --runtime $<TARGET_FILE:nilruntime> --nilstd "${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src"
+                --llvm "${NIL_ENABLE_LLVM}")
+        set_tests_properties(nil.process-capture-routes PROPERTIES LABELS "process;stl;routes;rc" TIMEOUT 240)
+        if(NIL_ENABLE_LLVM)
+            add_test(NAME nil.process-capture-abi
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/process_capture_abi.py"
+                    --compiler $<TARGET_FILE:nilcompiler> --assembler $<TARGET_FILE:nilassembler>
+                    --nilstd "${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src")
+            set_tests_properties(nil.process-capture-abi PROPERTIES LABELS "process;native;abi;rc" TIMEOUT 120)
+        endif()
         # The terminal below nil.std.io's line-oriented console. Driven on a
         # real pseudo-terminal, because the whole of what was added is what a
         # pipe cannot show: a measured window, a key read before Return, and

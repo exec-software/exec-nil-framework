@@ -1,35 +1,49 @@
 # NIL-0229: Preserve the process capture contract on native routes
 
-**Status:** Proposed. Strict VM execution works. Native lowering remains open.
+**Status:** Implemented in the hosted framework.
 
 ## Problem
 
-A Matrix tool can call `nil.std.system.process::run` in the VM, but the
-same reachable operation stops both the native compiler and standalone
-assembler. Changing from source to compiled standard libraries has no
-effect on this distinction.
+The interpreter could execute `nil.std.system.process::run`, but a reachable
+call stopped both native compilation and standalone assembly. Changing
+between `nilstd` and `nillib` did not help. The old VM also restarted its
+timeout after it finished draining output. A child could run for longer
+than the caller allowed.
 
 ## Decision
 
-Track native support against the existing checked process result. Preserve
-argument boundaries, independent bounded output streams, the deadline,
-exit status and error reporting. Distinguish a child that exits unsuccessfully
-from failure to launch or a timeout. Keep the existing native diagnostic
-until a backend implements and tests those semantics. Require both the
-direct compiler and the standalone object pipeline to support the operation.
+Pin the compiler implementation described in NIL-0230. Keep both captured
+overloads and the existing checked result. Pass literal arguments without
+a shell and drain stdout and stderr independently. Use one deadline for
+draining and waiting, including a writer inherited by a descendant.
+An unsuccessful child exit returns its code and both streams. Failure to
+launch and timeout return a checked error.
+
+Share the implementation across the strict VM, bundled executables, JIT,
+direct native compilation and standalone assembly with the hosted runtime.
+Interactive foreground execution remains a separate VM operation.
 
 ## Tradeoffs
 
-Programs that need captured subprocess results currently require the VM.
-A single synchronous shell command would discard argument and result
-semantics. A native implementation will need platform-specific process
-management and shared tests for stream draining and lifetime.
+The caller gets the first 16 MiB of each stream. The record has no flag
+to distinguish an exact fit from overflow. VM text can retain embedded NUL.
+Native capture reports a checked error when the retained output contains
+NUL. The freestanding runtime has no process host.
 
 ## Verification
 
-Start with the [minimal Matrix probe](../../notebook/2026-12-28-native-process-run.md).
-Repeat with both library formats and Ny callers. Native acceptance also
-needs nonzero exits, missing programs, literal arguments containing spaces,
-both output close orders, truncation, deadlines and process cleanup. Reuse
-the existing [pipe-order fixture](../../tests/tools/process_pipe_order.matrix)
-on Linux. Treat interactive foreground execution as a separate operation.
+Build with `./djinn build` and run both suites in an LLVM build.
+
+```sh
+ctest --test-dir .execute/djinn-void/cmake --no-tests=error --output-on-failure \
+  -R '^nil[.]process-capture-(routes|abi)$'
+```
+
+The route fixture exercises Ny and Matrix and includes both output close
+orders, literal arguments, caps, checked errors and child cleanup. A
+one-second limit must stop a child that closes its pipes after 600 ms
+and stays alive for another 700 ms. The ABI fixture checks managed and
+unmanaged assembly and preservation of a previous object on failure.
+Repeat the route fixture with LLVM disabled and use the
+[installed SDK probe](../../notebook/2026-12-28-native-process-run.md) with
+both library formats.
