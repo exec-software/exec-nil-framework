@@ -4,6 +4,8 @@ from __future__ import annotations
 import argparse
 import os
 from pathlib import Path
+import platform
+import shutil
 import subprocess
 import tempfile
 
@@ -76,6 +78,17 @@ int main() {
         assert '"Code Model", i32 4' in ir and "@checked" in ir
         target("c++", "-c", "-emit-llvm", "-", "-o", "app.bc", stdin=source)
         assert (root / "app.bc").read_bytes()[:4] == b"BC\xc0\xde"
+
+        for mode, unit in (("cc", "int answer(void) { return 42; }"), ("c++", source)):
+            target(mode, "-ffunction-sections", "-S", "-", "-o", "answer.s", stdin=unit)
+            assembly = (root / "answer.s").read_text()
+            section = ".ltext.answer" if ".ltext.answer" in assembly else ".text.answer"
+            assert section in assembly and "@llvm_linker_options" not in assembly
+            if platform.machine() == "x86_64" and shutil.which("as"):
+                subprocess.run(["as", "--64", "--fatal-warnings", "answer.s", "-o", "answer.o"],
+                               cwd=root, check=True, timeout=10)
+            target(mode, "-ffunction-sections", "-c", "-", "-o", "answer.o", stdin=unit)
+            assert section.encode() + b"\0" in (root / "answer.o").read_bytes()
 
         # A host search path must not supply an implicit target library.
         include = root / "external headers"

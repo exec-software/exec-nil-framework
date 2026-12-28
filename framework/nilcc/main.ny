@@ -17,6 +17,7 @@ fn usage()
     writeln("  -c and -S require -o FILE. Use -o - for standard output.")
     writeln("  -o file  -emit-llvm  -std=...  -O0..3  -Os  -Oz  -I dir  -isystem dir")
     writeln("  -D name[=value]  -U name  -Wall  -Wextra  -Werror  -pedantic-errors")
+    writeln("  -ffunction-sections   emit each function in a separate ELF section")
 end fn
 
 fn fail(reason: text) -> i32
@@ -56,7 +57,8 @@ end fn
 fn allowed_flag(value: text) -> bool
     for option in ["-Wall", "-Wextra", "-Werror", "-Wpedantic", "-pedantic", "-pedantic-errors",
                    "-Wconversion", "-Wshadow", "-Wundef", "-Wunused", "-Wstrict-prototypes",
-                   "-O0", "-O1", "-O2", "-O3", "-Os", "-Oz", "-Og", "-dM", "-P", "-v"]
+                   "-O0", "-O1", "-O2", "-O3", "-Os", "-Oz", "-Og", "-dM", "-P", "-v",
+                   "-ffunction-sections"]
         if value == option then return true end if
     end for
     return starts_with(value, "-std=") or starts_with(value, "-I") or
@@ -70,7 +72,7 @@ fn freestanding(cxx: bool) -> i32
         "-fno-stack-protector", "-fno-unwind-tables", "-fno-asynchronous-unwind-tables",
         "-fno-ident", "-fno-addrsig", "-Os", "-x"]
     if cxx then
-        for flag in ["c++", "-std=c++23", "-nostdinc++", "-fno-exceptions", "-fno-rtti",
+        for flag in ["c++", "-std=c++23", "-nostdinc++", "-fno-exceptions", "-fno-rtti", "-fno-autolink",
                      "-fno-threadsafe-statics", "-Werror=global-constructors", "-Werror=exit-time-destructors"]
             flags.push(flag)
         end for

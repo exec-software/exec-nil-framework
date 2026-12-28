@@ -88,6 +88,11 @@ code model to match `nilassembler --freestanding --no-red-zone --code-model larg
 Provide startup and a linker script on the target. Clang may still emit
 calls to memory routines or other helpers that the final link must resolve.
 
+Use `-ffunction-sections` when building small freestanding libraries for
+a linker that can remove unused functions. The consumer chooses the
+linker's collection policy. Freestanding C++ omits Clang autolink metadata
+so GNU `as` can assemble the resulting `-S` output with fatal warnings.
+
 ## `nilprofile`
 
 Profile a trusted Hivemind, Ny or Matrix program in the VM. Python 3.8 or

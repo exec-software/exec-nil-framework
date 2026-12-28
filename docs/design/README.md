@@ -109,6 +109,7 @@ not assigned architecture identifiers.
 | NIL-0209 | [Keep VSIX contents consistent in Djinn source packages](https://github.com/exec-software/exec-nilf-vscode/blob/13c4e7c0be2c3767bcd75f51d4de0cd166ca59fe/docs/design/NIL-0209-vsix-source-packaging.md) | Editor source package and VSIX contents |
 | NIL-0210 | [Verify Djinn archives against the pinned source](NIL-0210-source-archive-coverage.md) | Per-unit packaging and first-run CI |
 | NIL-0211 | [Compile C and C++ companions with Clang](NIL-0211-clang-companion-driver.md) | SDK driver and x86-64 ELF profile |
+| NIL-0212 | [Emit independently linkable freestanding functions](NIL-0212-freestanding-function-sections.md) | Library size and GNU assembly compatibility |
 
 ## Retained Ny feature references
 
