@@ -10,7 +10,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / "scripts")]
-from hive import FrameWindow, LiveBuffer, LiveError, Source, fn, owned, show, trace_origins, unit
+from hive import FrameWindow, LiveBuffer, LiveError, NodeCosts, Source, fn, owned, show, trace_origins, unit
 from hive.profile import _Frame, _Sources, call_targets, compare, rank, read, save, summary
 from hive_sdk import write_hive_zip
 from live import cooperative
@@ -337,10 +337,20 @@ def origins(sdk):
         saved = sdk.parent / "generator.json"
         save(saved, vm.profile)
         assert "pixels" not in saved.read_text()
+        costs = NodeCosts(origins=maps, sort="allocated")
+        costs.record(read(saved))
         vm.rerun(timeout=TIMEOUT)
+        costs.record(vm.profile)
         before = vm.profile(group="origin", sort="allocated")
         assert before["hotspots"] == [dict(spot, total=8, mean=4)]
+        detail = costs.at(before["hotspots"][0])
+        node, = detail["nodes"]
+        assert (node["op"], node["total"], node["mean"], detail["remainder"]) == ("owned", 8, 4, 0)
+        assert small.locate("main", node["id"])["line"] == spot["line"]
         live.push(name, changed, timeout=TIMEOUT)
+        with raises(ValueError):
+            costs.record(vm.profile)
+        assert costs.at(before["hotspots"][0]) == detail
         assert vm.profile["graph_digests"] == {name: large.digest}
         after = vm.profile(group="origin", sort="allocated")
         assert after["changes"] == [dict(spot, before=4, after=20, delta=16)]
