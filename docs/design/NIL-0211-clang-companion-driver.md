@@ -1,4 +1,4 @@
-# NIL-0211 · Compile C and C++ companions with Clang
+# NIL-0211: Compile C and C++ companions with Clang
 
 **Status** Implemented for development SDKs. The execution tests cover x86-64 Linux.
 
