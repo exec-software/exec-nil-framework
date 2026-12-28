@@ -84,6 +84,7 @@ not assigned architecture identifiers.
 | NIL-0053 | [Reading an existing SQLite database](NIL-0053-read-only-sqlite.md) | Implemented on the tested Linux interpreter |
 | NIL-0093 | [Executable context is artifact self-description](NIL-0093-executable-context.md) | Implemented within the documented inspection profile |
 | NIL-0180 | [Unsigned scalar widths are first-class](NIL-0180-unsigned-scalar-widths.md) | Implemented for u8, u16, u32 and u64; u64 text above 2^63 is a recorded limit |
+| NIL-0183 | [Default the experimental HTTP server to loopback](NIL-0183-default-the-experimental-http-server-to-loopback.md) | Implemented in the experimental Ny and native HTTP server |
 | NIL-0187 | [Hivemind Revision 1](NIL-0187-hivemind-revision-1.md) | Implemented in the development SDK. Live profiling requires a POSIX host. |
 | NIL-0188 | [Short-circuit graph conditions and call counts](NIL-0188-graph-conditions-and-call-counts.md) | Implemented in Hivemind, the live VM and `nilprofile` |
 | NIL-0189 | [Counts-only profiling and aggregate exports](NIL-0189-counts-and-profile-summaries.md) | Implemented in the development SDK |

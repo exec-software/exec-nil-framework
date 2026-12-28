@@ -24,7 +24,7 @@ end struct
 impl server_config
     pub fn default() -> server_config
         return server_config {
-            host: "0.0.0.0",
+            host: "127.0.0.1",
             port: 8080,
             backlog: 128,
             poll_timeout_ms: 100,

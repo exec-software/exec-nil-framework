@@ -79,7 +79,7 @@ static std::string socket_error_string() {
 }
 #else
 static std::string socket_error_string() {
-    return socket_error_string();
+    return std::strerror(errno);
 }
 #endif
 
@@ -534,9 +534,19 @@ extern "C" NY_EXPORT const char* ml_url_decode(const char* encoded) {
 // ===========================================================================
 
 extern "C" NY_EXPORT int64_t ml_http_server_create(const char* host, int64_t port, int64_t backlog) {
-    auto* srv = new ServerData();
+    // An omitted host is local. Any explicit address must parse before we
+    // allocate a server or open a socket, including the IPv4 wildcard.
+    const char* bind_host = host ? host : "127.0.0.1";
+    struct sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons((uint16_t)port);
+    if (inet_pton(AF_INET, bind_host, &addr.sin_addr) != 1) {
+        g_server_error = "Expected a numeric IPv4 listen address";
+        return -1;
+    }
 
-    srv->host    = host ? host : "0.0.0.0";
+    auto* srv = new ServerData();
+    srv->host    = bind_host;
     srv->port    = (int32_t)port;
     srv->backlog = backlog > 0 ? (int32_t)backlog : 128;
 
@@ -554,12 +564,6 @@ extern "C" NY_EXPORT int64_t ml_http_server_create(const char* host, int64_t por
     int opt = 1;
 #endif
     setsockopt(srv->server_fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
-
-    struct sockaddr_in addr{};
-    addr.sin_family      = AF_INET;
-    addr.sin_port        = htons((uint16_t)port);
-    if (inet_pton(AF_INET, srv->host.c_str(), &addr.sin_addr) <= 0)
-        addr.sin_addr.s_addr = INADDR_ANY;
 
     if (bind(srv->server_fd, (struct sockaddr*)&addr, sizeof(addr)) < 0) {
         g_server_error = "bind() failed on port " + std::to_string(port) + ": " +
