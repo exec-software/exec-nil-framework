@@ -1,9 +1,12 @@
 # Rooted workspace access
 
-The Linux interpreter supports opening an admitted workspace, listing and
-reading inside it, and replacing a file after comparing its content hash.
-Import `nil.std.io.file` from Matrix or Ny. Existing rooted snapshot behavior
-on other platforms is unchanged.
+Import `nil.std.io.file` from Matrix or Ny. On Linux, the interpreter,
+bundled applications, LLVM JIT and hosted native executables can inspect a
+workspace and read a verified snapshot. Pass the returned physical path
+and identity together on every verified read. An empty or stale identity
+returns an error. Listing and conditional replacement still require the
+interpreter. See the [Ny](../../tests/tools/verified_rooted_snapshot.ny)
+and [Matrix](../../tests/tools/verified_rooted_snapshot.matrix) examples.
 
 | Operation | Successful result |
 | --- | --- |

@@ -1,8 +1,7 @@
 # NIL-0038: The terminal below the console
 
-- **Status:** Implemented for POSIX, interpreter-backed. Refused on Windows,
-  and the refusal names itself.
-- **Scope:** Five intrinsics and the `nil.std.io` declarations over them
+- **Status:** Extended to hosted LLVM by [NIL-0237](NIL-0237-native-djinn-io.md).
+- **Scope:** Seven intrinsics and their `nil.std.io` declarations
   (`nilstd/src/io/terminal.ny`). No change to the language, and no change to
   `nil.std.io.console`, which keeps every guarantee it had.
 
@@ -93,7 +92,7 @@ reading the strange-looking output will find it.
 
 ### Raw mode is restored even when the program faults
 
-`begin_raw` captures the original attributes once and registers an exit hook
+`begin_raw` captures the current attributes at each acquisition and registers an exit hook
 that puts them back. Without it, a program that dies in raw mode leaves the
 person in a shell with no echo and no line editing, in which the recovery is to
 type `reset` blind into a terminal that is not showing them what they type.
@@ -132,36 +131,7 @@ somebody should have to spell.
 
 ## Evidence
 
-`tests/tools/terminal_contract.py`, registered as `nil.terminal-routes`, drives
-`tests/matrix/io/terminal.matrix` twice.
-
-On a pseudo-terminal sized 100 by 24, with `a` and an up-arrow typed into it,
-the fixture reports `columns: 100`, `rows: 24`, and `bytes: 97 27 91 65`. None
-of the three can be satisfied by a stub: the size is the one the harness set,
-and the bytes are the keys the harness typed, arriving as four bytes for two
-key presses. The harness then compares the terminal's entire output against the
-fixture's own lines, byte for byte, which is the only way to witness that echo
-was off — a program cannot observe the absence of its own input.
-
-On a pipe, the same fixture reports `columns: refused`, `rows: refused`,
-`raw: refused` and `read in line mode: refused`, which is the contract above
-stated as behaviour.
-
-## Status by host
-
-| Host | State |
-| --- | --- |
-| Linux | Implemented and tested on a pseudo-terminal. |
-| macOS | The same POSIX implementation. Compiled, not yet run on a Mac. |
-| Windows | Every call answers with an error naming the limit. |
-
-The Windows console API can do all of this — virtual terminal input, a screen
-buffer query, a waitable input handle — and none of it is written yet. An
-implementation reporting success without having been run would be worse than
-the refusal: a caller can handle a refusal, and cannot handle a window measured
-as 80 by 24 because nobody checked.
-
-## Native backend
-
-Interpreter-backed, like the socket, entropy and keyring routes. The native
-route does not carry these yet.
+The current [terminal harness](../../tests/tools/terminal_contract.py)
+checks a private 101 by 37 terminal, redirected descriptors, key bytes,
+timeouts and restoration. The [host reference](../standard-library/terminal.md)
+describes the supported platforms and the native text boundary.

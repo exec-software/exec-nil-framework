@@ -31,10 +31,28 @@ Compiling the entire CLI from this kit is a separate test. Its reachable
 library calls exposed missing native support for `substring`. After
 adding both forms, the next failure was the `array<u64>` field in
 `nil.std.collections.vec<u64>`. [NIL-0235](../docs/design/NIL-0235-unsigned-array-routes.md)
-now covers this case. Rebuilding the complete CLI reaches the next
-unsupported native operation, `file.inspect_rooted_directory`. Retain
-the checked filesystem calls in the CLI. The framework itself uses
-its pinned Djinn bootstrap.
+now covers this case. [NIL-0237](../docs/design/NIL-0237-native-djinn-io.md)
+adds the two directory operations and four terminal operations reached by
+the full CLI. Its native executable can run the CMake driver directly.
+
+With the linked Execute checkout in `KIT`, a sample CMake project in
+`PROJECT`, and a writable directory in `out`, compile the entry point
+against both library formats. Keep the kit's Djinn resources beside the
+executable and run from the copy.
+
+```sh
+mkdir -p "$out/.execute"
+cp -R "$KIT/.execute/djinn" "$out/.execute/"
+src="$out/.execute/djinn/code/src"
+for library in nilstd nillib; do
+  cli="$out/.execute/djinn-$library"
+  "$NIL_SDK/nilcompiler" --native -I "$NIL_SDK/$library" -I "$src" \
+    -o "$cli" "$src/main.matrix"
+  (cd "$out" && "$cli" --help && "$cli" ci --project "$PROJECT")
+done
+```
+
+The framework bootstrap remains at its pinned revision.
 
 ## WebView lifetime
 

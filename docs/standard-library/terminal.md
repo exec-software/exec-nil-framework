@@ -6,19 +6,10 @@ lines for the program. That is the right shape for a filter or a script and it
 makes three things impossible: reading a key before Return is pressed,
 measuring the window, and knowing whether a terminal is there at all.
 
-`nil.std.io.terminal` adds the five operations that remove that limit, and
-nothing else. The reasoning is in
-[NIL-0038](../design/NIL-0038-the-terminal-below-the-console.md).
-
-```
-is a terminal there  ·  how big is it  ·  take it out of line mode
-read what was typed  ·  give it back
-```
-
-Everything above those is text written with `console.write`. Cursor movement,
-clearing, the alternate screen and colour are escape sequences, so they are not
-here; [`nil-shell`](https://github.com/exec-software/exec-nil-framework-shell)
-is the framework that composes them.
+Use `nil.std.io.terminal` to detect a terminal, measure its window and
+read input without waiting for a newline. These calls work in the VM,
+bundled applications, LLVM JIT and hosted native executables. Cursor
+movement, clearing and colour use escape sequences written to the console.
 
 ## Surface
 
@@ -90,19 +81,25 @@ not answer 80 by 24, because a layout built on an invented measurement is wrong
 in a way that looks deliberate. A caller wanting a fallback writes one, where
 the person reading the strange output can find it.
 
-**Read bytes, not characters.** One key press is one byte for a letter, up to
-four for a letter outside ASCII, and three for an arrow — the first of which is
-Escape, itself a key. Read what comes back with `nil.std.text`'s `byte_at`;
-`length` counts bytes, and substring will cut a character in half. An empty
-answer is a timeout and not an end of input, which is the common case in a
-frame loop.
+**Read bytes.** A call returns up to 4,096 bytes. A multibyte character or
+an escape sequence can span reads. Accumulate the bytes before decoding.
+A timeout from 0 to 60,000 milliseconds returns empty text when no input
+arrives. A closed terminal returns an error. The interpreter preserves a
+NUL byte. Native text cannot represent it, so a native read consumes the
+chunk and reports a checked error.
+
+**Release raw mode.** Call `end_raw()` when finished. Each acquisition saves
+the current terminal settings. Only the owning invocation may read or
+release raw input. Normal return and runtime faults also trigger cleanup.
+Forced termination can prevent restoration.
 
 ## Hosts
 
 | Host | State |
 | --- | --- |
-| Linux | Implemented and tested on a pseudo-terminal (`nil.terminal-routes`). |
-| macOS | The same POSIX implementation; compiled, not yet run on a Mac. |
-| Windows | Every call answers with an error naming the limit. |
+| Linux | Verified on a private pseudo-terminal in the VM, bundle, JIT and native executable. |
+| macOS | Uses the POSIX implementation. This revision awaits a macOS run. |
+| Windows | Input and output detection return zero. Measurements and raw operations return a checked error. |
 
-Interpreter-backed. The native route does not carry these yet.
+See [NIL-0237](../design/NIL-0237-native-djinn-io.md) for the route and
+ownership tests.

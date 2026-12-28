@@ -172,14 +172,9 @@ retain that byte. Input publishes pending console output before reading, and
 `flush` publishes standard output explicitly. Native input text is managed by
 the runtime and included in Aperture's text allocation measurements.
 
-Below the line-oriented console, [`nil.std.io.terminal`](terminal.md) adds the
-five operations the console cannot express: whether a terminal is there, how
-big it is, taking it out of line mode, reading what was typed without waiting
-for a newline, and giving it back. Drawing is not there and will not be -- the
-escape sequences are ordinary text and belong to a framework. A window that
-cannot be measured answers with an error rather than 80 by 24. POSIX only;
-every call refuses on Windows and names the limit. See
-[NIL-0038](../design/NIL-0038-the-terminal-below-the-console.md).
+On POSIX, [terminal I/O](terminal.md) supports window measurements,
+raw input and bounded reads in the VM and hosted LLVM builds. Windows
+detection returns zero and raw operations return a checked error.
 
 Above the sockets, [`nil.std.net.http_client`](http-client.md) is the HTTP/1.1
 provider `nil.std.net.http` said it was waiting for: a request and its answer,
@@ -197,6 +192,8 @@ short/growing read, and observed metadata change before returning bytes.
 For paths below a trusted directory, [`read_rooted_snapshot`](rooted-file-snapshots.md)
 also rejects links in descendant directories and returns the exact byte array,
 descriptor-observed modification time, and SHA-256 together.
+Linux VM and hosted native applications can also
+[verify a workspace identity](rooted-workspace.md) before reading a snapshot.
 `write_bytes_atomic` stages and flushes bytes in the destination directory,
 then atomically publishes them; `replace=false` cannot clobber an existing
 entry (including a dangling symlink), while `replace=true` only replaces a

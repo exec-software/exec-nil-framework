@@ -117,6 +117,8 @@ not assigned architecture identifiers.
 | NIL-0233 | [Lower both forms of substring on hosted LLVM](https://github.com/exec-software/exec-nilf-compiler/blob/3cf87fa7e735389de9bcb3a2ad6dbafcd9b723e9/docs/design/NIL-0233-native-substring.md) | Native text operations |
 | NIL-0234 | [Preserve unsigned 64-bit array elements on hosted routes](https://github.com/exec-software/exec-nilf-compiler/blob/fcbd82c9e37f8df9484641520030ea8cd6d4f24f/docs/design/NIL-0234-unsigned-array-storage.md) | Compiler and runtime |
 | NIL-0235 | [Qualify unsigned word collections across the hosted SDK](NIL-0235-unsigned-array-routes.md) | Native ABI and language fixtures |
+| NIL-0236 | [Preserve workspace identity and terminal ownership on native routes](https://github.com/exec-software/exec-nilf-compiler/blob/9a0f84dd8bd632a21ae37655dbbf652992e53594/docs/design/NIL-0236-hosted-workspace-and-terminal.md) | Compiler, VM and hosted runtime |
+| NIL-0237 | [Qualify the workspace and terminal operations used by Djinn](NIL-0237-native-djinn-io.md) | Application and route checks |
 
 ## Retained Ny feature references
 
