@@ -11,7 +11,8 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from hive import Graph, Source, module, record
-from hive.profile import capture, compare, rank, read
+from hive.profile import by_function, capture, compare, rank, read
+from live_rerun import raises
 
 
 def measured(graph):
@@ -114,7 +115,11 @@ def check_counts_only(timed, counts):
     assert counts["totals"] == without_time(timed["totals"])
     assert counts["sites"] == [without_time(site) for site in timed["sites"]]
     assert compare(timed, counts)["delta"] == 0
+    assert by_function(timed)["metric"] == "ns"
+    assert by_function(counts)["metric"] == "instructions"
+    assert by_function(counts, before=timed)["functions"] == []
     for action in (lambda: rank(counts, sort="time"),
+                   lambda: by_function(timed, before=counts, sort="time"),
                    lambda: compare(counts, counts, sort="time"),
                    lambda: compare(timed, counts, sort="time"),
                    lambda: compare(counts, timed, sort="time")):
@@ -124,6 +129,45 @@ def check_counts_only(timed, counts):
             assert "timing" in str(exc)
             continue
         raise AssertionError("time ranking requires a timed profile")
+
+
+def function_groups():
+    # A regeneration changes graph IDs, moves work between functions, and
+    # leaves two functions with the same spelling in different files.
+    def frame(*rows):
+        return dict(schema="nil.frame-profile.v1", status="completed", exit_code=0,
+                    truncated=False, timing=False, untimed_instructions=18,
+                    totals={"instructions": 18},
+                    sites=[dict(file=f, line=i, function=name, id=node, instructions=n)
+                           for i, (f, name, node, n) in enumerate(rows, 1)])
+
+    before = frame(("b.hvb", "draw", 1, 6), ("a.hvb", "draw", 1, 1),
+                   ("a.hvb", "draw", 2, 5), ("a.hvb", "sky", 1, 3),
+                   ("host.ny", None, None, 2), ("<vm>", None, None, 1))
+    after = frame(("b.hvb", "draw", 14, 4), ("a.hvb", "draw", 20, 6),
+                  ("a.hvb", "lake", 11, 3), ("host.matrix", None, None, 5))
+    hot = by_function(before, limit=1)
+    assert hot["functions"] == [dict(file="a.hvb", function="draw", instructions=6)]
+    assert hot["total"] == 3 and hot["truncated"] and hot["instructions"] == 18
+    assert hot["unattributed"] == {"instructions": 3}
+    diff = by_function(after, before=before)
+    assert diff["delta"] == 0 and not diff["truncated"]
+    assert diff["unattributed"] == dict(before=3, after=5, delta=2)
+    assert diff["functions"] == [
+        dict(file="a.hvb", function="lake", before=0, after=3, delta=3),
+        dict(file="a.hvb", function="sky", before=3, after=0, delta=-3),
+        dict(file="b.hvb", function="draw", before=6, after=4, delta=-2),
+    ]
+    for bad in (dict(before, truncated=True), dict(before, unresolved_graphs=["a.hvb"]),
+                dict(before, sites=before["sites"][:-1]), rank(before),
+                frame(("a.hvb", "draw", 1, 4), ("a.hvb", "draw", 1, 14)),
+                dict(before, schema="nil.profile.v1")):
+        with raises(ValueError):
+            by_function(after, before=bad)
+    with raises(ValueError):
+        by_function(before, sort="live")
+    with raises(ValueError):
+        by_function(before, limit=129)
 
 
 def offline_calls(profiler, root, env):
@@ -147,6 +191,20 @@ def offline_calls(profiler, root, env):
     change, = run("--read", after, "--compare", before, "--by-target")["targets"]
     assert change == {"target": "accept", "before": 3, "after": 0, "delta": -3}
     run("--read", before, "--by-target", "--sort", "time", status=2)
+
+    # Include print dispatches even though they have no graph target.
+    grouped = ("--by-function", "--sort", "calls")
+    hot = run("--read", before, *grouped)
+    assert hot["schema"] == "nil.profile-functions.v1"
+    assert hot["functions"] == [dict(file="calls.hvb", function="main", calls=8)]
+    assert hot["calls"] == 8 + hot["unattributed"]["calls"]
+    diff = run("--read", after, "--compare", before, *grouped)
+    assert diff["functions"] == [dict(file="calls.hvb", function="main", before=8, after=5, delta=-3)]
+    for flags in (("--summary",), ("--sort", "peak"), ("--by-target",),
+                  ("--function", "main"), ("--graph-only",)):
+        run("--read", before, "--by-function", *flags, status=2)
+    with raises(ValueError):
+        by_function(dict(read(before), memory={"site_limit_reached": True}))
 
     # Save a counts-only capture, then remove its source to exercise the
     # offline default ranking and mixing modes for non-time comparisons.
@@ -175,6 +233,7 @@ def offline_calls(profiler, root, env):
         del site["calls"]
     legacy.write_text(json.dumps(original), encoding="utf-8")
     assert "call counts" in run("--read", legacy, "--by-target", status=2)["error"]
+    assert "call counts" in run("--read", legacy, *grouped, status=2)["error"]
     assert run("--read", legacy, "--sort", "instructions")["total"] > 0
     for inputs in (("--read", legacy), ("--read", after, "--compare", legacy),
                    ("--read", legacy, "--compare", before)):
@@ -188,6 +247,7 @@ def main():
         parser.add_argument("--" + tool, type=Path, required=True)
     parser.add_argument("--llvm", choices=("ON", "OFF"), required=True)
     args = parser.parse_args()
+    function_groups()
     profiler = args.profiler.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="hive profile ") as directory:
         root = Path(directory).resolve()
@@ -252,6 +312,10 @@ def main():
         assert profile(None, "peak", 1)[0]["id"] == 8
         array, = profile(None, "live", 1)
         assert (array["id"], array["line"], array["live_bytes"]) == (25, lines[25], 8), array
+        for sort, metric, expected in (("live", "live_bytes", 8), ("allocated", "allocated_bytes", 56),
+                                       ("objects", "allocated_objects", 4), ("errors", "errors", 6)):
+            group, = by_function(read(saved), sort=sort)["functions"]
+            assert group["function"] == "main" and group[metric] == expected, group
 
         for order, field in (("time", "ns"), ("instructions", "instructions")):
             sites = profile(pure, order, 64)
