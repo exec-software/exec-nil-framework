@@ -7,7 +7,7 @@ import hashlib
 import unittest
 from unittest.mock import patch
 
-from test_nilf_units import REPO, SourceUnitFixture, git, units
+from test_nilf_units import MOUNT, REPO, SourceUnitFixture, git, units
 from sdk_qualification import source_identity
 
 
@@ -38,6 +38,12 @@ class SDKSourceTests(SourceUnitFixture):
         (self.child / "new.ny").write_text("local edit\n", encoding="utf-8")
         self.assertEqual(git(self.root, "status", "--porcelain"), "")
         with self.assertRaisesRegex(ValueError, "Uncommitted changes"):
+            source_identity(self.root)
+
+    def test_stale_build_list_cannot_qualify(self):
+        self.root_canon.write_text(self.root_canon.read_text().replace(MOUNT, "other"))
+        git(self.root, "commit", "-qam", "Stale Djinn mount")
+        with self.assertRaisesRegex(ValueError, "Review djinn"):
             source_identity(self.root)
 
     def test_wrong_clean_revision_cannot_qualify(self):

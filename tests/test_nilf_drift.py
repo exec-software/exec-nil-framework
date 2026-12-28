@@ -18,6 +18,7 @@ SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import check_unit_drift as drift
 import nilf_units as units
+from test_nilf_units import framework_project
 
 
 MOUNT = "framework/nilcheck"
@@ -68,12 +69,14 @@ class DriftTests(unittest.TestCase):
         self.legacy = git(self.framework, "rev-parse", "HEAD")
         git(self.framework, "rm", "-q", "-r", MOUNT)
         (self.framework / ".gitmodules").write_text(units.declaration())
+        self.project = self.framework / "djinn.nilf.nildata"
+        self.project.write_text(framework_project(MOUNT))
         self.entry = {"repository": NAME, "commit": self.pin, "version": "v1-rc.1"}
         self.record()
 
     def record(self):
         self.manifest.write_text(json.dumps({MOUNT: self.entry}))
-        git(self.framework, "add", ".gitmodules", "nilf.units.json")
+        git(self.framework, "add", ".gitmodules", "nilf.units.json", "djinn.nilf.nildata")
         git(self.framework, "update-index", "--add", "--cacheinfo", f"160000,{self.pin},{MOUNT}")
         git(self.framework, "commit", "-qm", "Select unit")
         return git(self.framework, "rev-parse", "HEAD")
@@ -106,6 +109,25 @@ class DriftTests(unittest.TestCase):
         with patch.object(drift, "unit_url") as remote:
             with self.assertRaisesRegex(ValueError, "pin mismatch"):
                 self.check()
+            remote.assert_not_called()
+
+    def test_only_the_selected_revisions_build_list_is_used(self):
+        original = git(self.framework, "rev-parse", "HEAD")
+        self.project.write_text(framework_project("other"))
+        self.record()
+        self.assertEqual(self.check("--rev", original), 0)
+        with patch.object(drift, "unit_url") as remote:
+            with self.assertRaisesRegex(ValueError, "Review djinn"):
+                self.check()
+            remote.assert_not_called()
+
+    def test_no_empty_unit_scope_or_empty_projection(self):
+        with self.assertRaisesRegex(ValueError, "Unknown unit"):
+            self.check("--only", "")
+        self.transforms.write_text(json.dumps({"transforms": {MOUNT: [{"file": "code"}]}}))
+        with patch.object(drift, "unit_url") as remote:
+            with self.assertRaisesRegex(ValueError, "no projected files"):
+                self.check("--pinned", "--rev", self.legacy, "--transforms", str(self.transforms))
             remote.assert_not_called()
 
     def test_published_version_must_match_inventory(self):

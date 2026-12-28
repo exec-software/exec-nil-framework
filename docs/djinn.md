@@ -30,6 +30,15 @@ use `python3 scripts/nilf_units.py init`, then follow the
 [native instructions](getting-started/index.md#build-the-sdk). A source ZIP
 from GitHub lacks the Git index that records the component revisions.
 
+## Check a checkout without building
+
+Run `python3 scripts/nilf_units.py verify` from the framework root.
+The local verifier checks the mounts under `build.units` in
+`djinn.nilf.nildata` alongside the Git links, inventory and component
+identities. A list under another object cannot supply the build inputs.
+Use `python3 scripts/check_unit_drift.py --pinned` to verify that a clean
+machine can retrieve the revisions in the committed project.
+
 ## Repeat a build
 
 | Command | Result |

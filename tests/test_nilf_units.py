@@ -35,6 +35,11 @@ def git(root, *args):
     ).stdout.strip()
 
 
+def framework_project(mount):
+    return (f'nildata 1\nobject\n  build is an object\n    units is an array\n'
+            f'      item is "{mount}"\n    end array\n  end object\nend object\n')
+
+
 class SourceUnitFixture(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="NIL units ")
@@ -64,6 +69,9 @@ class SourceUnitFixture(unittest.TestCase):
         git(self.root, "init", "-q")
         git(self.child, "init", "-q")
         git(self.child, "remote", "add", "origin", units.url(REPO))
+        self.root_canon = self.root / "djinn.nilf.nildata"
+        self.root_canon.write_text(framework_project(MOUNT), encoding="utf-8")
+        git(self.root, "add", "djinn.nilf.nildata")
         self.modules.write_text(units.declaration(), encoding="utf-8")
         (self.child / "version").write_text(VERSION + "\n", encoding="utf-8")
         self.canon.write_text(CANON, encoding="utf-8")
@@ -92,6 +100,18 @@ class SourceUnitTests(SourceUnitFixture):
                          f"160000 {self.revision} 0\t{MOUNT}")
         self.assertEqual(units.pins(self.root), self.entries)
         self.assertEqual(units.verify(self.root), self.entries)
+
+    def test_only_one_direct_build_units_list_can_select_mounts(self):
+        valid = framework_project(MOUNT)
+        item = f'item is "{MOUNT}"'
+        for invalid in (valid.replace(MOUNT, "other"), valid.replace("build is", "other is"),
+                        valid.replace(item, item + "\n" + item), valid.replace(item, ""),
+                        valid.replace("units is", "units is an array\nend array\nunits is"),
+                        valid.replace("build is", "nested is an object\nbuild is") + "end object\n"):
+            with self.subTest(project=invalid):
+                self.root_canon.write_text(invalid)
+                with self.assertRaisesRegex(ValueError, "Review djinn"):
+                    units.verify(self.root, initialize=True)
 
     def test_untrusted_declaration_is_rejected_before_initialization(self):
         official = units.declaration()

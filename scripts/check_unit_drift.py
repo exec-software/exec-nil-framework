@@ -57,8 +57,9 @@ def check_pins(root, rev, links, only, tracking):
         git(root, "show", rev + ":nilf.units.json"),
         git(root, "show", rev + ":.gitmodules"),
         links,
+        git(root, "show", rev + ":djinn.nilf.nildata"),
     )
-    if only and only not in units:
+    if only is not None and only not in units:
         raise ValueError(f"Unknown unit: {only}")
     differences = []
     for mount, unit in sorted(units.items()):
@@ -110,7 +111,9 @@ def main():
     # Historical monolithic revisions have no committed unit inventory.
     with open(os.path.join(args.framework, args.manifest), encoding="utf-8") as source:
         units = json.load(source)
-    if args.only and args.only not in units:
+    if not isinstance(units, dict) or not units:
+        ap.error("empty or invalid historical unit inventory")
+    if args.only is not None and args.only not in units:
         ap.error(f"unknown unit: {args.only}")
     with open(os.path.join(args.framework, args.transforms), encoding="utf-8") as source:
         spec = json.load(source)
@@ -120,11 +123,18 @@ def main():
         for unit, entries in spec["transforms"].items() for entry in entries
     }
 
+    compared = 0
     drifted = []
     missing = []
     for upath, unit in sorted(units.items()):
         if args.only and upath != args.only:
             continue
+        projected = {path: digest for path, digest in tree.items()
+                     if path.startswith(f"{upath}/") and path not in exempt
+                     and not is_kit(path[len(upath) + 1:])}
+        if not projected:
+            raise ValueError(f"{upath}: no projected files to compare")
+        compared += len(projected)
         url = unit_url(unit["repository"])
         with tempfile.TemporaryDirectory() as work:
             clone = os.path.join(work, unit["repository"])
@@ -143,12 +153,8 @@ def main():
                 rev = "HEAD"
             held, _ = tree_entries(clone, rev)
 
-        for path, digest in tree.items():
-            if not path.startswith(f"{upath}/"):
-                continue
+        for path, digest in projected.items():
             rel = path[len(upath) + 1:]
-            if is_kit(rel) or path in exempt:
-                continue
             if rel not in held:
                 missing.append(path)
             elif held[rel] != digest:
@@ -156,6 +162,7 @@ def main():
 
     print(f"units checked: {len(units) if not args.only else 1}"
           f"   comparing: {'pinned commit' if args.pinned else 'unit branch'}")
+    print(f"  projected files      : {compared}")
     print(f"  absent from the unit : {len(missing)}")
     print(f"  differing            : {len(drifted)}")
     for path in missing:

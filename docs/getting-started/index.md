@@ -57,6 +57,15 @@ updating a pin and packaging individual components. On other hosts, run
 `python3 scripts/nilf_units.py init` before using the native build commands.
 Source archives from GitHub omit submodule contents.
 
+For a build that checks out a specific framework commit, select it before
+initializing the components. The first split revision (`7666887`) predates
+the launcher. Use `git submodule update --init --recursive` there. For an
+existing checkout, [save local unit changes](../djinn.md) before switching
+pins. CMake lists missing inputs early and leaves the checkout untouched.
+On revisions with the initializer, run `python3 scripts/nilf_units.py verify`
+to check the local component list, revisions and versions without downloading
+anything.
+
 ## Build the SDK
 
 For full test coverage on Ubuntu 24.04, install the extra test tools and

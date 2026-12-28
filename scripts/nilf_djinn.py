@@ -9,7 +9,6 @@ import hashlib
 import os
 from pathlib import Path
 import platform
-import re
 import subprocess
 import sys
 import tempfile
@@ -21,19 +20,6 @@ ROOT = units.ROOT
 KIT_REVISION = "b1544f1ca078d34c90cca51ac9e07c5f2b9795e1"
 KIT_URL = "https://github.com/exec-software/exec.git"
 ACTIONS = ("setup", "inspect", "check", "build", "test", "ci", "package", "sdk")
-
-
-def validate_manifest(root: Path) -> None:
-    """Reject a missing or extra mount before fetching any checkout.
-
-    The full NILData grammar and build settings belong to the pinned driver.
-    This project uses one literal array for the mount list.
-    """
-    canon = units.read_file(root, "djinn.nilf.nildata")
-    arrays = re.findall(r"(?ms)^\s*units is an array\s*$\n(.*?)^\s*end array\s*$", canon)
-    expected = sorted(f'item is "{mount}"' for mount in units.UNITS)
-    if len(arrays) != 1 or sorted(s.strip() for s in arrays[0].splitlines() if s.strip()) != expected:
-        raise ValueError("Review djinn.nilf.nildata against the NIL unit list")
 
 
 def verify_kit(kit: Path) -> Path:
@@ -139,7 +125,6 @@ def run(args) -> int:
     if platform.system() != "Linux" or platform.machine() != "x86_64":
         raise ValueError("The pinned Djinn bundle requires x86-64 Linux. "
                          "Use python3 scripts/nilf_units.py init and the native build on other hosts.")
-    validate_manifest(ROOT)
     rows = units.verify(ROOT, initialize=not args.offline)
     print(f"Verified {len(rows)} NIL source units.", flush=True)
     driver = ensure_kit(args.offline)
