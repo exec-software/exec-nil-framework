@@ -14,6 +14,7 @@ fn usage()
     writeln("Use NIL_CLANG to select a Clang executable (default: clang).")
     writeln("With --freestanding, compile one x86_64-unknown-none-elf source:")
     writeln("  -c | -S | -E | -fsyntax-only   select one phase (no hosted link)")
+    writeln("  -c and -S require -o FILE. Use -o - for standard output.")
     writeln("  -o file  -emit-llvm  -std=...  -O0..3  -Os  -Oz  -I dir  -isystem dir")
     writeln("  -D name[=value]  -U name  -Wall  -Wextra  -Werror  -pedantic-errors")
 end fn
@@ -114,7 +115,8 @@ fn freestanding(cxx: bool) -> i32
     end while
     if phase == "" then return fail("freestanding builds require -c, -S, -E or -fsyntax-only") end if
     if source == "" then return fail("missing source file") end if
-    if source != "-" and source == output then return fail("input and output must differ") end if
+    if (phase == "-c" or phase == "-S") and output == "" then return fail("specify -o FILE or -o -") end if
+    if phase == "-fsyntax-only" and output != "" then return fail("-fsyntax-only has no output file") end if
     if llvm and phase != "-c" and phase != "-S" then return fail("-emit-llvm requires -c or -S") end if
     if llvm then flags.push("-emit-llvm") end if
     flags.push(phase)

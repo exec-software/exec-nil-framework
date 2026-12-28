@@ -23,6 +23,13 @@ switches reach the driver verbatim. The default interpreter bundle handles
 its own leading options first. Use the normal SDK tool hash, version and
 smoke checks and continue accepting sealed older inventories.
 
+Require an explicit output for freestanding object and assembly generation.
+The host checks file identity before replacing the output argument with
+a path in a private sibling directory. Publish with NIL's atomic file
+replacement helper only after a successful compile. This avoids truncating
+the source through a path alias or losing a previous object on failure.
+Hosted builds retain Clang's own output handling.
+
 Hosted mode selects C23 or C++23 and the host's library search. The
 explicit freestanding profile accepts one translation unit and a limited
 set of compile options. It uses the x86-64 ELF large code model, general
@@ -52,6 +59,6 @@ ctest --test-dir build -R '^(nilcc.contract|ny.release-identity|ny.sdk-qualifica
 
 The contract runs a hosted mixed-language program, checks x86-64 ELF,
 bitcode, LLVM attributes and preprocessor macros, and tests diagnostics,
-paths with spaces, missing Clang and rejected ABI overrides. Run the same
+paths with spaces, output preservation, missing Clang and rejected ABI overrides. Run the same
 test against the staged executable with
 `python3 tests/tools/nilcc_contract.py --driver "$NIL_SDK/nilcc"`.

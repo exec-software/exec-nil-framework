@@ -73,6 +73,10 @@ when you supply their runtime dependencies.
 
 Place `--freestanding` immediately after `cc` or `c++` for a single
 x86-64 ELF translation unit. Select `-c`, `-S`, `-E` or `-fsyntax-only`.
+For `-c` and `-S`, specify `-o FILE` or `-o -` for standard output.
+The driver rejects output symlinks and aliases of the source. It replaces
+an existing file only after a successful compile. Preprocessing defaults
+to standard output and syntax checking takes no output path.
 Combine `-emit-llvm` with `-c` for bitcode or `-S` for textual IR.
 The default is `-Os`. See `nilcc --help` for include, macro, optimization
 and warning options. Use `-I` or `-isystem` only with target-compatible

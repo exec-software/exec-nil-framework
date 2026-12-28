@@ -6,8 +6,12 @@
 #include "standard_streams.hpp"
 #include "nil_loader.hpp"
 #include "nil_version.hpp"
+#include "atomic_file_replace.hpp"
+#include "private_directory.hpp"
 
+#include <algorithm>
 #include <exception>
+#include <filesystem>
 #include <iostream>
 #include <sstream>
 #include <string>
@@ -18,6 +22,59 @@ static constexpr unsigned char program[] = {
 #include "nilcc_program.inc"
 };
 
+namespace fs = std::filesystem;
+
+// The Ny driver requires explicit output for file-producing phases.
+// Keep Clang away from the previous output, even on a failed compile.
+struct Output {
+    fs::path directory, staged, destination;
+
+    void prepare(std::vector<std::string> &args) {
+        if (args.size() < 4 || (args[0] != "cc" && args[0] != "c++") ||
+            args[1] != "--freestanding") return;
+        auto flag = std::find(args.begin() + 2, args.end(), "-o");
+        if (flag == args.end() || ++flag == args.end() || flag->empty() ||
+            flag->front() == '-' || flag->front() == '@') return;
+        destination = *flag;
+        const auto status = fs::symlink_status(destination);
+        if (fs::exists(status)) {
+            if (!fs::is_regular_file(status))
+                throw std::invalid_argument("expected a regular output file");
+            // Check identity before substituting the staging path. This also
+            // covers different spellings, hard links and symlinked inputs.
+            for (auto it = args.begin() + 2; it != args.end(); ++it) {
+                if (*it == "-o" || *it == "-I" || *it == "-isystem" || *it == "-D" || *it == "-U") {
+                    if (++it == args.end()) break;
+                } else if (!it->empty() && it->front() != '-' && fs::exists(*it) &&
+                           fs::equivalent(*it, destination)) {
+                    throw std::invalid_argument("input and output must differ");
+                }
+            }
+        }
+        auto parent = fs::absolute(destination).parent_path();
+        if (!fs::is_directory(parent)) throw std::invalid_argument("missing output directory");
+        directory = nil::detail::create_private_directory(parent, ".nilcc-");
+        staged = directory / "output";
+        *flag = staged.string();
+    }
+
+    void publish() const {
+        if (directory.empty()) return;
+        if (!fs::is_regular_file(fs::symlink_status(staged)))
+            throw std::runtime_error("compiler produced no regular output");
+        std::error_code error;
+        if (!nil::detail::replace_output_file(staged, destination, error))
+            throw fs::filesystem_error("cannot publish output", destination, error);
+    }
+
+    ~Output() {
+        if (directory.empty()) return;
+        std::error_code ignored;
+        fs::remove(staged, ignored);
+        fs::remove(directory, ignored);
+    }
+};
+
 int main(int argc, char **argv) {
     ny::use_untranslated_standard_streams();
     if (argc == 2 && std::string(argv[1]) == "--version") {
@@ -25,16 +82,24 @@ int main(int argc, char **argv) {
         return 0;
     }
     try {
+        std::vector<std::string> args(argv + 1, argv + argc);
+        Output output;
+        output.prepare(args);
         std::istringstream input(std::string(reinterpret_cast<const char *>(program), sizeof program));
         std::unordered_map<std::string, ny::Value> constants;
         auto instructions = ny::parseBinaryProgram(input, constants);
         ny::VM vm;
         vm.setStrictBounds(true);
         vm.setProcessExitTrapping(true);
-        vm.setArgs(std::vector<std::string>(argv + 1, argv + argc));
+        vm.setArgs(args);
         vm.loadProgram(instructions, constants);
         vm.execute();
-        return vm.getRequestedExitCode().value_or(static_cast<int>(vm.getProgramExitCode()));
+        const int code = vm.getRequestedExitCode().value_or(static_cast<int>(vm.getProgramExitCode()));
+        if (code == 0) output.publish();
+        return code;
+    } catch (const std::invalid_argument &error) {
+        std::cerr << "nilcc: " << error.what() << '\n';
+        return 2;
     } catch (const std::exception &error) {
         std::cerr << "nilcc: " << error.what() << '\n';
         return 1;

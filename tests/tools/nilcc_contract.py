@@ -87,16 +87,29 @@ int main() {
         target("cc", "-I", str(include), "-DVALUE=17", "-fsyntax-only", "-", stdin=probe)
         target("cc", "-fsyntax-only", "-", stdin="#include <stdio.h>", success=False)
         target("c++", "-fsyntax-only", "-", stdin="#include <iostream>", success=False)
-        target("c++", "-c", "-", stdin="void f() { throw 42; }", success=False)
-        target("c++", "-c", "-", stdin="int f(); int number = f();", success=False)
+        target("c++", "-c", "-", "-o", "bad.o", stdin="void f() { throw 42; }", success=False)
+        target("c++", "-c", "-", "-o", "bad.o", stdin="int f(); int number = f();", success=False)
         (root / "override").write_text("-mred-zone\n", encoding="ascii")
         for args in (("-c", "@override"), ("-c", "-I", "@override"), ("-c", "-Xclang"),
                      ("-c", "-fPIC"), ("-c", "--target=x86_64-linux-gnu"), ("-c", "-mred-zone"),
                      ("-c", "-I"), ("-c", "-o"), ("-c", "-S"), ("-c", "-o", c),
-                     ("-c", "more.c"), ("-emit-llvm", "-E"), ()):
+                     ("-c", "more.c"), ("-emit-llvm", "-E"), ("-c",), ("-S",),
+                     ("-fsyntax-only", "-o", "checked.o"), ()):
             assert target("cc", c, *args, success=False).returncode == 2, args
         assert not (root / "a.out").exists()
-        assert "error:" in target("cc", "-c", "-", stdin="return;", success=False).stderr
+        original = (root / c).read_bytes()
+        os.link(root / c, root / "alias")
+        (root / "link").symlink_to(c)
+        for alias in ("./" + c, "alias", "link"):
+            assert target("cc", "-c", "-o", alias, c, success=False).returncode == 2
+            assert (root / alias).read_bytes() == original
+        failed = target("cc", "-c", "-", "-o", "checked.o", stdin="return;", success=False)
+        assert "error:" in failed.stderr
+        target("cc", "-c", c, "-o", "checked.o", success=False, NIL_CLANG="/bin/true")
+        assert (root / "checked.o").read_bytes() == header
+        target("cc", "-E", "-P", "-", "-o", "checked.o", stdin="int result;")
+        assert (root / "checked.o").read_text().strip() == "int result;"
+        assert not list(root.glob(".nilcc-*"))
         missing = invoke("cc", "-c", c, success=False, NIL_CLANG=str(root / "no such clang"))
         assert missing.returncode == 127 and "no such clang" in missing.stderr
         print("nilcc passed hosted C/C++ execution and freestanding object, IR, isolation and error checks")
