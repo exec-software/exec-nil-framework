@@ -113,6 +113,7 @@ not assigned architecture identifiers.
 | NIL-0213 | [Measure the live VM heap](https://github.com/exec-software/exec-nilf-compiler/blob/0a3e6fda3297fefae2eefb7ab0a687df73df58a9/docs/design/NIL-0213-live-frame-heap.md) | VM heap and collection counters |
 | NIL-0214 | [Report live frame measurements](https://github.com/exec-software/exec-nilf-interpreter/blob/6483cc958f54cc4113ec03acfa376492b90c4064/docs/design/NIL-0214-live-frame-metrics.md) | Interpreter profiling protocol |
 | NIL-0215 | [Review eager choices and measure live calls](NIL-0215-hivemind-choice-costs.md) | Graph editor, authoring and frame profiling |
+| NIL-0216 | [Trace generated graph operations to their builders](NIL-0216-hivemind-generator-origins.md) | Hivemind SDK, debugger queries and live profiling |
 
 ## Retained Ny feature references
 
