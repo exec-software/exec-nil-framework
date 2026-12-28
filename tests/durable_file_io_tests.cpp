@@ -403,6 +403,12 @@ void check_unsafe_locks(const fs::path &root) {
 void check_process_death_cleanup(const fs::path &root) {
   const auto path = root / "process-death.lock";
   write_bytes(path, "");
+#if defined(__linux__)
+  const auto bound = ny::detail::inspect_rooted_directory_utf8(root.u8string());
+  const auto snapshot = ny::detail::read_verified_rooted_snapshot_utf8(
+      root.u8string(), bound.identity, path.filename().u8string(), 32, true);
+  require(bound.ok && snapshot.ok, "cannot capture process-death lock fixture");
+#endif
   int ready[2] = {-1, -1};
   require(::pipe(ready) == 0, "cannot create bounded lock coordination pipe");
   const auto child = ::fork();
@@ -437,13 +443,64 @@ void check_process_death_cleanup(const fs::path &root) {
   require(observed > 0 && count == 1 && marker == '1', "child did not acquire its lock within deadline");
   FileLockRegistry parent_registry;
   require_error(parent_registry.acquire(path.u8string(), false), "process-death.lock");
+#if defined(__linux__)
+  require_error(parent_registry.acquire_versioned_rooted(root.u8string(), bound.identity,
+      path.filename().u8string(), snapshot.revision), "process-death.lock");
+#endif
   require(::kill(child, SIGKILL) == 0, "cannot terminate child lock owner");
   const auto status = owner.wait();
   require(WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL, "lock owner did not die as expected");
   const auto acquired = parent_registry.acquire(path.u8string(), false);
   require(acquired.ok, "process death did not release the operating-system lock");
   require(parent_registry.release(acquired.token).ok, "cannot release post-crash lock");
+#if defined(__linux__)
+  const auto recovered = parent_registry.acquire_versioned_rooted(
+      root.u8string(), bound.identity, path.filename().u8string(), snapshot.revision);
+  require(recovered.ok && parent_registry.release(recovered.token).ok, "cannot recover the exact dead owner's lock");
+#endif
 }
+
+#if defined(__linux__)
+void check_versioned_rooted_lock(const fs::path &root) {
+  const auto folder = root / "leases";
+  require(fs::create_directory(folder), "cannot create owned lease directory");
+  require(::chmod(folder.c_str(), 0700) == 0, "cannot secure the lease directory");
+  const std::string relative = "leases/owner.lock";
+  const auto path = root / relative;
+  write_bytes(path, "lease");
+  const auto bound = ny::detail::inspect_rooted_directory_utf8(root.u8string());
+  const auto original = ny::detail::read_verified_rooted_snapshot_utf8(
+      root.u8string(), bound.identity, relative, 32, true);
+  require(bound.ok && original.ok, "capture lock fixture identity");
+  FileLockRegistry owner, observer;
+  const auto first = owner.acquire_versioned_rooted(root.u8string(), bound.identity, relative, original.revision);
+  require(first.ok && owner.is_held(first.token).value && !observer.is_held(first.token).value, "own a versioned lock token");
+  require_error(observer.acquire_versioned_rooted(root.u8string(), bound.identity, relative, original.revision), relative);
+  require_error(observer.acquire(path.u8string(), false), relative);
+  require(owner.release(first.token).ok && read_bytes(path) == "lease", "release versioned lock without altering bytes");
+  const auto substitute = folder / "replacement";
+  write_bytes(substitute, "lease");
+  fs::rename(substitute, path);
+  require_error(observer.acquire_versioned_rooted(root.u8string(), bound.identity, relative, original.revision), relative);
+  const auto current = ny::detail::read_verified_rooted_snapshot_utf8(
+      root.u8string(), bound.identity, relative, 32, true);
+  require(current.ok && current.revision != original.revision && current.bytes == original.bytes,
+          "same-byte replacement must have a different lock revision");
+  require_error(observer.acquire_versioned_rooted(root.u8string(), "wrong-root", relative, current.revision), relative);
+  require_error(observer.acquire_versioned_rooted(root.u8string(), bound.identity, "../owner.lock", current.revision), relative);
+  require(::chmod(folder.c_str(), 0775) == 0, "widen the fixture parent mode");
+  require_error(observer.acquire_versioned_rooted(root.u8string(), bound.identity, relative, current.revision), relative);
+  require(::chmod(folder.c_str(), 0700) == 0, "restore the fixture parent mode");
+  const auto backup = folder / "backup";
+  fs::rename(path, backup);
+  fs::create_symlink(backup, path);
+  require_error(observer.acquire_versioned_rooted(root.u8string(), bound.identity, relative, current.revision), relative);
+  fs::remove(path);
+  require_error(observer.acquire_versioned_rooted(root.u8string(), bound.identity, relative, current.revision), relative);
+  require(!fs::exists(path) && observer.empty() && read_bytes(backup) == "lease",
+          "failed lock acquisition created no entry or descriptor");
+}
+#endif
 void check_private_metadata(const fs::path &root) {
   const auto created = root / "owner-only";
   require(ny::detail::create_private_directory_utf8(created.u8string()).ok,
@@ -608,6 +665,63 @@ void check_windows_host(const fs::path &root) {
 }
 #endif
 
+#if defined(__unix__) || defined(__APPLE__)
+void check_directory_names(const fs::path &root) {
+  using ny::detail::directory_names_utf8;
+  const auto directory = root / "named-entries";
+  fs::create_directory(directory);
+  const auto empty = directory_names_utf8(directory.string(), 0);
+  require(empty.ok && empty.names.empty(), "empty directory should fit a zero entry limit");
+  write_bytes(directory / "file.txt", "file");
+  fs::create_symlink("absent", directory / "broken");
+  fs::create_directory(directory / "child");
+  const auto names = directory_names_utf8(directory.string(), 3);
+  require(names.ok && names.names == std::vector<std::string>{"broken", "child", "file.txt"},
+          "directory names must include links and be returned in sorted order");
+  require_error(directory_names_utf8(directory.string(), 2), root.string());
+  const auto link = ny::detail::read_symbolic_link_utf8((directory / "broken").string());
+  require(link.ok && link.target == "absent", "must read a broken link without opening its target");
+  require_error(ny::detail::read_symbolic_link_utf8((directory / "file.txt").string()), root.string());
+  require_error(directory_names_utf8((directory / "file.txt").string(), 3), root.string());
+  const auto alias = root / "directory-alias";
+  fs::create_directory_symlink(directory.filename(), alias);
+  require(directory_names_utf8(alias.string(), 3).names == names.names,
+          "listing must resolve an alias to the directory itself");
+}
+
+void check_regular_stream(const fs::path &root) {
+  using ny::detail::read_regular_stream_bounded_utf8;
+  const auto input = root / "stream";
+  const std::string expected(4096, 'N');
+  write_bytes(input, expected);
+  const auto exact = read_regular_stream_bounded_utf8(input.string(), expected.size());
+  require(exact.ok && std::string(exact.bytes.begin(), exact.bytes.end()) == expected,
+          "bounded stream did not preserve all bytes at the limit");
+  require_error(read_regular_stream_bounded_utf8(input.string(), expected.size() - 1),
+                root.string());
+
+  const auto alias = root / "alias";
+  fs::create_symlink(input.filename(), alias);
+  require_error(read_regular_stream_bounded_utf8(alias.string(), expected.size()), root.string());
+  require_error(read_regular_stream_bounded_utf8(root.string(), expected.size()), root.string());
+
+#if defined(__linux__)
+  const auto fifo = root / "stream-fifo";
+  require(::mkfifo(fifo.c_str(), 0600) == 0, "cannot create stream FIFO");
+  require_error(read_regular_stream_bounded_utf8(fifo.string(), 4096), root.string());
+
+  const std::string status = "/proc/self/status";
+  if (fs::exists(status)) {
+    const auto generated = read_regular_stream_bounded_utf8(status, 64 * 1024);
+    require(generated.ok &&
+                std::string(generated.bytes.begin(), generated.bytes.end()).find("Name:") == 0,
+            "bounded stream failed to read a procfs file");
+    require_error(read_regular_stream_bounded_utf8(status, 0), status);
+  }
+#endif
+}
+#endif
+
 void check_content_digest() {
   // RFC 6234 vectors, so a wrong digest fails rather than merely staying stable.
   nil::detail::sha256 empty;
@@ -641,8 +755,13 @@ int main() {
     check_lock_lifecycle(owned.root);
     check_unsafe_locks(owned.root);
     check_process_death_cleanup(owned.root);
+#if defined(__linux__)
+    check_versioned_rooted_lock(owned.root);
+#endif
     check_private_metadata(owned.root);
     check_private_directory_umask(owned.root);
+    check_regular_stream(owned.root);
+    check_directory_names(owned.root);
 #else
     check_windows_host(owned.root);
 #endif

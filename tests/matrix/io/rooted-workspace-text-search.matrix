@@ -1,0 +1,27 @@
+book rooted-workspace-text-search
+
+read everything from nil.std.core
+read nil.std.io
+read nil.std.system
+
+main returns number begin paragraph
+    value root is nil.std.system::arg with 0
+    value identity is nil.std.system::arg with 1
+    value relative is nil.std.system::arg with 2
+    value query is nil.std.system::arg with 3
+    value mode is nil.std.system::arg with 4
+    value limit is (Convert.try_to_i64 with (nil.std.system::arg with 5)).unwrap with nothing
+    value entries is (Convert.try_to_i64 with (nil.std.system::arg with 6)).unwrap with nothing
+    value searched is nil.std.io::search_verified_rooted_text with root, identity, relative, query,
+        ["vendor"], [".env"], (mode equals "folded"), limit, entries
+    when searched.is-error with nothing then
+        say searched.unwrap-error with nothing
+        give 1
+    end when
+    value results is searched.unwrap with nothing
+    say when results.truncated give "partial" otherwise give "complete" end when
+    repeat for each match in results.matches
+        say match.path plus "|" plus (match.line becomes text) plus "|" plus match.excerpt
+    end repeat
+    give 0
+end paragraph

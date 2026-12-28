@@ -51,6 +51,21 @@ show-snapshot receives root as text, identity as text, relative as text, limit a
     end consider
 end paragraph
 
+show-permissions receives root as text, identity as text, relative as text, limit as number returns number begin paragraph
+    consider nil.std.io::read_verified_rooted_snapshot_with_permissions with root, identity, relative, limit
+        when Result.Ok holding snapshot then begin block
+            say snapshot.sha256
+            say (the length of snapshot.content) becomes text
+            say snapshot.permissions becomes text
+            give 0
+        end block
+        when Result.Error holding failure then begin block
+            say failure
+            give 1
+        end block
+    end consider
+end paragraph
+
 replace-with-fixture receives root as text, identity as text, relative as text,
     expected as text, limit as number returns number begin paragraph
     value bytes as array of override byte is [0 becomes override byte, 65 becomes override byte,
@@ -77,6 +92,7 @@ main returns number begin paragraph
     consider action
         when "list" then give show-list with root, identity, relative, limit
         when "read" then give show-snapshot with root, identity, relative, limit
+        when "permissions" then give show-permissions with root, identity, relative, limit
         when "replace" then give replace-with-fixture with root, identity, relative, (argument with 5), limit
         otherwise give 2
     end consider

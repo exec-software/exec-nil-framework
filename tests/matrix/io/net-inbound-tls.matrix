@@ -1,0 +1,147 @@
+book nil.tests.net_inbound_tls
+
+read everything from nil.std.core
+read nil.std.datetime.std_time
+read nil.std.io.file
+read nil.std.net.socket
+read nil.std.system.std_sys
+
+constant message as text is "streamed over TLS"
+constant answer as text is "reply from NIL"
+
+Test-peer begin record
+    field handle as number
+    field phase as text
+    field received as text
+    field written as number
+end record
+
+watch-peer receives handle as number, fallback as number returns boolean begin paragraph
+    value wanted is (nil.std.net::tls_interest with handle).unwrap-or with 0
+    value flags is when wanted equals 0 give fallback otherwise give wanted end when
+    give (nil.std.net::watch with handle, flags).is-ok with nothing
+end paragraph
+
+progress-peer receives peer as Test-peer returns text begin paragraph
+    value handle is peer.handle
+    when peer.phase equals "handshake" then
+        value progress is nil.std.net::poll_tls with handle
+        when progress.is-error with nothing then
+            give when nil.std.net::is_open with handle give "failure" otherwise give "rejected" end when
+        end when
+        when (progress.unwrap with nothing) equals 0 then
+            give when watch-peer with handle, nil.std.net::ready_readable give "pending" otherwise give "failure" end when
+        end when
+        set peer.phase to "receive"
+    end when
+    when peer.phase equals "receive" then
+        !!! Read one byte at a time to exercise readiness from decrypted bytes
+        !!! already buffered inside TLS after the kernel socket is drained.
+        value loaded is nil.std.net::receive with handle, 1
+        when loaded.is-error with nothing then give "failure" end when
+        value count is loaded.unwrap with nothing
+        when count equals 0 then give "failure" end when
+        when count is greater than 0 then
+            set peer.received to peer.received plus ((nil.std.net::received with nothing).unwrap with nothing)
+        end when
+        when (the length of peer.received) is less than (the length of message) then
+            give when watch-peer with handle, nil.std.net::ready_readable give "pending" otherwise give "failure" end when
+        end when
+        when peer.received does not equal message then give "failure" end when
+        set peer.phase to "write"
+    end when
+    when peer.phase equals "write" then
+        value sent is nil.std.net::send_some with handle, answer, peer.written
+        when sent.is-error with nothing then give "failure" end when
+        value count is sent.unwrap with nothing
+        when count is greater than 0 then set peer.written to peer.written plus count end when
+        when peer.written is less than (the length of answer) then
+            give when watch-peer with handle, nil.std.net::ready_writable give "pending" otherwise give "failure" end when
+        end when
+        set peer.phase to "shutdown"
+    end when
+    value closed is nil.std.net::shutdown_tls with handle
+    when closed.is-error with nothing then give "failure" end when
+    when (closed.unwrap with nothing) equals 1 then
+        when ((nil.std.net::shutdown_tls with handle).unwrap-or with 0) does not equal 1 then give "failure" end when
+        give "done"
+    end when
+    give when watch-peer with handle, nil.std.net::ready_readable give "pending" otherwise give "failure" end when
+end paragraph
+
+admitted-peer receives handle as number returns boolean begin paragraph
+    value raw-read is nil.std.net::read with handle, 1
+    value raw-write is nil.std.net::write with handle, "unexpected plaintext"
+    value blocking is nil.std.net::set_blocking with handle, yes
+    when raw-read.is-ok with nothing or raw-write.is-ok with nothing or blocking.is-ok with nothing then give no end when
+    when ((nil.std.net::tls_interest with handle).unwrap-or with 0) does not equal nil.std.net::ready_readable then give no end when
+    give watch-peer with handle, nil.std.net::ready_readable
+end paragraph
+
+serve receives listener as number returns number begin paragraph
+    evaluate nil.std.net::set_blocking with listener, no
+    evaluate nil.std.net::watch with listener, nil.std.net::ready_readable
+    variable peers as array of Test-peer is []
+    variable accepted-count as number is 0
+    variable complete as number is 0
+    variable rejected as number is 0
+    value deadline is (nil.std.datetime::monotonic_milliseconds with nothing) plus 7000
+    repeat while (nil.std.datetime::monotonic_milliseconds with nothing) is less than deadline
+        value events is nil.std.net::wait with 30
+        when events.is-error with nothing then give 21 end when
+        repeat for index from 0 to (events.unwrap with nothing)
+            value ready is (nil.std.net::next_ready with nothing).unwrap-or with 0
+            when ready equals 0 then continue repeating end when
+            value handle is nil.std.net::ready_handle with ready
+            when handle equals listener then
+                value accepted is nil.std.net::accept with listener
+                when accepted.is-error with nothing then give 22 end when
+                value client is accepted.unwrap with nothing
+                when client equals 0 then continue repeating end when
+                when not (admitted-peer with client) then give 23 end when
+                append (build Test-peer with handle being client, phase being "handshake", received being "", written being 0) to peers
+                set accepted-count to accepted-count plus 1
+                when accepted-count equals 5 then
+                    !!! The last accepted stream owns its TLS context independently.
+                    evaluate nil.std.net::unwatch with listener
+                    evaluate nil.std.net::close with listener
+                end when
+            otherwise
+                repeat for each peer in peers
+                    when peer.handle does not equal handle then continue repeating end when
+                    value progress is progress-peer with peer
+                    when progress equals "failure" then give 24 end when
+                    when progress does not equal "pending" then
+                        evaluate nil.std.net::unwatch with handle
+                        evaluate nil.std.net::close with handle
+                        set peer.handle to 0
+                        when progress equals "done" then set complete to complete plus 1 otherwise set rejected to rejected plus 1 end when
+                    end when
+                    stop repeating
+                end repeat
+            end when
+        end repeat
+        when complete equals 2 and rejected equals 2 then
+            evaluate nil.std.net::close with listener
+            repeat for each peer in peers
+                when peer.handle is greater than 0 then evaluate nil.std.net::close with peer.handle end when
+            end repeat
+            say "two encrypted exchanges closed cleanly"
+            give 0
+        end when
+    end repeat
+    give 25
+end paragraph
+
+main returns number begin paragraph
+    value host is nil.std.system::arg with 0
+    value port is (nil.std.system::arg with 1) becomes number
+    value chain is (nil.std.io::read_text with (nil.std.system::arg with 2)).unwrap-or with ""
+    value key is (nil.std.io::read_text with (nil.std.system::arg with 3)).unwrap-or with ""
+    value opened is nil.std.net::listen_tls with host, port, 8, chain, key
+    when opened.is-error with nothing then
+        say opened.unwrap-error with nothing
+        give 1
+    end when
+    give serve with (opened.unwrap with nothing)
+end paragraph

@@ -1,0 +1,15 @@
+book conformance.unsupported_record_iteration
+
+read everything from nil.std.core
+read everything from nil.std.nildata
+
+main returns number begin paragraph
+    value document is (from-json with "[7,8]").unwrap with nothing
+    value prefix is (array-items with document, 1).unwrap with nothing
+    say prefix.length with nothing
+    say ((prefix.get with 0).unwrap with nothing).encoded
+    repeat for each item in prefix
+        say item.encoded
+    end repeat
+    give 0
+end paragraph

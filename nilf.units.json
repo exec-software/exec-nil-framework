@@ -37,27 +37,27 @@
   "nilbuild": {
     "repository": "exec-nilf-build",
     "version": "v1-rc.1",
-    "commit": "79cbdc841caaaea607ab7e4e86873e853f8fa7f2"
+    "commit": "d8f274bc2f6486a8286fe09cc3091187e85eb774"
   },
   "nilcompiler": {
     "repository": "exec-nilf-compiler",
     "version": "v1-rc.1",
-    "commit": "0a3e6fda3297fefae2eefb7ab0a687df73df58a9"
+    "commit": "7e02ed8cdb68ed272ec6ebe41b43f95bfdafbaba"
   },
   "nildebugger": {
     "repository": "exec-nilf-debugger",
     "version": "v1-rc.1",
-    "commit": "e2b1d44aba27ecbf850220d8615043e08b633147"
+    "commit": "047ff7900c16b2e749cf8030ac7ce88e53d78d0b"
   },
   "nilinterpreter": {
     "repository": "exec-nilf-interpreter",
     "version": "v1-rc.1",
-    "commit": "6483cc958f54cc4113ec03acfa376492b90c4064"
+    "commit": "84c2b4ead58516636624f32a8fd90f7dcf9ba27d"
   },
   "nillinker": {
     "repository": "exec-nilf-linker",
     "version": "v1-rc.1",
-    "commit": "4fcdca4616167aae68fd3649ab2984264c2074ba"
+    "commit": "e70f3e68d63590109767b5bfd450add106d94682"
   },
   "nillsp": {
     "repository": "exec-nilf-lsp",
@@ -88,7 +88,7 @@
   "nilstd": {
     "repository": "exec-nilf-std",
     "version": "v1-rc.1",
-    "commit": "7b16e2d247e6a6b0f9e8ed54bf252e9523900c00"
+    "commit": "1c8151bed149cf11e7ac56447f5af26d345a5f48"
   },
   "niltest": {
     "repository": "exec-nilf-test",

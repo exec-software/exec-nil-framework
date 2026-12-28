@@ -1,0 +1,25 @@
+book tests.text_excerpt
+
+read everything from nil.std.core
+read nil.std.io
+read nil.std.system
+read nil.std.text
+
+main returns number begin paragraph
+    value clipped is nil.std.text::excerpt with "A🧪B", 0, 0, 2
+    when clipped does not equal ("A" plus newline plus "… [truncated]") then give 1 end when
+    value sample is "first" plus newline plus "second" plus newline
+    value numbered is nil.std.text::excerpt with sample, 2, 0, 50
+    value separator is nil.std.text::from-byte with 9
+    when numbered does not equal ("2" plus separator plus "second" plus newline plus "3" plus separator) then give 2 end when
+    when (nil.std.text::excerpt with sample, 4, 0, 50) does not equal "" then give 3 end when
+    value file is (nil.std.io::read-text with (nil.std.system::arg with 0)).unwrap with nothing
+    when (nil.std.text::excerpt with file, 2, 0, 24000) does not equal ("2" plus separator plus "Z") then give 4 end when
+    value many-lines is (nil.std.io::read-text with (nil.std.system::arg with 1)).unwrap with nothing
+    when (nil.std.text::excerpt with many-lines, 2097152, 2097152, 24000) does not equal ("2097152" plus separator plus "Z") then give 5 end when
+    when (nil.std.text::line_count with sample) does not equal 3 then give 6 end when
+    when (nil.std.text::line_count with "") does not equal 1 then give 7 end when
+    when (nil.std.text::line_count with many-lines) does not equal 2097152 then give 8 end when
+    say "Verified Unicode boundaries, inclusive ranges, and exact 2 MiB text excerpts and line counts."
+    give 0
+end paragraph

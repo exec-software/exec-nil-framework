@@ -119,6 +119,11 @@ The SDK build runs CTest and assembles the tools, matching library sources,
 compiled modules, HTML manual and manifest. For a VM-only SDK, set
 `NIL_ENABLE_LLVM=OFF` when running `./djinn sdk`.
 
+For the [Linux desktop build](docs/design/NIL-0226-desktop-sdk.md#verification),
+enable the host libraries used by the [desktop APIs](nilstd/docs/standard-library/desktop.md).
+Keep the application compiler, interpreter, builder and standard library on
+the same framework revision. A minimal Djinn bootstrap can omit those libraries.
+
 ## Compile and run
 
 By default, `nilcompiler` bundles the interpreter and bytecode into one
@@ -285,5 +290,7 @@ source, SDK revision and commands needed to reproduce it.
 [Enterprise support](mailto:admin@executesoftware.com)
 
 Execute Software distributes NIL under the [MIT License](LICENSE).
+The SDK combines this license and the Unicode data notice in its root `LICENSE`.
+Builds with `NIL_ENABLE_QR_PNG=ON` also include the QR Code generator notice there.
 See the third-party notices for the [toolchain](release/THIRD_PARTY_NOTICES.txt)
 and [editor extension](https://github.com/exec-software/exec-nilf-vscode/blob/b322b6305b256528ee6f9c81be3e7f7b563e03c1/THIRD_PARTY_NOTICES.txt).
