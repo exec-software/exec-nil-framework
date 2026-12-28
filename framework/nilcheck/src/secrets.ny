@@ -124,7 +124,7 @@ end pattern
 #
 # This is the broad one, and it is the reason the suppression comment exists.
 # It deliberately does not try to judge whether the value looks like a real
-# credential: "password = hunter2" and "password = {{ vault }}" are
+# credential: "password = example" and "password = {{ vault }}" are
 # indistinguishable to a pattern, and only one of them is safe. A human
 # decides.  nilcheck:allow secret.assigned-credential
 pattern assigned_credential

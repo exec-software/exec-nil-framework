@@ -205,7 +205,7 @@ inline bool fill_bind_address(const std::string &host, std::int64_t port,
   into.sin_family = AF_INET;
   into.sin_port = htons(static_cast<std::uint16_t>(port));
 
-  if (host.empty() || host == "0.0.0.0" || host == "*") {
+  if (host.empty() || host == "*") {
     into.sin_addr.s_addr = htonl(INADDR_ANY);
     return true;
   }

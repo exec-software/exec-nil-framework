@@ -188,11 +188,12 @@ test("an explicit Windows command name follows PATHEXT", () => {
 });
 
 test("configured paths expand workspace, environment, and home variables", () => {
-  assert.equal(
-    expandConfiguredPath("${workspaceFolder}/build/${env:PROFILE}", "/work/ny", { PROFILE: "debug" }, "/home/a"),
-    "/work/ny/build/debug"
-  );
   const home = path.resolve("home", "a");
+  const workspace = path.join(home, "project");
+  assert.equal(
+    expandConfiguredPath("${workspaceFolder}/build/${env:PROFILE}", workspace, { PROFILE: "debug" }, home),
+    workspace + "/build/debug"
+  );
   assert.equal(expandConfiguredPath("~/sdk", undefined, {}, home), path.join(home, "sdk"));
   assert.equal(expandConfiguredPath("~\\sdk", undefined, {}, home), path.join(home, "sdk"));
 });
