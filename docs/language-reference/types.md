@@ -20,10 +20,15 @@ scalar contract; the release profile remains a separate qualification decision.
 | `text` / `String` | Text value; not an integer or pointer |
 | `void` | No result from a function |
 
-Signed `i8` and `i16` remain unsupported for scalar arithmetic.
-Scalar casts to these targets fail explicitly. Do not use their acceptance in
-a declaration as evidence of supported arithmetic or layout. `char`, general
-references, and arbitrary foreign types also need independent qualification.
+The VM and the LLVM backend both support explicit numeric casts to `u16`,
+`u32`, `u64` and `f32`. A word above the signed maximum prints as the
+unsigned value it holds, so `println((-1) as u64)` prints
+`18446744073709551615`; see [NIL-0049](../design/NIL-0049-unsigned-scalars.md).
+Native arithmetic for the wider unsigned types remains unsupported, and a
+cast to `i8` or `i16` fails
+during type checking. Do not read a spelling's acceptance in a declaration as
+evidence of supported arithmetic or layout: `char`, storage, general
+references and foreign layouts each need independent qualification.
 
 Decimal integer literals infer `i32` when representable, otherwise `i64`.
 Negated literal boundaries include `-2147483648` (`i32`) and
@@ -68,7 +73,9 @@ produces `"18446744073709551615"`.
 
 - Numeric-to-boolean conversion accepts only `0` and `1` (including `0.0`,
   `-0.0`, and `1.0`). Other numbers, NaN, and infinity are errors.
-- Integer narrowing keeps the low bits; `i32` interprets them as signed.
+- Integer narrowing keeps the low bits. `i32` interprets them as signed.
+  Unsigned casts retain the low 8, 16, 32 or 64 bits of the integer word.
+  For example, `(-1) as u32` gives `4294967295`.
 - Floating-to-integer conversion first requires a finite value in
   `[-2^63, 2^63)`, truncates toward zero to `i64`, then narrows if requested.
   Out-of-range values and NaN fail; they are not silently clamped.
@@ -98,7 +105,7 @@ See the executable `scalar-arithmetic-contract.ny` and
 The interpreted routes also support explicit text conversions:
 
 - Text to integer requires a complete signed decimal `i64`, then applies the
-  same narrowing rules for `i32` or `u8`.
+  same narrowing rules for `i32` and unsigned targets.
 - Text to `f64` requires a complete finite number. Whitespace, trailing junk,
   overflow, and nonfinite values are rejected. Text to `f32` uses that finite
   binary64 parser, then applies binary32 rounding; it may overflow to infinity

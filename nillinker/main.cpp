@@ -995,7 +995,10 @@ bool secure_executable(const fs::path &path, std::error_code &error) {
 
 void print_usage(std::ostream &out) {
   out << "Usage: nillinker [options] object...\n"
+      << "       nillinker --bind-nil [--emit-binary-nil] -o <output.nil> <input.nil>...\n"
       << "\nOptions:\n"
+      << "  --bind-nil            Resolve typed @nil_import declarations across NIL modules\n"
+      << "  --emit-binary-nil     Emit binary NIL with --bind-nil (default: text)\n"
       << "  -o, --output <path>   Write the host executable (default: "
 #ifdef _WIN32
       << "a.exe"
@@ -1023,6 +1026,8 @@ struct command_line {
   std::optional<fs::path> runtime;
   std::vector<fs::path> objects;
   std::chrono::milliseconds driver_timeout{default_driver_timeout_ms};
+  bool bind_nil = false;
+  bool binary_nil = false;
   bool output_was_set = false;
   bool runtime_was_set = false;
   bool driver_timeout_was_set = false;
@@ -1074,6 +1079,15 @@ std::optional<command_line> parse_command_line(int argc, char **argv,
                              argument == "--version")) {
       error = argument + " must be used by itself";
       return std::nullopt;
+    }
+    if (!positional_only && (argument == "--bind-nil" || argument == "--emit-binary-nil")) {
+      bool &flag = argument == "--bind-nil" ? options.bind_nil : options.binary_nil;
+      if (flag) {
+        error = argument + " was specified more than once";
+        return std::nullopt;
+      }
+      flag = true;
+      continue;
     }
     if (!positional_only && (argument == "-o" || argument == "--output")) {
       if (options.output_was_set) {
@@ -1172,6 +1186,20 @@ std::optional<command_line> parse_command_line(int argc, char **argv,
     if (!parse_cli_path(argument, "host object path", object, error))
       return std::nullopt;
     options.objects.push_back(std::move(object));
+  }
+  if (options.binary_nil && !options.bind_nil) {
+    error = "--emit-binary-nil requires --bind-nil";
+    return std::nullopt;
+  }
+  if (options.bind_nil) {
+    if (options.runtime || options.driver_timeout_was_set) {
+      error = "--bind-nil cannot use native driver options";
+      return std::nullopt;
+    }
+    if (!options.output_was_set || options.objects.size() < 2) {
+      error = "--bind-nil requires -o <output.nil> and at least two NIL inputs";
+      return std::nullopt;
+    }
   }
   if (options.objects.empty()) {
     error = "at least one host object is required";
@@ -1620,6 +1648,16 @@ int run_linker_cli(int argc, char **argv) {
     std::cerr << "nillinker: error: " << error << '\n';
     print_usage(std::cerr);
     return usage_error;
+  }
+
+  if (options->bind_nil) {
+    try {
+      ny::bind_nil_modules(options->objects, options->output, options->binary_nil);
+      return 0;
+    } catch (const std::exception &failure) {
+      std::cerr << "nillinker: error: " << failure.what() << '\n';
+      return 1;
+    }
   }
 
   const auto executable = resolve_executable_path(argc > 0 ? argv[0] : nullptr);

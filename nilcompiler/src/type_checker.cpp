@@ -60,6 +60,38 @@ static std::optional<std::string> module_context(const std::string &name) {
   return name.empty() ? std::nullopt : std::optional<std::string>(name);
 }
 
+// Conditional expressions use the same symmetric scalar promotion as
+// arithmetic; branch order must never choose the result's physical width.
+static std::optional<std::string> promoted_scalar_join(const std::string &left,
+                                                       const std::string &right) {
+  const auto numeric = [](const std::string &type) {
+    return type == "i32" || type == "i64" || type == "u8" ||
+           type == "u16" || type == "u32" || type == "u64" ||
+           type == "f32" || type == "f64";
+  };
+  if (!numeric(left) || !numeric(right))
+    return std::nullopt;
+  // Promotion follows the NIL-0180 ladder: f64, then f32, then the widest
+  // signed type that can represent both operands; then the widest unsigned
+  // type.  u64 has no wider signed type, so a u64 operand forces u64 (or a
+  // refusal elsewhere) rather than silently narrowing to i64.
+  if (left == "f64" || right == "f64")
+    return "f64";
+  if (left == "f32" || right == "f32")
+    return "f32";
+  if (left == "u64" || right == "u64")
+    return "u64";
+  if (left == "i64" || right == "i64")
+    return "i64";
+  if (left == "u32" || right == "u32")
+    return "u32";
+  if (left == "i32" || right == "i32")
+    return "i32";
+  if (left == "u16" || right == "u16")
+    return "u16";
+  return "u8";
+}
+
 // Function values carry structural signatures, including nested tuple/generic
 // and function parameters. Split only at the outer parameter-list boundary.
 static std::optional<std::pair<std::vector<std::string>, std::string>>
@@ -3814,6 +3846,7 @@ void type_checker::visit(ast_variable_decl &p) {
     return;
   }
   // Check initializer if present
+  const auto before_initializer = diagnostics_.size();
   type_info init_type = type_unknown;
   if (p.initializer) {
     if (p.type_name && p.initializer->kind == ast_node_kind::array_literal_expr_node) {
@@ -3885,6 +3918,23 @@ void type_checker::visit(ast_variable_decl &p) {
     // if (current_module_)
     //   std::cerr << " current_module='" << *current_module_ << "'";
     // std::cerr << " line=" << p.line << std::endl;
+  }
+
+  // A void call leaves no operand for the binding's STORE_LOCAL. Keep the
+  // original error if checking the call or its declared type already failed.
+  if (p.initializer && p.initializer->kind == ast_node_kind::call_expr_node &&
+      init_type == type_void && diagnostics_.size() == before_initializer) {
+    const auto &call = static_cast<const ast_call_expr &>(*p.initializer);
+    const auto dot = diagnostic_source_file_.rfind('.');
+    const bool graph = p.name.rfind("__hvb_", 0) == 0 &&
+        dot != std::string::npos &&
+        lowered_identifier(diagnostic_source_file_.substr(dot)) == ".hvb";
+    const bool method = call.callee &&
+        call.callee->kind == ast_node_kind::member_access_expr_node;
+    add_error(call.line, "Cannot bind the result of a void call",
+              graph ? (method ? "Use g_do_method for a void method."
+                              : "Use g_invoke for a void function.")
+                    : "Use the call as a standalone statement.");
   }
 
   // Annotate the initializer expression with the resolved type
@@ -10850,6 +10900,8 @@ void type_checker::visit(ast_hotreload_expr &e) {
           {"disable", {0, "void"}},
           {"is_enabled", {0, "bool"}},
           {"version", {0, "i32"}},
+          {"point", {0, "i32"}},
+          {"run", {0, "i32"}},
           {"check_now", {0, "void"}},
           {"before_reload", {1, "void"}}, // fn() -> ()
           {"after_reload", {1, "void"}},  // fn(i32) -> ()

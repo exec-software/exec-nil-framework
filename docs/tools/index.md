@@ -12,6 +12,10 @@ For contract review, the [proof record guide](proof-records.md) covers the
 compiler's `--analyze --proof-record` option and the source checkout's
 `nilproof.py` helper for comparison and independent solver replay.
 
+For interactive work, [nilnotebook](nilnotebook.md) runs Python, Ny,
+Matrix and textual NIL cells and connects them to Markdown notes.
+The SDK manual includes the optional installation kit.
+
 ## SDK contract
 
 A complete SDK has the following top-level shape:
@@ -19,7 +23,8 @@ A complete SDK has the following top-level shape:
 ```text
 nilcompiler  nilinterpreter  nilassembler  nillinker
 nillsp       nildebugger     nilschema     nilagent
-nilbuild     aperture        niltest
+nilbuild     aperture        niltest       nilprofile
+hive.zip
 nillib/      nilstd/         docs/         manifest.json
 ```
 
@@ -40,9 +45,43 @@ step, so `nillib` is a source-independent distribution today, not yet a
 zero-recompilation module cache.
 
 Validation continues to accept earlier sealed `nil.sdk.v1` generations with
-the original nine commands, or ten with Aperture. New SDK builds require all
-eleven commands, including `niltest`, with their hashes and tool identities
-checked during packaging. Aperture retains its own preview version.
+nine, ten or eleven commands. New SDKs include twelve commands and a matching
+`hive.zip`. Packaging checks tool identities and hashes. Aperture retains
+its own preview version.
+
+## `nilprofile`
+
+Profile a trusted Hivemind, Ny or Matrix program in the VM. Python 3.8 or
+later must be on PATH. The report identifies Hivemind operations by
+function and stable node ID. Ny and Matrix locations use source lines.
+
+```sh
+nilprofile main.hvb --save run.json --limit 10
+nilprofile --read run.json --sort allocated
+nilprofile --read run.json --sort errors
+nilprofile --read run.json --sort calls
+nilprofile --read run.json --by-target
+```
+
+Only the first command executes the program. Use a new capture file.
+Pass imports with `-I` and program arguments after `--`. The guest runs
+with strict bounds, EOF on standard input and normal file effects.
+The JSON report includes elapsed time between VM instructions, logical
+memory tracked by Aperture, VM call dispatches and counts of raises,
+rethrows and terminal VM errors. Handled faults are counted too.
+
+For repeated runs, `nilprofile main.hvb --counts-only` skips per-instruction
+timing and ranks sites by instruction count. The live API accepts
+`profile="counts"` for the same measurement. To keep file paths, graph
+names and process identifiers out of a report, use
+`nilprofile --read run.json --summary --save totals.json`. Both the file
+and standard output receive just the aggregate export. Review the totals
+before sharing them. See [NIL-0189](../design/NIL-0189-counts-and-profile-summaries.md).
+
+`--by-target` groups named Hivemind call sites by target spelling. With
+`--read after.json --compare before.json --by-target` it reports changes
+in those counts across regenerated graphs. For the full schema and scope,
+see the **Profile graph nodes** section of `hive/README.md` in `hive.zip`.
 
 ## `aperture`
 
@@ -471,13 +510,13 @@ nilagent
 commands from stdin and writes responses to stdout; this command surface does
 not open a network port or implement authentication. Window control uses
 platform-specific backends. Screenshot methods still write placeholders, not
-captured images, and code hot reload remains unsupported.
+captured images. This utility does not load code revisions.
 
 Local interpreter control now includes explicit `app.pause`, `app.resume`,
 `app.step`, `app.state.inspect`, `app.state.snapshot` and `app.state.restore`.
 Snapshots/restores require a paused interpreter and the negotiated restricted
 same-process checkpoint profile; restore takes the returned string `checkpoint`
-ID. Code hot reload remains unsupported. See
+ID. For code replacement on POSIX, use the separate [live SDK host](../../hive/README.md#live-edits-and-probes). See
 [NIL-0006](../design/NIL-0006-ai-module.md) for the exact boundary.
 
 These interpreter connections use the implemented Windows named-pipe or Unix

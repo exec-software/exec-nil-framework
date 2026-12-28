@@ -27,3 +27,18 @@ Exercise both native runtime libraries, AOT and JIT, and both NIL encodings.
 Test empty input, large arrays, every byte in each supported domain, copies
 after mutation, wrong element types and a zero between two nonzero bytes.
 Compare output on previously emitted NIL as well as fresh builds.
+
+## Portable fields in binary records · December 27
+
+A length-prefixed settings record can contain zero bytes in its framing
+even if all text fields are portable. Decode lengths as bytes and enforce
+the format's own limits before converting individual fields. The new
+`nil.std.text.try_from_bytes` checks the bulk limit and scans for a zero in
+Ny, returning a normal error before the runtime conversion. This works with
+the existing VM and native ABI. Keep the unguarded operation for callers
+that deliberately store VM-only text containing NUL.
+
+The paired checked-span fixtures exercise empty input, non-UTF-8 bytes,
+source mutation, a zero at each position and a successful call after
+rejection. The snapshot contract continues to exercise the original
+interpreter round trip and the native diagnostic.

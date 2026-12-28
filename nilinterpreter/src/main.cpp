@@ -40,6 +40,9 @@
 #endif
 
 #include "nil_loader.hpp"
+#include "live_session.hpp"
+#include "notebook_transport.hpp"
+#include <charconv>
 
 // NIL-0006: AI Module — Embedded Agent Command & Control Server
 // When launched with --ai, the interpreter starts a named pipe server before
@@ -382,6 +385,7 @@ static void print_usage(std::ostream &out) {
       << "  --ai-wait                  Enable AI control and pause before main\n"
       << "  --strict-bounds            Fault on out-of-bounds array access (NIL-0026)\n"
       << "  --no-ai                    Disable the AI control server\n"
+      << "  --notebook                 Serve a local nilnotebook kernel over stdio\n"
       << "  --version                  Show the nilinterpreter version\n"
       << "  -h, --help                 Show this help\n";
 }
@@ -395,6 +399,11 @@ int main(int argc, char *argv[]) {
   // Parse CLI arguments
   std::string input_file;
   ny::MemoryMode memory_mode = ny::MemoryMode::UNSAFE_MANUAL;  // Default to unsafe (manual)
+#ifndef _WIN32
+  int live_fd = -1;
+  using ny_live::ProfileMode;
+  auto live_profile = ProfileMode::off;
+#endif
   bool ai_mode = false;
   bool ai_wait = false;
   bool strict_bounds = false;   // NIL-0006: --ai flag enables the embedded AI server
@@ -421,7 +430,33 @@ int main(int argc, char *argv[]) {
       return 0;
     }
 
-    if (arg == "--ai") {
+#ifndef _WIN32
+    if (arg == "--live-profile" || arg == "--live-profile-counts") {
+      const auto mode = arg == "--live-profile" ? ProfileMode::timed : ProfileMode::counts;
+      if (live_profile != ProfileMode::off && live_profile != mode) {
+        std::cerr << "--live-profile and --live-profile-counts are mutually exclusive\n";
+        return 1;
+      }
+      live_profile = mode;
+      continue;
+    }
+    if (arg == "--live-fd") {
+      const std::string text = i + 1 < argc ? argv[++i] : "";
+      int value = -1;
+      auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
+      if (live_fd >= 0 || parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size() ||
+          value < 3) {
+        std::cerr << "Invalid live descriptor\n";
+        return 1;
+      }
+      live_fd = value;
+      continue;
+    }
+#endif
+    if (arg == "--notebook" && argc == 2) {
+      // Check for an embedded bundle before selecting the worker mode.
+      input_file = arg;
+    } else if (arg == "--ai") {
       ai_mode = true;
     } else if (arg == "--ai-wait") {
       ai_mode = true;
@@ -450,6 +485,14 @@ int main(int argc, char *argv[]) {
     }
   }
 
+#ifndef _WIN32
+  if (live_profile != ProfileMode::off && live_fd < 0) {
+    std::cerr << (live_profile == ProfileMode::timed ? "--live-profile" : "--live-profile-counts")
+              << " requires --live-fd\n";
+    return 1;
+  }
+#endif
+
   // Check for embedded bytecode (bundled executable).
   std::vector<char> embedded_bytecode;
   bool has_embedded = false;
@@ -470,6 +513,9 @@ int main(int argc, char *argv[]) {
     vm_args.insert(vm_args.begin(), input_file);
     input_file.clear();
   }
+
+  if (!has_embedded && argc == 2 && input_file == "--notebook")
+    return run_notebook_transport();
 
   // If no embedded bytecode and no input file, show usage
   if (!has_embedded && input_file.empty()) {
@@ -545,6 +591,22 @@ int main(int argc, char *argv[]) {
     return 1;
   }
 
+#ifndef _WIN32
+  std::unique_ptr<ny_live::Session> live;
+  if (live_fd >= 0) {
+    if (ai_mode || has_embedded) {
+      std::cerr << "Live mode requires standalone NIL without --ai\n";
+      return 1;
+    }
+    try {
+      live = std::make_unique<ny_live::Session>(live_fd, vm, live_profile);
+      vm.setControlCallback([&](ny::VM &current) { live->boundary(current); });
+    } catch (const std::exception &e) {
+      std::cerr << "Live startup failed: " << e.what() << "\n";
+      return 1;
+    }
+  }
+#endif
   // Start only after endpoint creation/security succeeds. No server thread may
   // touch vm: all requests execute through the VM-owner safepoint callback.
   std::unique_ptr<ny_ai::Control> control;
@@ -592,6 +654,9 @@ int main(int argc, char *argv[]) {
   int exit_code = 0;
   try {
     vm.execute();
+#ifndef _WIN32
+    while (live && live->next_run(vm)) vm.execute(false);
+#endif
     exit_code = vm.getRequestedExitCode().value_or(
         static_cast<int>(vm.getProgramExitCode()));
   } catch (const ny::UncaughtFault &e) {

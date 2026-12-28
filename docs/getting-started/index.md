@@ -55,7 +55,7 @@ modules, `nilstd` with the matching Ny and Matrix sources, compiled HTML in `doc
 hash-bearing `manifest.json`.
 
 The complete command set is `nilcompiler`, `nilinterpreter`, `nilassembler`,
-`nillinker`, `nillsp`, `nildebugger`, `nilschema`, `nilagent`, `nilbuild`, `niltest`, and `aperture` (with the host
+`nillinker`, `nillsp`, `nildebugger`, `nilschema`, `nilagent`, `nilbuild`, `niltest`, `nilprofile`, and `aperture` (with the host
 platform's executable suffix where needed). The helper validates this layout
 and only replaces the active SDK after the entire standard library and smoke
 path pass.
@@ -124,7 +124,7 @@ LLVM is optional. If CMake cannot find it, configure with
 compiler, NIL interpreter, debugger, language server, assembler, and linker are
 always built. `NIL_BUILD_EXPERIMENTAL_TOOLS=OFF` omits only `nilschema` and
 `nilagent` in a direct developer build. The SDK helper keeps the option enabled
-because the complete SDK includes all eleven commands. Aperture is a separately versioned preview.
+because the complete SDK includes all twelve commands. Aperture is a separately versioned preview.
 
 When tests are enabled, CMake requires Python rather than silently omitting the
 route matrix and application contracts. Set `NIL_RUN_TESTS=OFF` with the helper,
@@ -208,7 +208,7 @@ copy is stored beside the candidate. Copy or cleanup failures fail qualification
 This layout does not qualify general Windows long-path support.
 
 There is no SDK activation, replacement, release publication, or Lich upload in
-this workflow. Successful candidates contain eleven `.exe` tools at their root,
+this workflow. Successful candidates contain twelve `.exe` tools at their root,
 `nilstd` sources, `nillib` binaries with `native/nil.lib` and `native/nil.dll`, and
 compiled `docs`. Use the candidate explicitly through `PATH` or `ny.sdkPath`.
 The programs also need the matching x64

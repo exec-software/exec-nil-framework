@@ -4,6 +4,7 @@
  * See the LICENSE file in the project root for license terms.
  */
 #include "codegen.hpp"
+#include "nil_import.hpp"
 #include "array_intrinsic.hpp"
 #include "binding_reference.hpp"
 #include "checked_conversion_intrinsic.hpp"
@@ -500,7 +501,14 @@ static void lower_binding_references(nil_module &module) {
       generated.args = std::move(args);
       body.push_back(std::move(generated));
     };
-    for (std::size_t index = 0; index < parameter_count; ++index)
+    // A live re-entry skips only the one-time initializer. Keep per-call
+    // reference cells after it, so main gets fresh storage on every run.
+    auto prologue = parameter_count;
+    if (function.name == "main" && prologue < function.body.size() &&
+        function.body[prologue].opname == "CALL" &&
+        function.body[prologue].args == std::vector<std::string>{"__globals_init__", "0"})
+      ++prologue;
+    for (std::size_t index = 0; index < prologue; ++index)
       body.push_back(function.body[index]);
     // No user statement is attributed to the compiler's storage setup. The
     // original parameter slots remain valid until each cell is initialized.
@@ -533,7 +541,7 @@ static void lower_binding_references(nil_module &module) {
     }
 
     std::size_t scratch = 0;
-    for (std::size_t index = parameter_count; index < function.body.size(); ++index) {
+    for (std::size_t index = prologue; index < function.body.size(); ++index) {
       auto instruction = function.body[index];
       for (auto &debug : instruction.debug_locals) {
         const auto cell = cells.find(debug.storage);
@@ -6038,6 +6046,12 @@ public:
     }
     case ast_node_kind::hotreload_expr_node: {
       const auto &hotreload = static_cast<const ast_hotreload_expr &>(e);
+      if (hotreload.args.empty() &&
+          (hotreload.method == "point" || hotreload.method == "version" ||
+           hotreload.method == "run" || hotreload.method == "is_enabled")) {
+        push_instr("CALL", {"__nil_live_" + hotreload.method, "0"}, e.line);
+        break;
+      }
       cg_.reject_codegen_construct(
           hotreload.line,
           "hot reload expressions are unavailable: NIL has no lowering for "
@@ -6989,6 +7003,21 @@ codegen::assemble_module(const ast_program &program,
     init_fn.return_type = "void";
     init_fn.source_line = 0;
 
+    // Debug NIL is also the live image. Record the complete checked global
+    // layout, including globals without initializers and legacy aggregate
+    // accesses whose LOAD_GLOBAL instruction has no trailing scalar type.
+    if (options_.include_source_debug) {
+      for (const auto &entry : global_var_decls_) {
+        auto type = entry.second->type_name;
+        if (!type && entry.second->initializer)
+          type = entry.second->initializer->inferred_type;
+        const auto key = std::to_string(entry.first.size()) + ":" + entry.first;
+        init_fn.annotations.push_back((entry.second->is_mut ? "@nil_live_var(" : "@nil_live_slot(") + key + "," +
+            (type ? canonical_nil_type_name(*type) : "?") + ")");
+      }
+      std::sort(init_fn.annotations.begin(), init_fn.annotations.end());
+    }
+
     // Emit STORE_GLOBAL for each global variable
     // Initializers run in declaration order, not lexical name order. An
     // earlier global may be used by a later initializer.
@@ -7227,6 +7256,15 @@ codegen::assemble_module(const ast_program &program,
 
       // If code is test-only and we are not in test mode, skip entire function
       if (is_test_only && options_.mode != build_mode::test_mode) {
+        continue;
+      }
+
+      // An explicit import carries only its signature until binding.
+      if (has_nil_import(fn.annotations)) {
+        if (fn_decl.body || !bare_nil_import(fn.annotations))
+          throw std::runtime_error(
+              "@nil_import requires a bodiless declaration with no other annotations");
+        mod->functions.push_back(std::move(fn));
         continue;
       }
 

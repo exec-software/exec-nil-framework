@@ -1,0 +1,237 @@
+#!/usr/bin/env python3
+"""Rerun the packaged VM, switch languages and inspect state without a new build."""
+
+import argparse
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "scripts"))
+from hive import LiveError, LiveSession, Source, fn, module, reload_run, show, unit
+from hive import _rerun
+from hive_sdk import write_hive_zip
+from live import cooperative
+
+
+@contextmanager
+def raises(error):
+    try:
+        yield
+    except error:
+        return
+    raise AssertionError(f"expected {error}")
+
+
+def framing():
+    raw = _rerun.encode(2, 7, [b"\xff", "", "λ\n"], "a b.hvb", ("abc", 5), None)
+    parent, child = socket.socketpair()
+    with parent, child:
+        reader = _rerun.Reader(child)
+        for byte in raw:
+            parent.sendall(bytes([byte]))
+            assert not reader.closed()
+        request = reader.take()
+        assert request[:5] == (2, 7, "a b.hvb", ("abc", 5), 0), request
+        assert request.arguments[4:] == b"\xff\0\0\xce\xbb\n\0"
+        parent.shutdown(socket.SHUT_WR)
+        assert reader.closed()
+    for bad in (b"????" + raw[4:], raw[:-1] + b"x", raw + raw):
+        parent, child = socket.socketpair()
+        with parent, child, raises(ValueError):
+            parent.sendall(bad)
+            _rerun.Reader(child).closed()
+
+
+def ordinary(root, sdk, tools):
+    app = root / "host with spaces"
+    shutil.copytree(ROOT / "hive/samples/host", app)
+    entry, dep = app / "main.ny", app / "accumulator.hvb"
+    saved = dep.read_bytes()
+    output = app / "stdout"
+    with output.open("wb") as out, LiveSession(entry, sdk=sdk, cwd=app,
+            source=dep.name, probe=("advance", 6), stdout=out) as vm:
+        with raises(RuntimeError):
+            vm.rerun()
+        first = vm.wait()
+        assert first["run"] == 1 and vm.probe["values"]["5"] == 6
+        # Missing compiler proves no hidden invocation, including when moving probes.
+        compiler = sdk / "nilcompiler"
+        compiler.unlink()
+        for options in (dict(args="one"), dict(args=["x\0"]), dict(args=["x" * 65536]),
+                        dict(args=[""] * 257), dict(line=False), dict(probe=("fn", -1)),
+                        dict(probe=("fn", 1), line=8), dict(source="unbound")):
+            with raises((ValueError, TypeError)):
+                vm.request_rerun(**options)
+        for options in (dict(source="not-in-program.ny", line=1), dict(probe=("advance", 200))):
+            with raises(LiveError):
+                vm.rerun(**options)
+            assert vm.last["event"] == "rerun_rejected" and vm.run == 1
+            assert vm.probe["values"]["5"] == 6
+        vm.request_rerun(args=[""] * 256)
+        with raises(RuntimeError):
+            vm.request_rerun()
+        ack = vm.wait("rerun")
+        assert ack["compile_ms"] == 0 and vm.probe is None
+        assert vm.wait()["run"] == 2 and vm.probe["values"]["5"] == 12
+        assert vm.rerun(source=entry.name, line=7)["run"] == 3
+        assert vm.probe["source"] == str(entry) and vm.probe["line"] == 7
+        assert vm.rerun(probe=None)["run"] == 4 and vm.probe is None
+        result = vm.rerun(probe=("advance", 6), source=dep.name)
+        assert result["generation"] == 1 and result["run"] == 5
+        assert result["pid"] == first["pid"] and vm.probe["values"]["5"] == 30
+        assert saved == dep.read_bytes()
+        compiler.symlink_to(tools["compiler"])
+        image = Source(dep, compiler=compiler, assembler=tools["assembler"])
+        frame = vm.apply(image.edit("advance", {3: 100}))
+        assert (frame["generation"], frame["run"]) == (2, 1)
+        assert vm.probe["values"]["5"] == 330 and vm.pid == first["pid"]
+        assert vm.rerun()["run"] == 2 and vm.probe["values"]["5"] == 630
+        # A caller holding an old frame cannot re-execute a newer revision.
+        dep.write_bytes(saved)
+        vm.request_rerun()
+        with raises(LiveError):
+            vm.wait("rerun")
+        assert vm.last["event"] == "rerun_rejected", vm.last
+        if not vm._at_boundary or vm.generation < 3:
+            vm.wait()
+        assert vm.generation == 3 and vm.probe["values"]["5"] == 636
+        assert vm.rerun()["run"] == 2 and vm.probe["values"]["5"] == 642
+    assert output.read_bytes() == b"6\n12\n18\n24\n30\n330\n630\n636\n642\n"
+
+
+def extend(root, sdk):
+    # Run the shipped example in a fresh interpreter so both the editor and
+    # the live watcher must use the flat SDK's archive, even in a checkout.
+    sample = ROOT / "hive/samples/host/extend.py"
+    launch = ("import runpy, sys; sys.path.insert(0, sys.argv.pop(1)); "
+              "runpy.run_path(sys.argv.pop(1), run_name='__main__')")
+    done = subprocess.run(
+        [sys.executable, "-I", "-S", "-B", "-c", launch, sdk / "hive.zip", sample],
+        cwd=root, env=dict(os.environ, NIL_SDK=str(sdk)), capture_output=True,
+        text=True, timeout=45,
+    )
+    assert done.returncode == 0, done.stderr
+    rows = [json.loads(line) for line in done.stdout.splitlines()]
+    assert len(rows) == 3 and len({row["pid"] for row in rows}) == 1, rows
+    assert [(row["generation"], row["run"]) for row in rows] == [(1, 1), (2, 1), (2, 2)], rows
+    assert [row["host_total"] for row in rows] == [0, 6, 13], rows
+    assert [row["result"] for row in rows] == [6, 13, 21], rows
+    assert [row["return_input"] for row in rows] == [5, 12, 12], rows
+    receipt = {"preserved": 1, "added": [{"name": "accumulator::visits", "type": "i64"}]}
+    assert [row["state"] for row in rows] == [None, receipt, receipt], rows
+
+
+def arguments(root, sdk):
+    entry = root / "args.ny"
+    entry.write_text("""import nil.std.system
+fn main() -> i32
+    let count = nil::std::system::arg_count()
+    println(count)
+    if count > 0 then
+        println(nil::std::system::arg(0))
+    end if
+    return 0
+end fn
+""")
+    output = root / "out"
+    with output.open("wb") as out, LiveSession(entry, cwd=root, sdk=sdk,
+                                               args=["base"], stdout=out) as vm:
+        vm.wait()
+        payload = 'café 🏔 " $() ;\n\\'.encode()
+        vm.rerun(args=[payload, ""])
+        vm.rerun()
+        vm.rerun(args=[""])
+        vm.rerun(args=[])
+        vm.rerun(args=[b"Z" * 65535])
+        vm.rerun(args=[b"\xff"])
+        entry.write_text(entry.read_text().replace("return 0", "return 4"))
+        assert vm.wait()["exitCode"] == 4
+        assert vm.rerun(args=[])["exitCode"] == 4
+    assert output.read_bytes() == (b"1\nbase\n" + (b"2\n" + payload + b"\n") * 2 +
+                                   b"1\n\n0\n1\n" + b"Z" * 65535 + b"\n1\n\xff\n1\n\xff\n0\n")
+
+
+def languages(root, sdk):
+    app = root / "interop"
+    shutil.copytree(ROOT / "hive/samples/interop", app)
+
+    @fn(public=True)
+    def relay(raw: "i64") -> "i64":
+        return raw * 2
+
+    leaf = app / "hive_leaf.hvb"
+    leaf.write_bytes(unit(module("hive_leaf"), relay))
+    with LiveSession("main.hvb", cwd=app, sdk=sdk, stdout=subprocess.DEVNULL) as vm:
+        first = vm.wait()
+        for path in ("ny_first.ny", "mx_first.matrix", "ny_second.ny", "mx_second.matrix"):
+            frame = vm.rerun(source=path, line=6)
+            assert frame["pid"] == first["pid"] and vm.generation == 1
+            assert vm.probe["source"] == str(app / path) and vm.probe["locals"]["raw"] == 7
+        vm.rerun(source=leaf, probe=("relay", 4))
+        assert vm.probe["values"]["3"] == 14 and vm.run == 6
+
+    @fn
+    def main():
+        show(reload_run())
+        return 0
+
+    for filename, source in (
+        ("index.hvb", unit(main)),
+        ("index.ny", b"fn main() -> i32\n    println(hotreload.run())\n    return 0\nend fn\n"),
+        ("index.matrix", b"book index\nmain returns number begin paragraph\n"
+                         b"    say hotreload.run with nothing\n    give 0\nend paragraph\n"),
+    ):
+        entry = app / filename
+        entry.write_bytes(source)
+        output = app / "index.out"
+        with output.open("wb") as out, LiveSession(entry, cwd=app, sdk=sdk, stdout=out) as vm:
+            vm.wait()
+            vm.rerun()
+            vm.rerun()
+        assert output.read_bytes() == b"1\n2\n3\n", filename
+        entry.unlink()
+
+    # A cooperative rerun retains the suspended caller's counters, active
+    # ownership scopes and fault handlers, even though code did not change.
+    entry = app / "loop.hvb"
+    entry.write_bytes(cooperative())
+    with LiveSession(entry, cwd=app, sdk=sdk, probe=("add", 4), stdout=subprocess.DEVNULL) as vm:
+        vm.wait()
+        for i in range(2, 11):
+            assert vm.rerun()["run"] == i
+            assert vm.probe["values"]["3"] == 40 + i
+        entry.write_bytes(cooperative(50))
+        assert vm.wait()["run"] == 1 and vm.probe["values"]["3"] == 61
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    for name in ("compiler", "interpreter", "assembler"):
+        parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--llvm")
+    tools = {k: v.resolve(strict=True) for k, v in vars(parser.parse_args()).items() if k != "llvm"}
+    framing()
+    with tempfile.TemporaryDirectory(prefix="rerun ") as directory:
+        root = Path(directory)
+        sdk = root / "flat SDK"
+        sdk.mkdir()
+        for name, path in tools.items():
+            (sdk / ("nil" + name)).symlink_to(path)
+        (sdk / "nilstd").symlink_to(ROOT / "nilstd/src", target_is_directory=True)
+        write_hive_zip(ROOT, sdk / "hive.zip")
+        ordinary(root, sdk, tools)
+        extend(root, sdk)
+        languages(root, sdk)
+        arguments(root, sdk)
+
+
+if __name__ == "__main__":
+    main()

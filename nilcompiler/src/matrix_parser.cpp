@@ -188,7 +188,8 @@ static bool unchanged_source_lines(
 }
 
 parser::parser(const std::string &source, const parser_options &opts)
-    : filename_(opts.filename), processed_source_(source), signature_cursor_(opts.signature_cursor) {
+    : filename_(opts.filename), processed_source_(source),
+      load_inline_hive_(opts.load_inline_hive), signature_cursor_(opts.signature_cursor) {
   std::vector<std::pair<std::size_t, std::size_t>> source_offsets;
   if (opts.enable_preprocessor) {
     auto preprocessing = opts.preproc_options;
@@ -1634,6 +1635,32 @@ std::shared_ptr<ny::ast_program> parser::parse_program() {
   while (!at_end()) {
     skip_terminators();
     if (at_end()) break;
+    if (check_word("inline") && check_word("hive", 1) &&
+        !peek().escaped_identifier && !peek(1).escaped_identifier) {
+      const auto keyword = advance();
+      advance();
+      if (!check(matrix::token_kind::string_literal)) {
+        error(peek(), "expected a quoted .hvb path after 'inline hive'");
+        break;
+      }
+      const auto path = advance();
+      if (!check(matrix::token_kind::statement_end) && !at_end() && peek().line == path.line) {
+        error(peek(), "expected the end of the inline hive declaration");
+        break;
+      }
+      if (!load_inline_hive_) {
+        error(keyword, "inline hive requires a source loader");
+        break;
+      }
+      const auto fragment = load_inline_hive_(path.lexeme, keyword.line);
+      if (!fragment) break;
+      for (const auto &declaration : fragment->declarations) {
+        const auto &fn = static_cast<const ny::ast_function_decl &>(*declaration);
+        declared_.emplace(fold_key(fn.name), fn.name);
+        program->declarations.push_back(declaration);
+      }
+      continue;
+    }
     const size_t before = pos_;
     if (auto decl = parse_declaration())
       program->declarations.push_back(decl);
@@ -3385,6 +3412,21 @@ ny::ast_expr_ptr parser::parse_primary() {
                        receiver, nil_symbol(advance().lexeme), line), member_token);
     }
     return receiver;
+  }
+
+  // Keep explicitly declared receivers and escaped identifiers available
+  // for ordinary member calls. The intrinsic uses Matrix's usual with clause.
+  if (start.is_name() && start.key == "hotreload" && !start.escaped_identifier &&
+      !declared_.count(start.key) && peek(1).kind == matrix::token_kind::dot &&
+      peek(2).is_name() && !peek(2).escaped_identifier && peek(3).is(kw::with) &&
+      (check_word("point", 2) || check_word("version", 2) ||
+       check_word("run", 2) || check_word("isenabled", 2))) {
+    const auto method = check_word("isenabled", 2) ? "is_enabled" : peek(2).key;
+    advance(); advance(); advance(); advance();
+    std::vector<std::string> labels;
+    std::vector<std::size_t> starts;
+    auto args = parse_with_arguments(labels, starts);
+    return std::make_shared<ny::ast_hotreload_expr>(method, std::move(args), line);
   }
 
   if (start.is_name()) {

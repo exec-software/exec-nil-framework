@@ -1,18 +1,21 @@
 # NIL Framework
 
-NIL is the compiler, runtime and standard library for **Ny** and **Matrix**.
-Write a library in either language and import it from the other. Both use
-the same type system and can run on the NIL virtual machine or compile to
-native code through LLVM.
+NIL is the compiler, runtime and standard library for **Ny**, **Matrix** and
+**Hivemind**. Write a library in any of them and import it from the others:
+all three share one type system and one semantic core, and can run on the NIL
+virtual machine or compile to native code through LLVM.
 
 [Build the SDK](#build-the-sdk) · [Ny reference](ny/README.md) ·
-[Matrix guide](matrix/MATRIX-GUIDE.md) · [Standard library](docs/standard-library/index.md) ·
+[Matrix guide](matrix/MATRIX-GUIDE.md) · [Hivemind](hive/README.md) ·
+[Standard library](docs/standard-library/index.md) ·
 [Developer tools](docs/tools/index.md) ·
 [Support Execute Software on Ko-fi](https://ko-fi.com/execsoftware)
 
-## Two languages, one program
+## One program, written three ways
 
-These functions calculate the squared distance from the origin. Ny uses
+Ny and Matrix are the two source languages a person writes by hand; Hivemind,
+below, is the one a machine writes. These functions calculate the squared
+distance from the origin. Ny uses
 symbolic operators and positional arguments. Matrix names the inputs at the
 call site and writes the operations as words. Both examples print `25`.
 
@@ -43,6 +46,24 @@ main returns override integer begin paragraph
     give 0
 end paragraph
 ```
+
+### Hivemind
+
+Hivemind is the machine-authored third language: it stores operations and
+data dependencies as a binary graph, so a program can be generated, edited
+and inspected without a textual round trip. The compiler takes `.hvb` source
+directly, and Ny and Matrix can embed a graph with
+`inline hive "file.hvb"`.
+
+The SDK exposes graph functions and tests, checked edits to individual input
+edges, typed state that survives an edit, and live inspection by node ID,
+including a [node profiler](hive/README.md#profile-graph-nodes) that ranks
+time, calls, logical allocations and faults. See the
+[Hivemind guide](hive/README.md) and the
+[NIL binding example](hive/samples/nil_interop/README.md), which shows a
+handwritten NIL program calling a graph that calls back into NIL.
+
+Live profiling requires a POSIX host.
 
 ## Build the SDK
 
@@ -112,6 +133,7 @@ filenames and deployment requirements.
 | Task | Where to start |
 | --- | --- |
 | Organize a project | [nilbuild](docs/tools/projects.md) reads the entry point, module paths and analysis rules from `nil.project.nildata`. |
+| Run a notebook | [nilnotebook](docs/tools/nilnotebook.md) keeps Python, Ny and Matrix values across cells in JupyterLab. Run textual NIL and browse linked Markdown notes alongside them. |
 | Work in VS Code | Set `ny.sdkPath` in the [extension](vscode/README.md) for compiler diagnostics, completion, navigation, tests and debugging. |
 | Test both languages | [niltest](docs/tools/testing.md) discovers tests beside the implementation and runs each in an isolated VM or native process. |
 | Process structured data | Use [NILData](docs/standard-library/nildata.md), [queries](docs/standard-library/queries.md), [text patterns](docs/standard-library/text-patterns.md) or the [database APIs](docs/standard-library/database.md). |

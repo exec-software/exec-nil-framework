@@ -19,14 +19,12 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'scripts'))
-from sdk_qualification import source_identity
+from sdk_qualification import NILTEST_TOOLS, TOOLS, source_identity
 
 GiB = 1024**3
 MAX_ENTRIES = 20000
 TOTAL_SECONDS = 2100
 REPOSITORY = 'exec-software/exec-nil-framework'
-TOOLS = ('nilcompiler', 'nilinterpreter', 'nilassembler', 'nillinker', 'nillsp',
-         'nildebugger', 'nilschema', 'nilagent', 'nilbuild', 'aperture', 'niltest')
 
 
 def require(ok, message):
@@ -244,8 +242,9 @@ def verify_candidate(directory, sdk, binding, deadline):
     for row in files:
         require({key: payload[row['path']][key] for key in ('bytes', 'sha256')} ==
                 {key: row[key] for key in ('bytes', 'sha256')}, 'Manifest payload digest differs')
-    require(set(snapshot['tools']) == set(TOOLS) and len(manifest['tools']) == len(TOOLS) and
-            {row['name'] for row in manifest['tools']} == set(TOOLS), 'Tool inventory differs')
+    expected_tools = set(TOOLS if 'nilprofile' in payload else NILTEST_TOOLS)
+    require(set(snapshot['tools']) == expected_tools and len(manifest['tools']) == len(expected_tools) and
+            {row['name'] for row in manifest['tools']} == expected_tools, 'Tool inventory differs')
     for row in manifest['tools']:
         require(row['path'] == row['name'] and row['sha256'] == snapshot['tools'][row['name']] ==
                 payload[row['path']]['sha256'] and payload[row['path']]['mode'] & 0o111, 'Tool snapshot or executable mode differs')

@@ -113,7 +113,9 @@ def main() -> None:
                 success(run([*base, "--native", "--output", executable, path]))
                 rejection(run([executable]), diagnostic)
 
-        # The native route must preserve the same low bits as the VM.
+        # NIL-0180 enables unsigned casts, and the native backend now lowers
+        # them too, so both routes must agree. The values are chosen to
+        # truncate: each one overflows the narrower widths and survives u64.
         for width, value, expected in (("u16", "65537", "1"),
                                        ("u32", "4294967297", "1"),
                                        ("u64", "4294967297", "4294967297")):
@@ -133,6 +135,8 @@ def main() -> None:
                     assert (result.returncode, result.stdout, result.stderr) == (0, expected + "\n", ""), (
                         width, result.args, result.returncode, result.stdout, result.stderr)
 
+        # f32 became a supported target in the same merge, so only the widths
+        # the compiler still refuses are checked here.
         for width in ("i8", "i16"):
             path = source("unsupported_" + width, "1 as " + width)
             diagnostic = "CAST: unsupported scalar target '" + width + "'"

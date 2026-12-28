@@ -1,0 +1,7 @@
+book mx_second
+
+read ny_second
+
+public relay receives raw as number returns number begin paragraph
+    give (ny_second::relay with raw being raw) times 10 plus 2
+end paragraph
