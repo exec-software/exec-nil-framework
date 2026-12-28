@@ -11,6 +11,7 @@ from pathlib import Path
 import platform
 import subprocess
 import sys
+import tarfile
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -74,6 +75,40 @@ def managed_directory(root: Path, *folders: str) -> Path:
     return output
 
 
+def verify_archive(repo: Path, revision: str, label: str, archive: Path) -> None:
+    """Require each source file once, with its pinned bytes and Git mode."""
+    expected = {}
+    for record in units.git(repo, "ls-tree", "-rz", revision).split("\0"):
+        if not record:
+            continue
+        fields, path = record.split("\t", 1)
+        if path == ".gitignore" or path.startswith(".github/"):
+            continue
+        mode, kind, oid = fields.split()
+        if kind != "blob" or mode not in ("100644", "100755"):
+            raise ValueError(f"{label}: unsupported source entry {path}")
+        expected[f"{label}/{path}"] = (int(mode, 8) & 0o777, oid)
+
+    # Read from the archive without extracting it. Removing each match also
+    # rejects duplicate members. Compare against Git, independent of the
+    # project's packageFiles selection and any export-time transformations.
+    with tarfile.open(archive, "r:gz") as package:
+        for member in package:
+            if not member.isfile() or member.name not in expected:
+                raise ValueError(f"{label}: unexpected package member {member.name}")
+            mode, oid = expected.pop(member.name)
+            if member.mode != mode:
+                raise ValueError(f"{label}: incorrect file mode for {member.name}")
+            digest = hashlib.sha1(f"blob {member.size}\0".encode(), usedforsecurity=False)
+            with package.extractfile(member) as source:
+                for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                    digest.update(chunk)
+            if digest.hexdigest() != oid:
+                raise ValueError(f"{label}: changed package content for {member.name}")
+    if expected:
+        raise ValueError(f"{label}: missing package files: {', '.join(sorted(expected))}")
+
+
 def source_packages(root: Path, driver: Path, entries: dict) -> None:
     """Export the exact pins into temporary directories and collect the archives."""
     output = managed_directory(root, "sources")
@@ -94,6 +129,7 @@ def source_packages(root: Path, driver: Path, entries: dict) -> None:
                            cwd=root / mount, env=env, check=True)
             subprocess.run([driver, "package", "--project", source], cwd=root, check=True)
             archive = source / ".execute/djinn-void/packages" / f"{label}.tar.gz"
+            verify_archive(root / mount, entry["commit"], label, archive)
             digest = hashlib.sha256(archive.read_bytes()).hexdigest()
             archives.append((archive, digest))
         # A failed unit leaves the previous set of archives untouched.
@@ -169,7 +205,7 @@ def main(argv=None) -> int:
     except subprocess.CalledProcessError as exc:
         print(f"djinn: {Path(exc.cmd[0]).name} failed with status {exc.returncode}", file=sys.stderr)
         return exc.returncode if exc.returncode > 0 else 128 - exc.returncode
-    except (ValueError, OSError) as exc:
+    except (ValueError, OSError, tarfile.TarError, EOFError) as exc:
         print(f"djinn: {exc}", file=sys.stderr)
         return 1
 

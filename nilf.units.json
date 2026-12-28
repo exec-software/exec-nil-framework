@@ -57,7 +57,7 @@
   "nillinker": {
     "repository": "exec-nilf-linker",
     "version": "v1-rc.1",
-    "commit": "ecdfe4b4985f41e85e50a85273c6ae59fc05dadd"
+    "commit": "4fcdca4616167aae68fd3649ab2984264c2074ba"
   },
   "nillsp": {
     "repository": "exec-nilf-lsp",
@@ -93,7 +93,7 @@
   "niltest": {
     "repository": "exec-nilf-test",
     "version": "v1-rc.1",
-    "commit": "0ccc96889c70fee1dde572d6de917f3845639ef3"
+    "commit": "35fb565233ccfe05afd99a5e1d9d1ea823a7e89c"
   },
   "sdkinstaller": {
     "repository": "exec-nilf-sdk-installer",
@@ -103,6 +103,6 @@
   "vscode": {
     "repository": "exec-nilf-vscode",
     "version": "v1-rc.1",
-    "commit": "b322b6305b256528ee6f9c81be3e7f7b563e03c1"
+    "commit": "13c4e7c0be2c3767bcd75f51d4de0cd166ca59fe"
   }
 }

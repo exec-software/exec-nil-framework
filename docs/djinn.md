@@ -76,7 +76,11 @@ the generated directory.
 
 Use a mount path from `python3 scripts/nilf_units.py list`. Each command
 exports the selected commits to temporary directories and packages the
-files declared by each component. The launcher prints a SHA-256 digest
+files declared by each component. The launcher checks each archive against
+its pinned Git tree, including executable modes. Only the root `.gitignore`
+and `.github/` are excluded. An omitted, changed, extra or duplicate file
+fails the check before any previous archive is replaced.
+The launcher prints a SHA-256 digest
 for each archive. Find the results under `.execute/djinn-void/sources/`,
 for example `nilf-compiler-v1-rc.1.tar.gz`. The archives contain source
 and release metadata. A component may need other parts of the framework

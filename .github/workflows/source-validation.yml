@@ -41,6 +41,7 @@ jobs:
           test ! -e "$XDG_CACHE_HOME"
           ./djinn setup
           ./djinn inspect --offline
+          ./djinn package --all-units --offline
           git diff --exit-code --ignore-submodules=none
       - name: Verify component revisions and versions
         run: python3 -I -B scripts/nilf_units.py verify

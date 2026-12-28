@@ -6,6 +6,7 @@ import contextlib
 import io
 import os
 from pathlib import Path
+import tarfile
 import unittest
 from unittest.mock import patch
 
@@ -29,7 +30,26 @@ if test "$1" = package; then
     test ! -e "$3/ignored"
     destination="$3/.execute/djinn-void/packages"
     mkdir -p "$destination"
-    cp "$3/version" "$destination/nilf-check-v1-rc.1.tar.gz"
+    python3 - "$3" "$destination" <<'PACKAGE'
+import os, sys, tarfile
+from pathlib import Path
+source, output = map(Path, sys.argv[1:])
+label = "nilf-check-v1-rc.1"
+fault = os.environ.get("FIXTURE_PACKAGE")
+with tarfile.open(output / (label + ".tar.gz"), "w:gz") as package:
+    for file in (source / "version", source / "djinn.nilf-check.nildata"):
+        file.chmod(0o644)  # Djinn normalizes the checkout umask.
+        if file.name == "version":
+            if fault == "omit":
+                continue
+            if fault == "change":
+                file.write_text("different")
+            if fault == "mode":
+                file.chmod(0o755)
+            if fault == "repeat":
+                package.add(file, arcname=label + "/" + file.name)
+        package.add(file, arcname=label + "/" + file.name)
+PACKAGE
 fi
 exit "${DRIVER_STATUS:-0}"
 """, encoding="utf-8")
@@ -42,7 +62,8 @@ exit "${DRIVER_STATUS:-0}"
         self.output = self.root / ".execute/djinn-void"
         os.environ["DJINN_KIT"] = str(self.kit)
         os.environ["XDG_CACHE_HOME"] = str(self.home / "cache")
-        for key in ("NIL_SDK_DIR", "NY_SDK_DIR", "NIL_BUILD_DIR", "NY_BUILD_DIR", "DRIVER_STATUS"):
+        for key in ("NIL_SDK_DIR", "NY_SDK_DIR", "NIL_BUILD_DIR", "NY_BUILD_DIR",
+                    "DRIVER_STATUS", "FIXTURE_PACKAGE"):
             os.environ.pop(key, None)
         for context in (patch.object(launcher, "ROOT", self.root),
                         patch.object(launcher, "KIT_REVISION", self.pin),
@@ -111,7 +132,8 @@ exit "${DRIVER_STATUS:-0}"
         (self.child / "ignored").write_text("local")
         archive = self.output / "sources/nilf-check-v1-rc.1.tar.gz"
         self.assertIn(archive.name, self.invoke("package", "--project", MOUNT, "--offline"))
-        self.assertEqual(archive.read_text(), "v1-rc.1\n")
+        with tarfile.open(archive) as package:
+            self.assertEqual(package.extractfile("nilf-check-v1-rc.1/version").read(), b"v1-rc.1\n")
         self.invoke("package", "--all-units", "--offline")
         self.assertEqual(git(self.child, "status", "--porcelain"), "")
         self.assertFalse((self.child / ".execute").exists())
@@ -120,6 +142,17 @@ exit "${DRIVER_STATUS:-0}"
         self.invoke("package", "--all-units", "--offline", status=23)
         self.assertEqual(archive.read_text(), "previous result")
         self.assertEqual(list(archive.parent.iterdir()), [archive])
+
+    def test_incomplete_or_changed_archive_preserves_previous_package(self):
+        self.invoke("package", "--all-units", "--offline")
+        archive = self.output / "sources/nilf-check-v1-rc.1.tar.gz"
+        previous = archive.read_bytes()
+        for fault, message in (("omit", "missing package files"), ("change", "changed package content"),
+                               ("mode", "incorrect file mode"), ("repeat", "unexpected package member")):
+            with self.subTest(fault=fault), patch.dict(os.environ, FIXTURE_PACKAGE=fault):
+                self.assertIn(message, self.invoke("package", "--all-units", "--offline", status=1))
+                self.assertEqual(archive.read_bytes(), previous)
+                self.assertEqual(list(archive.parent.iterdir()), [archive])
 
     def test_sdk_uses_generated_storage_and_respects_explicit_destinations(self):
         script = self.root / "scripts/build-sdk.sh"
