@@ -3,34 +3,52 @@
 
 name: Source unit drift
 
-# A unit's own directory is projected from this tree. If a projected file is
-# edited in the unit instead, the two diverge quietly and the work is found
-# only when somebody next reconciles them. This looks for that, on a change
-# to the inventory or the projection rules and on a daily schedule, so drift
-# surfaces while it is still one commit.
-
+# A submodule update changes the mount itself, not a path under it. On a
+# review, verify the exact commits it selects. Independent releases surface
+# as differences only during the scheduled or requested branch comparison.
 "on":
   push:
-    paths:
+    paths: &unit_paths
+      - .gitmodules
       - nilf.units.json
       - nilf.projection.json
+      - scripts/nilf_units.py
       - scripts/check_unit_drift.py
       - scripts/project_units.py
+      - scripts/reconcile_units.py
+      - tests/test_nilf_drift.py
       - .github/workflows/source-unit-drift.yml
+      - aperture
+      - framework/nilcheck
+      - goblin
+      - hive
+      - nilagent
+      - nilaix
+      - nilassembler
+      - nilbuild
+      - nilcompiler
+      - nildebugger
+      - nilinterpreter
+      - nillinker
+      - nillsp
+      - nilnotebook
+      - nilprofile
+      - nilruntime-freestanding
+      - nilschema
+      - nilstd
+      - niltest
+      - sdkinstaller
+      - vscode
   pull_request:
-    paths:
-      - nilf.units.json
-      - nilf.projection.json
-      - scripts/check_unit_drift.py
-      - scripts/project_units.py
+    paths: *unit_paths
   schedule:
     - cron: "17 6 * * *"
   workflow_dispatch:
     inputs:
       pinned:
-        description: Compare the commit the inventory records instead of each unit's branch
+        description: Verify only the pinned releases. Clear to compare each main branch too.
         type: boolean
-        default: false
+        default: true
 
 permissions:
   contents: read
@@ -41,19 +59,20 @@ concurrency:
 
 jobs:
   drift:
-    name: Projected files match the framework
+    name: Check published source pins
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           submodules: false
+          persist-credentials: false
 
-      - name: Compare every unit's projected files with this tree
+      - name: Verify the published units without changing the checkout
+        env:
+          TRACK_MAIN: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.pinned) }}
         run: |
           set -euo pipefail
-          if [ "${{ inputs.pinned }}" = "true" ]; then
-            python3 -I scripts/check_unit_drift.py --rev HEAD --pinned
-          else
-            python3 -I scripts/check_unit_drift.py --rev HEAD
-          fi
+          mode=--pinned
+          if [ "$TRACK_MAIN" = true ]; then mode=--tracking; fi
+          python3 -I -B scripts/check_unit_drift.py "$mode"

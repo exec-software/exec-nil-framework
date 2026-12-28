@@ -110,6 +110,14 @@ $revision = (& $git -C $repoRoot rev-parse --verify HEAD)
 if ($LASTEXITCODE -ne 0 -or $revision -notmatch '^[0-9a-f]{40,64}$') {
     throw 'Could not determine the source revision.'
 }
+$unitInventory = (& $git -C $repoRoot ls-tree --name-only $revision -- nilf.units.json)
+if ($LASTEXITCODE -ne 0) {
+    throw 'Could not determine the source unit inventory.'
+}
+if ($unitInventory) {
+    # A native SDK build never downloads or replaces component checkouts.
+    Invoke-Checked $Python @('-I', '-B', (Join-Path $PSScriptRoot 'nilf_units.py'), 'verify')
+}
 $sourceStatus = (& $git -C $repoRoot status --porcelain=v1 --untracked-files=all)
 if ($LASTEXITCODE -ne 0) {
     throw 'Could not determine the source worktree status.'

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright (C) 2008 - 2026 Execute Software. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""Reconcile the split source units back into the framework tree.
+"""Reconcile historical copies in a pre-split framework checkout.
 
 The units were published from a single import commit, and that commit carried
 edits of its own, so neither side is a copy of the other. This classifies every
@@ -43,6 +43,8 @@ def tree_blobs(repo, rev):
         if not line.strip():
             continue
         meta, name = line.split("\t", 1)
+        if meta.startswith("160000 "):
+            raise SystemExit(f"{repo} at {rev} contains gitlinks. Reconcile only pre-split trees.")
         blobs[name] = meta.split()[2]
     return blobs
 
@@ -79,6 +81,12 @@ def main():
     ap.add_argument("--verbose", action="store_true")
     args = ap.parse_args()
 
+    if args.apply:
+        # Even an explicit historical --head writes into the current checkout.
+        index = run(["git", "ls-files", "--stage"], args.framework).stdout
+        if any(line.startswith("160000 ") for line in index.splitlines()):
+            raise SystemExit("Refusing to reconcile into a checkout with gitlinks.")
+        tree_blobs(args.framework, "HEAD")
     units = json.load(open(args.manifest, encoding="utf-8"))
     base = tree_blobs(args.framework, args.base)
     head = tree_blobs(args.framework, args.head)

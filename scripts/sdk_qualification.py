@@ -51,6 +51,13 @@ def command(arguments: list[str], cwd: Path | None = None) -> str:
 
 def source_identity(repo: Path) -> dict[str, Any]:
     revision = command(["git", "rev-parse", "--verify", "HEAD"], repo)
+    # A clean superproject can have empty mounts, and a dirty gitlink records
+    # no content digest for edits within the component. Check every checkout
+    # before accepting the parent's revision as the SDK source identity.
+    # The committed inventory keeps historical monolithic SDKs replayable.
+    if command(["git", "ls-tree", "--name-only", revision, "--", "nilf.units.json"], repo):
+        from nilf_units import verify
+        verify(repo, initialize=False)
     status = command(["git", "status", "--porcelain=v1", "--untracked-files=all"], repo)
     # Include uncommitted contents, not just a dirty boolean, so development
     # evidence also detects edits between testing and packaging.

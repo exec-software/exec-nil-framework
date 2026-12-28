@@ -7,6 +7,7 @@ native routes and API boundaries as the framework approaches v1.
 
 ## Prerequisites
 
+- Git for the framework and its pinned components
 - CMake 3.21 or newer (SDK test reporting uses CTest's `--output-junit`)
 - a C++17 compiler for the SDK itself
 - Make, Ninja, or another CMake-supported build tool
@@ -22,7 +23,7 @@ On Ubuntu, install the development dependencies with:
 
 ```bash
 sudo apt update
-sudo apt install build-essential cmake ninja-build python3 pandoc llvm-dev \
+sudo apt install git build-essential cmake ninja-build python3 pandoc llvm-dev \
   zlib1g-dev libzstd-dev libx11-dev libsqlite3-dev libpq-dev libz3-dev
 ```
 
@@ -40,16 +41,38 @@ compiler rejects any proof clause. A dynamically linked proof-enabled
 compiler needs the Z3 shared library on its host. Proof checking adds
 no solver calls to a compiled program.
 
-## Build the SDK
+## Fetch the components and build
 
-From the repository root, run:
+On x86-64 Linux, use a plain Git clone. Djinn brings in each component at
+the framework's recorded revision and builds the native tools.
 
 ```bash
-./scripts/build-sdk.sh
+git clone https://github.com/exec-software/exec-nilf.git
+cd exec-nilf
+./djinn
 ```
 
-By default the helper configures in `build/cmake`, runs CTest, and publishes a
-validated SDK at `sdk`. The command executables are directly at that SDK
+The [Djinn guide](../djinn.md) covers setup without compiling, offline use,
+updating a pin and packaging individual components. On other hosts, run
+`python3 scripts/nilf_units.py init` before using the native build commands.
+Source archives from GitHub omit submodule contents.
+
+## Build the SDK
+
+For full test coverage on Ubuntu 24.04, install the extra test tools and
+libraries used by source validation.
+
+```bash
+sudo apt install cvc5 postgresql-16 libgtk-4-1 xvfb xauth libxtst6 dbus-daemon \
+  libegl1 libegl-mesa0 libgl1-mesa-dri
+```
+
+On x86-64 Linux, run `./djinn sdk` to build and test the SDK. It uses
+`.execute/djinn-void/cmake` and puts the SDK at `.execute/djinn-void/sdk`.
+Set `NIL_SDK` to that absolute SDK path when using the examples below.
+The native helper `./scripts/build-sdk.sh` can also run directly after
+initialization. It defaults to `build/cmake` and `sdk` respectively.
+Both routes run CTest and put the command executables directly at the SDK
 root. The same directory contains `nillib` with strictly compiled binary NIL
 modules, `nilstd` with the matching Ny and Matrix sources, compiled HTML in `docs`, and a
 hash-bearing `manifest.json`.
@@ -72,11 +95,8 @@ publication creates its new symlink with mode `0777` even under a restrictive
 caller umask, restoring that umask before activation; it does not change the
 permissions of existing links or SDK directories.
 
-The framework rebrand changes the checkout folder to `exec-nil-framework`,
-with components such as `nilcompiler`, `nilstd`, `ny`, `matrix`, and `vscode`
-directly beneath it; the former `code/` and `ext/` wrapper directories are removed.
-The generated SDK is at `<checkout>/sdk`, while build files stay in `build`.
-The rebrand also changes
+The `exec-nilf` checkout keeps components such as `nilcompiler`, `nilstd`,
+`ny`, `matrix` and `vscode` directly beneath the root. The rebrand also changes
 commands from `nycompiler`/`nyinterpreter`/etc. to `nilcompiler`/`nilinterpreter`/etc.,
 and SDK directories from `nystd`/`nylib` to `nilstd`/`nillib`. Linux native
 libraries are `nillib/native/libnil.so` and `nillib/native/libnil.a`; AOT linking
@@ -106,7 +126,8 @@ If selecting a versioned LLVM installation, use its matching `llvm-config-21`
 (or other version) in that command. Check the configure output for `Found LLVM`:
 `NIL_ENABLE_LLVM=ON` alone does not guarantee that LLVM was discovered.
 
-To package the configured build while working on uncommitted changes, run:
+To package the configured build with uncommitted changes in the framework
+root, keep the component checkouts clean at their pins and run the following.
 
 ```bash
 NIL_ALLOW_DIRTY_SOURCE=ON CMAKE_BUILD_PARALLEL_LEVEL=6 CTEST_PARALLEL_LEVEL=4 \
@@ -255,9 +276,9 @@ end fn
 Compile to a separate NIL file, then run it in the interpreter:
 
 ```bash
-sdk/nilcompiler --no-stdlib --no-bundle \
+"${NIL_SDK:-sdk}/nilcompiler" --no-stdlib --no-bundle \
   --output hello.nil hello.ny
-sdk/nilinterpreter hello.nil
+"${NIL_SDK:-sdk}/nilinterpreter" hello.nil
 ```
 
 This uses `--no-stdlib` because `println` is a compiler/runtime intrinsic and

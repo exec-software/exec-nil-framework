@@ -88,6 +88,11 @@ if [[ "${sdk_dir}" == "${sdk_store_dir}" || \
 fi
 
 revision="$(git -C "${repo_root}" rev-parse --verify HEAD)"
+unit_inventory="$(git -C "${repo_root}" ls-tree --name-only "${revision}" -- nilf.units.json)"
+if [[ -n "${unit_inventory}" ]]; then
+    # A native SDK build never downloads or replaces component checkouts.
+    python3 -I -B "${script_dir}/nilf_units.py" verify
+fi
 source_status="$(git -C "${repo_root}" status --porcelain=v1 --untracked-files=normal)"
 if [[ -n "${source_status}" && "${allow_dirty_source}" != "ON" ]]; then
     printf '%s\n' \

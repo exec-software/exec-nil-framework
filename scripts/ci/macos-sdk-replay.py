@@ -24,7 +24,7 @@ from sdk_qualification import NILTEST_TOOLS, TOOLS, source_identity
 GiB = 1024**3
 MAX_ENTRIES = 20000
 TOTAL_SECONDS = 2100
-REPOSITORY = 'exec-software/exec-nil-framework'
+REPOSITORY = 'exec-software/exec-nilf'
 
 
 def require(ok, message):

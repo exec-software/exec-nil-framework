@@ -1,11 +1,9 @@
 {
   "_comment": [
-    "How a source unit is built from the framework tree. The unit directory is",
-    "projected from the framework and is never edited in the unit. Root-level",
-    "guides and notebooks are hand-written excerpts that cannot be derived, so",
-    "they are kept from the unit. Kit files belong to the unit. Transforms are",
-    "the few places where a correct value differs between the two layouts.",
-    "scripts/check_unit_drift.py reads the transforms below as the exemptions for its comparison, so a value recorded here is the only kind of difference a projected file is allowed to have."
+    "Historical import rules for revisions before the split. Each component",
+    "now owns its sources. Current framework builds use the commits recorded",
+    "in nilf.units.json and the matching Git submodules. The drift check uses",
+    "these transforms only when comparing a pre-split framework tree."
   ],
   "projected_from_framework": [
     "<unit directory>/**"

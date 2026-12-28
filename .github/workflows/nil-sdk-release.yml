@@ -89,6 +89,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Initialize pinned NIL components
+        run: python3 -I -B scripts/nilf_units.py init
 
       - name: Install build dependencies
         run: |
@@ -140,6 +142,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Initialize pinned NIL components
+        run: python3 -I -B scripts/nilf_units.py init
 
       - name: Record identity
         timeout-minutes: 2
@@ -180,6 +184,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Initialize pinned NIL components
+        run: python3 -I -B scripts/nilf_units.py init
 
       - name: Record identity
         timeout-minutes: 2

@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 # Copyright (C) 2008 - 2026 Execute Software. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""Build each source unit's tree from the framework tree.
+"""Reconstruct source units from a pre-split framework revision.
 
-A unit's own directory is projected from the framework and is never edited in
-the unit. Its root-level guides and notebooks are hand-written excerpts that
-no tool can derive, so those are kept from the published unit. Kit files
-belong to the unit. A few values are correct in both layouts and differ
-between them; those are applied as named transforms.
+Use an empty output location. Current framework revisions contain gitlinks
+and the components own their own sources.
+
+The original split used framework sources plus unit-specific guides and
+notebooks, kit files and a few path transforms. This tool preserves that
+historical process for comparing older revisions.
 """
 
 import argparse
@@ -29,9 +30,12 @@ def is_kit(name):
 
 
 def framework_files(repo, rev, prefix):
-    out = subprocess.run(["git", "ls-tree", "-r", "--name-only", rev, f"{prefix}/"],
+    out = subprocess.run(["git", "ls-tree", "-r", "-z", "--name-only", rev, "--", f"{prefix}/"],
                          cwd=repo, capture_output=True, text=True, check=True).stdout
-    return [n for n in out.split("\n") if n.strip()]
+    names = [n for n in out.split("\0") if n]
+    if not names or any(not name.startswith(prefix + "/") for name in names):
+        raise SystemExit(f"{prefix}: projection requires a source directory at a pre-split revision")
+    return names
 
 
 def apply_transforms(root, entries):
@@ -64,7 +68,12 @@ def main():
 
     units = json.load(open(args.manifest, encoding="utf-8"))
     transforms = json.load(open(args.transforms, encoding="utf-8"))["transforms"]
-    os.makedirs(args.out, exist_ok=True)
+    if args.only and args.only not in units:
+        ap.error(f"unknown unit: {args.only}")
+    # A gitlink is returned as the bare mount name, with no child files.
+    # Check all mounts before creating any output or touching prior work.
+    files = {path: framework_files(args.framework, args.rev, path)
+             for path in units if not args.only or args.only == path}
 
     summary = []
     for upath, spec in sorted(units.items()):
@@ -72,13 +81,13 @@ def main():
             continue
         repo = spec["repository"]
         dest = os.path.join(args.out, repo)
-        if os.path.exists(dest):
-            shutil.rmtree(dest)
+        if os.path.lexists(dest):
+            raise SystemExit(f"Refusing to replace an existing unit directory: {dest}")
         os.makedirs(dest)
 
         # The unit's own directory, straight from the framework tree.
         projected = 0
-        for name in framework_files(args.framework, args.rev, upath):
+        for name in files[upath]:
             rel = name[len(upath) + 1:]
             target = os.path.join(dest, rel)
             os.makedirs(os.path.dirname(target), exist_ok=True)
@@ -91,15 +100,15 @@ def main():
         kept = 0
         prior = os.path.join(args.published, repo)
         if os.path.isdir(prior):
-            listed = subprocess.run(["git", "ls-files"], cwd=prior,
+            listed = subprocess.run(["git", "ls-files", "-z"], cwd=prior,
                                     capture_output=True, text=True, check=True).stdout
-            for name in (n for n in listed.split("\n") if n.strip()):
+            for name in (n for n in listed.split("\0") if n):
                 target = os.path.join(dest, name)
                 # The unit owns its kit files, so those override the
                 # projection even where the framework holds the same name
                 # inside the unit directory. Everything else the framework
                 # does not supply is the unit's hand-written excerpt. The
-                # framework stays authoritative for the unit's own source.
+                # pre-split framework supplied the source in this layout.
                 if os.path.exists(target) and not is_kit(name):
                     continue
                 os.makedirs(os.path.dirname(target), exist_ok=True)

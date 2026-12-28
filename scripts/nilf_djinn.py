@@ -77,15 +77,20 @@ def ensure_kit(offline: bool) -> Path:
     return verify_kit(kit)
 
 
-def source_packages(root: Path, driver: Path, entries: dict) -> None:
-    """Export the exact pins into temporary directories and collect the archives."""
+def managed_directory(root: Path, *folders: str) -> Path:
     output = root
-    for name in (".execute", "djinn-void", "sources"):
+    for name in (".execute", "djinn-void", *folders):
         output /= name
         if output.is_symlink():
-            raise ValueError("Djinn source output must use real directories")
+            raise ValueError("Djinn output must use real directories")
         output.mkdir(mode=0o700, exist_ok=True)
 
+    return output
+
+
+def source_packages(root: Path, driver: Path, entries: dict) -> None:
+    """Export the exact pins into temporary directories and collect the archives."""
+    output = managed_directory(root, "sources")
     with tempfile.TemporaryDirectory(dir=output) as workspace:
         stage = Path(workspace)
         archives = []
@@ -143,8 +148,13 @@ def run(args) -> int:
         return 0
     if args.action == "sdk":
         # Reuse Djinn's build directory, preserving the SDK's qualification gates.
-        if not os.environ.get("NY_BUILD_DIR"):
-            os.environ.setdefault("NIL_BUILD_DIR", str(ROOT / ".execute/djinn-void"))
+        # The SDK publishes a symlink to an immutable generation. Keep that
+        # generated directory link outside the next source audit.
+        output = managed_directory(ROOT)
+        if not (os.environ.get("NIL_BUILD_DIR") or os.environ.get("NY_BUILD_DIR")):
+            os.environ["NIL_BUILD_DIR"] = str(output)
+        if not (os.environ.get("NIL_SDK_DIR") or os.environ.get("NY_SDK_DIR")):
+            os.environ["NIL_SDK_DIR"] = str(output / "sdk")
         subprocess.run([driver, "inspect", "--project", ROOT], cwd=ROOT, check=True)
         subprocess.run([ROOT / "scripts/build-sdk.sh"], cwd=ROOT, check=True)
         return 0
@@ -165,7 +175,10 @@ def main(argv=None) -> int:
     os.environ.setdefault("GIT_TERMINAL_PROMPT", "0")
     os.environ.setdefault("CMAKE_BUILD_PARALLEL_LEVEL", "4")
     if args.offline:
-        os.environ.update(GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="")
+        # The package resolver tests clone disposable local repositories.
+        # Preserve stricter caller limits while disabling network transports.
+        allowed = os.environ.get("GIT_ALLOW_PROTOCOL", "file").split(":")
+        os.environ.update(GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="file" if "file" in allowed else "")
     try:
         return run(args)
     except subprocess.CalledProcessError as exc:

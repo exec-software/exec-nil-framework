@@ -6,7 +6,7 @@ all three share one type system and one semantic core, and can run on the NIL
 virtual machine or compile to native code through LLVM.
 
 [Build the SDK](#build-the-sdk) · [Ny reference](ny/README.md) ·
-[Matrix guide](matrix/MATRIX-GUIDE.md) · [Hivemind](hive/README.md) ·
+[Matrix guide](matrix/MATRIX-GUIDE.md) · [Hivemind](https://github.com/exec-software/exec-nilf-hive/blob/d4261fc7f9f37e7ab09f2349162d14fdc96bc6a0/README.md) ·
 [Standard library](docs/standard-library/index.md) ·
 [Developer tools](docs/tools/index.md) ·
 [Support Execute Software on Ko-fi](https://ko-fi.com/execsoftware)
@@ -57,34 +57,49 @@ directly, and Ny and Matrix can embed a graph with
 
 The SDK exposes graph functions and tests, checked edits to individual input
 edges, typed state that survives an edit, and live inspection by node ID,
-including a [node profiler](hive/README.md#profile-graph-nodes) that ranks
+including a [node profiler](https://github.com/exec-software/exec-nilf-hive/blob/d4261fc7f9f37e7ab09f2349162d14fdc96bc6a0/README.md#profile-graph-nodes) that ranks
 time, calls, logical allocations and faults. See the
-[Hivemind guide](hive/README.md) and the
-[NIL binding example](hive/samples/nil_interop/README.md), which shows a
+[Hivemind guide](https://github.com/exec-software/exec-nilf-hive/blob/d4261fc7f9f37e7ab09f2349162d14fdc96bc6a0/README.md) and the
+[NIL binding example](https://github.com/exec-software/exec-nilf-hive/blob/d4261fc7f9f37e7ab09f2349162d14fdc96bc6a0/samples/nil_interop/README.md), which shows a
 handwritten NIL program calling a graph that calls back into NIL.
 
 Live profiling requires a POSIX host.
 
-## Build the SDK
+## Build the toolchain
 
-The [1.0 release](docs/release/v1-profile.md) is distributed as source.
-For Linux, use a C++17 compiler, CMake 3.21 or later, a build tool such as
-Ninja, Python 3.12 or later and Pandoc. Install LLVM development packages
-for native builds and Z3 for [compile-time property checks](docs/language-reference/properties.md).
+Start with Git, Python 3.12, CMake 3.21 or newer, a C++17 compiler, a build
+tool and the LLVM development libraries. The [setup guide](docs/getting-started/index.md)
+lists Linux packages and optional providers.
 
-The [setup guide](docs/getting-started/index.md) lists packages, optional
-database providers and build settings. Start with a clean checkout.
+On x86-64 Linux, clone the framework and run Djinn once.
 
 ```sh
-git clone https://github.com/exec-software/exec-nil-framework.git
-cd exec-nil-framework
-CMAKE_BUILD_PARALLEL_LEVEL=4 CTEST_PARALLEL_LEVEL=4 ./scripts/build-sdk.sh
+git clone https://github.com/exec-software/exec-nilf.git
+cd exec-nilf
+./djinn
 ```
 
-The script builds the tools, runs CTest and installs the SDK under `sdk/`.
-That directory contains the executables, matching library sources and
-compiled modules, an HTML manual and a manifest. For a VM-only build,
-set `NIL_ENABLE_LLVM=OFF` before running the script.
+Djinn checks out all 21 components at the revisions selected by the framework,
+fetches the pinned Execute kit and builds the tools in
+`.execute/djinn-void/cmake/bin`. Run `./djinn --offline` to rebuild from
+those same inputs. To package just the compiler source, run
+`./djinn package --project nilcompiler`. The [Djinn guide](docs/djinn.md)
+covers independent releases and the full set of source packages.
+
+## Build the SDK
+
+For the [1.0 source release](docs/release/v1-profile.md), install Pandoc and
+the [test dependencies](docs/getting-started/index.md), then run the following
+from a clean checkout. You can start with this command on a fresh clone too.
+
+```sh
+CTEST_PARALLEL_LEVEL=4 ./djinn sdk
+export NIL_SDK="$PWD/.execute/djinn-void/sdk"
+```
+
+The SDK build runs CTest and assembles the tools, matching library sources,
+compiled modules, HTML manual and manifest. For a VM-only SDK, set
+`NIL_ENABLE_LLVM=OFF` when running `./djinn sdk`.
 
 ## Compile and run
 
@@ -96,9 +111,9 @@ Ship any external native libraries and application assets alongside it.
 After building the SDK, run these commands from the repository root.
 
 ```sh
-sdk/nilcompiler tests/smoke/hello.ny -o hello-ny
+"$NIL_SDK/nilcompiler" tests/smoke/hello.ny -o hello-ny
 ./hello-ny
-sdk/nilcompiler tests/matrix/execution/hello.matrix -o hello-matrix
+"$NIL_SDK/nilcompiler" tests/matrix/execution/hello.matrix -o hello-matrix
 ./hello-matrix
 ```
 
@@ -110,7 +125,7 @@ Save the Matrix example above as `distance.matrix`. This program prints
 `25`.
 
 ```sh
-sdk/nilcompiler --native distance.matrix -o distance
+"$NIL_SDK/nilcompiler" --native distance.matrix -o distance
 ./distance
 ```
 
@@ -118,8 +133,8 @@ To inspect a separate NIL file or choose the interpreter at run time,
 request unbundled output.
 
 ```sh
-sdk/nilcompiler --no-bundle distance.matrix -o distance.nil
-sdk/nilinterpreter distance.nil
+"$NIL_SDK/nilcompiler" --no-bundle distance.matrix -o distance.nil
+"$NIL_SDK/nilinterpreter" distance.nil
 ```
 
 In a project with a manifest, `nilbuild build` produces a bundled executable
@@ -134,11 +149,11 @@ filenames and deployment requirements.
 | --- | --- |
 | Organize a project | [nilbuild](docs/tools/projects.md) reads the entry point, module paths and analysis rules from `nil.project.nildata`. |
 | Run a notebook | [nilnotebook](docs/tools/nilnotebook.md) keeps Python, Ny and Matrix values across cells in JupyterLab. Run textual NIL and browse linked Markdown notes alongside them. |
-| Work in VS Code | Set `ny.sdkPath` in the [extension](vscode/README.md) for compiler diagnostics, completion, navigation, tests and debugging. |
+| Work in VS Code | Set `ny.sdkPath` in the [extension](https://github.com/exec-software/exec-nilf-vscode/blob/b322b6305b256528ee6f9c81be3e7f7b563e03c1/README.md) for compiler diagnostics, completion, navigation, tests and debugging. |
 | Test both languages | [niltest](docs/tools/testing.md) discovers tests beside the implementation and runs each in an isolated VM or native process. |
 | Process structured data | Use [NILData](docs/standard-library/nildata.md), [queries](docs/standard-library/queries.md), [text patterns](docs/standard-library/text-patterns.md) or the [database APIs](docs/standard-library/database.md). |
 | Create an interface | Use [desktop widgets](docs/standard-library/ui.md) for forms and controls, [overlapping panels](docs/standard-library/ui.md#overlapping-panels-on-linux) for a Linux workspace, or [the canvas API](docs/standard-library/game.md) for custom drawing and input. |
-| Investigate allocations | [Aperture](aperture/README.md) records allocation sites, retained storage and peak memory use. |
+| Investigate allocations | [Aperture](https://github.com/exec-software/exec-nilf-aperture/blob/5b9b6a0dd35704ce965ddbc590f594328ad92f00/README.md) records allocation sites, retained storage and peak memory use. |
 
 The [application examples](examples/applications/README.md) include a
 dispatch board, an inventory model and a telemetry processor. For a smaller
@@ -243,4 +258,4 @@ source, SDK revision and commands needed to reproduce it.
 
 Execute Software distributes NIL under the [MIT License](LICENSE).
 See the third-party notices for the [toolchain](release/THIRD_PARTY_NOTICES.txt)
-and [editor extension](vscode/THIRD_PARTY_NOTICES.txt).
+and [editor extension](https://github.com/exec-software/exec-nilf-vscode/blob/b322b6305b256528ee6f9c81be3e7f7b563e03c1/THIRD_PARTY_NOTICES.txt).

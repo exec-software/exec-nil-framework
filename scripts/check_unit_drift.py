@@ -1,24 +1,25 @@
 #!/usr/bin/env python3
 # Copyright (C) 2008 - 2026 Execute Software. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""Fail if a source unit's own directory has drifted from the framework tree.
+"""Check published source pins without changing the framework checkout.
 
-A unit's directory is projected from this tree. Its kit files, its root-level
-guide and notebook excerpts and the transforms named in nilf.projection.json
-are the unit's own and are not compared. Anything else differing means work
-was done in one place and not the other, which is the failure this check
-exists to catch early rather than at the next pin.
-
-With --pinned it compares the commit nilf.units.json records. Without it, the
-unit's current branch, so drift is caught as soon as it appears.
+Check the inventory and Git links of the requested revision, then fetch each
+exact commit into disposable storage. --tracking also reports components
+whose main branch differs. For a pre-split --rev, compare projected blobs
+and apply the historical transform rules instead.
 """
 
 import argparse
 import json
 import os
+from pathlib import Path
 import subprocess
 import sys
 import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from nilf_units import url as unit_url, validate_pins, verify_unit
+
 
 KIT_EXACT = {
     "LICENSE", "SECURITY.md", "contributors.md", "readme.md", "README.md",
@@ -31,17 +32,61 @@ def is_kit(name):
             or name.startswith("djinn.") or name == "notebook/README.md")
 
 
-def blobs(repo, rev, prefix=None):
-    args = ["git", "ls-tree", "-r", rev] + ([f"{prefix}/"] if prefix else [])
+def tree_entries(repo, rev):
+    args = ["git", "ls-tree", "-r", "-z", rev]
     done = subprocess.run(args, cwd=repo, capture_output=True, text=True)
     if done.returncode:
         raise SystemExit(f"{' '.join(args)}: {done.stderr.strip()}")
-    out = {}
-    for line in done.stdout.split("\n"):
+    out, links = {}, {}
+    for line in done.stdout.split("\0"):
         if line.strip():
             meta, name = line.split("\t", 1)
-            out[name] = meta.split()[2]
-    return out
+            mode, _, oid = meta.split()
+            (links if mode == "160000" else out)[name] = oid
+    return out, links
+
+
+def git(root, *args):
+    return subprocess.check_output(["git", *args], cwd=root, encoding="utf-8")
+
+
+def check_pins(root, rev, links, only, tracking):
+    # Inspect a single committed tree, even when the working copy is dirty or
+    # another revision is currently staged. Validate all routes before fetching.
+    units = validate_pins(
+        git(root, "show", rev + ":nilf.units.json"),
+        git(root, "show", rev + ":.gitmodules"),
+        links,
+    )
+    if only and only not in units:
+        raise ValueError(f"Unknown unit: {only}")
+    differences = []
+    for mount, unit in sorted(units.items()):
+        if only and mount != only:
+            continue
+        name = unit["repository"]
+        pin = unit["commit"]
+        url = unit_url(name)
+        with tempfile.TemporaryDirectory() as folder:
+            checkout = Path(folder).resolve()
+            git(checkout, "init", "-q")
+            git(checkout, "fetch", "-q", "--no-recurse-submodules", "--no-tags",
+                "--depth=1", url, pin)
+            git(checkout, "checkout", "-q", "--no-recurse-submodules", "--detach", "FETCH_HEAD")
+            verify_unit(checkout, unit)
+            if tracking:
+                tip = git(checkout, "ls-remote", "--exit-code", url, "refs/heads/main").split()[0]
+                if tip != pin:
+                    differences.append((mount, pin, tip))
+
+    count = 1 if only else len(units)
+    print(f"Framework {rev[:12]} verified {count} published pin{'s' if count != 1 else ''}.")
+    for mount, pin, tip in differences:
+        print(f"{mount}: pinned {pin[:12]}, main {tip[:12]}")
+    if differences:
+        print("Review component releases before updating the framework inventory and gitlinks.")
+        return 1
+    return 0
 
 
 def main():
@@ -50,26 +95,38 @@ def main():
     ap.add_argument("--rev", default="HEAD")
     ap.add_argument("--manifest", default="nilf.units.json")
     ap.add_argument("--transforms", default="nilf.projection.json")
-    ap.add_argument("--pinned", action="store_true",
-                    help="compare the recorded commit instead of the unit's branch")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--pinned", action="store_true", help="check published pins only")
+    mode.add_argument("--tracking", action="store_true", help="also compare pins with unit main branches")
     ap.add_argument("--only", help="limit to one unit path")
     args = ap.parse_args()
 
-    units = json.load(open(os.path.join(args.framework, args.manifest), encoding="utf-8"))
-    spec = json.load(open(os.path.join(args.framework, args.transforms), encoding="utf-8"))
+    rev = git(args.framework, "rev-parse", "--verify", "--end-of-options", args.rev + "^{commit}").strip()
+    tree, links = tree_entries(args.framework, rev)
+    if links or "nilf.units.json" in tree:
+        if args.manifest != "nilf.units.json":
+            ap.error("use the committed nilf.units.json when checking source pins")
+        return check_pins(args.framework, rev, links, args.only, args.tracking)
+
+    # Historical monolithic revisions have no committed unit inventory.
+    with open(os.path.join(args.framework, args.manifest), encoding="utf-8") as source:
+        units = json.load(source)
+    if args.only and args.only not in units:
+        ap.error(f"unknown unit: {args.only}")
+    with open(os.path.join(args.framework, args.transforms), encoding="utf-8") as source:
+        spec = json.load(source)
     # A transformed file is correct in both layouts and differs between them.
     exempt = {
         f"{unit}/{entry['file']}"
         for unit, entries in spec["transforms"].items() for entry in entries
     }
 
-    tree = blobs(args.framework, args.rev)
     drifted = []
     missing = []
     for upath, unit in sorted(units.items()):
         if args.only and upath != args.only:
             continue
-        url = f"https://github.com/exec-software/{unit['repository']}.git"
+        url = unit_url(unit["repository"])
         with tempfile.TemporaryDirectory() as work:
             clone = os.path.join(work, unit["repository"])
             if args.pinned:
@@ -85,7 +142,7 @@ def main():
                 if done.returncode:
                     raise SystemExit(f"{unit['repository']}: cannot clone: {done.stderr.strip()}")
                 rev = "HEAD"
-            held = blobs(clone, rev)
+            held, _ = tree_entries(clone, rev)
 
         for path, digest in tree.items():
             if not path.startswith(f"{upath}/"):
@@ -98,7 +155,6 @@ def main():
             elif held[rel] != digest:
                 drifted.append(path)
 
-    width = max((len(u) for u in units), default=4)
     print(f"units checked: {len(units) if not args.only else 1}"
           f"   comparing: {'pinned commit' if args.pinned else 'unit branch'}")
     print(f"  absent from the unit : {len(missing)}")
@@ -108,13 +164,14 @@ def main():
     for path in drifted:
         print(f"    differs   {path}")
     if missing or drifted:
-        print("\nA unit's own directory is projected from this tree. Reconcile with")
-        print("scripts/reconcile_units.py, then rebuild the unit with")
-        print("scripts/project_units.py; do not edit a projected file in the unit.")
+        print("\nReview these differences against the historical framework revision.")
         return 1
     print("\nno drift: every projected file matches this tree.")
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+        sys.exit(f"Unit drift check failed: {exc}")
