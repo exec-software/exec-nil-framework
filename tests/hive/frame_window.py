@@ -208,6 +208,72 @@ class Windows(unittest.TestCase):
         history.record(frame(generation=5))
         self.assertNotIn("previous", history())
 
+    def test_paired_deltas_and_crossings(self):
+        history = FrameWindow()
+        for gen, sizes, times in ((1, (15, 7, 11, 20), (8, 9, 11, 20)),
+                                  (2, (11, 7, 16, 17), (8, 11, 10, 20))):
+            for run, (size, ms) in enumerate(zip(sizes, times), 2):
+                raw = frame(run, gen, size=size, timed=False)
+                raw["boundary"]["elapsed_ns"] = ms * 1_000_000
+                receipt = history.record(raw)
+        result = receipt(paired=True, budget_ms=10)
+        paired = result.pop("paired")
+        self.assertEqual(result, history(budget_ms=10))
+        self.assertEqual(history(paired=False), history())
+        self.assertEqual((result["missed"], result["previous"]["missed"]), (2, 2))
+        self.assertEqual(paired["budget"], dict(met_both=1, missed_both=1, newly_missed=1, recovered=1))
+        self.assertEqual(paired["frames"], 4)
+        metrics = paired["metrics"]
+        self.assertEqual(metrics["instructions"], dict(
+            min=-4, max=5, min_run=2, max_run=4, p50=-3, p95=5, p99=5, mean=-0.5,
+            lower=2, equal=1, higher=1))
+        self.assertEqual(metrics["elapsed_ns"]["p50"], 0)
+        self.assertEqual(metrics["elapsed_ns"]["min"], -1_000_000)
+        self.assertNotIn("ns", metrics)
+        self.assertEqual(metrics["calls"]["min_run"], 2)  # Earliest tied run.
+        self.assertEqual(metrics.keys(), result["metrics"].keys())
+        for field, stats in metrics.items():
+            self.assertEqual(stats["mean"], result["mean_delta"][field])
+            self.assertEqual(stats["lower"] + stats["equal"] + stats["higher"], 4)
+        self.assertNotIn("budget", history(paired=True)["paired"])
+        history.record(frame(6, generation=2, timed=False))
+        self.assertEqual(receipt(paired=True, budget_ms=10)["paired"], paired)
+
+    def test_paired_requires_matching_windows(self):
+        history = FrameWindow()
+        history.record(frame())
+        with self.assertRaisesRegex(ValueError, "previous generation"):
+            history(paired=True)
+        history.record(frame(2))
+        history.record(frame(generation=2))
+        for frames in (1, 2):  # Different run numbers, then different lengths.
+            with self.assertRaisesRegex(ValueError, "identical run numbers"):
+                history(paired=True, frames=frames)
+        with patch("hive.frames._MAX_GROUPS", 8):
+            history.record(frame(2, generation=2))  # Only run 2 still fits.
+        with self.assertRaisesRegex(ValueError, "identical run numbers"):
+            history(paired=True)
+        self.assertEqual(history(paired=True, frames=1)["paired"]["frames"], 1)
+        for options in (dict(paired=True, compare=False), dict(paired=1), dict(paired=None)):
+            with self.assertRaises(ValueError):
+                history(frames=1, **options)
+        history.record(frame(generation=4))
+        with self.assertRaisesRegex(ValueError, "previous generation"):
+            history(paired=True)
+
+    def test_paired_nearest_rank_and_precision(self):
+        history = FrameWindow()
+        for generation in (1, 2):
+            for run in range(1, 122):
+                delta = run - 1 if generation == 2 else 0
+                history.record(frame(run, generation, size=2**54 + delta))
+        result = history(paired=True, group="target")
+        self.assertEqual(result["first_run"], 2)
+        self.assertEqual(result["paired"]["metrics"]["instructions"], dict(
+            min=1, max=120, min_run=2, max_run=121, p50=60, p95=114, p99=119,
+            mean=60.5, lower=0, equal=0, higher=120))
+        self.assertEqual(result["paired"]["metrics"]["ns"]["min"], 10)
+
     def test_call_targets(self):
         history = FrameWindow()
         for run in (1, 2):

@@ -115,6 +115,7 @@ not assigned architecture identifiers.
 | NIL-0215 | [Review eager choices and measure live calls](NIL-0215-hivemind-choice-costs.md) | Graph editor, authoring and frame profiling |
 | NIL-0216 | [Trace generated graph operations to their builders](NIL-0216-hivemind-generator-origins.md) | Hivemind SDK, debugger queries and live profiling |
 | NIL-0217 | [Rank measured graph nodes and share repeated literal operands](NIL-0217-hivemind-measured-nodes.md) | Hivemind authoring and live profiling |
+| NIL-0218 | [Compare matching runs and move scalar literals out of hot loops](NIL-0218-hivemind-paired-frames.md) | Hivemind authoring and live profiling |
 | NIL-0220 | [Preserve typed values across desktop runtime calls](https://github.com/exec-software/exec-nilf-compiler/blob/7e02ed8cdb68ed272ec6ebe41b43f95bfdafbaba/docs/design/NIL-0220-desktop-runtime.md) | nilcompiler component |
 | NIL-0221 | [Inspect workspace modules without running them](https://github.com/exec-software/exec-nilf-interpreter/blob/84c2b4ead58516636624f32a8fd90f7dcf9ba27d/docs/design/NIL-0221-inspect-workspace-modules.md) | nilinterpreter component |
 | NIL-0222 | [Link the configured YAML library into native programs](https://github.com/exec-software/exec-nilf-linker/blob/e70f3e68d63590109767b5bfd450add106d94682/docs/design/NIL-0222-link-native-yaml-dependency.md) | nillinker component |
