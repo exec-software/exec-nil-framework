@@ -103,7 +103,7 @@ void stalled_peer(int family) {
     ny::database::Context context;
     auto start = Clock::now();
     auto result = context.open("postgresql", "hostaddr=" + numeric + " host=never-resolve.invalid port=" +
-        std::to_string(port) + " user=nil_probe dbname=postgres password=private-redaction-marker"
+        std::to_string(port) + " user=nil_probe dbname=postgres password=dummy"
         " sslmode=disable gssencmode=disable", 40);
     auto elapsed = Clock::now() - start;
     require(!result && result.error == "database: PostgreSQL connection timed out or transport failed",
@@ -143,14 +143,14 @@ int main() {
         "hostaddr=127.0.0.999", "hostaddr=127.0.0.1,127.0.0.2", "hostaddr=::gg", "hostaddr=fe80::1%3",
         "hostaddr=fe80::1%lo0", "hostaddr=fe80::1%", "hostaddr=::1%3", "hostaddr=::1%no-such-interface",
         "hostaddr=[::1]", "hostaddr='127.0.0.1 '", "dbname=postgres"}) {
-      auto result = context.open("postgresql", address + " password=private-redaction-marker", 100);
+      auto result = context.open("postgresql", address + " password=dummy", 100);
       require(!result && result.error == invalid_address, "invalid host must be rejected before connection without details");
     }
     require(context.open("postgresql", "service=private-redaction-marker", 100).error ==
             "database: PostgreSQL service files are outside the bounded connection API", "service lookup rejected");
     require(context.open("postgresql", "hostaddr=127.0.0.1 host=first,second", 100).error ==
             "database: PostgreSQL requires one host", "multiple hosts rejected");
-    require(context.open("postgresql", "password='private-redaction-marker", 100).error ==
+    require(context.open("postgresql", "password='dummy", 100).error ==
             "database: invalid PostgreSQL connection options", "parser error redacted");
 #ifdef _WIN32
     require(context.open("postgresql", "host=/private/not-a-windows-socket", 100).error == invalid_address,
