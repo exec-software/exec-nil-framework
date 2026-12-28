@@ -5,6 +5,7 @@ type checker, runtime, standard library, and developer tools with
 [Matrix](../matrix/README.md).
 
 - [Language reference](../docs/language-reference/lexical-structure.md)
+- [Run a scratchpad with top-level statements](../docs/language-reference/modules.md#scratchpads)
 - [Getting started](../docs/getting-started/index.md)
 - [Examples](../examples/README.md)
 - [Shared standard library](../nilstd/README.md)
