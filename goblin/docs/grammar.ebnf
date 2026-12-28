@@ -1,7 +1,7 @@
 (* Goblin — the implemented grammar.
  *
  * This is what goblin/src/goblin/parser.matrix accepts today, not the whole
- * of the planned language. It is ADR 0010's "minimum parser slice", adopted
+ * of the planned language. It is Anomalous decision 0010's "minimum parser slice", adopted
  * for Goblin by execute/docs/adr/0002, with the version keyword changed and
  * one conflict in that record resolved -- see ARGUMENTS below.
  *
@@ -30,7 +30,7 @@ expression          = pipeline, [ "?" ] ;
 
 (* A stage must be a call. Piping into a bare name looks like it ought to mean
  * "call it with one argument", and that is precisely the implicit conversion
- * ADR 0010 refuses: a stage names the parameter it is receiving, or it is not
+ * Anomalous decision 0010 refuses: a stage names the parameter it is receiving, or it is not
  * a stage. *)
 pipeline            = primary, { "|>", call } ;
 
@@ -54,7 +54,7 @@ list                = "[", [ expression, { ",", expression }, [ "," ] ], "]" ;
 record              = "{", [ field, { ",", field }, [ "," ] ], "}" ;
 field               = identifier, ":", expression ;
 
-(* ARGUMENTS, and the one place this departs from ADR 0010.
+(* ARGUMENTS, and the one place this departs from Anomalous decision 0010.
  *
  * That record's EBNF says `argument = identifier, ":", expression` with no
  * positional form, while its own prose writes path("./src"),
@@ -67,7 +67,7 @@ field               = identifier, ":", expression ;
  * carries no information. With two arguments a reader cannot tell them apart
  * by position, so every argument must be named again.
  *
- * This is a correction owed back to exec-anomalous ADR 0010. *)
+ * This is a correction owed back to Anomalous decision 0010. *)
 arguments           = sole_positional | named_arguments ;
 sole_positional     = expression ;
 named_arguments     = argument, { ",", argument }, [ "," ] ;

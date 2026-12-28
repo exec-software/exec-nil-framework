@@ -73,8 +73,8 @@ const char *machine_nil_type(kw word) {
 const char *rejected_machine_reason(kw word) {
   switch (word) {
   case kw::unsigned_:
-    return "NIL's only unsigned type is 'byte'; u16, u32 and u64 have no "
-           "cross-route implementation";
+    return "use 'override unsigned short', 'override unsigned integer' or "
+           "'override unsigned long' for a fixed width";
   case kw::decimal:
     return "NIL has no fixed-point type";
   case kw::short_:
@@ -575,7 +575,7 @@ bool parser::report_foreign_keyword(const token &at) {
       {"u8", "'override byte' -- 'u8' is the Ny spelling"},
       {"f32", "'override single' -- 'f32' is the Ny spelling"},
       {"f64", "'floating', or 'override double' -- 'f64' is the Ny spelling"},
-      {"uint", "unsigned widths beyond 'override byte' are not available"},
+      {"uint", "'override unsigned integer' for exactly 32 bits"},
       {"float", "'floating'"},
       {"string", "'text'"},
       {"str", "'text'"},
@@ -702,6 +702,14 @@ std::optional<std::string> parser::parse_type() {
   }
 
   if (match(kw::override)) {
+    if (match(kw::unsigned_)) {
+      if (match(kw::short_)) return std::string("u16");
+      if (match(kw::integer)) return std::string("u32");
+      if (match(kw::long_)) return std::string("u64");
+      error(peek(), "'override unsigned' requires a width",
+            "use short, integer or long after unsigned, or write 'override byte'");
+      return std::nullopt;
+    }
     const token &machine = peek();
     if (const char *reason = rejected_machine_reason(machine.word)) {
       error(machine,

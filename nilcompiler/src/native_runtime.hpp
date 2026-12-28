@@ -171,6 +171,7 @@ const char *nyrt_text_substr(const char *text, std::int64_t start,
                            std::int64_t count) noexcept;
 // Compiler formatting helpers return context-owned, locale-independent text.
 const char *nyrt_text_i64(std::int64_t value) noexcept;
+const char *nyrt_text_u64(std::int64_t word) noexcept;
 const char *nyrt_text_f64(double value) noexcept;
 // Internal binary32 adapters, independent of the host floating rounding mode.
 // Computation carriers are exact widened binary32 values. Array packing rounds

@@ -80,6 +80,11 @@ def main() -> None:
             "shift_i64_width": ("(1 as i64) << 64", "Shift count out of range"),
             "shift_negative": ("(8 as i64) >> -1", "Shift count out of range"),
             "shift_u8_width": ("(1 as u8) << 8", "Shift count out of range"),
+            "shift_u16_width": ("(1 as u16) << 16", "Shift count out of range"),
+            "shift_u32_width": ("(1 as u32) >> 32", "Shift count out of range"),
+            "shift_u64_width": ("(1 as u64) << 64", "Shift count out of range"),
+            "divide_u64_zero": ("((-1) as u64) / (0 as u64)", "Division by zero"),
+            "modulo_u32_zero": ("(9 as u32) % (0 as u32)", "Modulo by zero"),
             "shift_wide_count": ("(1 as u8) << (256 as i64)", "Shift count out of range"),
             "divide_zero": ("(9 as i32) / 0", "Division by zero"),
             "divide_byte_zero": ("(9 as u8) / (0 as u8)", "Division by zero"),
@@ -123,12 +128,12 @@ def main() -> None:
                 assert (result.returncode, result.stdout, result.stderr) == (0, expected + "\n", ""), (
                     width, binary, result.returncode, result.stdout, result.stderr)
             if native:
-                # Differential: the compiled route must truncate identically.
-                executable = root / ("unsigned_" + width + ".native")
+                executable = root / ("unsigned_" + width + (".exe" if os.name == "nt" else ".native"))
                 success(run([*base, "--native", "--output", executable, path]))
-                result = run([executable])
-                assert (result.returncode, result.stdout, result.stderr) == (0, expected + "\n", ""), (
-                    width, result.returncode, result.stdout, result.stderr)
+                for result in (run([executable]),
+                               run([*base, "--native", "--jit", "--output", root / "jit.nil", path])):
+                    assert (result.returncode, result.stdout, result.stderr) == (0, expected + "\n", ""), (
+                        width, result.args, result.returncode, result.stdout, result.stderr)
 
         # f32 became a supported target in the same merge, so only the widths
         # the compiler still refuses are checked here.
@@ -155,7 +160,7 @@ def main() -> None:
                                "--output", protected, path]), diagnostic)
                 assert protected.read_bytes() == b"previous artifact"
 
-    print("scalar contracts passed: 8 source rejections, 14 runtime traps, 3 unsigned casts, 2 unsupported casts" +
+    print(f"scalar contracts passed: {len(invalid_source)} source rejections, {len(runtime_errors)} runtime traps, 3 unsigned casts, 2 unsupported casts" +
           ("; native routes tested" if native else "; native routes unavailable"))
 
 

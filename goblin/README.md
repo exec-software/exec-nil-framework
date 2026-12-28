@@ -12,9 +12,9 @@ otherwise.
 ## What it is
 
 A typed, capability-explicit command language. The design is
-[`exec-anomalous` ADR 0010](https://github.com/exec-software/exec-anomalous)
+[Anomalous decision 0010](https://github.com/exec-software/exec-anomalous/blob/main/docs/adr/0010-canticle-secure-semantic-command-language.md)
 and its 711-line
-[architecture spec](https://github.com/exec-software/exec-anomalous/blob/master/specs/languages/canticle.md),
+[architecture spec](https://github.com/exec-software/exec-anomalous/blob/main/specs/languages/canticle.md),
 written there under the name **Canticle**. Goblin is that language, renamed —
 `execute/docs/adr/0002` records the decision and why the surface was kept
 rather than redesigned.
@@ -67,9 +67,9 @@ Honest, and measured by running the artifact rather than reading the source.
 | Formatter, completion, renderer | **Not started** |
 
 The grammar actually implemented is [`docs/grammar.ebnf`](docs/grammar.ebnf).
-It differs from ADR 0010 in exactly one place — the sole-positional argument
-rule — which resolves a conflict between that record's EBNF and its own
-examples, and is a correction owed back to it.
+It differs from Anomalous decision 0010 in the sole-positional argument rule.
+That rule resolves a conflict between the record's EBNF and its examples.
+The record still needs the same correction.
 
 ## Build and check
 
@@ -92,8 +92,9 @@ nilinterpreter build/goblin.nil form  samples/02-inert-strings.goblin
 The other two NIL front ends are C++ inside `nilcompiler`. Goblin is Matrix,
 for two reasons.
 
-ADR 0010 is the first: *"The full parser, compiler, session state, and semantic
-command environment will run in an unprivileged Canticle shell vessel"* — not in
+Anomalous decision 0010 gives the first reason. *"The full parser, compiler,
+session state, and semantic command environment will run in an unprivileged
+Canticle shell vessel"* — not in
 the kernel, and by extension not inside the shared compiler either. A shell's
 parser is a hostile-input boundary, and putting it in the binary that compiles
 every other NIL program gives it the widest blast radius available.
@@ -127,8 +128,8 @@ A book lives at the path its name spells: `book goblin.lexer` is
 
 Goblin was the first pseudo-language Nathan wrote, in middle school. It became
 official on 2026-12-23 and retired two working names, **Matrix CLI** and
-**Morpheus**, plus the generated name **Canticle** from `exec-anomalous`
-ADR 0010 — the same language slot. The earlier `exec-goblin`, a Rust agentic
+**Morpheus**, plus the generated name **Canticle** from Anomalous
+decision 0010 — the same language slot. The earlier `exec-goblin`, a Rust agentic
 IDE workspace, gave the name up with the owner's say-so; its tree is preserved
 rather than deleted, because nothing here is ever fully retired.
 

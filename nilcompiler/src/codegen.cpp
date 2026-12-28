@@ -1581,9 +1581,52 @@ public:
     auto resolved = substitute_nil_type_name(*type, substitutions);
     if (resolved == "int")
       resolved = "i32";
-    if (resolved == "i32" || resolved == "i64" || resolved == "u8" ||
+    if (resolved == "i32" || resolved == "i64" || unsigned_scalar_width(resolved) ||
         resolved == "bool" || resolved == "f64" || resolved == "f32")
       push_instr("CAST", {resolved}, line);
+  }
+
+  // NIL casts interpret an integer word as signed. When the high bit is
+  // set, shift once, retaining the discarded bit in the low (sticky) bit
+  // for correct ties-to-even rounding. Scaling the float by two is exact.
+  // For smaller words the shift is zero and the multiplier is one.
+  void emit_unsigned_float(const std::string &target, int line) {
+    const auto word = new_temp("unsigned_word");
+    const auto shift = new_temp("unsigned_shift");
+    declare_local(word, "u64");
+    declare_local(shift, "u64");
+    push_instr("STORE_LOCAL", {word}, line);
+    push_instr("LOAD_LOCAL", {word}, line);
+    push_instr("PUSH_CONST", {"63"}, line);
+    push_instr("SHR", {"u64"}, line);
+    push_instr("STORE_LOCAL", {shift}, line);
+    push_instr("LOAD_LOCAL", {word}, line);
+    push_instr("LOAD_LOCAL", {shift}, line);
+    push_instr("SHR", {"u64"}, line);
+    push_instr("LOAD_LOCAL", {word}, line);
+    push_instr("PUSH_CONST", {"1"}, line);
+    push_instr("BIT_AND", {"u64"}, line);
+    push_instr("BIT_OR", {"u64"}, line);
+    push_instr("CAST", {target}, line);
+    push_instr("LOAD_LOCAL", {shift}, line);
+    push_instr("PUSH_CONST", {"1"}, line);
+    push_instr("ADD", {"u64"}, line);
+    push_instr("CAST", {target}, line);
+    push_instr("MUL", {target}, line);
+  }
+
+  void emit_comparison_operand(const std::string &source, const std::string &common,
+                               bool ordered, int line) {
+    if (common == "f32" || common == "f64") {
+      if (source == "u64") emit_unsigned_float(common, line);
+      else emit_scalar_boundary(common, line);
+    } else if (common == "u64" && ordered) {
+      // Map unsigned order onto the signed integer comparison in existing NIL.
+      push_instr("PUSH_CONST", {"-9223372036854775808"}, line);
+      push_instr("BIT_XOR", {"u64"}, line);
+    } else if (common == "u32" && source == "i32") {
+      emit_scalar_boundary(common, line);
+    }
   }
 
   bool declared_array_record(const std::string &type) {
@@ -1949,9 +1992,9 @@ public:
       if (!arm.enum_variant.empty()) {
         emit_is_variant(arm.enum_variant, enum_type, arm.line);
       } else {
-        // Use i64 for integral dispatch so signed i32 and unsigned u8 labels
-        // have the same comparison interpretation on every execution route.
-        const bool integral = target_type == "i32" || target_type == "i64" || target_type == "u8";
+        // Compare complete integer words, preserving the checked label width.
+        const bool integral = target_type == "i32" || target_type == "i64" ||
+                              unsigned_scalar_width(target_type);
         if (integral) push_instr("CAST", {"i64"}, arm.line);
         emit_expr(*arm.label);
         emit_scalar_boundary(arm.label->inferred_type, arm.line);
@@ -2118,6 +2161,9 @@ public:
         break;
       }
       emit_expr(*p.args.front());
+      // The untyped print intrinsic otherwise treats the high bit as a sign.
+      if (unambiguous_expression_type(*p.args.front()) == "u64")
+        push_instr("TO_STRING", {"u64"}, p.line);
       // Emit call - println is a built-in runtime function
       nil_instruction instr;
       instr.opname = "CALL";
@@ -3347,12 +3393,16 @@ public:
       return;
     }
     emit_expr_impl(e, e.checked_any_box_type ? e.checked_any_box_type : contextual_type);
-    if (e.checked_scalar_destination)
-      emit_scalar_boundary(substitute_nil_type_name(*e.checked_scalar_destination, substitutions), e.line);
-    if (contextual_type && !e.checked_any_box_type) {
-      const auto destination = canonical_nil_type_name(substitute_nil_type_name(*contextual_type, substitutions));
+    if (e.checked_scalar_destination || (contextual_type && !e.checked_any_box_type)) {
+      // Branch joins supply a contextual type. Storage conversions already
+      // checked by the front end take precedence and must run only once.
+      const auto &target = e.checked_scalar_destination ? *e.checked_scalar_destination : *contextual_type;
+      const auto destination = canonical_nil_type_name(substitute_nil_type_name(target, substitutions));
       const auto source = canonical_nil_type_name(unambiguous_expression_type(e));
-      if (destination == "f32" || (destination == "f64" && source == "f32"))
+      if (source == "u64" && (destination == "f32" || destination == "f64"))
+        emit_unsigned_float(destination, e.line);
+      else if (e.checked_scalar_destination || destination == "f32" ||
+               (destination == "f64" && source == "f32"))
         emit_scalar_boundary(destination, e.line);
     }
     if (e.checked_class_upcast)
@@ -3868,16 +3918,18 @@ public:
           bin.op == token_kind::greater || bin.op == token_kind::greater_equal;
       const auto left_type = unambiguous_expression_type(*bin.left);
       const auto right_type = unambiguous_expression_type(*bin.right);
-      const auto numeric = [](const std::string &type) {
-        return type == "i32" || type == "i64" || type == "u8" || type == "f32" || type == "f64";
+      const auto common = promoted_scalar_join(left_type, right_type);
+      const bool ordered = bin.op != token_kind::double_equal && bin.op != token_kind::not_equal;
+      const auto emit_operand = [&](const ast_expr &operand, const std::string &type) {
+        emit_expr(operand);
+        if (!common) return;
+        if (comparison)
+          emit_comparison_operand(type, *common, ordered, bin.line);
+        else if (type == "u64" && (*common == "f32" || *common == "f64"))
+          emit_unsigned_float(*common, bin.line);
       };
-      const bool f32_comparison = comparison && numeric(left_type) && numeric(right_type) &&
-          (left_type == "f32" || right_type == "f32");
-      const std::string comparison_type = left_type == "f64" || right_type == "f64" ? "f64" : "f32";
-      emit_expr(*bin.left);
-      if (f32_comparison) emit_scalar_boundary(comparison_type, bin.line);
-      emit_expr(*bin.right);
-      if (f32_comparison) emit_scalar_boundary(comparison_type, bin.line);
+      emit_operand(*bin.left, left_type);
+      emit_operand(*bin.right, right_type);
       const bool pointer_lhs = bin.left->inferred_type &&
                                bin.left->inferred_type->rfind("ptr<", 0) == 0;
       std::string opname;
@@ -5364,12 +5416,20 @@ public:
       }
       if (ce.operand)
         emit_expr(*ce.operand);
+      if (source == "u64" && (target == "f32" || target == "f64")) {
+        emit_unsigned_float(target, ce.line);
+        break;
+      }
+      if (unsigned_scalar_width(source) && scalar_text_type(target) == "text") {
+        push_instr("TO_STRING", {source}, ce.line);
+        break;
+      }
       // A checked nominal/handle identity cast needs no runtime conversion.
       // In particular, interpreter pointer and array values do not retain
       // enough runtime type metadata to prove such identity in a CAST opcode.
       // Keep scalar casts: they also canonicalize physical storage widths.
       if (ce.checked_identity && source == target && target != "bool" && target != "i32" &&
-          target != "i64" && target != "u8" && target != "f32" && target != "f64" &&
+          target != "i64" && !unsigned_scalar_width(target) && target != "f32" && target != "f64" &&
           ce.inferred_type.has_value())
         break;
       push_instr("CAST", {target}, ce.line);
@@ -5882,8 +5942,6 @@ public:
       const std::string result_type = substitute_nil_type_name(
           ie.inferred_type.value_or(contextual_type.value_or("")),
           substitutions);
-      static const std::set<std::string> scalar_result_types = {
-          "i32", "i64", "u8", "bool", "f32", "f64"};
       const auto emit_branch_value = [&](const ast_expr &branch) {
         emit_expr(branch, result_type.empty()
                               ? contextual_type
@@ -5892,8 +5950,7 @@ public:
         // scalar widths before their SSA join (e.g. an i32 parameter uses
         // the word-sized call ABI, while an explicit i32 cast uses i32).
         // Never manufacture nominal/handle identity through a contextual cast.
-        if (scalar_result_types.count(result_type))
-          push_instr("CAST", {result_type}, ie.line);
+        emit_scalar_boundary(result_type, ie.line);
       };
       std::string label_else = new_label("L_ifexpr_else");
       std::string label_end = new_label("L_ifexpr_end");
@@ -5944,12 +6001,11 @@ public:
         push_instr("LOAD_LOCAL", {slots[0]}, e.line);
         push_instr(assertion.method == "true" ? "JMP_IF" : "JMP_IF_NOT", {pass}, e.line);
       } else {
-        const bool numeric = types[0] != "String" && types[0] != "text" && types[0] != "bool";
-        const auto common = types[0] == "f64" || types[1] == "f64" ? "f64" :
-                            types[0] == "f32" || types[1] == "f32" ? "f32" : "i64";
+        const auto common = promoted_scalar_join(types[0], types[1]);
+        const bool ordered = assertion.method != "equal" && assertion.method != "not_equal";
         for (std::size_t index = 0; index < 2; ++index) {
           push_instr("LOAD_LOCAL", {slots[index]}, e.line);
-          if (numeric) push_instr("CAST", {common}, e.line);
+          if (common) emit_comparison_operand(types[index], *common, ordered, e.line);
         }
         const std::map<std::string, std::string> operations{
           {"equal", "CMP_EQ"}, {"not_equal", "CMP_NE"},
@@ -7964,7 +8020,7 @@ codegen::assemble_module(const ast_program &program,
       const auto &instruction = function.body[index];
       if (instruction.opname != "STORE_LOCAL" || instruction.args.size() != 1 ||
           instruction.args.front() != name) { has_prologue = false; break; }
-      if (type == "i32" || type == "i64" || type == "u8" || type == "bool" ||
+      if (type == "i32" || type == "i64" || unsigned_scalar_width(type) || type == "bool" ||
           type == "f32" || type == "f64") {
         conversions.push_back({"LOAD_LOCAL", {name}, function.source_line});
         conversions.push_back({"CAST", {type}, function.source_line});

@@ -154,6 +154,7 @@ languages.
 
 | Rule | Ny | Matrix |
 | --- | --- | --- |
+| Use [unsigned scalars](docs/design/NIL-0049-unsigned-scalars.md) for wrapping arithmetic, logical shifts and full-width decimal output. | [Unsigned words](tests/language/unsigned-scalars.ny) | [Unsigned words](tests/language/unsigned-scalars-matrix.matrix) |
 | [Move an owned audio buffer](docs/advanced/owned-buffers.md#moves-across-branches) on a branch that returns, then use it on the path that continues. | [Downmix](examples/ownership/branches.ny) | [Downmix](examples/ownership/branches.matrix) |
 | [Limit effects](docs/language-reference/effects.md) so a shipping calculation stays free of console output, including in helpers it calls. | [Shipping](examples/effects/shipping.ny) | [Shipping](examples/effects/shipping.matrix) |
 | [Prove a caller meets a function's requirements](docs/language-reference/properties.md#proving-a-caller-meets-a-requirement) before subtracting a packet header. | [Packet length](examples/proofs/calls.ny) | [Packet length](examples/proofs/calls.matrix) |

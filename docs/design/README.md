@@ -77,6 +77,8 @@ not assigned architecture identifiers.
 | NIL-0041 | [Tree matching constructors in the Hivemind authoring library](NIL-0041-tree-matching-constructors.md) | Implemented in `hive/hvb.py`; no wire or compiler change |
 | NIL-0042 | [Executable notebooks and linked notes](NIL-0042-executable-notebooks.md) | Optional SDK companion, Linux development validation |
 | NIL-0043 | [Live notebook state](NIL-0043-live-notebook-state.md) | Ny and Matrix bindings across cells, Linux development validation |
+| NIL-0046 | [Scalar cast coverage and external decisions](NIL-0046-scalar-cast-coverage.md) | Implemented for interpreter and bundled routes |
+| NIL-0049 | [Unsigned scalar execution](NIL-0049-unsigned-scalars.md) | Ny and Matrix scalars across VM, bundled and LLVM routes |
 | NIL-0054 | [Local functions and private globals in another module](NIL-0054-local-functions-and-private-globals.md) | Implemented |
 | NIL-0053 | [Reading an existing SQLite database](NIL-0053-read-only-sqlite.md) | Implemented on the tested Linux interpreter |
 | NIL-0093 | [Executable context is artifact self-description](NIL-0093-executable-context.md) | Implemented within the documented inspection profile |

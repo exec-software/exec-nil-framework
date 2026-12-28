@@ -1848,7 +1848,8 @@ bool type_checker::check_assignment_type(const type_info &expected,
   const auto target = resolve_type(expected.name).name;
   const auto source = resolve_type(actual.name).name;
   const auto numeric_storage = [](const std::string &type) {
-    return type == "i32" || type == "i64" || type == "u8" || type == "f32" || type == "f64";
+    return type == "i32" || type == "i64" || unsigned_scalar_width(type) ||
+           type == "f32" || type == "f64";
   };
   // An f32 destination is a rounding boundary. Whole arrays remain invariant;
   // only individual scalar values can narrow, and widening f32 to f64 is exact.
@@ -3885,7 +3886,7 @@ void type_checker::visit(ast_variable_decl &p) {
   // Annotate the initializer expression with the resolved type
   // This enables codegen to determine type arguments for generic calls
   const auto scalar_type = [](const std::string &type) {
-    return type == "i32" || type == "i64" || type == "u8" ||
+    return type == "i32" || type == "i64" || unsigned_scalar_width(type) ||
            type == "bool" || type == "f32" || type == "f64";
   };
   const auto canonical_variable_type = resolve_type(var_type_name).name;
@@ -5513,7 +5514,7 @@ std::optional<type_info> type_checker::check_switch(ast_node &node,
   if (target) target->accept(*this);
   const auto target_type = last_expr_type_.value_or(type_unknown);
   const auto integral = [](const std::string &type) {
-    return type == "i32" || type == "i64" || type == "u8";
+    return type == "i32" || type == "i64" || unsigned_scalar_width(type);
   };
   const auto enum_parts = parse_generic_type_string(target_type.name);
   const symbol *enum_symbol = resolve_pattern_type_symbol(enum_parts.base_name);
@@ -7756,12 +7757,6 @@ void type_checker::visit(ast_binary_expr &e) {
   const bool bitwise = e.op == token_kind::amp || e.op == token_kind::pipe ||
       e.op == token_kind::caret || e.op == token_kind::less_less ||
       e.op == token_kind::greater_greater;
-  const auto integer = [](const std::string &type) {
-    return type == "i32" || type == "i64" || type == "u8";
-  };
-  const auto numeric = [&](const std::string &type) {
-    return integer(type) || type == "f32" || type == "f64";
-  };
   if ((arithmetic || bitwise) &&
       (left_type.name == "bool" || right_type.name == "bool")) {
     add_error(e.line, "Boolean arithmetic is unsupported; cast explicitly to an integer");
@@ -7776,27 +7771,20 @@ void type_checker::visit(ast_binary_expr &e) {
     e.inferred_type = last_expr_type_->name;
     return;
   }
-  if ((arithmetic || bitwise) && numeric(left_type.name) &&
-      numeric(right_type.name)) {
-    // Shifts retain the left operand's width. Other scalar operations use
-    // symmetric promotion, never the incidental physical width of a value.
-    std::string type = left_type.name;
-    if (e.op != token_kind::less_less && e.op != token_kind::greater_greater) {
-      type = left_type.name == "f64" || right_type.name == "f64" ? "f64" :
-             left_type.name == "f32" || right_type.name == "f32" ? "f32" :
-             left_type.name == "i64" || right_type.name == "i64" ? "i64" :
-             left_type.name == "i32" || right_type.name == "i32" ? "i32" : "u8";
+  if (const auto promoted = promoted_scalar_join(left_type.name, right_type.name)) {
+    if (arithmetic || bitwise) {
+      // A shift's precision is determined by its left operand. The count
+      // remains a full word until the runtime has checked its bounds.
+      const bool shift = e.op == token_kind::less_less || e.op == token_kind::greater_greater;
+      last_expr_type_ = resolve_type(shift ? left_type.name : *promoted);
+      e.inferred_type = last_expr_type_->name;
+      return;
     }
-    last_expr_type_ = resolve_type(type);
-    e.inferred_type = type;
-    return;
-  }
-
-  if (is_comparison && numeric(left_type.name) && numeric(right_type.name) &&
-      (left_type.name == "f32" || right_type.name == "f32")) {
-    last_expr_type_ = type_bool;
-    e.inferred_type = "bool";
-    return;
+    if (is_comparison) {
+      last_expr_type_ = type_bool;
+      e.inferred_type = "bool";
+      return;
+    }
   }
 
   // Non-numeric operations retain their existing nominal compatibility rules.
@@ -7994,8 +7982,8 @@ void type_checker::visit(ast_unary_expr &e) {
     add_error(e.line, "Boolean arithmetic is unsupported; cast explicitly to an integer");
   if (e.op == token_kind::tilde && last_expr_type_ &&
       last_expr_type_->name != "i32" && last_expr_type_->name != "i64" &&
-      last_expr_type_->name != "u8")
-    add_error(e.line, "Bitwise complement requires i32, i64, or u8");
+      !unsigned_scalar_width(last_expr_type_->name))
+    add_error(e.line, "Bitwise complement requires an integer operand");
 
   if (e.op == token_kind::star) {
     // Handle both ptr<T> and ref<T> dereference
@@ -10863,7 +10851,7 @@ void type_checker::visit(ast_assert_expr &e) {
     if (argument) argument->inferred_type = type;
   }
   const auto numeric = [](const std::string &t) {
-    return t == "i32" || t == "i64" || t == "u8" || t == "f32" || t == "f64";
+    return t == "i32" || t == "i64" || unsigned_scalar_width(t) || t == "f32" || t == "f64";
   };
   const auto text = [](const std::string &t) { return t == "String" || t == "text"; };
   if (boolean && !types.empty() && types[0] != "bool")
@@ -11151,7 +11139,7 @@ void type_checker::validate_scalar_text_calls() {
       diagnostic_source_scope source_scope(diagnostic_source_file_, edge.source_file);
       add_error(edge.line, "Function '" + edge.callee->name +
           "' interpolates generic type '" + parameter + "', but this call supplies '" +
-          type + "'; expected text, bool, i32, i64, u8, f32 or f64; call an explicit formatter for other types");
+          type + "'; expected text, bool, i32, i64, u8, u16, u32, u64, f32 or f64; call an explicit formatter for other types");
     }
   }
 }
@@ -11170,7 +11158,7 @@ void type_checker::visit(ast_interpolated_string_expr &e) {
       if (!supports_scalar_text(type) && !(symbol && symbol->is_generic_parameter))
         add_error(part.expression->line,
             "Cannot interpolate value of type '" + type +
-            "'; expected text, bool, i32, i64, u8, f32 or f64; "
+            "'; expected text, bool, i32, i64, u8, u16, u32, u64, f32 or f64; "
             "call an explicit formatter for other types");
     }
   }

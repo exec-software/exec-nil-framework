@@ -2677,14 +2677,23 @@ if(BUILD_TESTING)
             )
         endforeach()
         add_ny_route_test(
-            ny.routes.scalar-cast-unsupported-i16
-            --compiler-arg=--no-typecheck
-            --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/scalar-cast-unsupported-i16.ny"
-            --expected-stdout "${CMAKE_CURRENT_SOURCE_DIR}/tests/routes/empty.stdout"
-            --expected-stderr "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/scalar-cast-unsupported-i16.runtime.stderr"
-            --expected-exit 1
-            --routes text-interpreter,binary-interpreter,bundle-text,bundle-binary
+            ny.routes.scalar-cast-u64
+            --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/scalar-cast-u64.ny"
+            --expected-stdout "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/scalar-cast-u64.stdout"
+            --expected-exit 0
+            --routes all
         )
+        foreach(ny_cast_width IN ITEMS i8 i16)
+            add_ny_route_test(
+                ny.routes.scalar-cast-unsupported-${ny_cast_width}
+                --compiler-arg=--no-typecheck
+                --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/scalar-cast-unsupported-${ny_cast_width}.ny"
+                --expected-stdout "${CMAKE_CURRENT_SOURCE_DIR}/tests/routes/empty.stdout"
+                --expected-stderr "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/scalar-cast-unsupported-${ny_cast_width}.runtime.stderr"
+                --expected-exit 1
+                --routes text-interpreter,binary-interpreter,bundle-text,bundle-binary
+            )
+        endforeach()
         add_ny_route_test(
             ny.routes.smoke
             --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/routes/route_smoke.ny"
@@ -3796,6 +3805,7 @@ if(BUILD_TESTING)
                                         markup markup-matrix
                                         signed-numbers-matrix
                                         integer-literal-widths integer-literal-widths-matrix
+                                        unsigned-scalars unsigned-scalars-matrix
                                         checked-text-spans checked-text-spans-matrix
                                         split-limits split-limits-matrix
                                         checked-i64-conversion checked-i64-conversion-matrix

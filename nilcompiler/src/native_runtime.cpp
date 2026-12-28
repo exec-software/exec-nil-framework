@@ -1339,6 +1339,13 @@ const char *nyrt_text_i64(std::int64_t value) noexcept {
   nyrt_fail("NIL native runtime error: integer formatting failed\n");
 }
 
+const char *nyrt_text_u64(std::int64_t word) noexcept {
+  try {
+    if (const auto *result = own_string(ny::scalar_text_unsigned(word, 64))) return result;
+  } catch (...) {}
+  nyrt_fail("NIL native runtime error: unsigned integer formatting failed\n");
+}
+
 const char *nyrt_text_f64(double value) noexcept {
   try {
     if (const auto *result = own_string(ny::scalar_text(value))) return result;

@@ -12,6 +12,7 @@ scalar contract; the release profile remains a separate qualification decision.
 | `i32` / `int` | Signed 32-bit integer |
 | `i64` | Signed 64-bit integer |
 | `u8` | Unsigned byte |
+| `u16`, `u32`, `u64` | Unsigned 16-, 32- and 64-bit integers |
 | `f32` | IEEE binary32 floating point, rounded at typed boundaries and after each operation |
 | `f64` | Double-precision floating point |
 | `bool` / `boolean` / `flag` | `true` / `yes` or `false` / `no`; not an arithmetic operand |
@@ -20,9 +21,11 @@ scalar contract; the release profile remains a separate qualification decision.
 | `void` | No result from a function |
 
 The VM and the LLVM backend both support explicit numeric casts to `u16`,
-`u32`, `u64` and `f32`. Plain `println` displays a 64-bit word as signed, so
-`println((-1) as u64)` prints `-1`. Native arithmetic and formatted text for
-the wider unsigned types remain unsupported. Casts to `i8` and `i16` fail
+`u32`, `u64` and `f32`. A word above the signed maximum prints as the
+unsigned value it holds, so `println((-1) as u64)` prints
+`18446744073709551615`; see [NIL-0049](../design/NIL-0049-unsigned-scalars.md).
+Native arithmetic for the wider unsigned types remains unsupported, and a
+cast to `i8` or `i16` fails
 during type checking. Do not read a spelling's acceptance in a declaration as
 evidence of supported arithmetic or layout: `char`, storage, general
 references and foreign layouts each need independent qualification.
@@ -53,17 +56,20 @@ inference and contextual typing.
 ### Arithmetic and conversions
 
 Integer addition, subtraction, multiplication, and unary negation wrap at the
-resolved width. Mixed arithmetic promotes in the order `f64`, `f32`, `i64`, `i32`,
-`u8`. Shifts use the left operand's width and reject negative counts or counts
+resolved width. Mixed arithmetic promotes in the order `f64`, `f32`, `u64`, `i64`,
+`u32`, `i32`, `u16`, `u8`. Shifts use the left operand's width and reject negative counts or counts
 greater than or equal to that width. Signed right shifts preserve the sign;
-`u8` right shifts insert zeroes. Bitwise operators require integer operands.
+unsigned right shifts insert zeroes. Bitwise operators require integer operands.
 
 Integer division truncates toward zero. Division and remainder reject zero
 divisors and signed minimum divided by minus one. These checks prevent host
 undefined behavior; they are not recoverable Ny exceptions.
 
-Numeric `as` conversions support `bool`, `i32`, `i64`, `u8`, `u16`, `u32`,
-`u64`, `f32` and `f64`.
+`as` supports scalar targets `bool`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `f32`
+and `f64`. See [NIL-0049](../design/NIL-0049-unsigned-scalars.md) for the
+scalar execution contract and its limits. Converting an unsigned integer
+to `text` preserves all decimal digits. For example, `((-1) as u64) as text`
+produces `"18446744073709551615"`.
 
 - Numeric-to-boolean conversion accepts only `0` and `1` (including `0.0`,
   `-0.0`, and `1.0`). Other numbers, NaN, and infinity are errors.

@@ -1,0 +1,40 @@
+book tests.unsigned-scalars-matrix
+
+halve receives word as override unsigned long returns override unsigned long begin paragraph
+    give word over (2 becomes override unsigned long)
+end paragraph
+
+main returns override integer begin paragraph
+    value small is (minus 1) becomes override unsigned short
+    value medium is (minus 1) becomes override unsigned integer
+    value big is (minus 1) becomes override unsigned long
+    say small
+    say medium
+    say big
+    say small plus (1 becomes override unsigned short)
+    say medium times (2 becomes override unsigned integer)
+    say big plus (1 becomes override unsigned long)
+    say medium shifted right by 31
+    say big shifted right by 63
+    say halve with word being big
+    say big remainder (7 becomes override unsigned long)
+    value high is (1 becomes override unsigned long) shifted left by 63
+    say high over big
+    say high remainder big
+    say high is greater than (1 becomes override unsigned long)
+    say high is at most big
+    say high is less than (0 becomes override unsigned long)
+    say (0 becomes override unsigned long) is at least big
+    say big becomes override long
+    say ((minus 1) becomes override integer) becomes override unsigned long
+    say formatted "words {small} {medium} {big}"
+    say (big becomes override double) is greater than 0.0
+    say (big becomes override single) is greater than 0.0
+    say big is greater than 0.0
+    say (big plus 0.0) is greater than 0.0
+    say (high becomes override single) is less than ((high plus (549755813889 becomes override unsigned long)) becomes override single)
+    say (high becomes override single) equals ((high plus (549755813888 becomes override unsigned long)) becomes override single)
+    say medium equals ((minus 1) becomes override integer)
+    say bitwise not medium
+    give 0
+end paragraph
