@@ -1,0 +1,45 @@
+book nil.tests.rooted_workspace_glob
+
+read everything from nil.std.core
+read nil.std.io.file
+read nil.std.system.std_sys
+
+main returns number begin paragraph
+    value action is nil.std.system::arg with 0
+    value root is nil.std.system::arg with 1
+    when action equals "inspect" then
+        consider nil.std.io::inspect_rooted_directory with root
+            when Result.Ok holding admitted then begin block
+                say admitted.identity
+                give 0
+            end block
+            when Result.Error holding failure then begin block
+                say failure
+                give 1
+            end block
+        end consider
+    end when
+
+    value identity is nil.std.system::arg with 2
+    value pattern is nil.std.system::arg with 3
+    value case-folded is (nil.std.system::arg with 4) equals "yes"
+    value basename is (nil.std.system::arg with 5) equals "yes"
+    value matches is (nil.std.system::arg with 6) becomes number
+    value entries is (nil.std.system::arg with 7) becomes number
+    value skip as array of text is when action equals "invalid-option" give ["../node_modules"]
+        otherwise when action equals "plain" give [] otherwise give ["node_modules", "build"] end when
+    value hidden as array of text is when action equals "plain" give [] otherwise give [".env"] end when
+    consider nil.std.io::discover_verified_rooted_files with root, identity, pattern, skip, hidden, case-folded, basename, matches, entries
+        when Result.Ok holding found then begin block
+            say when found.truncated give "truncated" otherwise give "complete" end when
+            repeat for each path in found.paths
+                say path
+            end repeat
+            give 0
+        end block
+        when Result.Error holding failure then begin block
+            say failure
+            give 1
+        end block
+    end consider
+end paragraph

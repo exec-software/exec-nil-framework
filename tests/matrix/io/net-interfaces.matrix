@@ -1,0 +1,18 @@
+book net-interfaces
+
+read everything from nil.std.core
+read local-interface-addresses from nil.std.net
+
+main returns number begin paragraph
+    value assigned is local-interface-addresses with nothing
+    when assigned.is-error with nothing then
+        say assigned.unwrap-error with nothing
+        give 1
+    end when
+    repeat for each row in (assigned.unwrap with nothing)
+        value health is when row.up give "up" otherwise give "down" end when
+        value kind is when row.loopback give "loopback" otherwise give "external" end when
+        say row.name plus "|" plus row.family plus "|" plus row.address plus "|" plus health plus "|" plus kind plus "|" plus (row.scope-id becomes text)
+    end repeat
+    give 0
+end paragraph

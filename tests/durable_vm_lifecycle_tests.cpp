@@ -5,6 +5,7 @@
 #include "secure_file_io.hpp"
 #include "vm.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -246,6 +247,36 @@ void lifecycle(const fs::path &path, bool binary) {
   replacement.loadProgram(normal.code, normal.constants);
   stale(replacement, destroyed_token);
 }
+
+void result_schemas_follow_program(const fs::path &path) {
+  const auto normal = fixture(path, false, false);
+  ny::VM vm;
+  vm.loadProgram(normal.code, normal.constants);
+  stale(vm, 1);
+
+  for (const bool duplicate : {false, true}) {
+    auto altered = normal;
+    auto metadata = std::make_shared<ny::nil_module>(*altered.code.front().module_metadata);
+    const auto schema = std::find_if(metadata->enums.begin(), metadata->enums.end(),
+        [](const auto &entry) { return entry.name == bool_result; });
+    require(schema != metadata->enums.end(), "fixture is missing its checked result schema");
+    if (duplicate) metadata->enums.push_back(*schema);
+    else schema->variants.front().associated_type = "i64";
+    altered.code.front().module_metadata = metadata;
+    vm.loadProgram(altered.code, altered.constants);
+    bool rejected = false;
+    try {
+      vm.pushValue(std::int64_t{1});
+      vm.callFunction("held", 1);
+    } catch (const std::runtime_error &error) {
+      rejected = std::string(error.what()).find(
+          "file.file_lock_is_held: requires its checked result type and enum schema") != std::string::npos;
+    }
+    require(rejected, "VM replacement admitted an invalid or duplicate result schema");
+    vm.loadProgram(normal.code, normal.constants);
+    stale(vm, 1);
+  }
+}
 } // namespace
 
 int main() {
@@ -254,6 +285,7 @@ int main() {
     fixture_directory owned;
     lifecycle(owned.lock, false);
     lifecycle(owned.lock, true);
+    result_schemas_follow_program(owned.lock);
 #endif
     std::cout << "Durable VM lifecycle: " << checks << " checks passed\n";
     return 0;

@@ -56,8 +56,47 @@ main returns override integer begin paragraph
     evaluate require with ((kind with null-item).unwrap with nothing equals "null"), "null item"
     evaluate require with ((numeric-text with nested-number).unwrap with nothing equals "2.50e+3"), "nested arrays"
     evaluate require with (((array-get with items, 5).unwrap with nothing).is-none with nothing), "absent item"
+    value prefix is (array-items with items, 2).unwrap with nothing
+    evaluate require with ((prefix.length with nothing) equals 2), "bulk array prefix"
+    value first-bulk-item is (prefix.get with 0).unwrap with nothing
+    value second-bulk-item is (prefix.get with 1).unwrap with nothing
+    evaluate require with ((numeric-text with first-bulk-item).unwrap with nothing equals "1"), "first bulk array item"
+    evaluate require with ((text-value with second-bulk-item).unwrap with nothing equals "1"), "second bulk array item"
+    evaluate require with (prefix.total-length equals 5), "bulk array total length"
+    value no-items is (array-items with items, 0).unwrap with nothing
+    evaluate require with ((no-items.length with nothing) equals 0), "empty bulk array prefix"
+    evaluate require with ((array-items with document, 0).is-error with nothing), "bulk iteration validates array kind"
     evaluate require with (((object-get with document, "absent").unwrap with nothing).is-none with nothing), "absent member"
     evaluate require with (((object-key with document, 0).unwrap with nothing).unwrap with nothing equals "big"), "sorted key enumeration"
+    value text-rows-json is begin text
+        [null,{"role":"owner","turn":1},{"role":"other","turn":"1"},{"role":"owner","turn":"1","mark":2},{"role":"owner","turn":"1","mark":3}]
+    end text
+    value filters-json is begin text
+        {"turn":"1","role":"owner"}
+    end text
+    value text-rows is (from-json with text-rows-json).unwrap with nothing
+    value filters is (from-json with filters-json).unwrap with nothing
+    value found is ((array-find-object-by-text-fields-bounded with text-rows, filters, 5, 256).unwrap with nothing).unwrap with nothing
+    value marker is ((object-get with found, "mark").unwrap with nothing).unwrap with nothing
+    evaluate require with ((as-i64 with marker).unwrap with nothing equals 2), "bounded text selectors find the first matching object"
+    value wrong-case-json is begin text
+        {"role":"Owner"}
+    end text
+    value wrong-case is (from-json with wrong-case-json).unwrap with nothing
+    evaluate require with (((array-find-object-by-text-fields-bounded with text-rows, wrong-case, 5, 256).unwrap with nothing).is-none with nothing), "bounded text selectors match case exactly"
+    evaluate require with ((array-find-object-by-text-fields-bounded with text-rows, filters, 4, 256).is-error with nothing), "bounded text lookup rejects a longer array"
+    evaluate require with ((array-find-object-by-text-fields-bounded with text-rows, filters, 5, 22).is-error with nothing), "bounded text lookup rejects oversized source"
+    evaluate require with ((array-find-object-by-text-fields-bounded with text-rows, (new-object with nothing).unwrap with nothing, 5, 256).is-error with nothing), "bounded text lookup rejects empty selectors"
+    variable wide-object as text is "{"
+    repeat for position from 0 to 2048
+        when position is greater than 0 then set wide-object to wide-object plus "," end when
+        set wide-object to wide-object plus quote plus "field-" plus (Convert.i64_to_text with position) plus quote plus ":true"
+    end repeat
+    set wide-object to wide-object plus "}"
+    value fields is (json-object-fields with wide-object, 65536, 2048).unwrap with nothing
+    value last-field is (fields.get with 2047).unwrap with nothing
+    evaluate require with ((fields.length with nothing) equals 2048 and last-field.name equals "field-2047" and last-field.contents equals "true"), "bounded wide JSON object enumeration"
+    evaluate require with ((json-object-fields with wide-object, 65536, 2047).is-error with nothing), "wide JSON object obeys the caller field limit"
     say "Matrix NILData typed round trips passed"
 
     value empty is (new-object with nothing).unwrap with nothing
@@ -80,6 +119,9 @@ main returns override integer begin paragraph
     value edited is (array-set with array-two, 0, seven).unwrap with nothing
     value edited-item is ((array-get with edited, 0).unwrap with nothing).unwrap with nothing
     evaluate require with ((as-i64 with edited-item).unwrap with nothing equals 7), "array replacement"
+    value bounded-json is (from-json-bounded with original, 100663296).unwrap with nothing
+    evaluate require with ((to-json-bounded with bounded-json, 100663296).unwrap with nothing equals original), "96 MiB opt-in JSON round trip"
+    evaluate require with ((from-json-bounded with original, 100663297).is-error with nothing), "JSON byte ceiling"
     value removed is (array-remove with edited, 0).unwrap with nothing
     evaluate require with ((size with removed).unwrap with nothing equals 1), "array removal"
     value removed-key is (object-remove with empty-key, "").unwrap with nothing
@@ -101,6 +143,7 @@ main returns override integer begin paragraph
         set count to count plus 1
     end repeat
     evaluate require with ((to-json with document).unwrap with nothing equals original), "document survives collection"
+    evaluate require with ((text-value with ((prefix.get with 1).unwrap with nothing)).unwrap with nothing equals "1"), "bulk item survives collection"
     evaluate require with ((numeric-text with nested-number).unwrap with nothing equals "2.50e+3"), "extracted child survives collection"
     say "Matrix NILData functional construction passed"
 

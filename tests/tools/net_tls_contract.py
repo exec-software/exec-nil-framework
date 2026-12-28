@@ -1,7 +1,9 @@
 """Exercise the interpreter's verified TLS transport against an owned peer."""
 
 import argparse
+from base64 import b64encode
 from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
 import os
 from pathlib import Path
 import socket
@@ -29,16 +31,16 @@ def make_certificates(directory, executable):
             "-keyout", "server.key", "-out", "server.csr", "-subj", "/CN=common-name.test")
     config = directory / "server.ext"
     config.write_text("basicConstraints=critical,CA:FALSE\nextendedKeyUsage=serverAuth\n"
-                      "subjectAltName=DNS:service.test,IP:127.0.0.1\n", encoding="ascii")
+                      "subjectAltName=DNS:service.test,IP:127.0.0.1,IP:::1\n", encoding="ascii")
     openssl(directory, executable, "x509", "-req", "-in", "server.csr", "-CA", "root.pem",
             "-CAkey", "root.key", "-CAcreateserial", "-days", "2", "-out", "server.pem",
             "-extfile", str(config))
 
 
-def server_context(directory, names):
+def server_context(directory, names, identity):
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.minimum_version = ssl.TLSVersion.TLSv1_2
-    context.load_cert_chain(directory / "server.pem", directory / "server.key")
+    context.load_cert_chain(directory / f"{identity}.pem", directory / f"{identity}.key")
     context.sni_callback = lambda _connection, name, _context: names.append(name)
     return context
 
@@ -95,7 +97,13 @@ def tls_peer(listener, context, mode):
                     pass
 
 
-def run_case(interpreter, artifact, directory, peer, trust, mode, expected, use_default_paths=False):
+def certificate_pin(certificate):
+    der = ssl.PEM_cert_to_DER_cert(certificate.read_text(encoding="ascii"))
+    return "sha256/" + b64encode(sha256(der).digest()).decode("ascii")
+
+
+def run_case(interpreter, artifact, directory, peer, trust, mode, expected, use_default_paths=False,
+             authentication="ca", identity="server"):
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
         listener.bind(("127.0.0.1", 0))
         listener.listen()
@@ -106,14 +114,14 @@ def run_case(interpreter, artifact, directory, peer, trust, mode, expected, use_
             if mode in ("cancel", "invalid-trust", "reset"):
                 peer_run = executor.submit(raw_peer, listener, mode)
             else:
-                peer_run = executor.submit(tls_peer, listener, server_context(directory, names), mode)
+                peer_run = executor.submit(tls_peer, listener, server_context(directory, names, identity), mode)
             env = os.environ.copy()
             env.pop("SSL_CERT_FILE", None)
             env.pop("SSL_CERT_DIR", None)
             if use_default_paths:
                 env["SSL_CERT_FILE"] = str(directory / "root.pem")
             checked = subprocess.run(
-                [interpreter, "--no-ai", str(artifact), "--", str(port), peer, trust, mode],
+                [interpreter, "--no-ai", str(artifact), "--", str(port), peer, trust, mode, authentication],
                 capture_output=True, text=True, check=False, timeout=7, env=env,
             )
             assert checked.returncode == 0 and expected in checked.stdout, (
@@ -147,8 +155,8 @@ def main():
                  str(args.root / "tests" / "matrix" / "io" / "net-verified-tls.matrix")],
                 check=True, timeout=60,
             )
-            def check(peer, trust_file, mode, wanted, default=False):
-                run_case(args.interpreter, artifact, directory, peer, trust_file, mode, wanted, default)
+            def check(peer, trust_file, mode, wanted, default=False, **options):
+                run_case(args.interpreter, artifact, directory, peer, trust_file, mode, wanted, default, **options)
 
             check("service.test", trust, "exchange", "verified TLS exchange")
             check("service.test", "", "exchange", "verified TLS exchange", True)
@@ -162,7 +170,14 @@ def main():
             check("service.test", trust, "cancel", "pending TLS cancelled")
             check("service.test", trust, "reset", "TLS handshake failed")
             check("service.test", trust, "truncate", "truncation rejected")
-    print("Verified DNS and IP TLS, system and explicit trust, cancellation, and truncation passed on textual and binary NIL.")
+            pinned = certificate_pin(directory / "unrelated.pem")
+            wrong = certificate_pin(directory / "root.pem")
+            check("paired-host.test", pinned, "exchange", "verified TLS exchange", authentication="pin", identity="unrelated")
+            check("127.0.0.1", pinned, "exchange", "verified TLS exchange", authentication="pin", identity="unrelated")
+            check("paired-host.test", wrong, "reject", "does not match the expected pin", authentication="pin", identity="unrelated")
+            check("paired-host.test", "", "invalid-trust", "invalid SHA-256 TLS leaf pin", authentication="pin")
+            check("paired-host.test", pinned[:-2] + "B=", "invalid-trust", "invalid SHA-256 TLS leaf pin", authentication="pin")
+    print("Verified CA and exact leaf-pin TLS, DNS and IP peers, rejected payloads, cancellation, and truncation on textual and binary NIL.")
 
 
 if __name__ == "__main__":

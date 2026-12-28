@@ -50,6 +50,18 @@ void binding() {
   require(!invalid_bind.ok() && invalid_bind.error.find("NUL") != std::string::npos, "bind rejects embedded NUL");
   const auto invalid_connect = net::connect_to(truncated, 31337);
   require(!invalid_connect.ok() && invalid_connect.error.find("NUL") != std::string::npos, "connect rejects NUL before resolution");
+  sockaddr_storage address{};
+  int address_size = 0;
+  std::string bind_error;
+  for (const auto *host : {"", "*", "0.0.0.0", "localhost", "127.0.0.1"}) {
+    require(net::fill_bind_address(host, 31337, address, address_size, bind_error) &&
+            address.ss_family == AF_INET && address_size == sizeof(sockaddr_in), "legacy bind address stays IPv4");
+  }
+  require(net::fill_bind_address("::1", 31337, address, address_size, bind_error) &&
+          address.ss_family == AF_INET6 && address_size == sizeof(sockaddr_in6), "numeric IPv6 bind address");
+  for (const auto *host : {"::", "::ffff:0.0.0.0", "::ffff:127.0.0.1"}) {
+    require(!net::fill_bind_address(host, 31337, address, address_size, bind_error), "reject wildcard and mapped IPv6");
+  }
   const int port = unused_port();
   const auto first = net::listen_on("127.0.0.1", port, 8);
   require(first.ok(), first.error);
@@ -57,6 +69,14 @@ void binding() {
   const auto second = net::listen_on("127.0.0.1", port, 8);
   Socket two(second.descriptor);
   require(!second.ok(), "ordinary listeners must not share an endpoint");
+#if defined(__linux__)
+  const auto available = net::ipv4_loopback_port_available(unused_port());
+  require(available.error.empty() && available.available, "vacant loopback port can be bound");
+  const auto occupied = net::ipv4_loopback_port_available(port);
+  require(occupied.error.empty() && !occupied.available, "an occupied loopback port reports false");
+  require(!net::ipv4_loopback_port_available(0).error.empty(), "port zero is invalid for a bind observation");
+  require(!net::ipv4_loopback_port_available(65536).error.empty(), "out of range port is invalid");
+#endif
   require(!net::set_timeout(one.value, -1).empty(), "negative timeout rejected");
   require(!net::set_timeout(one.value, net::max_timeout_ms + 1).empty(), "overflowing timeout rejected");
   std::vector<net::Ready> ready;

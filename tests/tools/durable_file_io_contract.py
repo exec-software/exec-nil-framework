@@ -85,16 +85,18 @@ def foreign_library_nil(operation: str, binary: bool, schema: bool) -> bytes:
     return b"NIL\0" + struct.pack("<III", 3, 2, len(sections)) + table + b"".join(data for _, data in sections)
 
 
-def host_oracle(directory: Path) -> dict:
+def host_oracle(directory: Path, *, rooted_lock: bool = False) -> dict:
     if os.name == "nt":
         return windows_oracle.host_oracle(directory, {
             "checkpoint.bin": EXPECTED_BYTES, "empty.bin": b"", "writer.lock": b""})
     import fcntl
 
-    expected = {"checkpoint.bin": EXPECTED_BYTES, "empty.bin": b"", "writer.lock": b""}
-    # The fixture also creates one owner-only subdirectory through the public
-    # surface, so the namespace is checked as files plus that single directory.
-    expected_directories = {"private"}
+    lock_name = "worker.lock" if rooted_lock else "writer.lock"
+    expected = {lock_name: b""}
+    expected_directories = set()
+    if not rooted_lock:
+        expected.update({"checkpoint.bin": EXPECTED_BYTES, "empty.bin": b""})
+        expected_directories.add("private")
     observed = {item.name for item in directory.iterdir()}
     if observed != set(expected) | expected_directories:
         raise AssertionError("unexpected durable-file namespace: " + repr(sorted(observed)))
@@ -111,15 +113,17 @@ def host_oracle(directory: Path) -> dict:
             raise AssertionError("file is not a private owned regular inode: " + name)
         if path.read_bytes() != content:
             raise AssertionError("durable bytes differ: " + name)
-    descriptor = os.open(directory / "writer.lock", os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC)
+    descriptor = os.open(directory / lock_name, os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC)
     try:
         fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
         fcntl.flock(descriptor, fcntl.LOCK_UN)
     finally:
         os.close(descriptor)
-    return {"bytes": "exact", "modes": "0600", "remaining_staging_files": 0,
-            "lock_after_process_completion": "released",
-            "private_directories": sorted(expected_directories), "directory_modes": "0700"}
+    evidence = {"bytes": "exact", "modes": "0600", "remaining_staging_files": 0,
+                "lock_after_process_completion": "released"}
+    if rooted_lock:
+        return {**evidence, "entries": sorted(observed)}
+    return {**evidence, "private_directories": sorted(expected_directories), "directory_modes": "0700"}
 
 
 def main() -> int:
@@ -160,6 +164,7 @@ def main() -> int:
         "ny": ROOT / "tests/language/durable-file-io.ny",
         "matrix": ROOT / "tests/matrix/io/durable-file-io.matrix",
     }
+    rooted_lock = ROOT / "tests/matrix/io/versioned-rooted-file-lock.matrix"
     invalid = {
         "width": (ROOT / "tests/language/durable-file-io-invalid-width.ny", "file.acquire_file_lock"),
         "owner": (ROOT / "tests/language/durable-file-io-invalid-owner.ny", "file.sync_directory"),
@@ -168,6 +173,8 @@ def main() -> int:
     }
     inputs = {"compiler": compiler, "interpreter": interpreter, "runner": Path(__file__).resolve(),
               **sources, **{name: row[0] for name, row in invalid.items()}}
+    if sys.platform == "linux":
+        inputs["versioned_rooted_file_lock"] = rooted_lock
     if runtime:
         inputs["runtime"] = runtime
     if os.name == "nt":
@@ -240,6 +247,20 @@ def main() -> int:
                 execute(language + "-aot", language, [native_output_path(executable)])
                 execute(language + "-jit", language,
                         [*base, "--native", "--jit", "-o", build / "jit", source, "--"])
+        if sys.platform == "linux":
+            for encoding in ("text", "binary"):
+                name = f"versioned-rooted-lock-{encoding}"
+                working = output / name
+                working.mkdir(mode=0o700)
+                data = working / "data"
+                data.mkdir(mode=0o700)
+                artifact = working / "lock.nil"
+                flags = [] if encoding == "text" else ["--emit-binary-nil"]
+                run(name + "-compile", [*base, "--no-bundle", *flags, "-o", artifact, rooted_lock], working)
+                run(name, [interpreter, "--no-ai", artifact, "--", data], working,
+                    b"versioned-rooted-file-lock-ok\n")
+                report["executions"].append({"route": name, "language": "matrix", "status": "PASS",
+                                             "oracle": host_oracle(data, rooted_lock=True)})
         for name, (source, operation) in invalid.items():
             for encoding in ("text", "binary"):
                 artifact = output / ("invalid-" + name + "-" + encoding + ".nil")
@@ -303,6 +324,8 @@ def main() -> int:
         if len(report["negative_library"]) != 36:
             raise AssertionError("library rejection matrix incomplete")
         expected_count = 8 if args.llvm == "ON" else 4
+        if sys.platform == "linux":
+            expected_count += 2
         if len(report["executions"]) != expected_count:
             raise AssertionError("route matrix incomplete")
         report["inputs_after"] = {name: support.file_record(path) for name, path in inputs.items()}

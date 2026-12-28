@@ -87,23 +87,26 @@ def main() -> None:
                                 + '\nend function\n', encoding="utf-8", newline='\n')
             return path
 
-        # Nominal globals retain their exact declared identities, while legacy
-        # scalar-array globals continue to use the existing interpreted profile.
+        # Preserve array element identities through globals, local copies and
+        # calls, even in a module which also has nominal storage.
         aggregate_source = root / "aggregate-globals.ny"
         aggregate_source.write_text(
             "struct Record\nvalue: i32\nend struct\n"
             "enum Choice\nOne\nend enum\n"
             "let values: array<i32> = [2, 3]\n"
+            'let names: array<text> = ["first", "last"]\n'
+            "fn show(names: array<text>)\nprintln(names[1])\nend fn\n"
             "let record: Record = Record { value: 17 }\n"
             "let choice: Choice = Choice.One\n"
             "fn main() -> i32\nprintln(values[1])\nprintln(record.value)\n"
+            "let copy = names\nshow(copy)\n"
             "return 0\nend fn\n", encoding="utf-8", newline='\n')
         for binary in (False, True):
             output = root / ("aggregates-binary.nil" if binary else "aggregates-text.nil")
             require(run([args.compiler, "--quiet", "--no-stdlib", "--no-bundle",
                          *(["--emit-binary-nil"] if binary else []),
                          "--output", output, aggregate_source]))
-            require(run([args.interpreter, "--no-ai", output]), output="3\n17\n")
+            require(run([args.interpreter, "--no-ai", output]), output="3\n17\nlast\n")
 
         # Real imported Matrix classes flow through private Ny module globals,
         # concrete Option methods and record fields before dispatching methods.
@@ -412,6 +415,23 @@ def main() -> None:
         }
         sentinel = b"preserve existing object\n"
         for binary in (False, True):
+            # Historical one-operand array accesses remain readable. New
+            # typed stores must prove the exact element, even without classes.
+            legacy = write("legacy-array", [("NEW_ARRAY_LITERAL", ["0", "text"]),
+                                             ("STORE_GLOBAL", ["items"]),
+                                             ("LOAD_GLOBAL", ["items"]), ("POP", [])] + finish, binary)
+            require(run([args.interpreter, "--no-ai", legacy]))
+            for element in ("i32", "any"):
+                wrong = write("wrong-element-" + element,
+                              [("NEW_ARRAY_LITERAL", ["0", element]),
+                               ("STORE_GLOBAL", ["items", "array<text>"])] + finish, binary)
+                require(run([args.interpreter, "--no-ai", wrong]),
+                        diagnostic="array global store requires its exact proven element type")
+            mixed = write("mixed-array", [("NEW_ARRAY_LITERAL", ["0", "text"]),
+                                          ("STORE_GLOBAL", ["items", "array<text>"]),
+                                          ("LOAD_GLOBAL", ["items"]), ("POP", [])] + finish, binary)
+            require(run([args.interpreter, "--no-ai", mixed]),
+                    diagnostic="conflicting or missing storage type metadata")
             for name, (body, diagnostic) in bad.items():
                 path = write(name, body + finish, binary)
                 require(run([args.interpreter, "--no-ai", path]), diagnostic=diagnostic)

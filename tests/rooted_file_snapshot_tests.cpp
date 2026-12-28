@@ -1,6 +1,7 @@
 // All paths and concurrent namespace changes belong to this private fixture.
 #include "../nilcompiler/src/secure_file_io.hpp"
 #include "../common/private_directory.hpp"
+#include "../common/content_digest.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -298,6 +299,90 @@ void coupled_snapshot_race(const fs::path &base) {
   check(!mixed, "bytes and timestamp always identify the same opened file version");
 }
 
+
+#ifdef __linux__
+void verified_regular_stream(const fs::path &base) {
+  using ny::detail::inspect_rooted_directory_utf8;
+  using ny::detail::read_verified_rooted_stream_utf8;
+  const auto root = base / "source-stream-root";
+  fs::create_directories(root / "child");
+  write(root / "child/data", "raw1234");
+  const auto admitted = inspect_rooted_directory_utf8(root.u8string());
+  check(admitted.ok, "admit a fixture stream root");
+  const auto success = read_verified_rooted_stream_utf8(admitted.path, admitted.identity, "child/data", 7);
+  check(success.ok && std::string(success.bytes.begin(), success.bytes.end()) == "raw1234",
+        "read a bounded ordinary file and accept exact EOF");
+  const auto limited = read_verified_rooted_stream_utf8(admitted.path, admitted.identity, "child/data", 4);
+  check(!limited.ok && limited.bytes.empty() && limited.error.find("exceeds") != std::string::npos,
+        "an over-limit stream returns no partial bytes");
+  fs::create_symlink("child/data", root / "linked-data");
+  fs::create_directory_symlink("child", root / "linked-child");
+  fs::create_hard_link(root / "child/data", root / "hard-linked-data");
+  for (const char *name : {"../source-stream-root/child/data", "linked-data", "linked-child/data", "child/data", "hard-linked-data", "child"}) {
+    const auto rejected = read_verified_rooted_stream_utf8(admitted.path, admitted.identity, name, 16);
+    check(!rejected.ok && rejected.bytes.empty() && rejected.error.find(base.u8string()) == std::string::npos,
+          "verified stream refuses escapes, linked aliases and directories without exposing paths");
+  }
+  write(root / "child/empty", "");
+  check(read_verified_rooted_stream_utf8(admitted.path, admitted.identity, "child/empty", 0).ok,
+        "a zero-byte limit accepts only EOF");
+  fs::rename(root, base / "stream-root-retired");
+  fs::create_directories(root / "child");
+  write(root / "child/data", "new");
+  check(!read_verified_rooted_stream_utf8(admitted.path, admitted.identity, "child/data", 16).ok,
+        "the caller identity refuses a replaced root");
+
+  const auto proc = inspect_rooted_directory_utf8("/proc");
+  const auto leaf = std::to_string(::getpid()) + "/status";
+  struct stat kernel_file {};
+  check(proc.ok && ::stat(("/proc/" + leaf).c_str(), &kernel_file) == 0 && kernel_file.st_size == 0,
+        "Linux process status is a real regular kernel stream with zero stat size");
+  const auto status = read_verified_rooted_stream_utf8(proc.path, proc.identity, leaf, 65536);
+  check(status.ok && std::string(status.bytes.begin(), status.bytes.end()).find("Name:") == 0,
+        "the descriptor-bound read returns dynamic kernel bytes despite stat size zero");
+  check(!read_verified_rooted_stream_utf8(proc.path, proc.identity, "self/status", 65536).ok,
+        "the magic self link is refused");
+}
+
+void versioned_path_replacement(const fs::path &fixture) {
+  using namespace ny::detail;
+  const auto root = fixture / "revisions";
+  fs::create_directories(root / "src");
+  const auto admitted = inspect_rooted_directory_utf8(root.u8string());
+  check(admitted.ok, "admit the revision test root");
+  const std::string relative = "src/target.txt";
+  auto load = [&] {
+    return read_verified_rooted_snapshot_utf8(admitted.path, admitted.identity, relative, 64, true);
+  };
+  auto replace = [&](const RootedFileSnapshot &original) {
+    nil::detail::sha256 digest;
+    digest.update(original.bytes.data(), original.bytes.size());
+    return replace_rooted_snapshot_utf8(admitted.path, relative, digest.finish(),
+        {'n', 'e', 'w'}, 64, admitted.identity, original.revision);
+  };
+  const auto destination = root / relative;
+  write(destination, "same bytes");
+  const auto first = load();
+  check(first.ok && first.revision.size() == 64, "read bytes and the verified path revision");
+  write(root / "src/sibling.txt", "unrelated change");
+  check(load().revision == first.revision, "siblings do not invalidate the approval");
+  fs::rename(destination, root / "src/old.txt");
+  write(destination, "same bytes");
+  check(load().revision != first.revision && !replace(first).ok && body(load()) == "same bytes",
+      "same-byte inode replacement refuses a stale approval");
+
+  const auto before_move = load();
+  fs::rename(root / "src", root / "previous");
+  fs::create_directory(root / "src");
+  fs::rename(root / "previous/target.txt", destination);
+  check(load().revision != before_move.revision && !replace(before_move).ok,
+      "moving the original inode into a replacement parent refuses the old revision");
+  const auto approved = load();
+  check(replace(approved).ok && body(load()) == "new", "the exact approved revision publishes atomically");
+  check(!replace(approved).ok && body(load()) == "new", "a completed revision cannot be reused");
+}
+#endif
+
 } // namespace
 
 int main() {
@@ -306,6 +391,10 @@ int main() {
     contracts(fixture.path);
     namespace_race(fixture.path);
     coupled_snapshot_race(fixture.path);
+#ifdef __linux__
+    versioned_path_replacement(fixture.path);
+    verified_regular_stream(fixture.path);
+#endif
     std::cout << checks << " rooted snapshot checks passed\n";
     return 0;
   } catch (const std::exception &error) {

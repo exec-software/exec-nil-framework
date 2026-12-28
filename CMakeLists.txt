@@ -104,7 +104,8 @@ install(
     FILES_MATCHING PATTERN "*.[nN][yY]" PATTERN "*.[mM][aA][tT][rR][iI][xX]" PATTERN "*.[mM][aA][tT]"
 )
 
-install(FILES LICENSE DESTINATION ".")
+include(cmake/NilSdkLicense.cmake)
+nil_install_sdk_license()
 # The sealed SDK packager also produces this archive when staging from an
 # older build. No Python dependency is needed to compile or run HVB.
 find_package(Python3 3.8 QUIET COMPONENTS Interpreter)
@@ -137,6 +138,9 @@ if(BUILD_TESTING)
     target_compile_features(nil_durable_file_io_tests PRIVATE cxx_std_17)
     target_include_directories(nil_durable_file_io_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/nilcompiler/src")
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        target_sources(nil_durable_file_io_tests PRIVATE
+            nilcompiler/src/secure_workspace_mutation.cpp
+            nilcompiler/src/secure_workspace_remove.cpp)
         target_compile_definitions(nil_durable_file_io_tests PRIVATE NIL_TEST_WRAP_FSYNC=1)
         target_link_options(nil_durable_file_io_tests PRIVATE "-Wl,--wrap=fsync")
     endif()
@@ -251,6 +255,8 @@ if(BUILD_TESTING)
     target_compile_definitions(nil_webview_fixture_browser PRIVATE NILWV_FIXTURE_BROWSER=1)
     foreach(fixture IN ITEMS nil_webview_fixture_good nil_webview_fixture_bad nil_webview_fixture_browser)
         target_compile_features(${fixture} PRIVATE cxx_std_17)
+        # Only the C provider ABI is shared across independently loaded fixtures.
+        set_target_properties(${fixture} PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN YES)
     endforeach()
     add_executable(nil_webview_runtime_tests tests/webview_runtime_tests.cpp)
     target_link_libraries(nil_webview_runtime_tests PRIVATE nilruntime nil_webview_fixture_good Threads::Threads)
@@ -260,12 +266,43 @@ if(BUILD_TESTING)
         $<TARGET_FILE:nil_webview_fixture_good> $<TARGET_FILE:nil_webview_fixture_bad>
         $<TARGET_FILE:nil_webview_fixture_browser>)
     set_tests_properties(nil.webview-runtime PROPERTIES TIMEOUT 20)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SKIP_RPATH)
+        set_tests_properties(nil.webview-runtime PROPERTIES
+            ENVIRONMENT "LD_LIBRARY_PATH=$<TARGET_FILE_DIR:nil_webview_fixture_good>")
+    endif()
 
     add_executable(nil_rooted_file_snapshot_tests tests/rooted_file_snapshot_tests.cpp)
     target_link_libraries(nil_rooted_file_snapshot_tests PRIVATE nilruntime)
     target_include_directories(nil_rooted_file_snapshot_tests PRIVATE nilcompiler/src)
     add_test(NAME nil.rooted-file-snapshot COMMAND $<TARGET_FILE:nil_rooted_file_snapshot_tests>)
     set_tests_properties(nil.rooted-file-snapshot PROPERTIES LABELS "storage;runtime;rc" TIMEOUT 60)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_executable(nil_rooted_file_walk_tests tests/rooted_file_walk_tests.cpp)
+        target_link_libraries(nil_rooted_file_walk_tests PRIVATE nilruntime)
+        target_include_directories(nil_rooted_file_walk_tests PRIVATE nilcompiler/src)
+        add_test(NAME io.rooted-file-walk COMMAND $<TARGET_FILE:nil_rooted_file_walk_tests>)
+        set_tests_properties(io.rooted-file-walk PROPERTIES LABELS "storage;io;runtime" TIMEOUT 30)
+        add_executable(nil_secure_workspace_remove_tests tests/secure_workspace_remove_tests.cpp)
+        target_compile_features(nil_secure_workspace_remove_tests PRIVATE cxx_std_17)
+        target_include_directories(nil_secure_workspace_remove_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/nilcompiler/src")
+        target_link_libraries(nil_secure_workspace_remove_tests PRIVATE nilruntime)
+        add_test(NAME io.secure-workspace-remove COMMAND $<TARGET_FILE:nil_secure_workspace_remove_tests>)
+        set_tests_properties(io.secure-workspace-remove PROPERTIES LABELS "io;runtime" TIMEOUT 40)
+        add_executable(nil_rooted_file_stage_tests tests/rooted_file_stage_tests.cpp)
+        target_compile_features(nil_rooted_file_stage_tests PRIVATE cxx_std_17)
+        target_include_directories(nil_rooted_file_stage_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/nilcompiler/src")
+        target_link_libraries(nil_rooted_file_stage_tests PRIVATE nilruntime)
+        target_link_options(nil_rooted_file_stage_tests PRIVATE "-Wl,--wrap=pwrite" "-Wl,--wrap=fsync"
+            "-Wl,--wrap=openat" "-Wl,--wrap=mkdirat" "-Wl,--wrap=lseek" "-Wl,--wrap=unlinkat")
+        add_test(NAME io.rooted-file-stage-runtime COMMAND $<TARGET_FILE:nil_rooted_file_stage_tests>)
+        set_tests_properties(io.rooted-file-stage-runtime PROPERTIES LABELS "io;runtime" TIMEOUT 20)
+        add_executable(nil_process_support_tests tests/process_support_tests.cpp)
+        target_include_directories(nil_process_support_tests PRIVATE nilcompiler/src)
+        target_link_libraries(nil_process_support_tests PRIVATE nilcompiler_core Threads::Threads)
+        add_test(NAME process.runtime COMMAND $<TARGET_FILE:nil_process_support_tests>)
+        set_tests_properties(process.runtime PROPERTIES LABELS "process;runtime" TIMEOUT 30 SKIP_RETURN_CODE 77)
+    endif()
+
 
     add_executable(nil_utf8_file_paths_tests tests/utf8_file_paths_tests.cpp)
     target_link_libraries(nil_utf8_file_paths_tests PRIVATE nilruntime)
@@ -591,6 +628,9 @@ if(BUILD_TESTING)
     target_link_libraries(nil_nildata_engine_tests PRIVATE nilruntime)
     target_include_directories(nil_nildata_engine_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/nilcompiler/src")
     target_compile_features(nil_nildata_engine_tests PRIVATE cxx_std_17)
+    if(NIL_ENABLE_LIBYAML)
+        target_compile_definitions(nil_nildata_engine_tests PRIVATE NIL_ENABLE_LIBYAML=1)
+    endif()
     add_test(NAME nil.nildata-engine COMMAND $<TARGET_FILE:nil_nildata_engine_tests>)
     set_tests_properties(nil.nildata-engine PROPERTIES LABELS "serialization;runtime;rc" TIMEOUT 60)
 
@@ -903,6 +943,18 @@ if(BUILD_TESTING)
             set_tests_properties(nil.http-client-routes PROPERTIES LABELS "net;stl;routes;rc" TIMEOUT 300)
         endif()
         if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            get_target_property(nil_native_contract_definitions nilcompiler_core INTERFACE_COMPILE_DEFINITIONS)
+            if(NIL_ENABLE_LIBYAML AND "NY_HAS_LLVM=1" IN_LIST nil_native_contract_definitions)
+                add_test(NAME nil.native-yaml-link-contract
+                    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/native_yaml_link_contract.py"
+                            --compiler $<TARGET_FILE:nilcompiler>
+                            --assembler $<TARGET_FILE:nilassembler>
+                            --linker $<TARGET_FILE:nillinker>
+                            --runtime $<TARGET_FILE:nilruntime>
+                            --yaml-library "${NIL_LIBYAML_LIBRARY}"
+                            --nilstd "${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src")
+                set_tests_properties(nil.native-yaml-link-contract PROPERTIES LABELS "native;routes;serialization" TIMEOUT 120)
+            endif()
             add_test(NAME nil.darwin-heap-accounting
                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/darwin_heap_accounting_contract.py"
                     --cc "${CMAKE_C_COMPILER}" --output-parent "${CMAKE_BINARY_DIR}/test-evidence")
@@ -1639,6 +1691,27 @@ if(BUILD_TESTING)
                     --interpreter $<TARGET_FILE:nilinterpreter>
                     --root "${CMAKE_CURRENT_SOURCE_DIR}")
         set_tests_properties(net.socket-contract PROPERTIES LABELS "net;routes;rc" TIMEOUT 300)
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            add_library(nil_net_interfaces_fixture SHARED tests/net_interfaces_fixture.cpp)
+            target_compile_features(nil_net_interfaces_fixture PRIVATE cxx_std_17)
+            add_test(NAME net.interface-addresses-contract
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/net_interfaces_contract.py"
+                        --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
+                        --root "${CMAKE_CURRENT_SOURCE_DIR}" --fixture $<TARGET_FILE:nil_net_interfaces_fixture>)
+            set_tests_properties(net.interface-addresses-contract PROPERTIES LABELS "net;routes" TIMEOUT 30)
+            add_test(NAME net.private-unix-contract
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/net_local_contract.py"
+                        --compiler $<TARGET_FILE:nilcompiler>
+                        --interpreter $<TARGET_FILE:nilinterpreter>
+                        --root "${CMAKE_CURRENT_SOURCE_DIR}")
+            set_tests_properties(net.private-unix-contract PROPERTIES LABELS "net;routes;rc" TIMEOUT 90)
+            add_test(NAME net.verified-unix-stream-contract
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/net_verified_unix_stream_contract.py"
+                        --compiler $<TARGET_FILE:nilcompiler>
+                        --interpreter $<TARGET_FILE:nilinterpreter>
+                        --root "${CMAKE_CURRENT_SOURCE_DIR}")
+            set_tests_properties(net.verified-unix-stream-contract PROPERTIES LABELS "net;routes;rc" TIMEOUT 90)
+        endif()
         if(NIL_ENABLE_OPENSSL_TLS)
             find_program(NIL_TEST_OPENSSL_EXECUTABLE openssl REQUIRED)
             add_test(NAME net.verified-tls-contract
@@ -1648,6 +1721,32 @@ if(BUILD_TESTING)
                         --root "${CMAKE_CURRENT_SOURCE_DIR}"
                         --openssl "${NIL_TEST_OPENSSL_EXECUTABLE}")
             set_tests_properties(net.verified-tls-contract PROPERTIES LABELS "net;routes" TIMEOUT 90)
+            add_test(NAME net.inbound-tls-contract
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/net_inbound_tls_contract.py"
+                        --compiler $<TARGET_FILE:nilcompiler>
+                        --interpreter $<TARGET_FILE:nilinterpreter>
+                        --root "${CMAKE_CURRENT_SOURCE_DIR}"
+                        --openssl "${NIL_TEST_OPENSSL_EXECUTABLE}")
+            set_tests_properties(net.inbound-tls-contract PROPERTIES LABELS "net;routes" TIMEOUT 90)
+            add_test(NAME net.tls-identity-contract
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/tls_identity_contract.py"
+                        --compiler $<TARGET_FILE:nilcompiler>
+                        --interpreter $<TARGET_FILE:nilinterpreter>
+                        --root "${CMAKE_CURRENT_SOURCE_DIR}"
+                        --openssl "${NIL_TEST_OPENSSL_EXECUTABLE}")
+            set_tests_properties(net.tls-identity-contract PROPERTIES LABELS "net;security" TIMEOUT 30)
+        endif()
+        if(NIL_ENABLE_DESKTOP_INHIBIT)
+            find_program(NIL_TEST_DBUS_RUN_SESSION dbus-run-session)
+            execute_process(COMMAND "${Python3_EXECUTABLE}" -c "from gi.repository import Gio"
+                            RESULT_VARIABLE NIL_TEST_DESKTOP_GIO OUTPUT_QUIET ERROR_QUIET)
+            if(NIL_TEST_DBUS_RUN_SESSION AND NIL_TEST_DESKTOP_GIO EQUAL 0)
+                add_test(NAME system.desktop-inhibit-contract
+                    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/desktop_inhibit_contract.py"
+                            --compiler $<TARGET_FILE:nilcompiler>
+                            --interpreter $<TARGET_FILE:nilinterpreter>)
+                set_tests_properties(system.desktop-inhibit-contract PROPERTIES LABELS "system;routes" TIMEOUT 70)
+            endif()
         endif()
         if(NIL_ENABLE_LIBSECRET_KEYRING)
             find_program(NIL_TEST_DBUS_RUN_SESSION dbus-run-session)
@@ -1665,12 +1764,68 @@ if(BUILD_TESTING)
             endif()
         endif()
         if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            add_test(NAME process.interpreter-contract
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/process_interpreter_contract.py"
+                        --compiler $<TARGET_FILE:nilcompiler>
+                        --interpreter $<TARGET_FILE:nilinterpreter>
+                        --root "${CMAKE_CURRENT_SOURCE_DIR}")
+            set_tests_properties(process.interpreter-contract PROPERTIES LABELS "process;routes" TIMEOUT 45 SKIP_RETURN_CODE 77)
+            add_test(NAME process.logged-detached-contract
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/logged_detached_contract.py"
+                        --compiler $<TARGET_FILE:nilcompiler>
+                        --interpreter $<TARGET_FILE:nilinterpreter>
+                        --root "${CMAKE_CURRENT_SOURCE_DIR}")
+            set_tests_properties(process.logged-detached-contract PROPERTIES LABELS "process;routes" TIMEOUT 30 SKIP_RETURN_CODE 77)
+            add_test(NAME io.filesystem-space-contract
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/filesystem_space_contract.py"
+                        --compiler $<TARGET_FILE:nilcompiler>
+                        --interpreter $<TARGET_FILE:nilinterpreter>
+                        --root "${CMAKE_CURRENT_SOURCE_DIR}")
+            set_tests_properties(io.filesystem-space-contract PROPERTIES LABELS "io;routes" TIMEOUT 30)
             add_test(NAME io.rooted-workspace-contract
                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/rooted_workspace_contract.py"
                         --compiler $<TARGET_FILE:nilcompiler>
                         --interpreter $<TARGET_FILE:nilinterpreter>
                         --root "${CMAKE_CURRENT_SOURCE_DIR}")
             set_tests_properties(io.rooted-workspace-contract PROPERTIES LABELS "io;routes" TIMEOUT 60)
+            add_test(NAME io.rooted-workspace-probe-contract
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/rooted_workspace_probe_contract.py"
+                        --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>)
+            set_tests_properties(io.rooted-workspace-probe-contract PROPERTIES LABELS "io;routes" TIMEOUT 60)
+            add_test(NAME nil.module-inspection
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/nil_module_inspection.py"
+                        --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>)
+            set_tests_properties(nil.module-inspection PROPERTIES LABELS "tools;routes" TIMEOUT 90)
+            add_test(NAME io.rooted-workspace-glob-contract
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/rooted_workspace_glob_contract.py"
+                        --compiler $<TARGET_FILE:nilcompiler>
+                        --interpreter $<TARGET_FILE:nilinterpreter>
+                        --root "${CMAKE_CURRENT_SOURCE_DIR}")
+            set_tests_properties(io.rooted-workspace-glob-contract PROPERTIES LABELS "io;routes" TIMEOUT 60)
+            add_test(NAME io.rooted-workspace-text-search-contract
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/rooted_workspace_text_search_contract.py"
+                        --compiler $<TARGET_FILE:nilcompiler>
+                        --interpreter $<TARGET_FILE:nilinterpreter>
+                        --root "${CMAKE_CURRENT_SOURCE_DIR}")
+            set_tests_properties(io.rooted-workspace-text-search-contract PROPERTIES LABELS "io;routes" TIMEOUT 60)
+            add_test(NAME io.rooted-workspace-mutations-contract
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/rooted_workspace_mutations_contract.py"
+                        --compiler $<TARGET_FILE:nilcompiler>
+                        --interpreter $<TARGET_FILE:nilinterpreter>
+                        --root "${CMAKE_CURRENT_SOURCE_DIR}")
+            set_tests_properties(io.rooted-workspace-mutations-contract PROPERTIES LABELS "io;routes" TIMEOUT 60)
+            add_test(NAME io.zlib-stream-contract
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/zlib_stream_contract.py"
+                        --compiler $<TARGET_FILE:nilcompiler>
+                        --interpreter $<TARGET_FILE:nilinterpreter>
+                        --root "${CMAKE_CURRENT_SOURCE_DIR}")
+            set_tests_properties(io.zlib-stream-contract PROPERTIES LABELS "io;routes" TIMEOUT 30 SKIP_RETURN_CODE 77)
+            add_test(NAME io.rooted-file-stage-contract
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/rooted_file_stage_contract.py"
+                        --compiler $<TARGET_FILE:nilcompiler>
+                        --interpreter $<TARGET_FILE:nilinterpreter>
+                        --root "${CMAKE_CURRENT_SOURCE_DIR}")
+            set_tests_properties(io.rooted-file-stage-contract PROPERTIES LABELS "io;routes" TIMEOUT 60)
         endif()
         add_test(NAME nil.file-modified-at-contract
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/file_modified_at_contract.py"
@@ -2315,6 +2470,18 @@ if(BUILD_TESTING)
                 --compiler-arg=${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src
             )
         endforeach()
+        foreach(gguf_fixture IN ITEMS gguf-metadata.ny gguf-metadata-matrix.matrix)
+            get_filename_component(gguf_test_name "${gguf_fixture}" NAME_WE)
+            add_ny_route_test(
+                ny.routes.${gguf_test_name}
+                --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/${gguf_fixture}"
+                --expected-stdout "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/${gguf_test_name}.stdout"
+                --expected-exit 0
+                --routes text-interpreter,binary-interpreter,bundle-text,bundle-binary
+                --compiler-arg=--sdk-path
+                --compiler-arg=${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src
+            )
+        endforeach()
         add_ny_route_test(
             ny.routes.reflection-values-matrix
             --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/reflection-values-matrix.matrix"
@@ -2456,6 +2623,26 @@ if(BUILD_TESTING)
                 --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
                 --stdlib "${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src" --llvm "${NIL_ENABLE_LLVM}")
         set_tests_properties(nil.reflection-consumer PROPERTIES LABELS "analysis;reflection;routes" TIMEOUT 120)
+        if(NIL_ENABLE_QR_PNG)
+            add_test(NAME nil.qr-png
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/qr_png_contract.py"
+                        --compiler $<TARGET_FILE:nilcompiler>
+                        --interpreter $<TARGET_FILE:nilinterpreter>
+                        --root "${CMAKE_CURRENT_SOURCE_DIR}")
+            set_tests_properties(nil.qr-png PROPERTIES LABELS "image;interpreter" TIMEOUT 50)
+        endif()
+        add_test(NAME nil.text-excerpt
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/text_excerpt_contract.py"
+                --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
+                --root "${CMAKE_CURRENT_SOURCE_DIR}")
+        set_tests_properties(nil.text-excerpt PROPERTIES LABELS "text;interpreter" TIMEOUT 60)
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            add_test(NAME nil.calendar-conversion
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/calendar_conversion_contract.py"
+                    --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
+                    --stdlib "${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src")
+            set_tests_properties(nil.calendar-conversion PROPERTIES LABELS "calendar;interpreter" TIMEOUT 60)
+        endif()
         add_test(NAME nil.runtime-provider-environment
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_runtime_provider_environment.py")
         set_tests_properties(nil.runtime-provider-environment PROPERTIES LABELS "database;tools;routes" TIMEOUT 30)
@@ -2493,6 +2680,60 @@ if(BUILD_TESTING)
             --expected-stdout "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/async-hostname-resolution.stdout"
             --expected-exit 0
             --routes text-interpreter,binary-interpreter
+            --compiler-arg=--sdk-path
+            --compiler-arg=${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src
+        )
+
+        add_ny_route_test(
+            ny.routes.pcm-wav
+            --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/pcm-wav.ny"
+            --expected-stdout "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/pcm-wav.stdout"
+            --expected-exit 0
+            --routes text-interpreter,binary-interpreter
+            --compiler-arg=--sdk-path
+            --compiler-arg=${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src
+        )
+
+        if(NIL_ENABLE_ICU_IDNA)
+            add_ny_route_test(
+                matrix.routes.net-idna
+                --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/matrix/io/net-idna.matrix"
+                --expected-stdout "${CMAKE_CURRENT_SOURCE_DIR}/tests/matrix/io/net-idna.stdout"
+                --expected-exit 0
+                --routes text-interpreter,binary-interpreter
+                --compiler-arg=--sdk-path
+                --compiler-arg=${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src
+            )
+        endif()
+
+        if(NIL_ENABLE_OPENSSL_TLS)
+            add_ny_route_test(
+                matrix.routes.ed25519
+                --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/ed25519-fixture.matrix"
+                --expected-stdout "${CMAKE_CURRENT_SOURCE_DIR}/tests/ed25519-fixture.stdout"
+                --expected-exit 0
+                --routes text-interpreter,binary-interpreter
+                --compiler-arg=--sdk-path
+                --compiler-arg=${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src
+            )
+        endif()
+
+        add_ny_route_test(
+            ny.routes.dbus-wire
+            --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/dbus-wire.ny"
+            --expected-stdout "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/dbus-wire.stdout"
+            --expected-exit 0
+            --routes text-interpreter,binary-interpreter
+            --compiler-arg=--sdk-path
+            --compiler-arg=${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src
+        )
+
+        add_ny_route_test(
+            ny.routes.packed-byte-xor
+            --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/packed-byte-xor.ny"
+            --expected-stdout "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/packed-byte-xor.stdout"
+            --expected-exit 0
+            --routes all
             --compiler-arg=--sdk-path
             --compiler-arg=${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src
         )
@@ -3873,7 +4114,8 @@ if(BUILD_TESTING)
                                         checked-text-spans checked-text-spans-matrix
                                         split-limits split-limits-matrix
                                         checked-i64-conversion checked-i64-conversion-matrix
-                                        average-f64 average-f64-matrix)
+                                        average-f64 average-f64-matrix
+                                        semantic-versions-matrix)
             if(parity_fixture MATCHES "-matrix$")
                 set(parity_frontend matrix)
             else()
@@ -3954,6 +4196,11 @@ if(BUILD_TESTING)
                 --stdlib "${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src" --llvm "${NIL_ENABLE_LLVM}")
         set_tests_properties(nil.pattern-declaration-contract PROPERTIES
             LABELS "ny;matrix;patterns;imports;native;interpreter" TIMEOUT 180)
+        add_test(NAME nil.unicode-text-contract
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/unicode_text_contract.py"
+                --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
+                --stdlib "${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src")
+        set_tests_properties(nil.unicode-text-contract PROPERTIES LABELS "ny;matrix;text;interpreter" TIMEOUT 120)
         add_test(NAME nil.query-contract
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/query_contract.py"
                 --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
@@ -4068,6 +4315,15 @@ if(BUILD_TESTING)
             --compiler-arg=${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src
         )
         add_ny_route_test(
+            ny.routes.ascii-case
+            --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/ascii-case.ny"
+            --expected-stdout "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/ascii-case.stdout"
+            --expected-exit 0
+            --routes all
+            --compiler-arg=--sdk-path
+            --compiler-arg=${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src
+        )
+        add_ny_route_test(
             ny.routes.file-stream-runtime
             --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/file-stream-runtime.ny"
             --expected-stdout "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/file-stream-runtime.stdout"
@@ -4156,6 +4412,15 @@ if(BUILD_TESTING)
             --compiler-arg=${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src
         )
         add_ny_route_test(
+            ny.routes.raster-info
+            --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/raster-info.ny"
+            --expected-stdout "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/raster-info.stdout"
+            --expected-exit 0
+            --routes text-interpreter,binary-interpreter
+            --compiler-arg=--sdk-path
+            --compiler-arg=${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src
+        )
+        add_ny_route_test(
             ny.routes.security-base64-runtime
             --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/security-base64-runtime.ny"
             --expected-stdout "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/security-base64-runtime.stdout"
@@ -4164,6 +4429,17 @@ if(BUILD_TESTING)
             --compiler-arg=--sdk-path
             --compiler-arg=${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src
         )
+        if(NIL_ENABLE_OPENSSL_TLS)
+            add_ny_route_test(
+                matrix.routes.security-mac
+                --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/matrix/io/security_mac.matrix"
+                --expected-stdout "${CMAKE_CURRENT_SOURCE_DIR}/tests/routes/empty.stdout"
+                --expected-exit 0
+                --routes text-interpreter,binary-interpreter
+                --compiler-arg=--sdk-path
+                --compiler-arg=${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src
+            )
+        endif()
         add_ny_route_test(
             ny.routes.reject-unbacked-io-security
             --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/reject-unbacked-io-security.ny"
@@ -4585,6 +4861,18 @@ if(BUILD_TESTING)
             --expected-exit 0
             --routes all
         )
+        foreach(iteration_surface IN ITEMS ny matrix)
+            add_ny_route_test(
+                ${iteration_surface}.routes.unsupported-record-iteration
+                --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/unsupported-record-iteration.${iteration_surface}"
+                --expected-stdout "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/unsupported-record-iteration.stdout"
+                --expected-stderr "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/unsupported-record-iteration.stderr"
+                --expected-exit 1
+                --routes text-interpreter,binary-interpreter
+                --compiler-arg=--sdk-path
+                --compiler-arg=${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src
+            )
+        endforeach()
         add_ny_route_test(
             ny.routes.datetime-runtime
             --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/datetime-runtime.ny"
