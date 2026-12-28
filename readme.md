@@ -76,10 +76,13 @@ The [setup guide](docs/getting-started/index.md) lists packages, optional
 database providers and build settings. Start with a clean checkout.
 
 ```sh
-git clone https://github.com/exec-software/exec-nil-framework.git
-cd exec-nil-framework
+git clone --recurse-submodules https://github.com/exec-software/exec-nilf.git
+cd exec-nilf
 CMAKE_BUILD_PARALLEL_LEVEL=4 CTEST_PARALLEL_LEVEL=4 ./scripts/build-sdk.sh
 ```
+
+In an existing checkout, run `git submodule update --init --recursive` after
+updating the framework revision to fetch its pinned source units.
 
 The script builds the tools, runs CTest and installs the SDK under `sdk/`.
 That directory contains the executables, matching library sources and

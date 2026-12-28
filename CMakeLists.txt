@@ -1,5 +1,11 @@
 cmake_minimum_required(VERSION 3.20)
 
+if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/nilcompiler/CMakeLists.txt")
+    message(FATAL_ERROR
+        "The NIL compiler source unit is missing. From the framework checkout, "
+        "run: git submodule update --init --recursive")
+endif()
+
 include(cmake/NilVersion.cmake)
 project(NILFramework
     VERSION "${NIL_VERSION_NUMERIC}"
