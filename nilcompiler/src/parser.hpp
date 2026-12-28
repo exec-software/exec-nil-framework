@@ -43,6 +43,7 @@ struct diagnostic {
   int line = 0;                    // 1-based line number
   std::string message;             // Human-readable message
   std::optional<std::string> hint; // Optional suggestion for fix
+  preproc_diag_kind kind = preproc_diag_kind::error;
 };
 
 //
@@ -91,7 +92,11 @@ public:
   const std::vector<diagnostic> &diagnostics() const { return diagnostics_; }
 
   // Return true if any errors were recorded.
-  bool has_errors() const { return !diagnostics_.empty(); }
+  bool has_errors() const {
+    for (const auto &issue : diagnostics_)
+      if (issue.kind == preproc_diag_kind::error) return true;
+    return false;
+  }
   bool has_original_spans() const { return original_spans_available_; }
 
 private:
@@ -106,9 +111,7 @@ private:
       visibility_kind visibility = visibility_kind::visibility_private);
   std::shared_ptr<ast_decl> parse_variable_declaration(
       visibility_kind visibility = visibility_kind::visibility_private);
-  std::shared_ptr<ast_decl>
-  parse_import_declaration(visibility_kind visibility =
-                               visibility_kind::visibility_private);
+  std::shared_ptr<ast_decl> parse_import_declaration(visibility_kind visibility);
   std::shared_ptr<ast_decl> parse_namespace_alias_declaration(
       visibility_kind visibility = visibility_kind::visibility_private);
   std::shared_ptr<ast_decl> parse_module_declaration(

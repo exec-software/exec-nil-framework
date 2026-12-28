@@ -1,13 +1,24 @@
 # NIL-0034: A vector field whose element is not a scalar, on the native route
 
-- **Status:** Proposed; nothing shipped. The interpreted route already runs
-  the programs below unchanged, so this is a backend capability rather than a
-  language change.
+- **Status** The original populated text and record field cases now pass on
+  Linux x86-64. The measurements below describe the December 22 baseline.
 - **Scope:** LLVM backend native struct layout, `nil.std.collections.vec`
 - **Date:** 2026-12-22
 - **Found by:** building `framework/nilcheck` in Ny and Matrix
 
-## The gap
+## Current decision and verification
+
+Keep the ordinary `vec<T>` layout and the existing collection API. Retain a
+[regression with both fields](../../tests/language/vector-fields.ny) in the
+route suite. It checks both lengths, the stored string and both fields of the
+stored record. A length-only assertion could miss an element access failure.
+This fixture establishes the supported example. It makes no guarantee about
+a C ABI, arbitrary recursive elements or all of `nilcheck`.
+
+Run `ctest --test-dir <build> -R '^ny[.]routes[.]vector-fields$' --output-on-failure`
+with LLVM enabled for text and binary NIL, both bundles, JIT and native output.
+
+## Original observations
 
 A `vec<T>` **struct field** does not lower through the LLVM backend unless `T`
 is a scalar. First met with `T` a struct, which is how this record was
@@ -149,7 +160,7 @@ No syntax changes, and nothing to decide about keyword reuse: the declarations
 above already compile and already run on the primary route. This is a backend
 capability, so it does not need a language level under NIL-0030.
 
-## Status of the thing that found it
+## Original nilcheck observation
 
 `framework/nilcheck` builds and runs interpreted, which is the primary route,
 and its native build stops here. It is not worked around in that tool: the

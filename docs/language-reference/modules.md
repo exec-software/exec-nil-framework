@@ -35,11 +35,24 @@ end fn
 
 ## Importing Modules
 
+### When two modules export the same function
+
+A local binding or a declaration in the current module takes precedence.
+A named import selects a function ahead of whole-module and wildcard
+imports. If two visible declarations still compete, the diagnostic lists
+their qualified names when the function is used. Changing import order
+has no effect. Several re-exports of the same declaration count once.
+
+For example, use `nil::std::text::length("hello")` or select the bare name
+with `import nil.std.text::{length}`. Matrix can use
+`read length from nil.std.text`. See [NIL-0035](../design/NIL-0035-disambiguating-imported-names.md)
+for aliases and mixed imports.
+
 ### Full Import
 ```ny
 import math.utils
 
-let result = math.utils.add(1, 2)
+let result = math::utils::add(1, 2)
 ```
 
 ### Selective Import
@@ -110,13 +123,55 @@ pub use math.ops
 
 ## Re-exports
 
-Modules can re-export symbols from other modules:
+A module can expose selected public names and give a type a new public name.
+For example, a delivery library could expose a generic record and a function
+from its implementation module.
 
 ```ny
-module my_lib
-
-pub use other_module.{FuncA, FuncB, StructC}
+module delivery
+pub use warehouse.{Parcel, select}
+pub type Packet<T> = warehouse::Parcel<T>
 ```
+
+A consumer can import just the entry point.
+
+```ny
+import delivery
+let a = Packet<i32> { item: 42 }
+let b: delivery::Parcel<i32> = a
+println(delivery::select(b.item))
+```
+
+The equivalent Matrix library uses the same declarations.
+
+```matrix
+book delivery
+cite Parcel, select from warehouse
+public Packet of type T means warehouse::Parcel of T
+```
+
+| Intent | Ny | Matrix |
+| --- | --- | --- |
+| Forward all public names | `pub use warehouse` or `pub use warehouse::*` | `cite everything from warehouse` |
+| Forward specific names | `pub use warehouse.{Parcel, select}` | `cite Parcel, select from warehouse` |
+| Export a type under another name | `pub type Count = i64` | `public Count means number` |
+| Import a public alias only | `import delivery::{Packet}` | `read Packet from delivery` |
+
+A public alias is transparent. It preserves the original type, its fields,
+and its generic constraints. It cannot expose a private record. For a new
+nominal type, declare a record instead. A namespace alias such as
+`namespace api = delivery` remains local. Use `api::Packet<i32>` to refer to
+the public type through that alias.
+
+Re-exports compose across modules. Reaching the same declaration along two
+paths preserves one global variable or function. If different declarations
+would share an exported name, select one explicitly. A private import remains
+local. Use the declared module name for the export path. When distributing
+binary libraries, include the libraries that supply the forwarded names.
+
+For a standard example, `import prelude` in Ny or `read prelude` in Matrix
+exposes the public declarations of `nil.std.core`, including `Option`, `Result`
+and the generic alias `IoResult`. The compiler inserts no implicit imports.
 
 ## Visibility Modifiers
 

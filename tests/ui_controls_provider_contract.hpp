@@ -127,9 +127,15 @@ void ui_controls_provider_contract(Check check) {
   refused(context.widget("menu_item", file, ""), "nonempty line");
   ok(context.set_string(save, "shortcut", "Ctrl+Shift+S"));
   refused(context.set_string(quit, "shortcut", "Ctrl+Shift+S"), "another menu item");
-  for (const char *bad : {"S", "Shift+S", "ctrl+S", "Ctrl+s", "Shift+Ctrl+S", "F13", "F0", "Ctrl+", "Ctrl+SS"})
+  for (const char *bad : {"S", "Shift+S", "ctrl+S", "Ctrl+s", "Shift+Ctrl+S", "F13", "F0", "Ctrl+", "Ctrl+SS",
+                          "Left", "Shift+Right", "Ctrl+left", "Ctrl+RightArrow", "Esc"})
     refused(context.set_string(quit, "shortcut", bad), "a shortcut is");
-  for (const char *good : {"F12", "Shift+F1", "Delete", "Alt+1", "Ctrl+Q"}) ok(context.set_string(quit, "shortcut", good));
+  for (const char *good : {"F12", "Shift+F1", "Delete", "Alt+1", "Ctrl+Q", "Alt+Left", "Ctrl+Shift+Right"})
+    ok(context.set_string(quit, "shortcut", good));
+  ok(context.set_string(add("menu_item", view, "Previous"), "shortcut", "Ctrl+Left"));
+  ok(context.set_string(add("menu_item", view, "Next"), "shortcut", "Ctrl+Right"));
+  ok(context.set_string(add("menu_item", view, "Leave mode"), "shortcut", "Escape"));
+  refused(context.set_string(wrap, "shortcut", "Ctrl+Right"), "another menu item");
   refused(context.set_number(save, "margin", 1), "menus support only"); refused(context.set_number(save, "checked", 1), "checked requires");
   refused(context.read_number(save, "width"), "menus support only");
   equal(read(wrap, "checked"), 0, "a check item starts clear");

@@ -257,12 +257,13 @@ def main() -> None:
                          *(["--emit-binary-nil"] if binary else []), "--output", output, forward_nominal]))
             require(run([args.interpreter, "--no-ai", output]), diagnostic="Global not found")
 
-        source_modes = [["--no-bundle"], ["--no-bundle", "--emit-binary-nil"]]
+        vm_modes = [["--no-bundle"], ["--no-bundle", "--emit-binary-nil"]]
+        source_modes = list(vm_modes)
         if args.llvm == "ON":
             source_modes.append(["--native"])
 
-        def source_control(path, expected, providers=(), extra=()):
-            for flags in source_modes:
+        def source_control(path, expected, providers=(), extra=(), modes=source_modes):
+            for flags in modes:
                 output = root / "source-control"
                 require(run([args.compiler, "--quiet", "--no-stdlib", *flags, *extra,
                              "--output", output, *providers, path]))
@@ -303,6 +304,21 @@ def main() -> None:
                 # successful resolution of an unambiguous imported identity.
                 source_control(path, expected, (first, second), ("--no-typecheck",))
 
+        # A private constant in a whole-module import must not claim
+        # the bare name of the caller's own function or its callback.
+        for suffix, spelling in (("module", "global_first"), ("glob", "global_first.*")):
+            path = root / ("local-function-" + suffix + ".ny")
+            header = ("module global_client\nimport " + spelling + "\n"
+                      "fn private_constant() -> i32\nreturn 42\nend fn\n"
+                      "fn main() -> i32\n")
+            path.write_text(header + "println(private_constant())\nprintln(read_private())\n"
+                            "return 0\nend fn\n", encoding="utf-8", newline="\n")
+            source_control(path, "42\n18\n", (first,))
+            # Function values currently run on the VM only.
+            path.write_text(header + "let callback = private_constant\nprintln(callback())\n"
+                            "return 0\nend fn\n", encoding="utf-8", newline="\n")
+            source_control(path, "42\n", (first,), modes=vm_modes)
+
         rejected_sources = {
             "ambiguous_read": ("import global_first.*\nimport global_second.*",
                                "println(shared)", "Ambiguous imported global 'shared'", []),
@@ -314,6 +330,12 @@ def main() -> None:
             "private_write": ("", "global_first::private_value = 9", "is private to module", []),
             "private_const_read": ("", "println(global_first::private_constant)",
                                    "is private to module", []),
+            "qualified_private_with_local": (
+                "import global_first\nfn private_constant() -> i32\nreturn 42\nend fn",
+                "println(global_first::private_constant)", "is private to module", []),
+            "named_private_with_local": (
+                "import global_first.{private_constant}\nfn private_constant() -> i32\nreturn 42\nend fn",
+                "println(private_constant())", "is private to module", []),
             "private_import": ("import global_first.{private_value}", "println(private_value)",
                                "is private to module", []),
             "unchecked_ambiguous_read": ("import global_first.*\nimport global_second.*",

@@ -105,6 +105,76 @@ void defined_conditionals() {
           "ifdef and ifndef directives do not reach the language annotation parser");
 }
 
+void conditional_diagnostics() {
+  const struct {
+    const char *source;
+    int line;
+    const char *message;
+  } invalid[] = {
+      {"@if\n@endif\n", 1, "operand"},
+      {"@if cfg(platform = \"ios\") and\n@endif\n", 1, "operand"},
+      {"@if true or (false and )\n@endif\n", 1, "operand"},
+      {"@if false\n@elif not\n@endif\n", 2, "operand"},
+      {"@if defined()\n@endif\n", 1, "macro name"},
+      {"@if \"open\n@endif\n", 1, "Unterminated string"},
+      {"@if cfg(feature = \"two words\")\n@endif\n", 1, "cfg feature"},
+      {"@ifdef two names\n@endif\n", 1, "macro name"},
+      {"@elif true\n", 1, "without matching"},
+      {"@else\n", 1, "without matching"},
+      {"@endif\n", 1, "without matching"},
+      {"@if true\n@else\n@else\n@endif\n", 3, "after @else"},
+      {"@if false\n@else\n@elif true\n@endif\n", 3, "after @else"},
+      {"@if false\n@else bad\n@endif\n", 2, "Unexpected text"},
+      {"@if true\n@endif bad\n", 2, "Unexpected text"},
+      {"\n@if false\n@if true\n@endif\n", 2, "expected @endif"},
+  };
+  for (bool matrix : {false, true}) {
+    ny::preprocessor_options options;
+    options.matrix_surface = matrix;
+    options.target = {"ios", "arm64"};
+    options.cfg_features.insert("panel.ui-v2");
+    const std::string name = matrix ? "condition.matrix" : "condition.ny";
+    for (const auto &test : invalid) {
+      const auto result = ny::preprocessor(options).preprocess_text(test.source, name);
+      require(!result.success && result.diagnostics.size() == 1 &&
+                  result.diagnostics.front().kind == ny::preproc_diag_kind::error &&
+                  result.diagnostics.front().filename == name &&
+                  result.diagnostics.front().line == test.line &&
+                  result.diagnostics.front().message.find(test.message) != std::string::npos,
+              name + " expected a located diagnostic for " + test.source);
+    }
+    const auto valid = ny::preprocessor(options).preprocess_text(
+        "@define notebook yes\n@if cfg(arch = \"x64\")\n@if cfg(ignored)\n@endif\n"
+        "@elif notebook and cfg(feature = \"panel.ui-v2\")\nselected\n"
+        "@elif cfg(ignored)\n@else\n@error fallback\n@endif\n", name);
+    require(valid.success && valid.output.find("selected") != std::string::npos,
+            "inactive expressions are skipped without losing nesting or consuming macro prefixes");
+    const auto commented = ny::preprocessor(options).preprocess_text(matrix ?
+        "@if yes !!! active\nselected\n@else !!! skipped\n@endif !!! done\n" :
+        "@if yes // active\nselected\n@else # skipped\n@endif // done\n", name);
+    require(commented.success && commented.output == "\nselected\n\n\n",
+            "a trailing source comment does not invalidate the conditional");
+    if (matrix) {
+      const auto feature = ny::preprocessor(options).preprocess_text(
+          "@define naïve-mode 0\n@if cfg(feature = \"naïve-mode\") and defined(naïve-mode)\n"
+          "enabled\n@endif\n@undef naïve-mode\n@if cfg(feature = naïve-mode)\n@error leaked\n@endif\n",
+          name);
+      require(feature.success && feature.output.find("enabled") != std::string::npos,
+              "Matrix feature predicates recognize reachable local macro names");
+    }
+  }
+
+  ny::parser messages("@if true\n@warning check this\n@message selected\n@endif\n"
+                      "fn main() -> i32 { return 0 }\n");
+  const auto program = messages.parse_program();
+  require(program && !messages.has_errors() && messages.diagnostics().size() == 2 &&
+              messages.diagnostics()[0].kind == ny::preproc_diag_kind::warning &&
+              messages.diagnostics()[1].kind == ny::preproc_diag_kind::info,
+          "Ny preserves preprocessor message levels without rejecting a valid program");
+  ny::parser rejected("@warning before\n@error failed\n");
+  require(rejected.has_errors(), "a warning cannot mask a following error");
+}
+
 void inactive_pragma_effects() {
   for (bool keep : {false, true}) {
     for (const auto *marker : {"@pragma once", "@schema"}) {
@@ -337,6 +407,7 @@ int main() {
   try {
     annotation_attachment();
     defined_conditionals();
+    conditional_diagnostics();
     inactive_pragma_effects();
     active_include_guards();
     matrix_literal_and_name_boundaries();

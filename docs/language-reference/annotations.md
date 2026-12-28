@@ -192,6 +192,39 @@ from macro expansion. A macro name inside an annotation is retained metadata,
 not a request to replace its value. Inactive conditional branches do not apply
 their includes, macro changes, pragmas, or diagnostic directives.
 
+### Conditional source selection
+
+Ny and Matrix use the same conditions. The compiler selects a branch before
+resolving its imports. Put platform-specific declarations or imports inside
+the guard. For example, this fragment selects a definition for a later use of
+`BUFFER_BYTES`.
+
+```ny
+@if cfg(platform = "macos") and cfg(arch = "arm64")
+@define BUFFER_BYTES 16384
+@elif cfg(feature = "large-buffers")
+@define BUFFER_BYTES 8192
+@else
+@define BUFFER_BYTES 4096
+@endif
+```
+
+- `platform` accepts `linux`, `windows`, `macos`, `ios`, `tvos`, `watchos`,
+  `visionos`, `android`, `freebsd`, `openbsd`, `netbsd`, `emscripten`, `wasi`
+  and `freestanding`. The aliases `darwin` and `win32` mean `macos` and `windows`.
+- `arch` accepts `x86_64`, `x86`, `arm64`, `arm`, `riscv64`, `riscv32`,
+  `wasm64`, `wasm32`, `ppc64`, `ppc64le`, `s390x` and `loongarch64`.
+  The aliases `x64` and `amd64` mean `x86_64`, `aarch64` means `arm64`,
+  and `i386` and `i686` mean `x86`.
+- `feature` checks for a named flag or a defined macro. A macro defined as
+  zero is still present. Flag names are case-sensitive. A flag does not
+  define a macro, so `@undef` can only remove the macro contribution.
+
+Unknown keys, platforms and architectures in active conditions are errors.
+A missing feature is false. The target defaults to the compiler executable's
+platform and CPU. Use the [source target options](../tools/index.md#source-targets)
+to analyze another pair or select branches for a loose NIL program.
+
 Includes and macro/conditional transformations do not yet have a full original
 source map. Compiler analysis conservatively withholds source-edit spans and
 signature-query offsets when transformations prevent reliable correspondence.

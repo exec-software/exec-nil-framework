@@ -246,6 +246,13 @@ private:
   std::map<const ast_function_decl *, std::string> function_declaration_names_;
   std::map<std::string, std::vector<const ast_import_decl *>> global_imports_;
   std::map<std::string, std::map<std::string, std::string>> global_namespace_aliases_;
+  // The original declaration owns all storage, signatures and specializations.
+  std::map<std::string, std::string> reexports_;
+  std::string export_target(const std::string &path) const;
+  std::string expand_module_alias(const std::string &path) const;
+  // A missing line denotes a speculative lookup for editor completion.
+  std::optional<std::string> resolve_imported_declaration(
+      const std::string &name, symbol_kind kind, std::optional<int> line = std::nullopt);
   std::optional<std::string> resolve_source_global(const std::string &name,
                                                   int line);
   type_info resolve_global_type(const symbol &variable);
@@ -264,6 +271,9 @@ private:
   bool type_contains_tuple(const std::string &type);
   bool valid_dynamic_type(const std::string &type, bool allow_anything = false);
   bool type_requires_dynamic_initialization(const std::string &type);
+  const ast_enum_variant *constructor_variant(const ast_expr &callee, const symbol &owner) const;
+  std::vector<std::string> enum_payload_fields(const ast_enum_variant &variant);
+  std::optional<type_info> infer_enum_initializer(ast_call_expr &call);
   std::optional<bool> check_enum_constructor(ast_expr &value, const std::string &type);
   bool check_assignment_type(const type_info &expected, const type_info &actual,
                              ast_expr *value);
@@ -366,7 +376,7 @@ private:
   std::string normalize_trait_type(
       const std::string &name,
       const std::map<std::string, std::string> &substitutions = {},
-      unsigned depth = 0);
+      unsigned depth = 0, const ast_type_alias_decl *public_alias = nullptr);
   const symbol *find_trait(const std::string &name);
   void register_trait_implementation(ast_impl_decl &impl);
   void prepare_trait_members(ast_program &program);

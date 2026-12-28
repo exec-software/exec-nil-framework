@@ -334,7 +334,11 @@ declaring owner; abstract method declarations have no executable body.
 Abstract-typed values may be passed and stored, and their virtual calls require
 an actual concrete implementation. Abstract construction remains rejected.
 
-Enums can carry typed payloads. Construction uses a dot; match arms use `->`.
+Enums can carry typed payloads. A binding such as `let op = Op.Two("a", 42)`
+retains its enum type without an explicit annotation. The checker can infer
+generic arguments from matching payloads. Supply a concrete destination type
+when a variant provides too little information. See [NIL-0036](../design/NIL-0036-multi-payload-variant-patterns.md)
+for a complete example. Match arms use `->`.
 A flat pattern such as `Message.Tagged(value, tag)` binds each payload in order;
 use `_` to discard a field. Pattern arity must match the variant. One tuple
 payload is distinct from several payload fields. Nested constructor and literal

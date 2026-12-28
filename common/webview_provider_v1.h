@@ -26,7 +26,7 @@ extern "C" {
 #define NILWV_MAX_TEXT_BYTES UINT64_C(1048576)
 #define NILWV_MAX_QUEUED_BYTES UINT64_C(8388608)
 #define NILWV_MAX_EVENTS UINT32_C(256)
-#define NILWV_MAX_WINDOWS UINT32_C(16)
+#define NILWV_MAX_WINDOWS UINT32_C(32)
 #define NILWV_OPERATION_TIMEOUT_MS UINT32_C(30000)
 
 /* Capability bits describe native sender metadata, never page assertions.
