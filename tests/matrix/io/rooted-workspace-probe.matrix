@@ -1,0 +1,43 @@
+book rooted-workspace-probe
+
+read everything from nil.std.core
+read nil.std.io.file
+read nil.std.system
+
+main returns override integer begin paragraph
+    value root is nil.std.system::arg with 0
+    value identity is nil.std.system::arg with 1
+    value path is nil.std.system::arg with 2
+    value mode is nil.std.system::arg with 3
+    when mode equals "device" then
+        value device is nil.std.io::stat-verified-rooted-character-device with root, identity, path
+        when device.is-error with nothing then
+            say device.unwrap-error with nothing
+            give 1
+        end when
+        say device.unwrap with nothing
+        give 0
+    end when
+    when mode equals "stat" then
+        consider nil.std.io::stat_verified_rooted_path with root, identity, path
+            when Result.Ok holding entry then begin block
+                say entry.name plus "|" plus entry.kind plus "|" plus (entry.size becomes text) plus "|" plus (entry.modified-ms becomes text)
+                give 0
+            end block
+            when Result.Error holding failure then begin block
+                say failure
+                give 1
+            end block
+        end consider
+    end when
+    consider nil.std.io::probe_verified_rooted_path with root, identity, path
+        when Result.Ok holding kind then begin block
+            say kind
+            give 0
+        end block
+        when Result.Error holding failure then begin block
+            say failure
+            give 1
+        end block
+    end consider
+end paragraph

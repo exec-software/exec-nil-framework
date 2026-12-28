@@ -242,7 +242,7 @@ jobs:
         timeout-minutes: 6
         run: |
           "$NIL_CI_PYTHON" - <<'PYTHON'
-          import hashlib, json, os, re, subprocess, xml.etree.ElementTree as ET
+          import hashlib, json, os, re, subprocess, sys, xml.etree.ElementTree as ET
           from pathlib import Path
           BUILD, LLVM = 'build/web-parity', False
           root = Path('build/web-parity-evidence').resolve()
@@ -274,6 +274,8 @@ jobs:
           assert proof['llvm_enabled'] is LLVM and proof['cleanup_verified'] is True
           routes = ['text-vm', 'binary-vm'] + (['aot', 'jit'] if LLVM else [])
           expected_routes = {(language, language+'-'+route) for language in ['ny', 'matrix'] for route in routes}
+          rooted_locks = {'versioned-rooted-lock-text', 'versioned-rooted-lock-binary'} if sys.platform == 'linux' else set()
+          expected_routes.update(('matrix', route) for route in rooted_locks)
           assert len(proof['executions']) == len(expected_routes)
           assert {(row['language'], row['route']) for row in proof['executions']} == expected_routes
           oracle = {'bytes': 'exact', 'modes': '0600', 'remaining_staging_files': 0,
@@ -293,7 +295,11 @@ jobs:
                   assert all(value in ['protected-owner', 'inherited-owner'] for value in observed['windows_acl_profiles'].values())
                   assert all(re.fullmatch(r'[0-9a-f]{64}', value) for value in observed['windows_acl_sha256'].values())
           else:
-              assert all(row['status'] == 'PASS' and row['oracle'] == oracle for row in proof['executions'])
+              rooted_oracle = {'bytes': 'exact', 'modes': '0600', 'remaining_staging_files': 0,
+                               'lock_after_process_completion': 'released', 'entries': ['worker.lock']}
+              for row in proof['executions']:
+                  expected_oracle = rooted_oracle if row['route'] in rooted_locks else oracle
+                  assert row['status'] == 'PASS' and row['oracle'] == expected_oracle
           invalid = ['width', 'owner', 'query-width', 'query-owner']
           negative_routes = ['text-vm', 'binary-vm'] + (['llvm-aot'] if LLVM else [])
           expected_negative = {(case, route) for case in invalid for route in negative_routes}
@@ -330,7 +336,11 @@ jobs:
               for encoding in ['text', 'binary']:
                   for schema in ['schema', 'no-schema']:
                       expected_commands['foreign-'+operation+'-'+encoding+'-'+schema] = True
-          assert len(proof['commands']) == len(expected_commands) == (71 if LLVM else 61)
+          for name in rooted_locks:
+              expected_commands[name+'-compile'] = False
+              expected_commands[name] = False
+          command_count = (75 if LLVM else 65) if rooted_locks else (71 if LLVM else 61)
+          assert len(proof['commands']) == len(expected_commands) == command_count
           assert {row['name'] for row in proof['commands']} == set(expected_commands)
           for row in proof['commands']:
               assert row['cleanup_verified'] is True and not row.get('timed_out') and not row.get('error')
@@ -347,6 +357,8 @@ jobs:
           for case in invalid:
               filename = ('query-invalid-'+case[len('query-'):]) if case.startswith('query-') else 'invalid-'+case
               inputs[case] = Path('tests/language/durable-file-io-'+filename+'.ny').resolve()
+          if rooted_locks:
+              inputs['versioned_rooted_file_lock'] = Path('tests/matrix/io/versioned-rooted-file-lock.matrix').resolve()
           if os.name == 'nt':
               inputs['windows_oracle'] = Path('tests/tools/windows_durable_oracle.py').resolve()
           def record(path):

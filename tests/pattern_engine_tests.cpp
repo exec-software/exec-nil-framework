@@ -194,6 +194,33 @@ void invalid_patterns_and_limits() {
   matched("(?<fresh>a)", "a", {{0, 1}, {0, 1}});
 }
 
+void bounded_line_search() {
+  using ny::patterns::search_lines;
+  auto remaining = ny::patterns::limits::execution_steps;
+  const auto found = search_lines("^[a-c]+$", "Ze\nAbC\nabc\nx", true, 5, remaining);
+  require(found.code == status::match && !found.truncated && found.lines.size() == 2,
+          "folding did not retain both case variants");
+  require(found.lines[0].number == 2 && found.lines[0].start == 3 && found.lines[0].length == 3 &&
+              found.lines[1].number == 3 && found.lines[1].start == 7,
+          "line ranges do not address the original text");
+  const auto sensitive = search_lines("^[a-c]+$", "AbC\nabc", false, 5, remaining);
+  require(sensitive.lines.size() == 1 && sensitive.lines[0].number == 2,
+          "case flags leaked between cached patterns");
+  const auto negative = search_lines(R"(^[^\x41]+$)", "abc\nBBB", true, 1, remaining);
+  require(negative.lines.size() == 1 && negative.lines.front().number == 2 && !negative.truncated,
+          "negated classes or literal byte escapes folded after negation");
+  const auto limited = search_lines("x", "x\nx\nx", false, 1, remaining);
+  require(limited.lines.size() == 1 && limited.truncated, "line limit did not mark omitted matches");
+  const auto empty = search_lines("^$", "x\n", false, 3, remaining);
+  require(empty.lines.size() == 1 && empty.lines.front().number == 2 && empty.lines.front().start == 2,
+          "final empty line did not match");
+  require(search_lines("[", "", false, 1, remaining).code == status::invalid_pattern,
+          "malformed pattern is not reported");
+  auto tight = static_cast<std::size_t>(13);
+  require(search_lines("miss", "\n\n\n\n", false, 1, tight).code == status::limit && tight == 0,
+          "line searches do not share one execution budget");
+}
+
 void cache_reuse() {
   for (std::size_t index = 0; index < ny::patterns::limits::cache_entries * 3; ++index) {
     const auto literal = "entry" + std::to_string(index);
@@ -223,6 +250,7 @@ int main() {
     captures_and_assertions();
     invalid_patterns_and_limits();
     cache_reuse();
+    bounded_line_search();
     std::cout << "pattern engine: " << checks << " contracts passed\n";
     return 0;
   } catch (const std::exception &error) {

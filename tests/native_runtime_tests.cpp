@@ -409,6 +409,42 @@ void check_array_contract(bool &ok) {
                "new array kinds expanded the raw-pointer ABI unexpectedly");
 }
 
+void check_byte_xor_contract(bool &ok) {
+  constexpr auto limit = 32 * 1024 * 1024;
+  const auto full = nyrt_array_new(NYRT_ARRAY_U8, limit);
+  const auto oversized = nyrt_array_new(NYRT_ARRAY_U8, limit + 1);
+  const auto wrong_kind = nyrt_array_new(NYRT_ARRAY_I64, 1);
+  const auto empty = make_bytes({});
+  const auto key = make_bytes({255, 128});
+  std::uint64_t value = 0;
+  const char *error = nullptr;
+  const auto call = [&](const void *data, const void *mask, const void *prefix) {
+    return nyrt_io_v1("bytes.xor_repeating", reinterpret_cast<std::uintptr_t>(data),
+                      reinterpret_cast<std::uintptr_t>(mask),
+                      reinterpret_cast<std::uintptr_t>(prefix), &value, &error);
+  };
+  ok &= expect(call(full, key, empty) == 1 && error == nullptr,
+               "XOR rejected the exact 32 MiB output boundary");
+  const auto *output = reinterpret_cast<const void *>(value);
+  ok &= expect(nyrt_array_length(output, NYRT_ARRAY_U8) == limit &&
+                   nyrt_array_get(output, NYRT_ARRAY_U8, 0) == 255 &&
+                   nyrt_array_get(output, NYRT_ARRAY_U8, limit - 1) == 128 &&
+                   nyrt_array_get(full, NYRT_ARRAY_U8, limit - 1) == 0,
+               "boundary XOR returned incomplete bytes or changed its input");
+  ok &= expect(call(full, key, key) == 0 && value == 0,
+               "XOR accepted a prefix and payload beyond the output limit");
+  ok &= expect_text(error, "bytes.xor_repeating: output exceeds 32 MiB",
+                    "XOR did not diagnose the oversized output");
+  ok &= expect(call(empty, oversized, empty) == 0 && value == 0,
+               "XOR accepted an oversized key");
+  ok &= expect_text(error, "bytes.xor_repeating: key exceeds 32 MiB",
+                    "XOR did not diagnose the oversized key");
+  ok &= expect(call(wrong_kind, key, empty) == 0 && value == 0,
+               "XOR read a non-byte array as packed bytes");
+  ok &= expect_text(error, "bytes.xor_repeating: expected three byte arrays",
+                    "XOR did not diagnose the wrong array kind");
+}
+
 void check_tuple_array_contract(bool &ok) {
   const auto bits = [](const void *value) {
     return static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(value));
@@ -1554,6 +1590,7 @@ int main(int argc, char **argv) {
   check_substring_contract(ok);
   check_scalar_formatting(ok);
   check_array_contract(ok);
+  check_byte_xor_contract(ok);
   check_buffer_contract(ok);
   check_conversion_contract(ok);
   check_file_contract(ok);

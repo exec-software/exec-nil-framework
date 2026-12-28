@@ -1,0 +1,49 @@
+book choice_owner_spelling
+
+read everything from nil.std.core
+read nil.std.net.http
+
+decorate receives source as text returns text begin paragraph
+    give "[" plus source plus "]"
+end paragraph
+
+from-sibling returns Result of text, text begin paragraph
+    give Result.Ok holding (decorate with "sibling")
+end paragraph
+
+from-local returns Result of text, text begin paragraph
+    value result is "local"
+    give Result.Ok holding ("choice " plus result)
+end paragraph
+
+from-option returns Option of text begin paragraph
+    value option is "option"
+    give Option.Some holding (decorate with option)
+end paragraph
+
+Completion of type T, type Detail begin choice
+    when Ready holding T
+    when Failed holding Detail
+end choice
+
+main returns number begin paragraph
+    value sibling is (from-sibling with nothing).unwrap with nothing
+    value local is (from-local with nothing).unwrap with nothing
+    value optional is (from-option with nothing).unwrap with nothing
+    say sibling
+    say local
+    say optional
+    value completed as Completion of text, number is COMPLETION.Ready holding "custom choice"
+    consider completed
+        when Completion.Ready holding message then say message
+    end consider
+    value marker is nil.std.net::http_status.found
+    consider marker
+        when nil.std.net::http_status.found then begin block
+            consider from-sibling with nothing
+                when Result.Ok holding found then say found
+            end consider
+        end block
+    end consider
+    give 0
+end paragraph

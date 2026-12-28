@@ -27,6 +27,7 @@ close a connection early.
 from __future__ import annotations
 
 import argparse
+import errno
 import os
 import queue
 import struct
@@ -39,7 +40,7 @@ import time
 from pathlib import Path
 
 
-def free_port() -> int:
+def free_port(host: str = "127.0.0.1") -> int:
     """A port the kernel says is free, released before the page binds it.
 
     There is a race here in principle. In practice the kernel does not hand
@@ -48,17 +49,28 @@ def free_port() -> int:
     machine happens to be using it, which is worse because it looks like a
     code failure.
     """
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-        probe.bind(("127.0.0.1", 0))
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
+    with socket.socket(family, socket.SOCK_STREAM) as probe:
+        probe.bind((host, 0))
         return int(probe.getsockname()[1])
 
 
-def build(compiler: Path, stdlib: Path, source: str, workdir: Path, name: str) -> Path:
+def ipv6_loopback_port() -> int | None:
+    try:
+        return free_port("::1")
+    except OSError as error:
+        if error.errno not in (errno.EAFNOSUPPORT, errno.EPROTONOSUPPORT, errno.EADDRNOTAVAIL):
+            raise
+        print("IPv6 loopback is unavailable on this host.")
+        return None
+
+
+def build(compiler: Path, stdlib: Path, source: str, workdir: Path, name: str, *, binary: bool = False) -> Path:
     page = workdir / f"{name}.matrix"
     page.write_text(source)
     artifact = workdir / f"{name}.nil"
     built = subprocess.run(
-        [str(compiler), "--no-bundle", "-I", str(stdlib),
+        [str(compiler), *(["--emit-binary-nil"] if binary else []), "--no-bundle", "-I", str(stdlib),
          "--output", str(artifact), str(page)],
         capture_output=True, text=True, timeout=60)
     if built.returncode != 0:
@@ -722,12 +734,11 @@ def run_page(interpreter: Path, artifact: Path) -> subprocess.Popen:
     return process
 
 
-def case_echo(compiler, interpreter, stdlib, workdir) -> list[str]:
+def echo(compiler, interpreter, stdlib, workdir, host, port, name) -> list[str]:
     """What the page writes is what the wire carries, bytes included."""
     problems: list[str] = []
-    port = free_port()
     artifact = build(compiler, stdlib,
-                     ECHO_PAGE.replace("PORT", str(port)), workdir, "echo")
+                     ECHO_PAGE.replace("PORT", str(port)).replace("127.0.0.1", host), workdir, name)
     page = run_page(interpreter, artifact)
     try:
         wait_for_line(page, "ready")
@@ -735,7 +746,7 @@ def case_echo(compiler, interpreter, stdlib, workdir) -> list[str]:
         # carries bytes, and text that has been through an encoder somewhere
         # would come back changed.
         payload = b"ping\x00\xc3\xa9\xff\xfe end"
-        with socket.create_connection(("127.0.0.1", port), timeout=10) as client:
+        with socket.create_connection((host, port), timeout=10) as client:
             client.sendall(payload)
             client.shutdown(socket.SHUT_WR)
             received = b""
@@ -756,6 +767,17 @@ def case_echo(compiler, interpreter, stdlib, workdir) -> list[str]:
     finally:
         cleanup_page(page)
     return problems
+
+
+def case_echo(compiler, interpreter, stdlib, workdir) -> list[str]:
+    return echo(compiler, interpreter, stdlib, workdir, "127.0.0.1", free_port(), "echo")
+
+
+def case_ipv6_echo(compiler, interpreter, stdlib, workdir) -> list[str]:
+    port = ipv6_loopback_port()
+    if port is None:
+        return []
+    return echo(compiler, interpreter, stdlib, workdir, "::1", port, "echo_ipv6")
 
 
 def case_handles(compiler, interpreter, stdlib, workdir) -> list[str]:
@@ -1046,6 +1068,36 @@ def case_shared_listener(compiler, interpreter, stdlib, workdir) -> list[str]:
     return []
 
 
+def case_port_availability(compiler, interpreter, stdlib, workdir):
+    source = """
+book net.contract.availability
+
+read everything from nil.std.core
+read nil.std.net.socket
+
+main returns number begin paragraph
+    value vacant is nil.std.net::ipv4_loopback_port_available with VACANT
+    value occupied is nil.std.net::ipv4_loopback_port_available with OCCUPIED
+    value invalid is nil.std.net::ipv4_loopback_port_available with 65536
+    when vacant.is-error with nothing or not (vacant.unwrap with nothing) then give 1 end when
+    when occupied.is-error with nothing or (occupied.unwrap with nothing) then give 2 end when
+    when invalid.is-ok with nothing then give 3 end when
+    value after is nil.std.net::listen with "127.0.0.1", VACANT, 8
+    when after.is-error with nothing then give 4 end when
+    give 0
+end paragraph
+"""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as held:
+        held.bind(("127.0.0.1", 0))
+        source = source.replace("VACANT", str(free_port())).replace("OCCUPIED", str(held.getsockname()[1]))
+        for binary in (False, True):
+            artifact = build(compiler, stdlib, source, workdir, f"port-availability-{binary}", binary=binary)
+            checked = subprocess.run([str(interpreter), str(artifact)], capture_output=True, text=True, timeout=10)
+            if checked.returncode != 0:
+                return [f"port availability ({binary=}): {checked.returncode}: {checked.stdout}{checked.stderr}"]
+    return []
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--compiler", type=Path, required=True)
@@ -1059,6 +1111,7 @@ def main() -> int:
 
     cases = (
         ("echo", case_echo),
+        ("ipv6-echo", case_ipv6_echo),
         ("handles", case_handles),
         ("port-released", case_port_released),
         ("timeout", case_timeout),
@@ -1069,6 +1122,8 @@ def main() -> int:
         ("nonblocking", case_nonblocking),
         ("shared-listener", case_shared_listener),
     )
+    if sys.platform.startswith("linux"):
+        cases += (("port-availability", case_port_availability),)
 
     problems: list[str] = []
     with tempfile.TemporaryDirectory() as raw:

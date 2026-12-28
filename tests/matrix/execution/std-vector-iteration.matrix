@@ -1,0 +1,35 @@
+book conformance.std_vector_iteration
+
+read nil.std.collections
+read nil.std.text
+
+main returns number begin paragraph
+    value words is nil.std.text::split with "alpha,beta,gamma,delta", ","
+    repeat for each word in words
+        when word equals "beta" then continue repeating end when
+        when word equals "delta" then stop repeating end when
+        say word
+    end repeat
+
+    repeat for each word in (nil.std.text::split with "three|four", "|")
+        say word
+    end repeat
+
+    value empty as array of text is []
+    repeat for each word in (nil.std.collections::vec_from with empty)
+        say "Unexpected vector entry: " plus word
+    end repeat
+
+    value pairs is nil.std.collections::vec_from with [("north", "west"), ("south", "east")]
+    repeat for each (direction, bearing) in pairs
+        say direction plus "-" plus bearing
+    end repeat
+
+    repeat for each word in ["array-one", "array-two"]
+        say word
+    end repeat
+    repeat for index from 2 to 4
+        say index
+    end repeat
+    give 0
+end paragraph

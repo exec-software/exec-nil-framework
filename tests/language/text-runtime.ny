@@ -83,5 +83,13 @@ fn main() -> i32
     println(ny::lang::text::is_upper("Ny"))
     println(ny::lang::text::int_to_string(-42))
     println(ny::lang::text::int_to_string_i64(9000000000 as i64))
+    println(ny::lang::text::prefix_utf16("aλ中🧪b", 3))
+    println(ny::lang::text::prefix_utf16("aλ中🧪b", 4))
+    println(ny::lang::text::prefix_utf16("aλ中🧪b", 5))
+    println(ny::lang::text::prefix_utf16("aλ中🧪b", 6))
+    println("[" + ny::lang::text::prefix_utf16("λ", 0) + "]")
+    if ny::lang::text::join(ny::lang::text::split("a,,b,c,", ","), "<>") != "a<><>b<>c<>" or ny::lang::text::join(ny::lang::text::split("plain", ","), "&") != "plain" then
+        return 17
+    end if
     return 0
 end fn

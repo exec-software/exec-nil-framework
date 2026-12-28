@@ -1,0 +1,21 @@
+book nil.tests.filesystem_space
+
+read everything from nil.std.core
+read filesystem_space from nil.std.io
+read arg from nil.std.system
+read from_byte from nil.std.text
+
+main returns override integer begin paragraph
+    value supplied is arg with 0
+    value path is when supplied equals "nul" give ("." plus (from_byte with 0) plus "/missing") otherwise give supplied end when
+    value result is filesystem_space with path
+    when result.is-error with nothing then
+        say result.unwrap-error with nothing
+        give 1
+    end when
+    value space is result.unwrap with nothing
+    say space.total-bytes becomes text
+    say space.free-bytes becomes text
+    say space.available-bytes becomes text
+    give 0
+end paragraph

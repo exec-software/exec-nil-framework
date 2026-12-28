@@ -5,6 +5,7 @@
 // nesting rather than silently normalizing ambiguous configuration.
 #include <cctype>
 #include <map>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -46,9 +47,17 @@ inline void valid_utf8(const std::string &s) {
   }
 }
 
+struct json_object_field {
+  std::string name;
+  json::kind type;
+  std::string contents;
+};
+
 class json_parser {
   const std::string &source;
   std::size_t position = 0;
+  std::size_t node_limit = 0;
+  std::size_t nodes = 0;
   [[noreturn]] void fail(const std::string &message) const {
     throw std::runtime_error(message + " at JSON byte " + std::to_string(position));
   }
@@ -78,10 +87,17 @@ class json_parser {
     if (!consume('"')) fail("expected JSON string");
     std::string out;
     while (position < source.size()) {
-      unsigned char c = source[position++];
+      const auto start = position;
+      while (position < source.size()) {
+        const auto c = static_cast<unsigned char>(source[position]);
+        if (c < 0x20 || c == '"' || c == '\\') break;
+        ++position;
+      }
+      out.append(source, start, position - start);
+      if (position == source.size()) break;
+      const auto c = static_cast<unsigned char>(source[position++]);
       if (c == '"') return out;
       if (c < 0x20) fail("unescaped control character");
-      if (c != '\\') { out += char(c); continue; }
       if (position == source.size()) fail("incomplete escape");
       switch (source[position++]) {
       case '"': out += '"'; break; case '\\': out += '\\'; break; case '/': out += '/'; break;
@@ -105,6 +121,7 @@ class json_parser {
   bool digit() const { return position < source.size() && source[position] >= '0' && source[position] <= '9'; }
   json value(unsigned depth) {
     if (depth > 32) fail("JSON nesting exceeds 32 levels");
+    if (node_limit && ++nodes > node_limit) fail("JSON node limit exceeded");
     space();
     if (position == source.size()) fail("expected JSON value");
     if (source[position] == '"') return json::str(string());
@@ -137,29 +154,110 @@ class json_parser {
     json out; out.type = json::kind::number; out.text = source.substr(start, position - start); return out;
   }
 public:
-  explicit json_parser(const std::string &input) : source(input) {}
+  explicit json_parser(const std::string &input, std::size_t maximum_nodes = 0)
+      : source(input), node_limit(maximum_nodes) {}
   json parse() { valid_utf8(source); auto out = value(0); space(); if (position != source.size()) fail("unexpected trailing JSON data"); return out; }
+
+  // Keep the raw JSON spelling of compound and scalar values. Only strings
+  // need their escapes decoded before handing the field to the caller.
+  std::vector<json_object_field> object_fields(std::size_t maximum_fields) {
+    valid_utf8(source);
+    space();
+    if (!consume('{')) fail("expected a JSON object");
+    if (node_limit) ++nodes;
+    std::vector<json_object_field> fields;
+    std::set<std::string> names;
+    space();
+    if (!consume('}')) {
+      do {
+        if (fields.size() == maximum_fields) fail("JSON object field limit exceeded");
+        space();
+        auto name = string();
+        if (!names.insert(name).second) fail("duplicate JSON field");
+        space();
+        if (!consume(':')) fail("expected ':'");
+        space();
+        const auto start = position;
+        auto item = value(1);
+        auto contents = item.type == json::kind::string
+            ? std::move(item.text) : source.substr(start, position - start);
+        fields.push_back({std::move(name), item.type, std::move(contents)});
+        space();
+        if (consume('}')) break;
+        if (!consume(',')) fail("expected ',' or '}'");
+      } while (true);
+    }
+    space();
+    if (position != source.size()) fail("unexpected trailing JSON data");
+    return fields;
+  }
 };
 
-inline std::string quote(const std::string &text) {
-  std::string out = "\"";
+inline void append_quoted(std::string &out, const std::string &text) {
+  out += '"';
   constexpr char hex[] = "0123456789abcdef";
-  for (unsigned char c : text) {
-    if (c == '"' || c == '\\') { out += '\\'; out += char(c); }
-    else if (c < 32) { out += "\\u00"; out += hex[c >> 4]; out += hex[c & 15]; }
-    else out += char(c);
+  std::size_t first = 0;
+  for (std::size_t index = 0; index < text.size(); ++index) {
+    const auto c = static_cast<unsigned char>(text[index]);
+    if (c >= 32 && c != '"' && c != '\\') continue;
+    out.append(text, first, index - first);
+    if (c < 32) {
+      out += "\\u00";
+      out += hex[c >> 4];
+      out += hex[c & 15];
+    } else {
+      out += '\\';
+      out += static_cast<char>(c);
+    }
+    first = index + 1;
   }
-  return out + '"';
+  out.append(text, first, text.size() - first);
+  out += '"';
 }
-inline std::string dump(const json &value) {
+
+inline std::string quote(const std::string &text) {
+  std::string out;
+  append_quoted(out, text);
+  return out;
+}
+
+inline void append_json(std::string &out, const json &value) {
   switch (value.type) {
-  case json::kind::null: return "null";
-  case json::kind::boolean: return value.boolean ? "true" : "false";
-  case json::kind::string: return quote(value.text);
-  case json::kind::number: return value.text;
-  case json::kind::array: { std::string out = "["; for (const auto &v : value.array) { if (out.size() > 1) out += ','; out += dump(v); } return out + ']'; }
-  case json::kind::object: { std::string out = "{"; for (const auto &v : value.object) { if (out.size() > 1) out += ','; out += quote(v.first) + ':' + dump(v.second); } return out + '}'; }
+  case json::kind::null: out += "null"; return;
+  case json::kind::boolean: out += value.boolean ? "true" : "false"; return;
+  case json::kind::string: append_quoted(out, value.text); return;
+  case json::kind::number: out += value.text; return;
+  case json::kind::array: {
+    out += '[';
+    bool comma = false;
+    for (const auto &item : value.array) {
+      if (comma) out += ',';
+      append_json(out, item);
+      comma = true;
+    }
+    out += ']';
+    return;
+  }
+  case json::kind::object: {
+    out += '{';
+    bool comma = false;
+    for (const auto &[key, item] : value.object) {
+      if (comma) out += ',';
+      append_quoted(out, key);
+      out += ':';
+      append_json(out, item);
+      comma = true;
+    }
+    out += '}';
+    return;
+  }
   }
   throw std::runtime_error("invalid JSON kind");
+}
+
+inline std::string dump(const json &value) {
+  std::string out;
+  append_json(out, value);
+  return out;
 }
 } // namespace nil::detail

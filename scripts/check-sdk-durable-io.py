@@ -34,6 +34,8 @@ OPERATIONS = (
 EXECUTIONS = {(language + "-" + route, language)
               for language in ("ny", "matrix")
               for route in ("text-vm", "binary-vm", "aot", "jit")}
+ROOTED_LOCK_ROUTES = {"versioned-rooted-lock-text", "versioned-rooted-lock-binary"} if sys.platform == "linux" else set()
+EXECUTIONS.update((route, "matrix") for route in ROOTED_LOCK_ROUTES)
 NEGATIVE_ABI = {(case, route) for case in ("width", "owner", "query-width", "query-owner")
                 for route in ("text-vm", "binary-vm", "llvm-aot")}
 NEGATIVE_LIBRARY = {(operation, route, schema) for operation in OPERATIONS
@@ -230,7 +232,10 @@ def check_durable(report: dict, sdk: Path, library: Path, runtime: Path,
                     all(isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) for value in seals.values()),
                     "Windows library rejection omitted unchanged ACL evidence")
     else:
-        require(all(row.get("oracle") == oracle for row in report["executions"]),
+        rooted_oracle = {"bytes": "exact", "modes": "0600", "remaining_staging_files": 0,
+                         "lock_after_process_completion": "released", "entries": ["worker.lock"]}
+        require(all(row.get("oracle") == (rooted_oracle if row["route"] in ROOTED_LOCK_ROUTES else oracle)
+                    for row in report["executions"]),
                 "durable host filesystem oracle differs")
     selected = report.get("selected_native_runtime")
     require(isinstance(selected, str) and
@@ -245,6 +250,8 @@ def check_durable(report: dict, sdk: Path, library: Path, runtime: Path,
     for case in ("width", "owner", "query-width", "query-owner"):
         suffix = "query-invalid-" + case[6:] if case.startswith("query-") else "invalid-" + case
         sources[case] = ROOT / "tests/language" / ("durable-file-io-" + suffix + ".ny")
+    if ROOTED_LOCK_ROUTES:
+        sources["versioned_rooted_file_lock"] = ROOT / "tests/matrix/io/versioned-rooted-file-lock.matrix"
     if WINDOWS:
         sources["windows_oracle"] = ROOT / "tests/tools/windows_durable_oracle.py"
     expected_inputs = {key: record(path) for key, path in sources.items()}
@@ -270,12 +277,15 @@ def check_durable(report: dict, sdk: Path, library: Path, runtime: Path,
             expected_commands["compile-invalid-" + case + "-" + encoding] = (False, compiler)
             expected_commands["invalid-" + case + "-" + encoding] = (True, interpreter)
         expected_commands["invalid-" + case] = (True, compiler)
+    for name in ROOTED_LOCK_ROUTES:
+        expected_commands[name + "-compile"] = (False, compiler)
+        expected_commands[name] = (False, interpreter)
     for operation in OPERATIONS:
         for encoding in ("text", "binary"):
             for schema in ("schema", "no-schema"):
                 expected_commands["foreign-" + operation + "-" + encoding + "-" + schema] = (True, interpreter)
     commands = report.get("commands")
-    require(isinstance(commands, list) and len(commands) == len(expected_commands) == 71,
+    require(isinstance(commands, list) and len(commands) == len(expected_commands) == (75 if ROOTED_LOCK_ROUTES else 71),
             "durable command inventory differs")
     names = [row.get("name") for row in commands]
     require(set(names) == set(expected_commands), "missing or duplicate durable command names")
@@ -309,6 +319,8 @@ def helper_inputs() -> list[Path]:
              ROOT / "tests/language/module-global-contract.stdout"]
     paths.extend(sorted((ROOT / "tests/language").glob("durable-file-io*.ny")))
     paths.extend(sorted((ROOT / "tests/tools/fixtures").glob("console-input*.*")))
+    if ROOTED_LOCK_ROUTES:
+        paths.append(ROOT / "tests/matrix/io/versioned-rooted-file-lock.matrix")
     if WINDOWS:
         paths.append(ROOT / "tests/tools/windows_durable_oracle.py")
     return paths
@@ -387,7 +399,7 @@ def qualify(args: argparse.Namespace, sdk: Path, work: Path) -> dict:
             durable = json.loads(reports[0].read_text(encoding="utf-8"))
             check_durable(durable, sdk, library, runtime, manifest, reports[0].parent)
             result = {"library": library_name, "durable_report": str(reports[0]),
-                      "durable_report_record": record(reports[0]), "executions": 8,
+                      "durable_report_record": record(reports[0]), "executions": len(EXECUTIONS),
                       "negative_abi": 12, "negative_library": 36,
                       "routes": sorted(route for route, _ in EXECUTIONS)}
             report["libraries"].append(result)
@@ -432,7 +444,7 @@ def qualify(args: argparse.Namespace, sdk: Path, work: Path) -> dict:
         except Exception as error:
             report["errors"].append(str(error))
         if not report["errors"] and len(report["libraries"]) == 2 and report.get("sdk_unchanged"):
-            report.update(status="PASS", execution_count=16, negative_abi_count=24,
+            report.update(status="PASS", execution_count=2 * len(EXECUTIONS), negative_abi_count=24,
                           negative_library_count=72, nominal_global_vm_executions=16,
                           nominal_global_initialization_rejections=4,
                           nominal_global_native_rejections=4)

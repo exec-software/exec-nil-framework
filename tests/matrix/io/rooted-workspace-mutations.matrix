@@ -1,0 +1,166 @@
+book nil.tests.rooted_workspace_mutations
+
+read everything from nil.std.core
+read nil.std.io.file
+read RootedDirectory, RootedDirectoryEntry, WorkspaceTreeFile from nil.std.io
+read nil.std.system.std_sys
+read nil.std.text
+
+argument receives at-index as number returns text begin paragraph
+    give nil.std.system::arg with at-index
+end paragraph
+
+show-entry receives outcome as Result of RootedDirectoryEntry, text returns number begin paragraph
+    consider outcome
+        when Result.Ok holding entry then begin block
+            say entry.name plus tab plus entry.kind plus tab plus (entry.size becomes text)
+            give 0
+        end block
+        when Result.Error holding failure then begin block
+            say failure
+            give 1
+        end block
+    end consider
+end paragraph
+
+show-directory receives outcome as Result of RootedDirectory, text returns number begin paragraph
+    consider outcome
+        when Result.Ok holding directory then begin block
+            say directory.path plus tab plus directory.identity
+            give 0
+        end block
+        when Result.Error holding failure then begin block
+            say failure
+            give 1
+        end block
+    end consider
+end paragraph
+
+main returns number begin paragraph
+    value action is argument with 0
+    value workspace-root is argument with 1
+    value identity is argument with 2
+    value relative is argument with 3
+    when action equals "inspect-directory" then
+        give show-directory with (nil.std.io::inspect_verified_rooted_directory with workspace-root, identity, relative)
+    end when
+    when action equals "access" then
+        value accessed is nil.std.io::inspect_verified_rooted_read_write with workspace-root, identity, relative
+        when accessed.is-error with nothing then say accessed.unwrap-error with nothing give 1 end when
+        value info is accessed.unwrap with nothing
+        say info.kind plus tab plus info.identity plus tab plus info.device
+        give 0
+    end when
+    when action equals "capture-owned-missing" or action equals "publish-versioned-owned" then
+        value opened is when action equals "capture-owned-missing"
+            give (nil.std.io::capture_owned_rooted_missing_revision with workspace-root, identity, relative)
+            otherwise give (nil.std.io::create_versioned_owned_rooted_file with workspace-root, identity, relative,
+                (argument with 4), (nil.std.text::to_bytes with (argument with 5)), 65536)
+        end when
+        when opened.is-error with nothing then
+            say opened.unwrap-error with nothing
+            give 1
+        end when
+        say opened.unwrap with nothing
+        give 0
+    end when
+    when action equals "replace-versioned-owned" then
+        consider nil.std.io::replace_versioned_owned_rooted_file with workspace-root, identity, relative,
+            (argument with 4), (argument with 5), (nil.std.text::to_bytes with (argument with 6)), 65536
+            when Result.Ok holding revision then begin block
+                say revision
+                give 0
+            end block
+            when Result.Error holding failure then begin block
+                say failure
+                give 1
+            end block
+        end consider
+    end when
+    when action equals "capture-file-revision" then
+        consider nil.std.io::read_versioned_rooted_snapshot with workspace-root, identity, relative, 131072
+            when Result.Ok holding snapshot then begin block
+                say snapshot.sha256 plus tab plus snapshot.revision
+                give 0
+            end block
+            when Result.Error holding failure then begin block
+                say failure
+                give 1
+            end block
+        end consider
+    end when
+    when action equals "capture-missing" or action equals "unlink-versioned-owned" then
+        value checked is when action equals "capture-missing"
+            give (nil.std.io::capture_rooted_missing_revision with workspace-root, identity, relative)
+            otherwise give (nil.std.io::unlink_versioned_owned_rooted_file with workspace-root, identity, relative, (argument with 4), (argument with 5), 65536)
+        end when
+        consider checked
+            when Result.Ok holding revision then begin block
+                say revision
+                give 0
+            end block
+            when Result.Error holding failure then begin block
+                say failure
+                give 1
+            end block
+        end consider
+    end when
+    when action equals "publish-versioned" then
+        value bytes is nil.std.text::to_bytes with (argument with 5)
+        consider nil.std.io::create_versioned_rooted_file with workspace-root, identity, relative, (argument with 4), bytes, 65536
+            when Result.Ok holding published then begin block
+                say published becomes text
+                give 0
+            end block
+            when Result.Error holding failure then begin block
+                say failure
+                give 1
+            end block
+        end consider
+    end when
+    when action equals "private-directory" then
+        give show-directory with (nil.std.io::create-verified-rooted-private-directory with workspace-root, identity, relative)
+    end when
+    when action equals "tree" then
+        value first is build WorkspaceTreeFile with path being "nested/leaf.txt", content being (argument with 5)
+        value second is build WorkspaceTreeFile with path being (argument with 4), content being ""
+        value files as array of WorkspaceTreeFile is [first, second]
+        give show-directory with (nil.std.io::create_verified_rooted_tree with workspace-root, identity, relative, files)
+    end when
+    when action equals "remove" then
+        consider nil.std.io::remove_verified_rooted_entry with workspace-root, identity, relative
+            when Result.Ok holding removed then begin block
+                say removed becomes text
+                give 0
+            end block
+            when Result.Error holding failure then begin block
+                say failure
+                give 1
+            end block
+        end consider
+    end when
+    value destination-or-kind is argument with 4
+    value make-dirs is (argument with 5) equals "yes"
+    when action equals "publish" or action equals "publish-binary" then
+        variable contents is nil.std.text::to_bytes with destination-or-kind
+        when action equals "publish-binary" then
+            set contents to [(0 becomes override byte), (128 becomes override byte), (255 becomes override byte)]
+        end when
+        consider nil.std.io::create_verified_rooted_file with workspace-root, identity, relative, contents, make-dirs
+            when Result.Ok holding published then begin block
+                say published becomes text
+                give 0
+            end block
+            when Result.Error holding failure then begin block
+                say failure
+                give 1
+            end block
+        end consider
+    end when
+    when action equals "create" then
+        give show-entry with (nil.std.io::create_verified_rooted_entry with workspace-root, identity,
+            relative, destination-or-kind, make-dirs)
+    end when
+    give show-entry with (nil.std.io::rename_verified_rooted_entry with workspace-root, identity,
+        relative, destination-or-kind, make-dirs)
+end paragraph

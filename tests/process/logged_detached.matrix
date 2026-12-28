@@ -1,0 +1,75 @@
+book logged-detached-contract
+
+read nil.std.core.option
+read nil.std.core.result
+read nil.std.io.file
+read nil.std.process.process
+read nil.std.system.std_sys
+read nil.std.threading
+
+main returns override integer begin paragraph
+    value root is nil.std.system::arg with 0
+    value identity is nil.std.system::arg with 1
+    value executable is nil.std.system::arg with 2
+    value log-root is nil.std.system::arg with 3
+    value log-identity is nil.std.system::arg with 4
+    value log-name is nil.std.system::arg with 5
+    value mode is nil.std.system::arg with 6
+    value payload is nil.std.system::arg with 7
+    value arguments as array of text is [mode, payload]
+    variable environment as array of text is ["NIL_FIXTURE=literal value"]
+    when mode equals "invalid-env" then set environment to ["DUPLICATE=a", "DUPLICATE=b"] end when
+    variable watch as number is 250
+    when mode equals "invalid-watch-low" then set watch to 249 end when
+    when mode equals "invalid-watch-high" then set watch to 60001 end when
+    when mode equals "maximum-watch" then set watch to 60000 end when
+    value started is nil.std.process::start_logged_detached_verified with root, identity, executable,
+        arguments, environment, log-root, log-identity, log-name, watch
+    when started.is-error with nothing then
+        say started.unwrap-error with nothing
+        give 1
+    end when
+    value launch is started.unwrap with nothing
+    say launch.pid
+    value unknown is nil.std.process::cancel_logged_detached with (launch.handle plus 123)
+    when unknown.is-ok with nothing then give 2 end when
+    when mode equals "cancel" or mode equals "abandon" or mode equals "expire" then
+        repeat forever
+            value marker is nil.std.io::read_text with (root plus "/ready")
+            when marker.is-ok with nothing then stop repeating end when
+            evaluate sleep-ms with 5
+        end repeat
+        when mode equals "abandon" then give 0 end when
+        when mode equals "expire" then
+            evaluate sleep-ms with 69000
+            value expired is nil.std.process::poll_logged_detached with launch.handle
+            when expired.is-error with nothing then give 0 end when
+            give 2
+        end when
+        value cancelled is nil.std.process::cancel_logged_detached with launch.handle
+        value repeated is nil.std.process::cancel_logged_detached with launch.handle
+        when cancelled.is-error with nothing or repeated.is-error with nothing then give 3 end when
+        when (cancelled.unwrap with nothing) does not equal 1 or (repeated.unwrap with nothing) does not equal 0 then give 4 end when
+    end when
+    repeat forever
+        value poll-result is nil.std.process::poll_logged_detached with launch.handle
+        when poll-result.is-error with nothing then
+            say poll-result.unwrap-error with nothing
+            give 5
+        end when
+        value completion is poll-result.unwrap with nothing
+        when completion.is-some with nothing then
+            value state is completion.unwrap with nothing
+            say state.running
+            say state.exit-code
+            say state.signal
+            say state.cancelled
+            value polled-again is nil.std.process::poll_logged_detached with launch.handle
+            value cancelled-after is nil.std.process::cancel_logged_detached with launch.handle
+            when polled-again.is-ok with nothing or cancelled-after.is-ok with nothing then give 6 end when
+            give 0
+        end when
+        evaluate sleep-ms with 5
+    end repeat
+    give 7
+end paragraph

@@ -108,6 +108,13 @@ not assigned architecture identifiers.
 | NIL-0208 | [Ship the Hivemind project test in the niltest archive](https://github.com/exec-software/exec-nilf-test/blob/35fb565233ccfe05afd99a5e1d9d1ea823a7e89c/docs/design/NIL-0208-package-hivemind-project-test.md) | Test runner source package |
 | NIL-0209 | [Keep VSIX contents consistent in Djinn source packages](https://github.com/exec-software/exec-nilf-vscode/blob/13c4e7c0be2c3767bcd75f51d4de0cd166ca59fe/docs/design/NIL-0209-vsix-source-packaging.md) | Editor source package and VSIX contents |
 | NIL-0210 | [Verify Djinn archives against the pinned source](NIL-0210-source-archive-coverage.md) | Per-unit packaging and first-run CI |
+| NIL-0220 | [Preserve typed values across desktop runtime calls](https://github.com/exec-software/exec-nilf-compiler/blob/96d852bfcf1761917063da294c8a0d34180618d5/docs/design/NIL-0220-desktop-runtime.md) | nilcompiler component |
+| NIL-0221 | [Inspect workspace modules without running them](https://github.com/exec-software/exec-nilf-interpreter/blob/ac6150033ccb3d4bdd4234a76683d8c38eb1f8c2/docs/design/NIL-0221-inspect-workspace-modules.md) | nilinterpreter component |
+| NIL-0222 | [Link the configured YAML library into native programs](https://github.com/exec-software/exec-nilf-linker/blob/e70f3e68d63590109767b5bfd450add106d94682/docs/design/NIL-0222-link-native-yaml-dependency.md) | nillinker component |
+| NIL-0223 | [Honor strict array bounds on DAP launch](https://github.com/exec-software/exec-nilf-debugger/blob/047ff7900c16b2e749cf8030ac7ce88e53d78d0b/docs/design/NIL-0223-honor-strict-bounds-on-dap-launch.md) | nildebugger component |
+| NIL-0224 | [Bounded desktop operations in the standard library](https://github.com/exec-software/exec-nilf-std/blob/47ac224359fa2e9e5c3ac89779c9483549534fc8/docs/design/NIL-0224-desktop-library.md) | nilstd component |
+| NIL-0225 | [Guarded project and standalone builds](https://github.com/exec-software/exec-nilf-build/blob/d8f274bc2f6486a8286fe09cc3091187e85eb774/docs/design/NIL-0225-guarded-project-builds.md) | nilbuild component |
+| NIL-0226 | [Build a consistent Linux desktop SDK](NIL-0226-desktop-sdk.md) | Runtime, source packages and application verification |
 
 ## Retained Ny feature references
 
