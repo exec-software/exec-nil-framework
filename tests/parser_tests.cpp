@@ -17,6 +17,7 @@
 #include <map>
 #include <sstream>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -102,6 +103,51 @@ void test_leading_method_annotations() {
         diagnosed = true;
     check(invalid.has_errors() && diagnosed,
           "nonmethod class annotations must be rejected rather than silently discarded");
+  }
+}
+
+void test_import_selectors_and_visibility() {
+  using visibility = ny::visibility_kind;
+  const auto visible = visibility::visibility_public;
+  const auto local = visibility::visibility_private;
+  const auto verify = [&](const std::string &source, const std::string &path,
+                          visibility expected, bool glob,
+                          const std::vector<std::string> &names = {}) {
+    ny::parser parser("module client.api\n" + source + "\n");
+    const auto program = parser.parse_program();
+    const auto decl = program && program->declarations.size() == 2
+        ? std::dynamic_pointer_cast<ny::ast_import_decl>(program->declarations[1])
+        : nullptr;
+    check(!parser.has_errors() && decl && decl->module_path == path &&
+              decl->get_visibility() == expected && decl->is_public() == (expected == visible) &&
+              decl->is_glob == glob && decl->names == names,
+          "preserve module, selector and visibility for " + source);
+    for (const auto &name : names) {
+      const auto *symbol = parser.symbols().lookup(name);
+      check(symbol && symbol->defining_node == decl.get() && symbol->visibility == expected &&
+                symbol->module == "client::api", "preserve binding " + name + " in " + source);
+    }
+  };
+  verify("pub use lib.tools.{foo, Alias}", "lib::tools", visible, false, {"foo", "Alias"});
+  verify("pub use lib::tools::{foo, Alias};", "lib::tools", visible, false, {"foo", "Alias"});
+  verify("use lib::{foo}", "lib", local, false, {"foo"});
+  verify("pub use lib", "lib", visible, true);
+  verify("pub use ::lib::*", "lib", visible, true);
+  verify("use ny.lang.core", "nil::std::core", local, true);
+  verify("using namespace lib.tools", "lib::tools", local, true);
+  verify("using namespace .::local", "client::api::local", local, true);
+  verify("pub import lib.{foo}", "lib", visible, false, {"foo"});
+  verify("pub(crate) import lib.*", "lib", visibility::visibility_crate, true);
+  verify("import lib.tools", "lib::tools", local, false);
+
+  for (const auto &source : {"pub use lib.{}", "pub use lib::{foo,}", "use lib::{,foo}",
+                             "use lib.{foo foo}", "pub use lib.{foo,foo}", "use lib::{foo",
+                             "pub use lib.{foo,*}", "use lib.{foo}::*", "use lib.*.{foo}",
+                             "pub use lib {foo}", "pub use lib::", "pub import lib.{}"}) {
+    ny::parser parser(source);
+    const auto program = parser.parse_program();
+    check(parser.has_errors() && program && program->declarations.empty(),
+          std::string("reject malformed selector without importing anything: ") + source);
   }
 }
 
@@ -917,6 +963,7 @@ void test_matrix_lexical_name_scopes() {
 
 int main() {
   test_leading_method_annotations();
+  test_import_selectors_and_visibility();
   test_matrix_generic_parameter_separators();
   test_matrix_lexical_name_scopes();
   test_variable_visibility_and_source_lines();

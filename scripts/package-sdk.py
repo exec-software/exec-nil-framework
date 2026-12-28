@@ -64,6 +64,31 @@ def executable_name(name: str) -> str:
     return name + (".exe" if os.name == "nt" else "")
 
 
+def compiler_host(compiler: Path) -> dict[str, str]:
+    """Record the staged compiler's running slice using nil.sdk.v1 host names."""
+    result = subprocess.run(
+        [str(compiler.absolute()), "--print-target"], cwd=compiler.parent,
+        stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8",
+        check=True, timeout=15,
+    )
+    # Text mode normalizes CRLF. Accept only one canonical target, with or
+    # without its final newline. Do not guess from the packaging interpreter.
+    report = result.stdout[:-1] if result.stdout.endswith("\n") else result.stdout
+    target, _, arch = report.partition("/")
+    system = {"linux": "Linux", "windows": "Windows", "macos": "Darwin",
+              "freebsd": "FreeBSD", "openbsd": "OpenBSD", "netbsd": "NetBSD",
+              "android": "Android"}.get(target)
+    if not system or arch not in {"x86_64", "arm64", "arm", "x86", "riscv64", "riscv32",
+                                  "ppc64", "ppc64le", "s390x", "loongarch64"}:
+        raise ValueError("malformed or unsupported nilcompiler --print-target report: " + repr(report[:100]))
+    machine = {("Linux", "arm64"): "aarch64", ("Windows", "x86_64"): "AMD64",
+               ("Windows", "arm64"): "ARM64"}.get((system, arch), arch)
+    packaging_system = platform.system()
+    if system != packaging_system:
+        raise ValueError(f"staged compiler platform {system} does not match packaging system {packaging_system}")
+    return {"system": system, "machine": machine}
+
+
 def sha256(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as stream:
@@ -451,6 +476,7 @@ def main() -> int:
     docs = stage_dir / "docs"
     compiler = stage_dir / executable_name("nilcompiler")
     try:
+        host = compiler_host(compiler)
         qualification = collect_qualification(
             repo_root, stage_dir, runtime_source, revision, args.qualification,
             args.build_evidence, args.ctest_report, include_capabilities=True, shared_runtime=shared_source)
@@ -500,10 +526,7 @@ def main() -> int:
             "revision": revision,
             "worktree_dirty": dirty,
         },
-        "host": {
-            "system": platform.system(),
-            "machine": platform.machine(),
-        },
+        "host": host,
         "build": {
             "type": args.build_type,
             "llvm": "ON" if qualification["native_backend_available"] else "OFF",

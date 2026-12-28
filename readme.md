@@ -170,8 +170,21 @@ are enabled by default. The [feature switches](docs/tools/index.md#language-feat
 let you select them independently in `nilcompiler`, `nilbuild` and `niltest`.
 Disabling proofs rejects code with proof contracts.
 
+Use `nilcompiler --print-target` to see which platform and CPU a build uses.
+Ny and Matrix share [conditional source selection](docs/language-reference/annotations.md#conditional-source-selection).
+For example, `nilcompiler --analyze --cfg-target=macos/arm64 main.ny`
+checks the Apple Silicon branch from another host. See the
+[tool guide](docs/tools/index.md#source-targets) for feature flags and output limits.
+
 ## Language and library behavior
 
+- A [bundled program](docs/design/NIL-0051-bundle-entry.md) needs exactly one
+  zero-argument `main`. Use `--analyze` to check a library page or
+  `--no-bundle` to emit loose NIL.
+- Matrix [record constructors](docs/design/NIL-0050-matrix-constructor-lookup.md)
+  resolve types independently of local values. In both languages,
+  [`split_n("abc", "", 2)`](docs/design/NIL-0052-bounded-text-splitting.md)
+  returns `"a"` and `"bc"`.
 - The Matrix editor resolves names and completion suggestions in the current
   lexical scope. [Definite assignment](docs/language-reference/statements.md#definite-assignment)
   checks for reads before initialization.

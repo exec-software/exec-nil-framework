@@ -24,29 +24,28 @@ are first-party packages rather than standard-library modules and live in
 
 ## Current status
 
-The active tree contains 84 sources (72 Ny and 12 Matrix) organized into 19
+The active tree contains 97 sources (82 Ny and 15 Matrix) organized into 22
 logical SDK modules:
-`prelude` plus `nil.std.core`, `collections`, `datetime`, `db`, `diagnostics`,
-`io`, `markup`, `math`, `net`, `nildata`, `nilmarkup`, `reflection`, `runtime`, `security`, `system`, `testing`, `text`,
+`prelude` plus `nil.std.core`, `collections`, `datetime`, `db`, `diagnostics`, `game`,
+`io`, `markup`, `math`, `net`, `nildata`, `nilmarkup`, `reflection`, `runtime`, `security`, `system`, `system.process`, `testing`, `text`,
 `threading`, and `ui`. The SDK packaging gate compiles every logical module with normal
 type checking, emits a NIL library (v2, or v4 when carrying classes), and fails
 atomically rather than publishing a partial set. Matrix sources retain their
 extensions in installed `nilstd` and embedded NIL interfaces, allowing both
-frontends to contribute to the same logical module. The aggregate `prelude`
-has strict compile/package coverage; the old bypassed per-file screen and
-prelude failure are superseded.
+frontends to contribute to the same logical module. The opt-in `prelude`
+re-exports the public names in `nil.std.core`. Use `import prelude` in Ny or
+`read prelude` in Matrix. Direct module imports continue to work.
 
 That is compile/package evidence, not blanket runtime certification. Focused
 fixtures exercise selected surfaces from every active `nil.std` family with
-exact output through textual and binary NIL in `nilinterpreter`. The `prelude`
-itself has aggregate compile/package coverage rather than a standalone behavior
-oracle. The standard library as a whole has no package-wide native-route
+exact output through textual and binary NIL in `nilinterpreter`. The [public export contract](../tests/tools/public_exports_contract.py)
+checks the prelude from separate Ny and Matrix consumers. The standard library as a whole has no package-wide native-route
 certification; the narrower native slices with direct evidence are identified
 below.
 
 | Area | Files | Status |
 | --- | ---: | --- |
-| `src/` | 72 Ny files, 12 Matrix files | Nineteen logical SDK modules. Matrix contributes checked arrays/text spans, sorting, reflection values, vector helpers, random generators, testing helpers and the desktop UI library, consumed from both frontends. |
+| `src/` | 82 Ny files, 15 Matrix files | Twenty-two logical SDK modules. Matrix contributes checked arrays/text spans, sorting, reflection values, vector helpers, random generators, testing helpers and the desktop UI library, consumed from both frontends. |
 | `experimental/` | 65 Ny files | Design sources excluded from `nilstd`/`nillib` because language semantics, executable providers, or behavioral evidence are incomplete. |
 | `tests/` | 8 Ny files | Preserved design-era tests; these are still separate from the registered route fixtures under the repository-level `tests/` tree. |
 | `native/` | 14 C/C++ files | Preserved platform/provider shims; source presence alone is neither a build, shipment, nor native-support claim. |

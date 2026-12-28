@@ -77,7 +77,7 @@ end fn
 fn kdf_hex_encode(data: array<u8>) -> text
     let mut out = ""
     let mut i: i32 = 0
-    let len = length(data)
+    let len = nil::std::collections::length(data)
     while i < len do
         let b = get_u8(data, i) as i32
         out = out + KDF_HEX_ALPHABET.substring(b / 16, 1)
@@ -91,7 +91,7 @@ end fn
 
 # XOR two equal-length byte arrays, returning a new array.
 fn kdf_xor(a: array<u8>, b: array<u8>) -> array<u8>
-    let len = length(a)
+    let len = nil::std::collections::length(a)
     let mut out = new_u8(len, 0 as u8)
     let mut i: i32 = 0
     while i < len do
@@ -103,8 +103,8 @@ end fn
 
 # Concatenate two byte arrays.
 fn kdf_concat(a: array<u8>, b: array<u8>) -> array<u8>
-    let la = length(a)
-    let lb = length(b)
+    let la = nil::std::collections::length(a)
+    let lb = nil::std::collections::length(b)
     let mut out = new_u8(la + lb, 0 as u8)
     let mut i: i32 = 0
     while i < la do
@@ -132,7 +132,7 @@ end fn
 # left-pad with zeros to exactly the block size.  Returns the padded key bytes.
 fn kdf_hmac_pad_key(key: array<u8>) -> array<u8>
     let mut k = key
-    if length(k) > KDF_SHA256_BLOCK then
+    if nil::std::collections::length(k) > KDF_SHA256_BLOCK then
         # Hash the long key down to 32 bytes, then back to an array.
         let hashed_hex = kdf_sha256_hex_bytes(k)
         let decoded = kdf_hex_decode(hashed_hex)
@@ -141,7 +141,7 @@ fn kdf_hmac_pad_key(key: array<u8>) -> array<u8>
         end if
     end if
     let mut padded = new_u8(KDF_SHA256_BLOCK, 0 as u8)
-    let kl = length(k)
+    let kl = nil::std::collections::length(k)
     let mut i: i32 = 0
     while i < kl do
         set_u8(padded, i, get_u8(k, i))

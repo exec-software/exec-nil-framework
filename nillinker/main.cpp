@@ -11,6 +11,9 @@
 #include "process_runner.hpp"
 #include "secure_file_io.hpp"
 #include "nil_version.hpp"
+#ifdef _WIN32
+#include "windows_target.hpp"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -732,6 +735,7 @@ std::optional<fs::path> resolve_executable_path(const char *invocation) {
   return find_executable_on_path(invoked);
 }
 
+#ifdef __linux__
 std::uint16_t read_u16(const unsigned char *bytes, bool little_endian) {
   if (little_endian)
     return static_cast<std::uint16_t>(bytes[0]) |
@@ -739,6 +743,7 @@ std::uint16_t read_u16(const unsigned char *bytes, bool little_endian) {
   return (static_cast<std::uint16_t>(bytes[0]) << 8U) |
          static_cast<std::uint16_t>(bytes[1]);
 }
+#endif
 
 #ifdef __APPLE__
 std::uint32_t read_u32(const unsigned char *bytes, bool little_endian) {
@@ -851,23 +856,21 @@ bool validate_host_object(const std::vector<char> &bytes, const fs::path &path,
     return false;
   }
 #elif defined(_WIN32)
-  if (bytes_read < 20) {
+  switch (ny::check_coff_header(header.data(), bytes_read, ny::windows_compiler_target)) {
+  case ny::coff_status::short_header:
     error_message = "input is too short to be a COFF host object: " +
                     display_path(path);
     return false;
-  }
-  const std::uint16_t machine = read_u16(header.data(), true);
-  const std::uint16_t sections = read_u16(header.data() + 2, true);
-  const std::uint16_t optional_header = read_u16(header.data() + 16, true);
-  const bool known_machine = machine == 0x014cU || machine == 0x8664U ||
-                             machine == 0xaa64U || machine == 0x01c0U ||
-                             machine == 0x01c4U;
-  const bool big_object = machine == 0 && sections == 0xffffU;
-  if ((!known_machine || sections == 0 || optional_header != 0) &&
-      !big_object) {
+  case ny::coff_status::invalid:
     error_message =
         "input is not a relocatable COFF object: " + display_path(path);
     return false;
+  case ny::coff_status::wrong_machine:
+    error_message = "COFF object architecture does not match this nillinker: " +
+                    display_path(path);
+    return false;
+  case ny::coff_status::valid:
+    break;
   }
 #else
   if (bytes_read <= 0) {

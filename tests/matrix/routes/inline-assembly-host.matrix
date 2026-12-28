@@ -1,0 +1,8 @@
+!!! Select the compiler's running architecture, including under translation.
+@if cfg(arch = "arm64")
+@include "inline-assembly-called-aarch64.matrix"
+@elif cfg(arch = "x86_64")
+@include "inline-assembly-called.matrix"
+@else
+@error No inline assembly route fixture for this CPU
+@endif

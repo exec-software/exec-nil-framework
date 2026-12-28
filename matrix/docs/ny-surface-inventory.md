@@ -511,13 +511,15 @@ catchable fault.
 
 | Ny | Matrix | Route state |
 | --- | --- | --- |
-| `module math.utils` | `area math.utils` | executed |
-| `package my.app` | `bundle my.app` | executed |
-| `import ny.lang.io.file` | `link ny.lang.io.file` | executed |
-| `import math.utils.{add, subtract}` | `link add, subtract from math.utils` | executed |
-| `import math.utils as mu` / `namespace mu = ...` | `link math.utils as mu` | executed |
-| `use math.utils` | `link everything from math.utils` | executed |
-| `pub use other.{A, B}` re-export | `share A, B from other` | executed |
+| `module math.utils` | `book math.utils` | executed |
+| `package my.app` | `library my.app` | executed |
+| `import ny.lang.io.file` | `read ny.lang.io.file` | executed |
+| `import math.utils.{add, subtract}` | `read add, subtract from math.utils` | executed |
+| `import math.utils` / `namespace mu = math.utils` | `read math.utils as mu` | executed |
+| `use math.utils` | `read everything from math.utils` | executed |
+| `pub use other.{A, B}` re-export | `cite A, B from other` | executed |
+| `pub use other` | `cite everything from other` | executed |
+| `pub type Packet<T> = Parcel<T>` | `public Packet of type T means Parcel of T` | executed |
 | `pub` | `public` | executed |
 | (none) | (none) — private to the area | executed |
 | `pub(crate)` | **no spelling** | parsed only; no release guarantee |

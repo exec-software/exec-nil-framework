@@ -11,6 +11,9 @@ and explicit about evidence, uncertainty, and implementation status.
 
 ## Contents
 
+- [Source targets, inferred variants and imports](2026-12-27-portable-compiler.md)
+  records the regression cases, fixes and remaining portability boundaries.
+
 - [Rattle and NIL](2026-12-21-rattle-and-nil.md) — which verification and
   language features transfer to both front ends, the first implementation
   and the limits of the current guarantees.

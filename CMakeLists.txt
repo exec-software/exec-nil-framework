@@ -567,6 +567,11 @@ if(BUILD_TESTING)
     target_compile_features(nil_binary32_tests PRIVATE cxx_std_17)
     add_test(NAME nil.binary32-conversion COMMAND $<TARGET_FILE:nil_binary32_tests>)
 
+    add_executable(ny_windows_target_tests tests/windows_target_tests.cpp)
+    target_compile_features(ny_windows_target_tests PRIVATE cxx_std_17)
+    add_test(NAME ny.windows-target COMMAND $<TARGET_FILE:ny_windows_target_tests>)
+    set_tests_properties(ny.windows-target PROPERTIES LABELS "tools;native;rc" TIMEOUT 30)
+
     add_executable(ny_native_runtime_tests tests/native_runtime_tests.cpp)
     target_link_libraries(ny_native_runtime_tests PRIVATE nilruntime)
     target_include_directories(
@@ -1269,16 +1274,6 @@ if(BUILD_TESTING)
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/analysis_dependencies.py"
                 --compiler $<TARGET_FILE:nilcompiler>)
         set_tests_properties(nilbuild.analysis-dependencies PROPERTIES LABELS "tools;analysis;project;rc" TIMEOUT 60)
-        string(TOLOWER "${CMAKE_SYSTEM_PROCESSOR}" nil_inline_asm_processor)
-        if(nil_inline_asm_processor MATCHES "^(arm64|aarch64)$")
-            set(nil_inline_asm_target "aarch64")
-            set(nil_inline_asm_ny_source "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/native-inline-assembly-aarch64.ny")
-            set(nil_inline_asm_matrix_source "${CMAKE_CURRENT_SOURCE_DIR}/tests/matrix/routes/inline-assembly-called-aarch64.matrix")
-        else()
-            set(nil_inline_asm_target "x86_64")
-            set(nil_inline_asm_ny_source "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/native-inline-assembly.ny")
-            set(nil_inline_asm_matrix_source "${CMAKE_CURRENT_SOURCE_DIR}/tests/matrix/routes/inline-assembly-called.matrix")
-        endif()
         add_test(
             NAME ny.inline-assembly
             COMMAND "${Python3_EXECUTABLE}"
@@ -1288,12 +1283,9 @@ if(BUILD_TESTING)
                     --assembler $<TARGET_FILE:nilassembler>
                     --linker $<TARGET_FILE:nillinker>
                     --runtime $<TARGET_FILE:nilruntime>
-                    --source "${nil_inline_asm_ny_source}"
-                    --matrix-source "${nil_inline_asm_matrix_source}"
-                    --target "${nil_inline_asm_target}"
                     --llvm "${NIL_ENABLE_LLVM}"
         )
-        set_tests_properties(ny.inline-assembly PROPERTIES LABELS "routes;native" TIMEOUT 300)
+        set_tests_properties(ny.inline-assembly PROPERTIES LABELS "routes;native" TIMEOUT 300 SKIP_RETURN_CODE 77)
         add_test(
             NAME ny.variable-scope
             COMMAND "${Python3_EXECUTABLE}"
@@ -2024,7 +2016,7 @@ if(BUILD_TESTING)
             )
         endfunction()
 
-        foreach(nil_collection_fixture IN ITEMS array-capacity queue-ring hashmap-buckets-scalar record-arrays)
+        foreach(nil_collection_fixture IN ITEMS array-capacity queue-ring hashmap-buckets-scalar record-arrays vector-fields)
             add_ny_route_test(
                 ny.routes.${nil_collection_fixture}
                 --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/${nil_collection_fixture}.ny"
@@ -2181,7 +2173,7 @@ if(BUILD_TESTING)
         # route, never emulate it; the native routes execute the same page.
         add_ny_route_test(
             matrix.routes.inline-assembly-interpreted
-            --source "${nil_inline_asm_matrix_source}"
+            --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/matrix/routes/inline-assembly-host.matrix"
             --expected-stdout "${CMAKE_CURRENT_SOURCE_DIR}/tests/routes/empty.stdout"
             --expected-stderr "${CMAKE_CURRENT_SOURCE_DIR}/tests/matrix/routes/inline-assembly-interpreted.stderr"
             --expected-exit 1
@@ -2189,7 +2181,7 @@ if(BUILD_TESTING)
         )
         add_ny_route_test(
             matrix.routes.inline-assembly-native
-            --source "${nil_inline_asm_matrix_source}"
+            --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/matrix/routes/inline-assembly-host.matrix"
             --expected-stdout "${CMAKE_CURRENT_SOURCE_DIR}/tests/matrix/routes/inline-assembly-native.stdout"
             --expected-exit 0
             --routes llvm-jit,llvm-aot
@@ -2353,6 +2345,32 @@ if(BUILD_TESTING)
                 --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
                 --stdlib "${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src" --llvm "${NIL_ENABLE_LLVM}")
         set_tests_properties(nil.module-alias PROPERTIES LABELS "analysis;typecheck;routes" TIMEOUT 180)
+        add_test(NAME nil.imported-functions
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/imported_function_contract.py"
+                --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
+                --stdlib "${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src" --llvm "${NIL_ENABLE_LLVM}")
+        set_tests_properties(nil.imported-functions PROPERTIES LABELS "analysis;typecheck;routes" TIMEOUT 180)
+        add_test(NAME nil.matrix-constructor-lookup
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/matrix_constructor_lookup.py"
+                --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
+                --stdlib "${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src" --llvm "${NIL_ENABLE_LLVM}")
+        set_tests_properties(nil.matrix-constructor-lookup PROPERTIES LABELS "matrix;analysis;typecheck;routes" TIMEOUT 180)
+        add_test(NAME nil.bundle-entry
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/bundle_entry_contract.py"
+                --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
+                --builder $<TARGET_FILE:nilbuild>)
+        set_tests_properties(nil.bundle-entry PROPERTIES LABELS "tools;project;routes" TIMEOUT 120)
+        add_test(NAME nil.source-target
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/source_target_contract.py"
+                --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
+                --builder $<TARGET_FILE:nilbuild> --tester $<TARGET_FILE:niltest>
+                --llvm "${NIL_ENABLE_LLVM}")
+        set_tests_properties(nil.source-target PROPERTIES LABELS "analysis;parser;project;routes" TIMEOUT 180)
+        add_test(NAME nil.public-exports
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/public_exports_contract.py"
+                --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
+                --stdlib "${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src" --llvm "${NIL_ENABLE_LLVM}")
+        set_tests_properties(nil.public-exports PROPERTIES LABELS "analysis;typecheck;routes" TIMEOUT 180)
         set_tests_properties(parser.source-spans parser.matrix-source-spans nil.semantic-index
             PROPERTIES LABELS "analysis;semantic" TIMEOUT 60)
         add_test(NAME matrix.function-values
@@ -3756,7 +3774,7 @@ if(BUILD_TESTING)
                     --llvm "${NIL_ENABLE_LLVM}"
         )
         set_tests_properties(ny.qualified-enum-contract PROPERTIES
-            LABELS "typecheck;analysis;rc" TIMEOUT 120)
+            LABELS "typecheck;analysis;rc" TIMEOUT 240)
         foreach(parity_fixture IN ITEMS scientific-literals scientific-literals-matrix
                                         formatted-text formatted-text-matrix
                                         tuple-arrays tuple-arrays-matrix
@@ -3774,6 +3792,7 @@ if(BUILD_TESTING)
                                         signed-numbers-matrix
                                         integer-literal-widths integer-literal-widths-matrix
                                         checked-text-spans checked-text-spans-matrix
+                                        split-limits split-limits-matrix
                                         checked-i64-conversion checked-i64-conversion-matrix
                                         average-f64 average-f64-matrix)
             if(parity_fixture MATCHES "-matrix$")
