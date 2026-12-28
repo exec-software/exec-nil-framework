@@ -82,6 +82,34 @@ host_program = (
 # Distinct from every other exit above.
 wrong_text_exit = 71
 
+# Distinct from every other exit, so a wrong answer names itself.
+wrong_bytes_exit = 61
+null_buffer_exit = 62
+wrong_length_exit = 63
+
+# A buffer the program owns, filled byte by byte and handed to a host routine
+# as a typed pointer (NIL-0040). The bytes are the Mach-O magic, which is what
+# first needed this: a foreign-image reader cannot be written in Ny if it
+# cannot give a host routine a byte buffer.
+pointer_symbol = 'anomalous_probe_take_bytes'
+pointer_bytes = (0xfe, 0xed, 0xfa, 0xcf)
+pointer_program = (
+    'module pointer_probe\n\n'
+    '@interop("host")\n'
+    f'fn {pointer_symbol}(data: ptr<u8>, length: i64) -> i64\n'
+    'end fn\n\n'
+    'fn main() -> i64\n'
+    f'    let buffer = allocate<u8>({len(pointer_bytes)})\n'
+    + ''.join(
+        f'    buffer[{index}] = {value}\n'
+        for index, value in enumerate(pointer_bytes)
+    )
+    + f'    let answer: i64 = {pointer_symbol}(buffer, {len(pointer_bytes)})\n'
+    '    deallocate(buffer)\n'
+    '    return answer\n'
+    'end fn\n'
+)
+
 concat_program = (
     'fn main() -> i64 {\n'
     '    let a: text = "left";\n'
@@ -223,6 +251,38 @@ extern "C" long {host_symbol}(const char *message) {{
 }}
 
 extern "C" [[noreturn]] void _start() {{
+  leave(__ny_entry());
+}}
+"""
+
+
+# The host receives a pointer into the program's own buffer and reads it. The
+# region is installed here because the allocation comes out of it, so a run
+# without one would starve rather than test the boundary. Returning the count
+# means Ny's exit status is evidence the bytes arrived, not just the pointer.
+pointer_driver_source = f"""
+extern "C" int __ny_entry();
+extern "C" void nyrt_heap_init(void *base, unsigned long long size);
+
+static unsigned char arena[4096];
+
+[[noreturn]] static void leave(long code) {{
+  asm volatile("syscall" :: "a"(60L), "D"(code) : "rcx", "r11", "memory");
+  __builtin_unreachable();
+}}
+
+extern "C" long {pointer_symbol}(const unsigned char *data, long length) {{
+  static const unsigned char expected[] = {{0xfe, 0xed, 0xfa, 0xcf}};
+  if (data == nullptr) leave({null_buffer_exit});
+  if (length != 4) leave({wrong_length_exit});
+  for (long index = 0; index < length; ++index) {{
+    if (data[index] != expected[index]) leave({wrong_bytes_exit});
+  }}
+  return length;
+}}
+
+extern "C" [[noreturn]] void _start() {{
+  nyrt_heap_init(arena, sizeof arena);
   leave(__ny_entry());
 }}
 """
@@ -432,6 +492,29 @@ def main() -> int:
         assert result.returncode == len(host_message), (
             'Ny must return what the host symbol returned; expected '
             f'{len(host_message)}, got {result.returncode}')
+        checks += 1
+
+        # A typed pointer as a host argument (NIL-0040). The program allocates
+        # a buffer out of the host's own region, fills it, and hands the host
+        # the address; the host reads every byte back. Before this the native
+        # lowering refused the operand outright, so a Ny program could not give
+        # a host routine bytes at all.
+        buffers = build(args.compiler, args.assembler, args.archive, args.cxx,
+                        root, 'pointer', pointer_driver_source,
+                        program_source=pointer_program)
+        checks += 1
+        result = run([buffers], timeout=60)
+        assert result.returncode != null_buffer_exit, (
+            'the host symbol must receive a real address, not null')
+        assert result.returncode != wrong_length_exit, (
+            'the host symbol must receive the length Ny passed beside the '
+            'pointer')
+        assert result.returncode != wrong_bytes_exit, (
+            'the host symbol must read back exactly the bytes Ny wrote into '
+            'its own buffer')
+        assert result.returncode == len(pointer_bytes), (
+            'Ny must return what the host symbol returned; expected '
+            f'{len(pointer_bytes)}, got {result.returncode}')
         checks += 1
 
     print(f'Freestanding runtime: {checks} checks passed')

@@ -145,12 +145,12 @@ def check_design_records(root: Path) -> List[str]:
     # Limit this to the index and architecture records: prose elsewhere also
     # contains deliberately illustrative paths and generated-output links.
     for path, text in [(index, index_text)] + records:
-        # Inline code is quoted, not linked. A design record that documents a
-        # notation has to be able to write `![alt](src)` without this reading
-        # `src` as a path it should be able to open -- which is exactly what
-        # NIL-0037 does when it says what Markdown's image syntax cannot
-        # express. Strip code spans first, so only real links are checked.
-        prose = re.sub(r"`+[^`]*`+", "", text)
+        # A record that documents a markup syntax quotes it. NIL-0037 shows
+        # Markdown's image construct as `![alt](src)`, and `src` is a
+        # placeholder, not a path this repository should contain. Strip code
+        # spans and fences first so only prose links are resolved.
+        prose = re.sub(r"^```.*?^```", "", text, flags=re.MULTILINE | re.DOTALL)
+        prose = re.sub(r"`[^`\n]*`", "", prose)
         for target in re.findall(r"\]\(([^)]+)\)", prose):
             target = target.split("#", 1)[0]
             if not target or ":" in target:
@@ -279,6 +279,15 @@ def main() -> int:
         r"\bNY" + r"[DGL]-[0-9]+\b|\bA" + r"DR[ -]+[0-9]+\b"
     )
     retired_decision_path = re.compile(r"decisions/0[0-9]{3}-")
+    # A unit that cites another project's decision records keeps that
+    # project's spelling. This follows the Djinn standards profile, where a
+    # rule states both what it appliesTo and its exemptions, each with a
+    # reason: an exemption is declared and justified here rather than implied
+    # by weakening the rule for everybody. The retired-path rule below stays
+    # enforced, because it describes this repository's own former layout.
+    retired_design_id_exemptions = {
+        "goblin": "cites exec-anomalous ADR records, where ADR is current",
+    }
     for relative, path in iter_repository_files(root):
         relative_text = relative.as_posix().lower()
         for fragment, description in forbidden_text.items():
@@ -292,8 +301,14 @@ def main() -> int:
         if relative.as_posix() == "docs/design/README.md":
             # The dated crosswalk is the only intentional historical spelling.
             design_text = text.split("## Identifier migration", 1)[0]
+        posix = relative.as_posix()
+        foreign_records = any(
+            posix == unit or posix.startswith(unit + "/")
+            for unit in retired_design_id_exemptions
+        )
         for line_number, line in enumerate(design_text.splitlines(), start=1):
-            if retired_design_id.search(line) or retired_decision_path.search(line):
+            if (not foreign_records and retired_design_id.search(line)) or \
+                    retired_decision_path.search(line):
                 violations.append(
                     f"{relative}:{line_number}: use a scoped NIL-, NY-, or MAT- design reference"
                 )

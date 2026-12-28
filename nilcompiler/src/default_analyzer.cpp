@@ -19,10 +19,11 @@ constexpr std::array<rule, 4> rules{{
 
 class analyzer {
   analysis_session &session;
+  std::string declaration_path;
   std::unordered_set<const ast_expr *> visited_expressions;
 
   void report(const char *code, const char *message, const ast_stmt &statement) {
-    session.add(code, "warning", message, session.primary_path, statement.line);
+    session.add(code, "warning", message, declaration_path, statement.line);
   }
 
   void declaration(const ast_decl &decl) {
@@ -250,7 +251,10 @@ class analyzer {
 public:
   explicit analyzer(analysis_session &value) : session(value) {}
   void run(const ast_program &program) {
-    for (const auto &decl : program.declarations) if (decl) declaration(*decl);
+    for (const auto &decl : program.declarations) if (decl) {
+      declaration_path = decl->source_file.empty() ? session.primary_path : decl->source_file;
+      declaration(*decl);
+    }
   }
 };
 } // namespace

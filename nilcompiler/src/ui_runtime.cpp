@@ -1376,6 +1376,59 @@ Result Context::activate(std::int64_t handle) {
   if (!api().gtk_widget_is_sensitive(node->object)) return failure("cannot activate an insensitive widget or a child of an insensitive container");
   return api().gtk_widget_activate(node->object) ? success() : failure("GTK could not activate the widget");
 }
+#ifdef __linux__
+bool Context::live_pump() {
+  if (!impl_ || impl_->nodes.empty() || !impl_->check()) return false;
+  // Paint and deliver native signals without consuming the application's
+  // queued events. The VM can be stopped at a frame boundary indefinitely.
+  for (unsigned n = 0; n < 64 && api().g_main_context_iteration(nullptr, 0); ++n) {}
+  return true;
+}
+
+Result Context::live_handles(std::int64_t after, std::vector<std::int64_t> &ids) {
+  if (!impl_) return failure("context allocation failed");
+  if (auto result = impl_->check(); !result) return result;
+  auto it = impl_->nodes.upper_bound(after);
+  for (; it != impl_->nodes.end() && ids.size() < 32; ++it) ids.push_back(it->first);
+  return success(it != impl_->nodes.end());
+}
+
+Result Context::live_input(std::int64_t handle, const std::string &action,
+                           const std::string &text, std::int64_t number) {
+  if (!impl_) return failure("context allocation failed");
+  if (auto result = impl_->check(); !result) return result;
+  auto *node = impl_->find(handle);
+  if (!node) return Impl::bad_handle();
+  for (const auto &[id, dialog] : impl_->dialogs)
+    if (dialog.window == node->window) return failure("window is blocked by a dialog");
+  const auto visible = read_number(menu_entry(node->kind) ? node->window : handle, "effective_visible");
+  if (!visible || !visible.number) return failure("widget is hidden");
+  const auto enabled = read_number(handle, "effective_sensitive");
+  if (!enabled || !enabled.number) return failure("widget is disabled");
+  if (action == "click") return activate(handle);
+  if (action == "focus") return set_number(handle, "focus", 1);
+  if (action == "select" && has_items(node->kind)) {
+    if (number == Impl::selected(*node)) return success();
+    if (auto result = set_number(handle, "selected", number); !result) return result;
+    impl_->enqueue(handle, 5);
+  } else if (action == "slide" && node->kind == Kind::slider) {
+    if (number < node->range.minimum || number > node->range.maximum)
+      return failure("value outside the slider range");
+    api().gtk_range_set_value(reinterpret_cast<GtkRange *>(node->object), static_cast<double>(number));
+  } else if ((action == "fill" || action == "type") &&
+             (text_entry(node->kind) || node->kind == Kind::text_area)) {
+    auto previous = read_text(handle);
+    if (!previous) return previous;
+    auto contents = action == "type" ? previous.text + text : text;
+    if (contents == previous.text) return success();
+    if (auto result = set_text(handle, contents); !result) return result;
+    // Ordinary setters suppress signals. One user edit delivers one complete
+    // changed value, without the transient empty GTK replacement event.
+    impl_->enqueue(handle, 2);
+  } else return failure("input action does not match widget kind");
+  return success();
+}
+#endif
 Result Context::poll(std::int64_t window) {
   if (!impl_) return failure("context allocation failed");
   if (auto result = impl_->check(); !result) return result;

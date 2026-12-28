@@ -1,0 +1,267 @@
+#!/usr/bin/env python3
+"""Check frame attribution across reruns, hot reload, rejection and recovery."""
+
+import argparse
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT), str(ROOT / "scripts")]
+from hive import LiveBuffer, LiveError
+from hive.profile import _Frame, _Sources, call_targets, compare, rank, read, save, summary
+from hive_sdk import write_hive_zip
+from live import cooperative
+from live_rerun import raises
+from profile_nodes import check_call_diff, check_calls, check_counts_only, guarded_calls, pure, typed
+
+
+TIMEOUT = 20
+
+
+def transport():
+    # Old VMs and old readers use the same seven-element rows. A partial
+    # extension on a newer connection must never synthesize zero calls.
+    identity = dict(pid=123, generation=1, run=1)
+    chunk = dict(identity, event="profile_chunk", file="", rows=[[0, 100, 2, 0, 0, 0, 0]])
+    end = dict(identity, event="profile_end", untimed_instructions=0, truncated=False)
+
+    def decode(first, last):
+        frame = _Frame(_Sources(Path("demo.hvb"), None, None, None), identity)
+        frame.consume(first)
+        frame.consume(last)
+        return frame.finish(identity)
+
+    old = decode(chunk, end)
+    assert "calls" not in old["totals"] and "calls" not in old["sites"][0]
+    assert rank(old)["sort"] == "time"
+    assert rank(old, sort="instructions")["totals"]["instructions"] == 2
+    untimed = dict(chunk, rows=[[0, 0, 2, 0, 0, 0, 0]])
+    counts_end = dict(end, timing=False, untimed_instructions=2)
+    check_counts_only(old, decode(untimed, counts_end))
+    with raises(ValueError):
+        decode(chunk, counts_end)  # A counts-only frame cannot contain elapsed time.
+    with raises(ValueError):
+        decode(untimed, dict(counts_end, untimed_instructions=1))
+
+    measured = dict(chunk, calls=[1])
+    assert decode(measured, dict(end, calls=1))["totals"]["calls"] == 1
+    for first, last in [(chunk, dict(end, calls=0)), (measured, end),
+                        (measured, dict(end, calls=2))]:
+        with raises(ValueError):
+            decode(first, last)
+    for bad in (None, [], [0, 0], [-1], [True], [3]):
+        with raises(ValueError):
+            decode(dict(chunk, calls=bad), dict(end, calls=0))
+
+
+def frame(vm, receipt):
+    report = vm.profile
+    assert report["schema"] == "nil.frame-profile.v1" and not report["truncated"]
+    for key in ("pid", "generation", "run"):
+        assert report[key] == receipt[key] == getattr(vm, key)
+    assert "activity-must-stay-private" not in json.dumps(report)
+    for field in ("instructions", "calls", "ns", "allocated_bytes", "allocated_objects",
+                  "raises", "rethrows", "errors"):
+        values = [row[field] for row in report["sites"]]
+        assert all(type(n) is int and n >= 0 for n in values)
+        assert sum(values) == report["totals"][field], field
+    hot = rank(report, sort="instructions", limit=1)
+    assert hot["sites"][0]["instructions"] == max(r["instructions"] for r in report["sites"]) > 0
+    return report
+
+
+def counted_frame(vm, receipt, count):
+    report = frame(vm, receipt)
+    # Each loop trip allocates four i32s, raises, then rethrows through
+    # a typed handler. The last array is allocated once after the loop.
+    owner, = rank(report, sort="allocated", limit=1)["sites"]
+    assert (owner["function"], owner["id"], owner["op"]) == ("main", 8, "owned"), owner
+    assert (owner["allocated_objects"], owner["allocated_bytes"]) == (count, 16 * count)
+    assert report["totals"]["allocated_bytes"] == 16 * count + 8
+    assert report["totals"]["errors"] == 2 * count
+    events = {r["id"]: (r["raises"], r["rethrows"]) for r in report["sites"] if r["errors"]}
+    assert events == {12: (count, 0), 14: (0, count)}, events
+    return owner
+
+
+def comparison(sdk, before, after):
+    left, right = sdk.parent / "before.json", sdk.parent / "after.json"
+    save(left, before)
+    save(right, after)
+    with raises(FileExistsError):
+        save(left, after)
+    diff = compare(read(left), read(right), sort="allocated")
+    assert (diff["before"], diff["after"], diff["delta"]) == (56, 1048, 992)
+    owner, = diff["changes"]
+    assert (owner["id"], owner["before"], owner["after"]) == (8, 48, 1040)
+    assert compare(after, before, sort="allocated")["delta"] == -992
+    assert compare(after, after)["changes"] == []
+    assert compare(before, after, function="absent")["total"] == 0
+    faults = compare(before, after, sort="errors", limit=1)
+    assert faults["truncated"] and faults["total"] == 2 and faults["changes"][0]["id"] == 12
+    assert compare(before, after, sort="errors")["delta"] == 124
+    for invalid in ({**before, "truncated": True}, rank(before),
+                    {**before, "schema": "nil.profile.v1"},
+                    {**before, "unresolved_graphs": ["main.hvb"]},
+                    {**before, "sites": before["sites"][:-1]}):
+        with raises(ValueError):
+            compare(before, invalid)
+    with raises(ValueError):
+        compare(before, after, sort="peak")
+
+
+def normal(sdk):
+    name = "main.hvb"
+    with LiveBuffer(name, {name: pure()}, sdk=sdk, stdout=subprocess.DEVNULL) as live:
+        live.wait(timeout=TIMEOUT)
+        assert live.vm.profile is None
+
+    with LiveBuffer(name, {name: typed()}, sdk=sdk, profile=True, stdout=subprocess.DEVNULL) as live:
+        vm = live.vm
+        assert vm.profile is None
+        first = counted_frame(vm, live.wait(timeout=TIMEOUT), 3)
+        original = vm.profile
+        frozen = json.dumps(original, sort_keys=True)
+        counted_frame(vm, vm.rerun(timeout=TIMEOUT), 3)
+        repeated = vm.profile
+        assert (vm.generation, vm.run) == (1, 2)
+
+        # A wider integer shifts subsequent debug positions while preserving IDs.
+        candidate = live.source(name).edit("main", {4: 65})
+        changed = counted_frame(vm, live.push(name, candidate, timeout=TIMEOUT), 65)
+        edited = vm.profile
+        assert changed["line"] > first["line"]
+        assert (vm.generation, vm.run) == (2, 1)
+        comparison(sdk, original, vm.profile)
+        accepted = json.dumps(vm.profile, sort_keys=True)
+        with raises(LiveError):
+            live.push(name, b"\xff", timeout=TIMEOUT)
+        assert json.dumps(vm.profile, sort_keys=True) == accepted
+        restored = counted_frame(vm, live.restore(1, timeout=TIMEOUT), 3)
+        assert restored["line"] == first["line"]
+        assert (vm.pid, vm.generation, vm.run) == (original["pid"], 3, 1)
+        assert json.dumps(original, sort_keys=True) == frozen
+
+    # Compare corresponding windows. The cold VM entry can add an
+    # instruction, so a fresh frame must not be compared with a rerun.
+    with LiveBuffer(name, {name: typed()}, sdk=sdk, profile="counts", stdout=subprocess.DEVNULL) as live:
+        vm = live.vm
+        first = live.wait(timeout=TIMEOUT)
+        check_counts_only(original, vm.profile)
+        vm.rerun(timeout=TIMEOUT)
+        assert (vm.pid, vm.generation, vm.run) == (first["pid"], 1, 2)
+        check_counts_only(repeated, vm.profile)
+        candidate = live.source(name).edit("main", {4: 65})
+        live.push(name, candidate, timeout=TIMEOUT)
+        assert (vm.pid, vm.generation, vm.run) == (first["pid"], 2, 1)
+        check_counts_only(edited, vm.profile)
+        assert compare(repeated, vm.profile, sort="errors")["delta"] == 124
+        exported = summary(vm.profile)
+        assert exported["timing"] is False and exported["totals"] == vm.profile["totals"]
+        assert "pid" not in exported and "sites" not in exported
+
+
+def calls(sdk):
+    name = "calls.hvb"
+    with LiveBuffer(name, {name: guarded_calls(3)}, sdk=sdk, profile=True,
+                    stdout=subprocess.DEVNULL) as live:
+        vm = live.vm
+        # Warm runs avoid counting the VM's synthetic entry in only one frame.
+        frame(vm, live.wait(timeout=TIMEOUT))
+        before = frame(vm, vm.rerun(timeout=TIMEOUT))
+        check_calls(rank(before, sort="calls", function="main"), 3)
+        # Change only the threshold. The call still exists at node 9, but
+        # none of the five loop iterations should execute it after this edit.
+        candidate = live.source(name).edit("main", {1: 0})
+        assert candidate.node("main", 9)["target"] == "accept"
+        after = frame(vm, live.push(name, candidate, timeout=TIMEOUT))
+        assert (after["pid"], after["generation"]) == (before["pid"], before["generation"] + 1)
+        check_calls(rank(after, sort="calls", function="main"), 0)
+        check_call_diff(compare(before, after, sort="calls"))
+        # Regenerating a graph can renumber or split the same call. The
+        # target view can still answer whether the number of calls changed.
+        split = json.loads(json.dumps(before))
+        site = next(s for s in split["sites"] if s.get("target") == "accept")
+        site.update(id=101, calls=1)
+        split["sites"].append({**site, "id": 102, "calls": 2})
+        split["site_count"] += 1
+        assert call_targets(split, before=before)["targets"] == []
+        assert call_targets(after, before=split)["targets"] == [
+            {"target": "accept", "before": 3, "after": 0, "delta": -3}]
+
+        # A partial report is unusable even when the missing site is outside
+        # the selected function. Other metrics remain available.
+        partial = json.loads(json.dumps(before))
+        callee = next(s for s in partial["sites"] if s["function"] == "accept")
+        for item in (partial["totals"], callee):
+            value = item.pop("calls")
+            assert rank(partial, sort="instructions")["total"] > 0
+            with raises(ValueError):
+                rank(partial, sort="calls", function="main")
+            with raises(ValueError):
+                compare(after, partial, sort="calls")
+            item["calls"] = value
+
+
+def suspended(sdk):
+    # The owner is allocated before the first reload point. Subsequent
+    # windows retain its storage without charging another allocation.
+    name = "counter.hvb"
+    with LiveBuffer(name, {name: cooperative()}, sdk=sdk, profile=True,
+                    probe=("add", 4), stdout=subprocess.DEVNULL) as live:
+        vm = live.vm
+        first = frame(vm, live.wait(timeout=TIMEOUT))
+        assert first["totals"]["allocated_bytes"] == 4
+        assert vm.probe["values"]["3"] == 41
+        second = frame(vm, vm.rerun(timeout=TIMEOUT))
+        assert second["totals"]["allocated_bytes"] == 0
+        assert vm.probe["values"]["3"] == 42
+        third = frame(vm, live.push(name, cooperative(50), timeout=TIMEOUT))
+        assert third["totals"]["allocated_bytes"] == 0
+        assert vm.probe["values"]["3"] == 53
+        assert (vm.pid, vm.generation, vm.run) == (first["pid"], 2, 1)
+
+
+def growth(sdk):
+    program = b"""fn main() -> i32
+    let mut items: array<i32> = []
+    items.push(1)
+    items.push(2)
+    println(items[1])
+    return 0
+end fn
+"""
+    with LiveBuffer("growth.ny", {"growth.ny": program}, sdk=sdk, profile=True,
+                    stdout=subprocess.DEVNULL) as live:
+        report = frame(live.vm, live.wait(timeout=TIMEOUT))
+        for line in (3, 4):
+            site, = [r for r in report["sites"] if r["file"] == "growth.ny" and r["line"] == line]
+            assert site["id"] is None
+            assert (site["allocated_bytes"], site["allocated_objects"]) == (4, 0)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    tools = ("compiler", "assembler", "interpreter")
+    for tool in tools:
+        parser.add_argument("--" + tool, required=True, type=Path)
+    parser.add_argument("--llvm", choices=("ON", "OFF"))
+    args = parser.parse_args()
+    transport()
+    with tempfile.TemporaryDirectory(prefix="live profile ") as folder:
+        sdk = Path(folder).resolve() / "flat sdk"
+        sdk.mkdir()
+        for tool in tools:
+            (sdk / ("nil" + tool)).symlink_to(getattr(args, tool).resolve(strict=True))
+        write_hive_zip(ROOT, sdk / "hive.zip")
+        normal(sdk)
+        calls(sdk)
+        suspended(sdk)
+        growth(sdk)
+
+
+if __name__ == "__main__":
+    main()

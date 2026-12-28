@@ -37,6 +37,13 @@ if(BUILD_TESTING)
 
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     add_test(
+        NAME nilassembler.hivemind-cli
+        COMMAND
+            "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/hivemind_cli_tests.py"
+            --assembler $<TARGET_FILE:nilassembler>
+    )
+    add_test(
         NAME nilassembler.cli
         COMMAND
             "${Python3_EXECUTABLE}"

@@ -69,6 +69,8 @@ struct analysis_session {
   bool proof_requested = false;
   std::string proof_snapshot;
   void capture_proofs(const proof_record &record, const std::vector<proof_source_unit> &units);
+  // Text editor responses snapshot the complete source graph as UTF-8.
+  // Hivemind and library containers cannot participate in that contract.
   bool semantic_binary_dependencies = false;
   std::optional<semantic_index> semantics;
   std::optional<std::size_t> completion_cursor;
@@ -119,10 +121,13 @@ struct analysis_session {
   std::string companion_source() const;
   bool workspace_source_exists(const std::string &path) const;
   std::optional<std::string> read_workspace_source(const std::string &path);
+  bool is_hive_source(const std::string &path) const;
   void record_workspace_source(const std::string &path, const std::string &source);
   void record_dependency(const std::string &path, const std::string &contents);
   void record_dependency_digest(const std::string &path, const std::string &digest);
 };
+// Compare ASCII suffixes without case-folding the source path.
+std::string source_extension(const std::string &path);
 std::string analysis_source_identity(const std::string &path);
 void validate_analysis_utf8(const std::string &text);
 using compilation_entry = int (*)(int, char **, analysis_session *);

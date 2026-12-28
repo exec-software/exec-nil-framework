@@ -21,6 +21,7 @@ SCRIPT_DIRECTORY = Path(__file__).resolve().parent
 if str(SCRIPT_DIRECTORY) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIRECTORY))
 
+from hive_sdk import HIVE_ARCHIVE, write_hive_zip
 from sdk_artifact_validation import (
     is_nil_library, is_nil_v2_library, is_static_archive,
     nil_library_format, nil_library_version,
@@ -191,6 +192,8 @@ def validate_stage_input(stage_dir: Path) -> tuple[Path, Path]:
         "LICENSE",
         runtime_source.name, shared_source.name, freestanding_source.name,
     }
+    if HIVE_ARCHIVE in actual_files:
+        expected_files.add(HIVE_ARCHIVE)
     missing_files = sorted(expected_files - actual_files)
     extra_files = sorted(actual_files - expected_files)
     missing_directories = sorted(expected_directories - actual_directories)
@@ -440,6 +443,10 @@ def main() -> int:
         )
 
     runtime_source, shared_source, freestanding_source = validate_stage_input(stage_dir)
+    try:
+        write_hive_zip(repo_root, stage_dir / HIVE_ARCHIVE, check_existing=True)
+    except (OSError, ValueError) as error:
+        raise SystemExit("cannot package Hivemind: " + str(error)) from error
     nilstd = stage_dir / "nilstd"
     docs = stage_dir / "docs"
     compiler = stage_dir / executable_name("nilcompiler")
@@ -507,6 +514,7 @@ def main() -> int:
             "compiled_standard_library": "nillib",
             "standard_library_source": "nilstd",
             "documentation": "docs",
+            "hivemind": HIVE_ARCHIVE,
         },
         "tools": tools,
         "native_runtime": {

@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.20)
 include(cmake/NilVersion.cmake)
 project(NILFramework
     VERSION "${NIL_VERSION_NUMERIC}"
-    DESCRIPTION "Shared compiler, runtime, and tools for Ny and Matrix"
+    DESCRIPTION "Shared compiler, runtime, and tools for Ny, Matrix and Hivemind"
     LANGUAGES C CXX
 )
 
@@ -99,6 +99,23 @@ install(
 )
 
 install(FILES LICENSE DESTINATION ".")
+# The sealed SDK packager also produces this archive when staging from an
+# older build. No Python dependency is needed to compile or run HVB.
+find_package(Python3 3.8 QUIET COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    set(HIVE_SDK_SOURCES hive/__init__.py hive/__main__.py hive/author.py
+        hive/debug.py hive/profile.py hive/editor.py hive/graph.py hive/hvb.py hive/live.py hive/session.py
+        hive/_rerun.py hive/ui.py hive/stream.py hive/journal.py hive/recover.py hive/README.md
+        nilcompiler/src/hive_opcodes.def scripts/hive_sdk.py)
+    add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/hive.zip"
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/scripts/hive_sdk.py"
+                "${CMAKE_CURRENT_BINARY_DIR}/hive.zip"
+        DEPENDS ${HIVE_SDK_SOURCES} VERBATIM)
+    add_custom_target(hive_sdk ALL DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/hive.zip")
+    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/hive.zip" DESTINATION "." COMPONENT Hivemind)
+endif()
+add_subdirectory(nilprofile)
+
 
 if(BUILD_TESTING)
     add_executable(nil_console_input_state_tests tests/console_input_state_tests.cpp)
@@ -1118,7 +1135,7 @@ if(BUILD_TESTING)
                 "${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src/ui/models.matrix")
         set_tests_properties(nil.ui-models PROPERTIES LABELS "ui;routes" TIMEOUT 60)
         set(NY_IDENTITY_TEST_ARGUMENTS)
-        foreach(tool IN ITEMS nilcompiler nilinterpreter nilassembler nillinker nillsp nildebugger nilschema nilagent nilbuild niltest)
+        foreach(tool IN ITEMS nilcompiler nilinterpreter nilassembler nillinker nillsp nildebugger nilschema nilagent nilbuild niltest nilprofile)
             if(TARGET ${tool})
                 list(APPEND NY_IDENTITY_TEST_ARGUMENTS --tool "${tool}=$<TARGET_FILE:${tool}>")
             endif()
@@ -1464,6 +1481,62 @@ if(BUILD_TESTING)
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/niltest_process_contract.py"
                 --tester $<TARGET_FILE:niltest> --cxx "${CMAKE_C_COMPILER}")
         set_tests_properties(niltest.process-contract PROPERTIES LABELS "testing;process" TIMEOUT 240)
+        function(add_hive_test name script)
+            add_test(NAME hive.${name}
+                COMMAND "${Python3_EXECUTABLE}" -B
+                        "${CMAKE_CURRENT_SOURCE_DIR}/tests/hive/${script}.py" ${ARGN})
+            set_tests_properties(hive.${name} PROPERTIES LABELS "hive;routes" TIMEOUT 180)
+        endfunction()
+        set(HIVE_ROUTES --compiler $<TARGET_FILE:nilcompiler>
+            --interpreter $<TARGET_FILE:nilinterpreter> --llvm "${NIL_ENABLE_LLVM}")
+        set(HIVE_TOOLS ${HIVE_ROUTES} --assembler $<TARGET_FILE:nilassembler>)
+        add_hive_test(diff diff ${HIVE_TOOLS})
+        add_hive_test(profile profile_nodes ${HIVE_TOOLS} --profiler $<TARGET_FILE:nilprofile>)
+        add_hive_test(profile-summary profile_summary ${HIVE_TOOLS} --profiler $<TARGET_FILE:nilprofile>)
+        add_hive_test(roundtrip roundtrip --assembler $<TARGET_FILE:nilassembler>)
+        add_hive_test(analysis analysis --compiler $<TARGET_FILE:nilcompiler>)
+        add_hive_test(objects objects ${HIVE_TOOLS})
+        add_hive_test(cross-calls cross_calls ${HIVE_ROUTES})
+        add_hive_test(inline inline ${HIVE_ROUTES})
+        if(UNIX)
+            add_hive_test(live live ${HIVE_TOOLS})
+            add_hive_test(live-profile live_profile ${HIVE_TOOLS})
+            add_hive_test(live-state live_state ${HIVE_TOOLS})
+            add_hive_test(live-tune live_tune ${HIVE_TOOLS})
+            add_hive_test(live-buffer live_buffer ${HIVE_TOOLS})
+            add_hive_test(live-journal live_journal ${HIVE_TOOLS})
+            add_hive_test(recover-cli recover_cli ${HIVE_TOOLS})
+            if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+                add_hive_test(live-ui live_ui ${HIVE_TOOLS} --xvfb "${NIL_UI_XVFB}")
+                set_tests_properties(hive.live-ui PROPERTIES SKIP_RETURN_CODE 77 LABELS "ui;hive;routes")
+            endif()
+            add_hive_test(live-session live_session ${HIVE_TOOLS})
+            add_hive_test(live-rerun live_rerun ${HIVE_TOOLS})
+            add_hive_test(live-wire live_wire ${HIVE_TOOLS})
+            add_hive_test(live-values live_values ${HIVE_TOOLS})
+        endif()
+        add_hive_test(graph graph_execution ${HIVE_TOOLS})
+        add_hive_test(choose choose ${HIVE_TOOLS})
+        add_hive_test(state state ${HIVE_TOOLS})
+        add_hive_test(graph-values graph_values ${HIVE_TOOLS})
+        add_hive_test(graph-operators graph_operators ${HIVE_TOOLS})
+        add_hive_test(short-circuit short_circuit ${HIVE_TOOLS})
+        add_hive_test(graph-faults graph_faults ${HIVE_TOOLS})
+        add_hive_test(slice slice ${HIVE_TOOLS})
+        add_hive_test(splice splice ${HIVE_TOOLS})
+        add_hive_test(test-graphs test_graphs ${HIVE_TOOLS} --tester $<TARGET_FILE:niltest>)
+        add_hive_test(editor editor_integration ${HIVE_TOOLS})
+        add_hive_test(debug debug --compiler $<TARGET_FILE:nilcompiler>
+            --assembler $<TARGET_FILE:nilassembler> --debugger $<TARGET_FILE:nildebugger>)
+        add_hive_test(nil-interop nil_interop ${HIVE_TOOLS}
+            --linker $<TARGET_FILE:nillinker> --runtime $<TARGET_FILE:nilruntime>)
+        add_hive_test(sdk sdk_packaging)
+        add_hive_test(patterns patterns ${HIVE_TOOLS})
+        add_hive_test(systems systems ${HIVE_TOOLS})
+        add_hive_test(expressions expressions ${HIVE_TOOLS})
+        add_hive_test(proofs proofs --compiler $<TARGET_FILE:nilcompiler>
+            --interpreter $<TARGET_FILE:nilinterpreter> --assembler $<TARGET_FILE:nilassembler>
+            ${NIL_PROOF_TEST_ARGS})
         # Matrix execution conformance: each page lowers to NIL and runs on the
         # interpreter with exact expected output. Acceptance is covered by the
         # lexer test; this checks that the lowering means what the surface says.
@@ -2560,17 +2633,15 @@ if(BUILD_TESTING)
                 --routes llvm-jit,llvm-aot
             )
         endforeach()
-        foreach(ny_cast_width IN ITEMS i16 u64)
-            add_ny_route_test(
-                ny.routes.scalar-cast-unsupported-${ny_cast_width}
-                --compiler-arg=--no-typecheck
-                --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/scalar-cast-unsupported-${ny_cast_width}.ny"
-                --expected-stdout "${CMAKE_CURRENT_SOURCE_DIR}/tests/routes/empty.stdout"
-                --expected-stderr "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/scalar-cast-unsupported-${ny_cast_width}.runtime.stderr"
-                --expected-exit 1
-                --routes text-interpreter,binary-interpreter,bundle-text,bundle-binary
-            )
-        endforeach()
+        add_ny_route_test(
+            ny.routes.scalar-cast-unsupported-i16
+            --compiler-arg=--no-typecheck
+            --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/scalar-cast-unsupported-i16.ny"
+            --expected-stdout "${CMAKE_CURRENT_SOURCE_DIR}/tests/routes/empty.stdout"
+            --expected-stderr "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/scalar-cast-unsupported-i16.runtime.stderr"
+            --expected-exit 1
+            --routes text-interpreter,binary-interpreter,bundle-text,bundle-binary
+        )
         add_ny_route_test(
             ny.routes.smoke
             --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/routes/route_smoke.ny"

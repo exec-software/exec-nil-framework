@@ -85,8 +85,8 @@ attribution point for a hosted capture facility; accepting and ignoring the
 call is correct on a target that has none, and keeps generated code identical
 across hosted and freestanding builds.
 
-Three more, **only if the program allocates** — today, only if it
-concatenates a string:
+Three more, **only if the program allocates** — if it concatenates a string,
+or calls `allocate<T>` for a buffer of its own:
 
 ```c
 void     *nyrt_alloc(uint64_t size);                              // zeroed, NULL on failure
@@ -103,6 +103,19 @@ built on first use, so the import surface reflects what the program does.
 request. Generated code checks for `NULL` and reports it through `nyrt_fail`,
 so an allocator with nothing to give fails the program rather than being
 allowed to lie.
+
+`allocate<T>` and `deallocate` reach the same region (NIL-0040). On a hosted
+target they are `calloc` and `free`; under a freestanding entry `allocate<T>`
+calls `nyrt_alloc`, which zeroes what it returns, so the contract is the same
+one. A freestanding `deallocate` emits no code at all, because a bump region
+is released as a whole by `nyrt_context_end` and importing `free` to release
+one buffer would reintroduce the libc dependency this target exists without.
+One source therefore compiles for both: a program still says `deallocate`,
+and the region still returns to empty when the context ends.
+
+The consequence worth knowing: on a freestanding target the unit of release is
+the context, not the call. A program that allocates in a loop will exhaust its
+region even though it releases each buffer.
 
 One more, **only if the program compares text**:
 
@@ -157,12 +170,44 @@ is refused rather than guessed:
 | `i64` | a 64-bit integer |
 | `f64` | a double |
 | `text` | a pointer to NUL-terminated bytes |
+| `ptr<T>` | a plain address, argument position only |
 
-A function may return one of those or no value. Aggregates, arrays and
-anything else are rejected with a diagnostic naming the profile. The `text`
-representation is the one a Ny string already has natively; a host receives the
-bytes in place and must not assume it may write to them or that they outlive
-the call.
+A function may return an `i64`, an `f64`, a `text` or no value. **A pointer
+may be passed but not returned** (NIL-0040): who owns returned storage, and
+for how long, is a decision this profile does not make. A host that must hand
+back bytes writes into a buffer the caller passed and returns a length.
+
+Aggregates, structs by value, varargs and anything else are rejected with a
+diagnostic naming the profile. Note that `array<T>` is **not** in it, and this
+is deliberate rather than pending: a native array is a runtime descriptor
+carrying its element kind and stride, so passing one would hand the host an
+opaque runtime object rather than bytes and bind it to the runtime ABI. A
+program that wants a host to read array contents copies them into a buffer of
+its own, which is what `ptr<T>` is for:
+
+```ny
+@interop("host")
+fn anomalous_probe_take_bytes(data: ptr<u8>, length: i64) -> i64
+end fn
+
+fn main() -> i64
+    let buffer = allocate<u8>(4)
+    buffer[0] = 254
+    let answer: i64 = anomalous_probe_take_bytes(buffer, 4)
+    deallocate(buffer)
+    return answer
+end fn
+```
+
+The `text` representation is the one a Ny string already has natively; a host
+receives the bytes in place and must not assume it may write to them or that
+they outlive the call. A `text` is NUL-terminated and so cannot carry a zero
+byte — a host routine that must receive arbitrary bytes takes a `ptr<u8>` and
+a length.
+
+The caller owns a passed buffer and decides its lifetime. A host must not
+retain the address past the call unless the program's own contract says so,
+and on a freestanding target the storage lives only as long as the context.
 
 This is native-only. The interpreter refuses a `host` call by name rather than
 searching for a library, because a machine that happened to have one would bind

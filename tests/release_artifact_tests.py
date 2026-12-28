@@ -228,6 +228,11 @@ class ArchiveTests(unittest.TestCase):
                 self.assertEqual(release.validate_tool_versions(sdk, VERSION), {})
                 (sdk / "aperture").write_text("fixture", newline='\n')
                 self.assertEqual(release.validate_tool_versions(sdk, VERSION), {"aperture": "0.1.0-dev"})
+                (sdk / "nilprofile").write_text("fixture", newline='\n')
+                with patch.object(release, "capture", side_effect=lambda args:
+                                  "nilprofile wrong" if Path(args[0]).name == "nilprofile" else identity(args)):
+                    with self.assertRaisesRegex(release.ReleaseError, "nilprofile.*committed VERSION"):
+                        release.validate_tool_versions(sdk, VERSION)
             with patch.object(release, "capture", return_value="nilcompiler wrong"):
                 with self.assertRaisesRegex(release.ReleaseError, "nilcompiler.*committed VERSION"):
                     release.validate_tool_versions(sdk, VERSION)

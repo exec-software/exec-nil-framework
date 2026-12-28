@@ -1,4 +1,4 @@
-# NIL-0039 · Checked text fields in binary records
+# NIL-0039: Checked text fields in binary records
 
 **Status** Implemented in the source library for Ny and Matrix.
 

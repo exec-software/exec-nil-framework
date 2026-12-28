@@ -20,12 +20,13 @@ SCRIPT_DIRECTORY = Path(__file__).resolve().parent
 if str(SCRIPT_DIRECTORY) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIRECTORY))
 
+from hive_sdk import HIVE_ARCHIVE, validate_hive_zip
 from sdk_artifact_validation import (
     is_nil_library, is_nil_v2_library, is_static_archive,
     nil_library_format, nil_library_version,
 )
 from sdk_freestanding_imports import ALLOWED_IMPORTS, freestanding_archive_imports
-from sdk_qualification import LEGACY_TOOLS, APERTURE_TOOLS, TOOLS, qualification_errors
+from sdk_qualification import LEGACY_TOOLS, APERTURE_TOOLS, NILTEST_TOOLS, TOOLS, qualification_errors
 from sdk_sources import is_source, module_artifact_path, canonical_std_namespace
 from sdk_runtime import (STATIC_NAMES, SHARED_NAMES, RUNTIME_PAIRS,
                          FREESTANDING_STATIC_NAMES, shared_library_valid,
@@ -85,8 +86,12 @@ def executable_name(name: str) -> str:
 
 def inventory_tools(paths) -> tuple[str, ...]:
     """Recognize historical sealed inventories without permitting omissions."""
-    if executable_name("niltest") in paths:
+    # Release assembly can pass a one-shot iterator of filenames.
+    paths = set(paths)
+    if executable_name("nilprofile") in paths:
         return REQUIRED_TOOLS
+    if executable_name("niltest") in paths:
+        return NILTEST_TOOLS
     return APERTURE_TOOLS if executable_name("aperture") in paths else LEGACY_TOOLS
 
 
@@ -182,6 +187,8 @@ def root_layout_errors(sdk: Path) -> list[str]:
         else:
             errors.append("SDK root contains a special entry: {}".format(entry.name))
     expected_files.update(executable_name(name) for name in inventory_tools(actual_files))
+    if HIVE_ARCHIVE in actual_files or executable_name("nilprofile") in actual_files:
+        expected_files.add(HIVE_ARCHIVE)
     if actual_files != expected_files:
         errors.append(
             "SDK root files differ: missing={} extra={}".format(
@@ -290,6 +297,14 @@ def validate_exact_layout(
     expected_root_directories = set(SDK_DIRECTORIES)
     actual_root_files = {key for key in files if "/" not in key}
     actual_root_directories = {key for key in directories if "/" not in key}
+    profiler = executable_name("nilprofile") in files
+    if profiler or HIVE_ARCHIVE in files:
+        expected_root_files.add(HIVE_ARCHIVE)
+    if HIVE_ARCHIVE in files:
+        try:
+            validate_hive_zip(files[HIVE_ARCHIVE], profiler=profiler)
+        except (OSError, ValueError) as error:
+            errors.append(str(error))
     if actual_root_files != expected_root_files:
         errors.append(
             "SDK root files differ: missing={} extra={}".format(
@@ -406,6 +421,14 @@ def validate_manifest_metadata(manifest: dict[str, Any], errors: list[str]) -> N
         "standard_library_source": "nilstd",
         "documentation": "docs",
     }
+    # Historical SDKs do not ship the Python frontend. Its declaration must
+    # agree with the sealed inventory, which validate_payload checks against disk.
+    payload = manifest.get("payload")
+    records = payload.get("files") if isinstance(payload, dict) else None
+    if isinstance(records, list) and any(
+        isinstance(record, dict) and record.get("path") == HIVE_ARCHIVE for record in records
+    ):
+        expected_layout["hivemind"] = HIVE_ARCHIVE
     if manifest.get("layout") != expected_layout:
         errors.append("manifest layout does not match the canonical SDK layout")
 
@@ -784,6 +807,16 @@ def tool_identity_error(
             )
         )
 
+    return tool_version_error(tool, name, cwd, environment, version_suffix)
+
+
+def tool_version_error(
+    tool: Path,
+    name: str,
+    cwd: Path,
+    environment: dict[str, str],
+    version_suffix: str = "",
+) -> str | None:
     try:
         version_process = subprocess.run(
             [str(tool), "--version"],
@@ -945,6 +978,11 @@ def run_smoke(sdk: Path, native_enabled: bool) -> list[str]:
         if tester.is_file():
             identity_error = tool_identity_error(
                 tester, "niltest", "Usage: niltest", root, smoke_environment)
+            if identity_error is not None:
+                errors.append(identity_error)
+        profiler = sdk / executable_name("nilprofile")
+        if profiler.is_file():
+            identity_error = tool_version_error(profiler, "nilprofile", root, smoke_environment)
             if identity_error is not None:
                 errors.append(identity_error)
         aperture = sdk / executable_name("aperture")
