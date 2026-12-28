@@ -3,26 +3,26 @@
 
 name: Source unit drift
 
-# A unit's own directory is projected from this tree. If a projected file is
-# edited in the unit instead, the two diverge quietly and the work is found
-# only when somebody next reconciles them. This looks for that, on a change
-# to the inventory or the projection rules and on a daily schedule, so drift
-# surfaces while it is still one commit.
+# The source units are gitlinks at the root and under framework/. Include
+# changes to those entries even when the inventory was accidentally omitted.
 
 "on":
   push:
     paths:
-      - nilf.units.json
-      - nilf.projection.json
+      - '*'
+      - 'framework/*'
       - scripts/check_unit_drift.py
       - scripts/project_units.py
+      - tests/tools/source_unit_drift.py
       - .github/workflows/source-unit-drift.yml
   pull_request:
     paths:
-      - nilf.units.json
-      - nilf.projection.json
+      - '*'
+      - 'framework/*'
       - scripts/check_unit_drift.py
       - scripts/project_units.py
+      - tests/tools/source_unit_drift.py
+      - .github/workflows/source-unit-drift.yml
   schedule:
     - cron: "17 6 * * *"
   workflow_dispatch:
@@ -41,15 +41,19 @@ concurrency:
 
 jobs:
   drift:
-    name: Projected files match the framework
+    name: Check source unit pins
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
+          persist-credentials: false
           submodules: false
 
-      - name: Compare every unit's projected files with this tree
+      - name: Test pin and historical file comparisons offline
+        run: python3 -I tests/tools/source_unit_drift.py
+
+      - name: Compare the framework pins with the published units
         run: |
           set -euo pipefail
           if [ "${{ inputs.pinned }}" = "true" ]; then

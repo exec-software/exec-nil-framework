@@ -1,21 +1,19 @@
 #!/usr/bin/env python3
 # Copyright (C) 2008 - 2026 Execute Software. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""Fail if a source unit's own directory has drifted from the framework tree.
+"""Check framework gitlinks against the inventory and the published units.
 
-A unit's directory is projected from this tree. Its kit files, its root-level
-guide and notebook excerpts and the transforms named in nilf.projection.json
-are the unit's own and are not compared. Anything else differing means work
-was done in one place and not the other, which is the failure this check
-exists to catch early rather than at the next pin.
-
-With --pinned it compares the commit nilf.units.json records. Without it, the
-unit's current branch, so drift is caught as soon as it appears.
+By default compare each repository's default branch tip. With --pinned,
+verify the recorded commit is available instead. Framework revisions from
+before the split compare their projected source files, with the original
+kit and transform exemptions.
 """
 
 import argparse
 import json
 import os
+from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -31,22 +29,105 @@ def is_kit(name):
             or name.startswith("djinn.") or name == "notebook/README.md")
 
 
-def blobs(repo, rev, prefix=None):
-    args = ["git", "ls-tree", "-r", rev] + ([f"{prefix}/"] if prefix else [])
-    done = subprocess.run(args, cwd=repo, capture_output=True, text=True)
-    if done.returncode:
-        raise SystemExit(f"{' '.join(args)}: {done.stderr.strip()}")
-    out = {}
-    for line in done.stdout.split("\n"):
-        if line.strip():
-            meta, name = line.split("\t", 1)
-            out[name] = meta.split()[2]
-    return out
+def git(repo, *args):
+    return subprocess.check_output(["git", *args], cwd=repo)
+
+
+def tree(repo, rev):
+    """A gitlink names one commit. Its files never appear in the parent tree."""
+    links = {}
+    blobs = {}
+    for entry in git(repo, "ls-tree", "-rz", "--full-tree", rev).split(b"\0"):
+        if not entry:
+            continue
+        meta, name = entry.split(b"\t", 1)
+        mode, _, oid = meta.split()
+        target = links if mode == b"160000" else blobs
+        target[os.fsdecode(name)] = oid.decode("ascii")
+    return links, blobs
+
+
+def published(unit, pinned, need_files):
+    name = unit["repository"]
+    url = f"https://github.com/exec-software/{name}.git"
+    ref = unit["commit"] if pinned else "HEAD"
+    with tempfile.TemporaryDirectory() as repo:
+        git(repo, "init", "--bare", "-q")
+        try:
+            git(repo, "fetch", "-q", "--no-tags", "--depth=1", url, ref)
+        except subprocess.CalledProcessError:
+            raise SystemExit(f"{name}: cannot fetch {ref}") from None
+        commit = git(repo, "rev-parse", "--verify", "FETCH_HEAD^{commit}").decode().strip()
+        return commit, tree(repo, commit)[1] if need_files else {}
+
+
+def compare(args):
+    units = json.loads((args.framework / args.manifest).read_text(encoding="utf-8"))
+    if not isinstance(units, dict) or not units:
+        raise ValueError("expected a nonempty unit inventory")
+    if args.only is not None and args.only not in units:
+        raise ValueError(f"unknown unit: {args.only!r}")
+    links, files = tree(args.framework, args.rev)
+    selected = [args.only] if args.only is not None else sorted(units)
+    if links:
+        if args.only is None and links.keys() != units.keys():
+            raise ValueError("gitlinks and inventory disagree at: "
+                             + ", ".join(sorted(links.keys() ^ units.keys())))
+    else:
+        spec = json.loads((args.framework / args.transforms).read_text(encoding="utf-8"))
+        exempt = {
+            f"{unit}/{entry['file']}"
+            for unit, entries in spec["transforms"].items() for entry in entries
+        }
+
+    errors = []
+    compared = 0
+    for path in selected:
+        unit = units[path]
+        pin = unit["commit"]
+        if not re.fullmatch(r"[0-9a-f]{40}", pin):
+            raise ValueError(f"{path}: expected a full commit ID")
+        if links and links.get(path) != pin:
+            errors.append(f"{path}: gitlink {links.get(path, 'missing')} differs from pin {pin}")
+            continue
+
+        commit, held = published(unit, args.pinned, need_files=not links)
+        if links or args.pinned:
+            if commit != pin:
+                source = "fetched commit" if args.pinned else "default branch"
+                errors.append(f"{path}: {source} {commit} differs from pin {pin}")
+        if links:
+            compared += 1
+            continue
+
+        # Pre-split revisions contain actual files under the mount path.
+        projected = 0
+        for name, digest in files.items():
+            if not name.startswith(path + "/"):
+                continue
+            rel = name[len(path) + 1:]
+            if is_kit(rel) or name in exempt:
+                continue
+            projected += 1
+            if rel not in held:
+                errors.append(f"{name}: absent from the unit")
+            elif held[rel] != digest:
+                errors.append(f"{name}: differs from the unit")
+        if not projected:
+            errors.append(f"{path}: no projected files at {args.rev}")
+        compared += projected
+
+    label = "gitlinks" if links else "projected files"
+    print(f"{label} compared: {compared} against "
+          f"{'pinned commits' if args.pinned else 'default branches'}")
+    for error in errors:
+        print(error, file=sys.stderr)
+    return int(bool(errors))
 
 
 def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--framework", default=".")
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--framework", type=Path, default=Path("."))
     ap.add_argument("--rev", default="HEAD")
     ap.add_argument("--manifest", default="nilf.units.json")
     ap.add_argument("--transforms", default="nilf.projection.json")
@@ -54,66 +135,10 @@ def main():
                     help="compare the recorded commit instead of the unit's branch")
     ap.add_argument("--only", help="limit to one unit path")
     args = ap.parse_args()
-
-    units = json.load(open(os.path.join(args.framework, args.manifest), encoding="utf-8"))
-    spec = json.load(open(os.path.join(args.framework, args.transforms), encoding="utf-8"))
-    # A transformed file is correct in both layouts and differs between them.
-    exempt = {
-        f"{unit}/{entry['file']}"
-        for unit, entries in spec["transforms"].items() for entry in entries
-    }
-
-    tree = blobs(args.framework, args.rev)
-    drifted = []
-    missing = []
-    for upath, unit in sorted(units.items()):
-        if args.only and upath != args.only:
-            continue
-        url = f"https://github.com/exec-software/{unit['repository']}.git"
-        with tempfile.TemporaryDirectory() as work:
-            clone = os.path.join(work, unit["repository"])
-            if args.pinned:
-                subprocess.run(["git", "init", "-q", clone], check=True)
-                fetch = subprocess.run(["git", "fetch", "-q", "--depth", "1", url, unit["commit"]],
-                                       cwd=clone, capture_output=True, text=True)
-                if fetch.returncode:
-                    raise SystemExit(f"{unit['repository']}: cannot fetch {unit['commit'][:12]}")
-                rev = "FETCH_HEAD"
-            else:
-                done = subprocess.run(["git", "clone", "-q", "--depth", "1", url, clone],
-                                      capture_output=True, text=True)
-                if done.returncode:
-                    raise SystemExit(f"{unit['repository']}: cannot clone: {done.stderr.strip()}")
-                rev = "HEAD"
-            held = blobs(clone, rev)
-
-        for path, digest in tree.items():
-            if not path.startswith(f"{upath}/"):
-                continue
-            rel = path[len(upath) + 1:]
-            if is_kit(rel) or path in exempt:
-                continue
-            if rel not in held:
-                missing.append(path)
-            elif held[rel] != digest:
-                drifted.append(path)
-
-    width = max((len(u) for u in units), default=4)
-    print(f"units checked: {len(units) if not args.only else 1}"
-          f"   comparing: {'pinned commit' if args.pinned else 'unit branch'}")
-    print(f"  absent from the unit : {len(missing)}")
-    print(f"  differing            : {len(drifted)}")
-    for path in missing:
-        print(f"    absent    {path}")
-    for path in drifted:
-        print(f"    differs   {path}")
-    if missing or drifted:
-        print("\nA unit's own directory is projected from this tree. Reconcile with")
-        print("scripts/reconcile_units.py, then rebuild the unit with")
-        print("scripts/project_units.py; do not edit a projected file in the unit.")
-        return 1
-    print("\nno drift: every projected file matches this tree.")
-    return 0
+    try:
+        return compare(args)
+    except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as exc:
+        ap.error(str(exc))
 
 
 if __name__ == "__main__":
