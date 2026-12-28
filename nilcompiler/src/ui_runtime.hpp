@@ -58,6 +58,11 @@ public:
   // bar and take no part in layout.
   Result grid_attach(std::int64_t grid, std::int64_t child, std::int64_t column,
                      std::int64_t row, std::int64_t column_span, std::int64_t row_span);
+  // Linux free_area children are hidden until their first placement. Rectangles
+  // use logical pixels. Raising a child preserves focus and mounted content.
+  Result place_widget(std::int64_t area, std::int64_t child, std::int64_t x,
+                      std::int64_t y, std::int64_t width, std::int64_t height);
+  Result raise_widget(std::int64_t child);
   Result set_text(std::int64_t handle, const std::string &text);
   Result read_text(std::int64_t handle);
   // Loads a PNG or JPEG file into an image widget. The file is at most 32 MiB

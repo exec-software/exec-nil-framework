@@ -1570,7 +1570,7 @@ bool NativeCodegen::initialize() {
 #endif
   const std::string target_triple =
       cross_target ? llvm::Triple::normalize(impl_->requested_triple)
-                   : llvm::sys::getDefaultTargetTriple();
+                   : llvm::sys::getProcessTriple();
   std::string target_error;
   const llvm::Target *target =
       llvm::TargetRegistry::lookupTarget(target_triple, target_error);
@@ -9985,6 +9985,7 @@ int NativeCodegen::executeJIT(const std::vector<std::string> &program_args) {
   expose_runtime_symbol("nyrt_webview_v1_configure", &nyrt_webview_v1_configure);
   expose_runtime_symbol("nyrt_webview_v1_window", &nyrt_webview_v1_window);
   expose_runtime_symbol("nyrt_webview_v1_mount", &nyrt_webview_v1_mount);
+  expose_runtime_symbol("nyrt_webview_v1_browser", &nyrt_webview_v1_browser);
   expose_runtime_symbol("nyrt_webview_v1_show", &nyrt_webview_v1_show);
   expose_runtime_symbol("nyrt_webview_v1_poll", &nyrt_webview_v1_poll);
   expose_runtime_symbol("nyrt_webview_v1_release_event", &nyrt_webview_v1_release_event);
@@ -10024,6 +10025,8 @@ int NativeCodegen::executeJIT(const std::vector<std::string> &program_args) {
   expose_runtime_symbol("nyrt_ui_v1_window", &nyrt_ui_v1_window);
   expose_runtime_symbol("nyrt_ui_v1_widget", &nyrt_ui_v1_widget);
   expose_runtime_symbol("nyrt_ui_v1_grid_attach", &nyrt_ui_v1_grid_attach);
+  expose_runtime_symbol("nyrt_ui_v1_place_widget", &nyrt_ui_v1_place_widget);
+  expose_runtime_symbol("nyrt_ui_v1_raise_widget", &nyrt_ui_v1_raise_widget);
   expose_runtime_symbol("nyrt_ui_v1_set_text", &nyrt_ui_v1_set_text);
   expose_runtime_symbol("nyrt_ui_v1_set_image", &nyrt_ui_v1_set_image);
   expose_runtime_symbol("nyrt_ui_v1_set_string", &nyrt_ui_v1_set_string);

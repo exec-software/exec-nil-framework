@@ -17,6 +17,7 @@ inline std::optional<Intrinsic> intrinsic(const std::string &name) {
   const auto &op = value.operation;
   if (op == "configure") value.parameters = {"text"};
   else if (op == "window") value.parameters = {"text", "i64", "i64"};
+  else if (op == "browser") { value.parameters = {"i64", "i64"}; value.output = Output::text; }
   else if (op == "navigate" || op == "load_html" || op == "evaluate_function" || op == "event_number")
     value.parameters = {"i64", "text"};
   else if (op == "event_text") { value.parameters = {"i64", "text"}; value.output = Output::text; }

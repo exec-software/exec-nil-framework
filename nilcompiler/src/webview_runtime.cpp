@@ -2,6 +2,7 @@
 #include "webview_runtime.hpp"
 #include "ui_runtime.hpp"
 #include "../../common/webview_provider_v1.h"
+#include "../../common/webview_browser_v1.h"
 #include "../../common/webview_gtk4_v1.h"
 #include "../../common/webview_json_v1.hpp"
 #include <algorithm>
@@ -47,6 +48,21 @@ struct Library {
 // window/context. Do not let static destructor ordering unload their code.
 struct Registry { std::mutex mutex; std::map<std::string, Library> libraries; };
 Registry &registry() { static auto *value = new Registry; return *value; }
+#ifdef __linux__
+// Look up optional extensions only on the particular pinned library selected
+// by this context. The base v1 table is identical for older providers.
+template <typename Function>
+Function extension(const std::string &path, const char *symbol) {
+  void *module = nullptr;
+  {
+    auto &cache = registry();
+    std::lock_guard<std::mutex> lock(cache.mutex);
+    const auto entry = cache.libraries.find(path);
+    if (entry != cache.libraries.end()) module = entry->second.module;
+  }
+  return module ? reinterpret_cast<Function>(dlsym(module, symbol)) : nullptr;
+}
+#endif
 const nilwv_api_v1 *load_provider(const std::string &path) {
   auto &cache = registry();
   std::lock_guard<std::mutex> lock(cache.mutex);
@@ -190,17 +206,7 @@ Result Context::mount(ui::Context &ui, std::int64_t parent) {
   if (auto state = impl_->check(); !state) return state;
 #ifdef __linux__
   if (impl_->windows.size() >= NILWV_MAX_WINDOWS) return failure("window limit reached");
-  // Look up the optional entry only on the exact library configured by
-  // this execution. No change to the v1 table or oldest supported provider.
-  void *module = nullptr;
-  {
-    auto &cache = registry();
-    std::lock_guard<std::mutex> lock(cache.mutex);
-    const auto entry = cache.libraries.find(impl_->path);
-    if (entry != cache.libraries.end()) module = entry->second.module;
-  }
-  const auto attach = module ? reinterpret_cast<nilwv_mount_gtk4_v1_fn>(
-      dlsym(module, "nilwebview_provider_v1_mount_gtk4")) : nullptr;
+  const auto attach = extension<nilwv_mount_gtk4_v1_fn>(impl_->path, "nilwebview_provider_v1_mount_gtk4");
   if (!attach) return failure("this provider does not support GTK4 child views");
   const auto handle = fresh_handle();
   if (!handle) return failure("handle space exhausted");
@@ -220,6 +226,44 @@ Result Context::mount(ui::Context &ui, std::int64_t parent) {
 #else
   (void)ui; (void)parent;
   return failure("mounted WebViews are unavailable on this platform");
+#endif
+}
+Result Context::browser(std::int64_t window, std::int64_t command) {
+  if (auto state = impl_->check(); !state) return state;
+  const auto native = impl_->native_window(window);
+  if (!native) return failure("invalid or closed window handle");
+  if (command < NILWV_BROWSER_ENABLE || command > NILWV_BROWSER_URI)
+    return failure("unknown browser command");
+#ifdef __linux__
+  const auto invoke = extension<nilwv_browser_v1_fn>(impl_->path, NILWV_BROWSER_V1_SYMBOL);
+  if (!invoke) return failure("this provider does not support browser navigation");
+  auto result = impl_->call([&](auto *out) { invoke(impl_->context, native, command, out); });
+  if (!result) return result;
+  const auto number = result.number;
+  switch (command) {
+  case NILWV_BROWSER_URI:
+    // A newly enabled view may not have a current URI yet.
+    if (number != 0) return impl_->protocol();
+    break;
+  case NILWV_BROWSER_POLL:
+    if (number == 0 && result.text.empty()) break;
+    if (number < NILWV_BROWSER_STARTED || number > NILWV_BROWSER_URI_CHANGED ||
+        result.text.empty()) return impl_->protocol();
+    result.text.insert(result.text.begin(), static_cast<char>('0' + number));
+    break;
+  case NILWV_BROWSER_CAN_BACK:
+  case NILWV_BROWSER_CAN_FORWARD:
+    if ((number != 0 && number != 1) || !result.text.empty()) return impl_->protocol();
+    result.text = number ? "1" : "0";
+    break;
+  default: // ENABLE, BACK, FORWARD, RELOAD, STOP
+    if (number != 1 || !result.text.empty()) return impl_->protocol();
+    result.text = "1";
+    break;
+  }
+  return {0, std::move(result.text), {}};
+#else
+  return failure("browser navigation is unavailable on this platform");
 #endif
 }
 Result Context::show(std::int64_t window) {

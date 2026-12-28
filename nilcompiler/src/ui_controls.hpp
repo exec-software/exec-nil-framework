@@ -73,11 +73,13 @@ struct Range { std::int64_t minimum = 0, maximum = 100, value = 0; };
 }
 [[maybe_unused]] bool range_property(const std::string &name) { return name == "minimum" || name == "maximum" || name == "value"; }
 
-// "Ctrl+Shift+S", "Alt+1", "F5" or "Delete".
+// "Ctrl+Shift+S", "Alt+1", "F5", "Delete", "Ctrl+Left" or "Escape".
 struct Shortcut {
   bool control = false, shift = false, alt = false;
   int key = 0; // An uppercase letter or digit, or one of the codes below.
-  static constexpr int function = 0x100, erase = 0x200; // function + 1 is F1.
+  static constexpr int function = 0x100; // function + 1 is F1.
+  static constexpr int erase = 0x200, escape = 0x201, left = 0x202, right = 0x203;
+  int function_number() const { return key > function && key <= function + 12 ? key - function : 0; }
   bool operator==(const Shortcut &other) const {
     return control == other.control && shift == other.shift && alt == other.alt && key == other.key;
   }
@@ -94,12 +96,18 @@ struct Shortcut {
     return result.control || result.alt ? std::optional<Shortcut>(result) : std::nullopt; // Plain letters are typing.
   }
   if (text == "Delete") { result.key = Shortcut::erase; return result; }
+  if (text == "Escape") { result.key = Shortcut::escape; return result; }
+  if (text == "Left" || text == "Right") {
+    if (!result.control && !result.alt) return std::nullopt; // Preserve cursor movement and selection.
+    result.key = text == "Left" ? Shortcut::left : Shortcut::right;
+    return result;
+  }
   for (int number = 1; number <= 12; ++number)
     if (text == "F" + std::to_string(number)) { result.key = Shortcut::function + number; return result; }
   return std::nullopt;
 }
 [[maybe_unused]] const char *shortcut_error =
-    "a shortcut is Ctrl+, Shift+ and Alt+ in that order, then A-Z or 0-9 (with Ctrl or Alt), F1-F12 or Delete";
+    "a shortcut is Ctrl+, Shift+ and Alt+ in that order, then A-Z, 0-9, Left or Right (with Ctrl or Alt), F1-F12, Delete or Escape";
 [[maybe_unused]] const char *shortcut_used_error = "another menu item of this window uses that shortcut";
 
 // property: shortcut, tooltip or placeholder.

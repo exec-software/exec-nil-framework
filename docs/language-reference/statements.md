@@ -234,25 +234,25 @@ contract described here.
 ## Import Statement
 
 ```ny
-import ny.lang.core
-import my.module
-import some.package as sp
+import nil.std.core
+import delivery.{Packet, select}
+namespace api = delivery
 ```
 
 ## Module Declaration
 
 ```ny
-module my.module
+module my.tools
 
 # module contents
-
-end module
 ```
 
 ## Package Declaration
 
 ```ny
-package my.package
+package my.library
 
-pub use module_name
+pub use delivery.{Packet, select}
 ```
+
+See [re-exports and public type aliases](modules.md#re-exports).

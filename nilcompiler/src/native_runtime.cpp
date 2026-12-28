@@ -919,6 +919,9 @@ std::int32_t nyrt_webview_v1_window(const char *title, std::int64_t width, std::
 std::int32_t nyrt_webview_v1_mount(std::int64_t parent, std::int64_t *value, const char **error) noexcept {
   return webview_number_result(value, error, [&] { return context.webview.mount(context.ui, parent); });
 }
+std::int32_t nyrt_webview_v1_browser(std::int64_t handle, std::int64_t command, const char **value, const char **error) noexcept {
+  return webview_text_result(value, error, [&] { return context.webview.browser(handle, command); });
+}
 std::int32_t nyrt_webview_v1_show(std::int64_t handle, std::int64_t *value, const char **error) noexcept {
   return webview_number_result(value, error, [&] { return context.webview.show(handle); });
 }
@@ -1036,6 +1039,14 @@ std::int32_t nyrt_ui_v1_widget(const char *kind, std::int64_t parent, const char
 std::int32_t nyrt_ui_v1_grid_attach(std::int64_t grid, std::int64_t child, std::int64_t column, std::int64_t row, std::int64_t column_span, std::int64_t row_span,
     std::int64_t *value, const char **error) noexcept {
   return ui_number_result(value, error, [&] { return context.ui.grid_attach(grid, child, column, row, column_span, row_span); });
+}
+std::int32_t nyrt_ui_v1_place_widget(std::int64_t area, std::int64_t child, std::int64_t x, std::int64_t y, std::int64_t width, std::int64_t height,
+    std::int64_t *value, const char **error) noexcept {
+  return ui_number_result(value, error, [&] { return context.ui.place_widget(area, child, x, y, width, height); });
+}
+std::int32_t nyrt_ui_v1_raise_widget(std::int64_t child,
+    std::int64_t *value, const char **error) noexcept {
+  return ui_number_result(value, error, [&] { return context.ui.raise_widget(child); });
 }
 std::int32_t nyrt_ui_v1_set_text(std::int64_t handle, const char *text,
     std::int64_t *value, const char **error) noexcept {
