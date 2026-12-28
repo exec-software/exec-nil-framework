@@ -248,13 +248,29 @@ if(BUILD_TESTING)
     target_compile_definitions(nil_webview_fixture_bad PRIVATE NILWV_FIXTURE_BAD_ABI=1)
     add_library(nil_webview_fixture_browser SHARED tests/webview_provider_fixture.cpp)
     target_compile_definitions(nil_webview_fixture_browser PRIVATE NILWV_FIXTURE_BROWSER=1)
-    foreach(fixture IN ITEMS nil_webview_fixture_good nil_webview_fixture_bad nil_webview_fixture_browser)
+    set(NIL_WEBVIEW_FIXTURES nil_webview_fixture_good nil_webview_fixture_bad nil_webview_fixture_browser)
+    # A pre-profile provider can mount GTK children. A profile request must
+    # still fail on that provider instead of silently using an ordinary mount.
+    set(NIL_WEBVIEW_LEGACY_FIXTURE nil_webview_fixture_good)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_library(nil_webview_fixture_legacy_mount SHARED tests/webview_provider_fixture.cpp)
+        list(APPEND NIL_WEBVIEW_FIXTURES nil_webview_fixture_legacy_mount)
+        target_compile_definitions(nil_webview_fixture_legacy_mount PRIVATE
+            NILWV_FIXTURE_BROWSER=1 NILWV_FIXTURE_LEGACY_MOUNT=1)
+        target_link_libraries(nil_webview_fixture_legacy_mount PRIVATE ${CMAKE_DL_LIBS})
+        set(NIL_WEBVIEW_LEGACY_FIXTURE nil_webview_fixture_legacy_mount)
+    endif()
+    foreach(fixture IN LISTS NIL_WEBVIEW_FIXTURES)
         target_compile_features(${fixture} PRIVATE cxx_std_17)
+        # Each fixture has a different private context layout. Keep its C++
+        # constructors local even when the loader has another peer in scope.
+        set_target_properties(${fixture} PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN YES)
     endforeach()
     add_executable(nil_webview_runtime_tests tests/webview_runtime_tests.cpp)
     target_link_libraries(nil_webview_runtime_tests PRIVATE nilruntime nil_webview_fixture_good Threads::Threads)
     target_include_directories(nil_webview_runtime_tests PRIVATE nilcompiler/src)
-    add_dependencies(nil_webview_runtime_tests nil_webview_fixture_bad nil_webview_fixture_browser)
+    add_dependencies(nil_webview_runtime_tests nil_webview_fixture_bad nil_webview_fixture_browser
+        ${NIL_WEBVIEW_LEGACY_FIXTURE})
     add_test(NAME nil.webview-runtime COMMAND $<TARGET_FILE:nil_webview_runtime_tests>
         $<TARGET_FILE:nil_webview_fixture_good> $<TARGET_FILE:nil_webview_fixture_bad>
         $<TARGET_FILE:nil_webview_fixture_browser>)
@@ -502,9 +518,10 @@ if(BUILD_TESTING)
         target_include_directories(nil_ui_runtime_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/nilcompiler/src")
         target_compile_features(nil_ui_runtime_tests PRIVATE cxx_std_17)
         if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-            add_dependencies(nil_ui_runtime_tests nil_webview_fixture_browser)
+            add_dependencies(nil_ui_runtime_tests nil_webview_fixture_browser ${NIL_WEBVIEW_LEGACY_FIXTURE})
             target_compile_definitions(nil_ui_runtime_tests PRIVATE
-                NIL_UI_MOUNT_FIXTURE="$<TARGET_FILE:nil_webview_fixture_browser>")
+                NIL_UI_MOUNT_FIXTURE="$<TARGET_FILE:nil_webview_fixture_browser>"
+                NIL_UI_LEGACY_MOUNT_FIXTURE="$<TARGET_FILE:${NIL_WEBVIEW_LEGACY_FIXTURE}>")
             target_link_libraries(nil_webview_fixture_browser PRIVATE ${CMAKE_DL_LIBS})
         endif()
         set(NIL_UI_PROVIDER_TEST nil_ui_runtime_tests)
@@ -1086,10 +1103,15 @@ if(BUILD_TESTING)
                     --llvm "${NIL_ENABLE_LLVM}")
             set_tests_properties(nil.display-intrinsic-contract PROPERTIES LABELS "display;routes;typecheck" TIMEOUT 180)
         endif()
+        set(NIL_WEBVIEW_DISPLAY_ARGS)
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NIL_UI_XVFB)
+            set(NIL_WEBVIEW_DISPLAY_ARGS --xvfb "${NIL_UI_XVFB}")
+        endif()
         add_test(NAME nil.webview-intrinsic-contract
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/webview_intrinsic_contract.py"
                 --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
                 --provider $<TARGET_FILE:nil_webview_fixture_browser>
+                --legacy-provider $<TARGET_FILE:${NIL_WEBVIEW_LEGACY_FIXTURE}> ${NIL_WEBVIEW_DISPLAY_ARGS}
                 --assembler $<TARGET_FILE:nilassembler> --llvm "${NIL_ENABLE_LLVM}")
         set_tests_properties(nil.webview-intrinsic-contract PROPERTIES LABELS "webview;routes" TIMEOUT 180)
         add_test(NAME nil.ui-intrinsic-contract

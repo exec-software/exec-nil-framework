@@ -5,6 +5,7 @@
 #if defined(__linux__) && defined(NILWV_FIXTURE_BROWSER)
 #include <dlfcn.h>
 #include <map>
+#include <string_view>
 #include "../common/webview_gtk4_v1.h"
 #endif
 #include <atomic>
@@ -168,6 +169,21 @@ extern "C" NILWV_EXPORT void NILWV_CALL nilwebview_provider_v1_mount_gtk4(
   append(box, child);
   ok(r, handle);
 }
+#ifndef NILWV_FIXTURE_LEGACY_MOUNT
+extern "C" NILWV_EXPORT void NILWV_CALL nilwebview_provider_v1_mount_profile_gtk4(
+    nilwv_context_v1 *c, void *box, nilwv_text_v1 directory, nilwv_result_v1 *r) {
+  // No filesystem access. Require the precise UTF-8 bytes and byte count so
+  // a missing, truncated or altered argument cannot pass as an ordinary mount.
+  constexpr std::string_view expected = "/tmp/nil profile-\xcf\x80";
+  if (!directory.data || directory.size != expected.size() ||
+      std::string_view(directory.data, directory.size) != expected) {
+    static constexpr char message[] = "synthetic profile refused";
+    *r = {sizeof(*r), NILWV_E_ARGUMENT, 0, {message, sizeof(message) - 1}};
+    return;
+  }
+  nilwebview_provider_v1_mount_gtk4(c, box, r);
+}
+#endif
 #endif
 // Synthetic window 17 stands in for a mounted view without requiring GTK.
 extern "C" NILWV_EXPORT void NILWV_CALL nilwebview_provider_v1_browser(

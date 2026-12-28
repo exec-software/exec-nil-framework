@@ -450,6 +450,37 @@ void mounted_free_area_tests() {
   require(!second.show(front_view), "closing the window closes the surviving mount");
 }
 
+constexpr const char *profile_directory = "/tmp/nil profile-\xcf\x80";
+
+void mounted_profile_tests() {
+  ny::ui::Context ui;
+  ny::webview::Context legacy, profiles;
+  require(bool(legacy.configure(NIL_UI_LEGACY_MOUNT_FIXTURE)), "configure ordinary mount provider");
+  require(bool(profiles.configure(NIL_UI_MOUNT_FIXTURE)), "configure profile provider");
+  const auto host = ok(ui.window("Website profile lifetime", 320, 240));
+  const auto slot = ok(ui.widget("row", host, ""));
+  const auto unsupported = legacy.mount_profile(ui, slot, profile_directory);
+  require(!unsupported && unsupported.error.find("does not support GTK4 website profiles") != std::string::npos,
+          "legacy provider must not fall back to an ordinary mount");
+  const auto ordinary = legacy.mount(ui, slot);
+  require(ordinary && !profiles.mount_profile(ui, slot, profile_directory),
+          "a failed profile request leaves a slot reusable and ordinary mounts remain exclusive");
+  require(bool(legacy.close(ordinary.number)), "close ordinary child");
+  const auto rejected = profiles.mount_profile(ui, slot, "/tmp/other");
+  require(!rejected && !rejected.number && rejected.error.find("synthetic profile refused") != std::string::npos,
+          "provider error returned through profile ABI");
+  const auto view = profiles.mount_profile(ui, slot, profile_directory);
+  require(view && profiles.show(view.number) && !legacy.show(view.number),
+          "UTF-8 profile retry returns a handle owned by the requesting context");
+  require(!profiles.mount(ui, slot) && !profiles.mount_profile(ui, slot, profile_directory) &&
+          !ui.widget("label", slot, "busy"), "profile mount holds an exclusive slot");
+  profiles.clear();
+  const auto replacement = legacy.mount(ui, slot);
+  require(replacement && replacement.number != view.number, "clearing the profile context releases its slot");
+  ok(ui.close(host));
+  require(!legacy.show(replacement.number), "closing the host retires the replacement");
+}
+
 void mounted_capacity_tests() {
   ny::ui::Context ui;
   ny::webview::Context views;
@@ -459,7 +490,7 @@ void mounted_capacity_tests() {
   std::array<std::int64_t, 32> slots{}, handles{};
   for (std::size_t i = 0; i < slots.size(); ++i) {
     slots[i] = ok(ui.widget("column", host, ""));
-    const auto view = views.mount(ui, slots[i]);
+    const auto view = i % 2 ? views.mount_profile(ui, slots[i], profile_directory) : views.mount(ui, slots[i]);
     require(bool(view) && view.number > 0, "mount hidden child: " + view.error);
     handles[i] = view.number;
   }
@@ -469,9 +500,10 @@ void mounted_capacity_tests() {
             "33rd WebView must fail at the runtime limit");
   };
   at_limit(views.mount(ui, extra));
+  at_limit(views.mount_profile(ui, extra, profile_directory));
   at_limit(views.window("Overflow", 320, 200));
   require(bool(views.close(handles[11])) && !views.show(handles[11]), "close retires one handle");
-  const auto replacement = views.mount(ui, extra);
+  const auto replacement = views.mount_profile(ui, extra, profile_directory);
   require(bool(replacement) && replacement.number != handles[11] && bool(views.show(replacement.number)),
           "a refused mount leaves its slot reusable");
   ok(ui.destroy_widget(slots[13]));
@@ -575,6 +607,7 @@ void display_tests() {
   rejected(context.grid_attach(grid, button, 3, 0, 1, 1), "child of");
 
 #ifdef NIL_UI_MOUNT_FIXTURE
+  mounted_profile_tests();
   mounted_capacity_tests();
   mounted_focus_tests();
 #endif

@@ -296,6 +296,27 @@ At capacity a new mount returns an error and leaves its slot empty. Close a
 view or destroy its parent before retrying. Hiding a tab keeps its place.
 An older runtime or provider may still enforce the previous limit of 16.
 
+### Persistent website profiles on Linux
+
+Use the external `nilwebview.profile` book and `mount-profile-view` when
+the provider supports persistent storage. The checked intrinsic is
+`webview.v1.mount_profile(i64, text) -> Result<i64,text>`. It accepts the
+same empty row or column as `mount` and a nonempty absolute UTF-8 directory
+without NUL. The view counts toward the same 32-view limit.
+
+For the Linux provider, prepare a private directory owned by the current
+user (mode `0700`). Coordinate exclusive access across application instances
+and keep the directory available for the lifetime of the session. The
+provider manages its own `data/` and `cache/` inside the directory. Use one
+profile per browser process. The host supplies the path independently of
+page content.
+
+An unsupported host, missing provider extension, invalid path or provider
+refusal returns an error. No temporary view is substituted. An unsuccessful
+request leaves an empty slot available. A successful request still requires
+the ordinary readiness and close sequence. Selecting storage does not
+enable browser navigation or grant any additional page permissions.
+
 ### Keyboard focus in a mounted view
 
 Once the child is ready and shown, use `focus-widget(slot)` on its dedicated

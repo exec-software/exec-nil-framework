@@ -17,6 +17,17 @@ typedef void (NILWV_CALL *nilwv_mount_gtk4_v1_fn)(nilwv_context_v1 *, void *, ni
 NILWV_EXPORT void NILWV_CALL nilwebview_provider_v1_mount_gtk4(
     nilwv_context_v1 *context, void *parent_box, nilwv_result_v1 *out);
 
+/* Optional persistent mount. The host supplies an absolute private profile
+ * directory and coordinates exclusive application access. The UTF-8 bytes
+ * are borrowed only for this call. The provider owns its data and cache
+ * beneath that directory. Failure must leave the box available for reuse.
+ * The base table, ordinary mount and browser permissions are unchanged. */
+#define NILWV_MOUNT_PROFILE_GTK4_V1_SYMBOL "nilwebview_provider_v1_mount_profile_gtk4"
+typedef void (NILWV_CALL *nilwv_mount_profile_gtk4_v1_fn)(
+    nilwv_context_v1 *, void *, nilwv_text_v1, nilwv_result_v1 *);
+NILWV_EXPORT void NILWV_CALL nilwebview_provider_v1_mount_profile_gtk4(
+    nilwv_context_v1 *context, void *parent_box, nilwv_text_v1 directory, nilwv_result_v1 *out);
+
 #ifdef __cplusplus
 }
 #endif
