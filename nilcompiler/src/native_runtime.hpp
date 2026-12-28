@@ -68,6 +68,10 @@ std::int32_t nyrt_ui_v1_widget(const char *kind, std::int64_t parent, const char
     std::int64_t *value, const char **error) noexcept;
 std::int32_t nyrt_ui_v1_grid_attach(std::int64_t grid, std::int64_t child, std::int64_t column, std::int64_t row, std::int64_t column_span, std::int64_t row_span,
     std::int64_t *value, const char **error) noexcept;
+std::int32_t nyrt_ui_v1_place_widget(std::int64_t area, std::int64_t child, std::int64_t x, std::int64_t y, std::int64_t width, std::int64_t height,
+    std::int64_t *value, const char **error) noexcept;
+std::int32_t nyrt_ui_v1_raise_widget(std::int64_t child,
+    std::int64_t *value, const char **error) noexcept;
 std::int32_t nyrt_ui_v1_set_text(std::int64_t handle, const char *text,
     std::int64_t *value, const char **error) noexcept;
 std::int32_t nyrt_ui_v1_set_image(std::int64_t handle, const char *path,
@@ -116,6 +120,7 @@ std::int32_t nyrt_display_v1(const char *operation, const char *text,
 std::int32_t nyrt_webview_v1_configure(const char *path, std::int64_t *value, const char **error) noexcept;
 std::int32_t nyrt_webview_v1_window(const char *title, std::int64_t width, std::int64_t height, std::int64_t *value, const char **error) noexcept;
 std::int32_t nyrt_webview_v1_mount(std::int64_t parent, std::int64_t *value, const char **error) noexcept;
+std::int32_t nyrt_webview_v1_browser(std::int64_t handle, std::int64_t command, const char **value, const char **error) noexcept;
 std::int32_t nyrt_webview_v1_show(std::int64_t handle, std::int64_t *value, const char **error) noexcept;
 std::int32_t nyrt_webview_v1_poll(std::int64_t handle, std::int64_t *value, const char **error) noexcept;
 std::int32_t nyrt_webview_v1_release_event(std::int64_t handle, std::int64_t *value, const char **error) noexcept;
@@ -166,6 +171,7 @@ const char *nyrt_text_substr(const char *text, std::int64_t start,
                            std::int64_t count) noexcept;
 // Compiler formatting helpers return context-owned, locale-independent text.
 const char *nyrt_text_i64(std::int64_t value) noexcept;
+const char *nyrt_text_u64(std::int64_t word) noexcept;
 const char *nyrt_text_f64(double value) noexcept;
 // Internal binary32 adapters, independent of the host floating rounding mode.
 // Computation carriers are exact widened binary32 values. Array packing rounds

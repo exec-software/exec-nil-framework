@@ -4,12 +4,14 @@ module nil.std.db
 
 import nil.std.core
 
-# Shared VM/JIT/native provider boundary. Driver names: sqlite, postgresql.
+# Shared VM/JIT/native provider boundary. Drivers include sqlite, sqlite-readonly and postgresql.
 # Capability means the provider library is loadable, not that a server exists.
 @intrinsic("db2.available")
 pub fn db_available(driver: text) -> bool
 
-# SQLite address is a filename or :memory:. PostgreSQL uses libpq conninfo
+# sqlite accepts a filename or :memory:. sqlite-readonly requires an existing
+# canonical absolute regular file without symlinks. SQLite can use WAL sidecars.
+# Check db_available before use. PostgreSQL uses libpq conninfo
 # with numeric hostaddr or an absolute Unix socket host (one host, no service
 # files). DNS lookup is excluded; provider support is currently POSIX only.
 # Timeout must be 1..30000 ms. Handles belong to the current execution context.

@@ -52,6 +52,8 @@ not assigned architecture identifiers.
 | NIL-0023 | [Dynamic values and Boolean vocabulary](NIL-0023-dynamic-values-and-booleans.md) | Implemented |
 | NIL-0024 | [Tests alongside source](NIL-0024-colocated-testing.md) | Implemented initial unit/integration profile |
 | NIL-0025 | [Matrix desktop UI](NIL-0025-matrix-desktop-ui.md) | Implemented GTK4 on Linux, Win32 on Windows and AppKit on Intel/Apple Silicon macOS; release qualification remains separate |
+| NIL-0044 | [Engine navigation in mounted WebViews](NIL-0044-mounted-browser-navigation.md) | Optional Linux GTK4 provider extension |
+| NIL-0047 | [Overlapping panels in a hosted window](NIL-0047-hosted-free-area.md) | Linux GTK4 placement and hosted menu shortcuts |
 | NIL-0026 | [Evolving the language without breaking what is written](NIL-0026-language-evolution.md) | Editions implemented in the project manifest |
 | NIL-0027 | [Multiline formatted text and structured markup literals](NIL-0027-structured-markup.md) | Implemented initial multiline text and structural markup profile for Ny and Matrix; installed SDK evidence is recorded separately |
 | NIL-0028 | [Durable publication and context-owned file locks](NIL-0028-durable-files-and-locks.md) | Implemented POSIX and Windows providers; local-NTFS Windows source and installed development checks pass; stable-release qualification separate |
@@ -60,10 +62,15 @@ not assigned architecture identifiers.
 | NIL-0031 | [Games](NIL-0031-games.md) | Implemented for Linux and Windows; installed/release SDK qualification separate |
 | NIL-0032 | [Source packages](NIL-0032-source-packages.md) | Implemented in `nilbuild` for source packages; native package artifacts are future work |
 | NIL-0033 | [Checked function properties](NIL-0033-checked-properties.md) | Implemented for scalar Ny and Matrix functions in compilers built with Z3 |
-| NIL-0037 | [NILMarkup, and rendering that never executes](NIL-0037-nilmarkup.md) | Proposed; no parser, library or tool exists yet |
-| NIL-0034 | [A vector field whose element is not a scalar, on the native route](NIL-0034-native-vectors-of-structs.md) | Proposed; nothing shipped |
-| NIL-0035 | [Disambiguating a name two modules both export](NIL-0035-disambiguating-imported-names.md) | Proposed; nothing shipped |
-| NIL-0036 | [A multi-payload variant binds a tuple that cannot be read](NIL-0036-multi-payload-variant-patterns.md) | Proposed; nothing shipped |
+| NIL-0037 | [NILMarkup, and rendering that never executes](NIL-0037-nilmarkup.md) | Reader and text renderer implemented, broader proposal open |
+| NIL-0034 | [A vector field whose element is not a scalar, on the native route](NIL-0034-native-vectors-of-structs.md) | Populated text and record vector fields verified on Linux x86-64 |
+| NIL-0035 | [Disambiguating a name two modules both export](NIL-0035-disambiguating-imported-names.md) | Implemented for imported free functions in Ny and Matrix |
+| NIL-0045 | [Public re-exports and transparent type aliases](NIL-0045-public-exports.md) | Shared Ny and Matrix resolution, explicit STL prelude |
+| NIL-0048 | [Source selection follows the running compiler](NIL-0048-source-targets.md) | Shared source targets and features, host-aware SDK and linker |
+| NIL-0050 | [Matrix constructor lookup](NIL-0050-matrix-constructor-lookup.md) | Resolve record types independently of local values |
+| NIL-0051 | [Bundle entry validation](NIL-0051-bundle-entry.md) | Check the generated launch target before publishing |
+| NIL-0052 | [Bounded text splitting](NIL-0052-bounded-text-splitting.md) | Preserve the remaining bytes in the final field |
+| NIL-0036 | [Infer the enum owner before binding variant payloads](NIL-0036-multi-payload-variant-patterns.md) | Implemented for Ny and Matrix with checked payload arity |
 | NIL-0038 | [The terminal below the console](NIL-0038-the-terminal-below-the-console.md) | Implemented for POSIX, interpreter-backed; refused on Windows and the refusal names itself |
 | NIL-0039 | [Checked text fields in binary records](NIL-0039-checked-byte-fields.md) | Implemented in the shared source library |
 | NIL-0040 | [A host call takes a typed pointer, and freestanding allocation uses the host's region](NIL-0040-host-calls-take-a-typed-pointer.md) | Implemented for `ptr<T>` arguments and freestanding `allocate`/`deallocate`; a pointer result stays refused |
@@ -71,6 +78,10 @@ not assigned architecture identifiers.
 | NIL-0042 | [Executable notebooks and linked notes](NIL-0042-executable-notebooks.md) | Optional SDK companion, Linux development validation |
 | NIL-0043 | [Live notebook state](NIL-0043-live-notebook-state.md) | Ny and Matrix bindings across cells, Linux development validation |
 | NIL-0055 | [Growing compact byte arrays](NIL-0055-compact-byte-array-growth.md) | Implemented in the interpreter for Ny and Matrix |
+| NIL-0046 | [Scalar cast coverage and external decisions](NIL-0046-scalar-cast-coverage.md) | Implemented for interpreter and bundled routes |
+| NIL-0049 | [Unsigned scalar execution](NIL-0049-unsigned-scalars.md) | Ny and Matrix scalars across VM, bundled and LLVM routes |
+| NIL-0054 | [Local functions and private globals in another module](NIL-0054-local-functions-and-private-globals.md) | Implemented |
+| NIL-0053 | [Reading an existing SQLite database](NIL-0053-read-only-sqlite.md) | Implemented on the tested Linux interpreter |
 | NIL-0093 | [Executable context is artifact self-description](NIL-0093-executable-context.md) | Implemented within the documented inspection profile |
 | NIL-0180 | [Unsigned scalar widths are first-class](NIL-0180-unsigned-scalar-widths.md) | Implemented for u8, u16, u32 and u64; u64 text above 2^63 is a recorded limit |
 | NIL-0187 | [Hivemind Revision 1](NIL-0187-hivemind-revision-1.md) | Implemented in the development SDK. Live profiling requires a POSIX host. |

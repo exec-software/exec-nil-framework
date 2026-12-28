@@ -239,16 +239,12 @@ ergonomic_type  = 'text' | 'number' | 'floating' | 'boolean' | 'flag' | 'anythin
  * anything -> checked dynamic value, nothing -> void.
  * 'flag' is contextual in type positions and remains a valid binding name.
  * override integer -> i32, override long -> i64,
- * override byte -> u8 (wrapping), override double -> f64.
- *
- * 'short', 'unsigned', 'decimal', 'single' and 'letter' are RESERVED and
- * REJECTED with a specific diagnostic: NIL has no cross-route implementation
- * for i16/u16/u32/u64/f32, no fixed-point type, and no char.  Encoding and
- * one-letter text belong to the standard library.  Reserving them keeps a
- * later addition additive and makes misuse diagnosable now. *)
-machine_type    = 'integer' | 'long' | 'byte' | 'double'
+ * override byte -> u8, override single -> f32, override double -> f64.
+ * override unsigned short -> u16, integer -> u32, long -> u64. *)
+machine_type    = 'integer' | 'long' | 'byte' | 'single' | 'double'
+                | 'unsigned' ( 'short' | 'integer' | 'long' )
                 | rejected_machine_type ;
-rejected_machine_type = 'short' | 'unsigned' | 'decimal' | 'single' | 'letter' ;
+rejected_machine_type = 'short' | 'decimal' | 'letter' ;
 
 (* A record, choice, class or contract name, optionally applied to type
  * arguments: 'Point', 'Option of integer', 'tour.mixed::Measurement'. *)

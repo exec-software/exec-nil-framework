@@ -2,7 +2,7 @@
 !!!
 !!! Three groups, and the middle one is the point of the file.  Shape checks
 !!! say the tokens come out right.  **Inertness** checks say a string cannot
-!!! become code, which is the property ADR 0010 is built around and the one a
+!!! become code, which is the property Anomalous decision 0010 is built around and the one a
 !!! future change is most likely to break without noticing.  Diagnostic checks
 !!! say a bad program is reported rather than mis-lexed.
 !!!

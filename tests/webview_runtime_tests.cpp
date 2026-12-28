@@ -1,6 +1,8 @@
 /* Checked provider ownership/ABI controls, no desktop. SPDX-License-Identifier: MIT */
 #include "webview_runtime.hpp"
 #include "ui_runtime.hpp"
+#include "../common/webview_provider_v1.h"
+#include "../common/webview_browser_v1.h"
 #include <cstdlib>
 #include <iostream>
 #include <string>
@@ -15,7 +17,7 @@ void require(bool condition, const char *label) {
 }
 }
 int main(int argc, char **argv) {
-  if (argc != 3) return 2;
+  if (argc != 4) return 2;
   using ny::webview::Context;
   {
     Context a, b;
@@ -35,6 +37,7 @@ int main(int argc, char **argv) {
     require(!a.window(std::string("x\0y",3),640,480), "NUL title rejected");
     require(!a.window(std::string("\xc0\xaf",2),640,480), "invalid UTF-8 title rejected");
     auto wa = a.window("first",640,480), wb = b.window("second",640,480);
+    require(!a.browser(wa.number, NILWV_BROWSER_ENABLE), "base provider lacks browser entry");
     require(wa && wb && wa.number != wb.number, "context handles distinct despite repeated native handles");
     require(!a.show(wb.number) && !b.show(wa.number), "cross-context window handles refused");
     bool wrong_thread = false;
@@ -97,5 +100,67 @@ int main(int argc, char **argv) {
     }
   }
   require(nilwebview_fixture_live_contexts() == 0, "destructor cleanup");
+  {
+    Context browser;
+    require(!browser.browser(1, NILWV_BROWSER_ENABLE), "browser needs a configured context");
+    require(bool(browser.configure(argv[3])), "configure extended provider");
+    const auto view = browser.window("history",640,480);
+    require(bool(view), "create synthetic browser view");
+    const auto run = [&](std::int64_t command) { return browser.browser(view.number, command); };
+#ifdef __linux__
+    bool refused = false;
+    std::thread other([&] { refused = !run(NILWV_BROWSER_ENABLE); }); other.join();
+    require(refused, "browser refuses wrong-thread access");
+    require(!browser.browser(0, NILWV_BROWSER_ENABLE), "invalid browser handle refused");
+    require(!run(0) && !run(10) && !run(INT64_MAX), "reject unsupported browser commands");
+    require(run(NILWV_BROWSER_ENABLE).text == "1", "enable browser");
+    auto empty = run(NILWV_BROWSER_URI);
+    require(empty && empty.text.empty(), "empty initial URI accepted");
+    require(!run(NILWV_BROWSER_BACK), "provider can reject unavailable back");
+    require(run(NILWV_BROWSER_CAN_BACK).text == "0", "missing history is not a provider fault");
+    const std::string first = "https://one.example/first";
+    const std::string second = "https://two.example/second";
+    require(bool(browser.navigate(view.number, first)), "navigate first document");
+    const auto initial = run(NILWV_BROWSER_URI);
+    require(bool(browser.navigate(view.number, second)), "navigate second document");
+    require(run(NILWV_BROWSER_URI).text == second && initial.text == first, "URI is copied before next provider call");
+    require(run(NILWV_BROWSER_CAN_BACK).text == "1" && run(NILWV_BROWSER_CAN_FORWARD).text == "0",
+            "end of history");
+    for (const auto &url : {first, second})
+      for (auto event : {"1", "3", "4"})
+        require(run(NILWV_BROWSER_POLL).text == event + url, "event prefix and snapshot URI");
+    auto drained = run(NILWV_BROWSER_POLL);
+    require(drained && drained.text.empty(), "empty queue is a successful empty string");
+    require(run(NILWV_BROWSER_BACK).text == "1" && run(NILWV_BROWSER_URI).text == first &&
+            run(NILWV_BROWSER_CAN_FORWARD).text == "1", "back updates history");
+    require(run(NILWV_BROWSER_FORWARD).text == "1" && run(NILWV_BROWSER_URI).text == second,
+            "forward updates history");
+    require(run(NILWV_BROWSER_RELOAD).text == "1" && run(NILWV_BROWSER_STOP).text == "1",
+            "reload and stop actions");
+    require(bool(browser.close(view.number)) && !run(NILWV_BROWSER_URI), "closed browser handle refused");
+
+    struct Invalid { const char *control; std::int64_t command; };
+    const Invalid malformed[] = {
+      {"unexpected-text", NILWV_BROWSER_STOP}, {"unexpected-number", NILWV_BROWSER_STOP},
+      {"unexpected-text", NILWV_BROWSER_CAN_FORWARD}, {"unexpected-number", NILWV_BROWSER_CAN_BACK},
+      {"unexpected-number", NILWV_BROWSER_URI}, {"empty-event", NILWV_BROWSER_POLL},
+      {"unknown-event", NILWV_BROWSER_POLL}, {"stray-uri", NILWV_BROWSER_POLL},
+      {"bad-utf8", NILWV_BROWSER_URI}, {"nul-uri", NILWV_BROWSER_URI},
+      {"oversize", NILWV_BROWSER_URI}, {"null-data", NILWV_BROWSER_URI}
+    };
+    for (const auto &test : malformed) {
+      browser.clear();
+      require(bool(browser.configure(argv[3])), "reconfigure browser");
+      auto w = browser.window("invalid-reply",640,480);
+      require(w && browser.browser(w.number, NILWV_BROWSER_ENABLE) &&
+              browser.evaluate_function(w.number, test.control), "prepare invalid provider reply");
+      require(!browser.browser(w.number, test.command), test.control);
+      require(!browser.show(w.number), "malformed browser response latches fault");
+    }
+#else
+    require(!run(NILWV_BROWSER_ENABLE) && browser.show(view.number),
+            "browser extension unavailable on this host without disrupting base provider");
+#endif
+  }
   std::cout << checks << " WebView runtime checks passed\n";
 }

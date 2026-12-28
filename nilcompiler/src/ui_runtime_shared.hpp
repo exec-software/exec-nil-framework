@@ -83,10 +83,10 @@ std::string normalize_lines(const std::string &text) {
 }
 enum class Kind { window = 0, column = 1, row = 2, grid = 3, label = 4, button = 5, entry = 6, checkbox = 7,
                   text_area = 8, scroll = 9, image = 10, password = 11, select = 12, radio = 13, slider = 14,
-                  progress = 15, separator = 16, list = 17, menu = 18, menu_item = 19, menu_check = 20 };
+                  progress = 15, separator = 16, list = 17, menu = 18, menu_item = 19, menu_check = 20, free_area = 21 };
 [[maybe_unused]] bool kind_named(const std::string &name, Kind &kind) {
   static const char *const names[] = {"", "column", "row", "grid", "label", "button", "entry", "checkbox", "text_area",
-      "scroll", "image", "password", "select", "radio", "slider", "progress", "separator", "list", "menu", "menu_item", "menu_check"};
+      "scroll", "image", "password", "select", "radio", "slider", "progress", "separator", "list", "menu", "menu_item", "menu_check", "free_area"};
   for (std::size_t index = 1; index < sizeof names / sizeof *names; ++index)
     if (name == names[index]) { kind = static_cast<Kind>(index); return true; }
   return false;
@@ -98,7 +98,7 @@ enum class Kind { window = 0, column = 1, row = 2, grid = 3, label = 4, button =
 [[maybe_unused]] bool has_checked(Kind kind) { return kind == Kind::checkbox || kind == Kind::radio || kind == Kind::menu_check; }
 [[maybe_unused]] bool activatable(Kind kind) { return kind == Kind::button || kind == Kind::menu_item || has_checked(kind); }
 bool container(Kind kind) {
-  return kind == Kind::window || kind == Kind::column || kind == Kind::row || kind == Kind::grid || kind == Kind::scroll;
+  return kind == Kind::window || kind == Kind::column || kind == Kind::row || kind == Kind::grid || kind == Kind::scroll || kind == Kind::free_area;
 }
 // Kinds whose content does not determine a useful size accept a request.
 bool accepts_size_request(Kind kind) { return kind == Kind::text_area || kind == Kind::scroll || kind == Kind::image || has_items(kind) || has_range(kind); }

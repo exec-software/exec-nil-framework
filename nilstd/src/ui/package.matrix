@@ -18,6 +18,12 @@ ui-provider-widget receives kind as text, parent as number, label as text return
 note intrinsic "ui.v1.grid_attach"
 ui-provider-grid-attach receives grid as number, child as number, column as number, row as number, column-span as number, row-span as number returns Result of number, text
 
+note intrinsic "ui.v1.place_widget"
+ui-provider-place-widget receives area as number, child as number, x as number, y as number, width as number, height as number returns Result of number, text
+
+note intrinsic "ui.v1.raise_widget"
+ui-provider-raise-widget receives child as number returns Result of number, text
+
 note intrinsic "ui.v1.set_text"
 ui-provider-set-text receives handle as number, content as text returns Result of number, text
 
@@ -123,6 +129,10 @@ end paragraph
 
 public create-grid receives parent as Widget returns Result of Widget, text begin paragraph
     give ui-create-widget with "grid", parent, ""
+end paragraph
+
+public create-free-area receives parent as Widget returns Result of Widget, text begin paragraph
+    give ui-create-widget with "free_area", parent, ""
 end paragraph
 
 public create-label receives parent as Widget, label as text returns Result of Widget, text begin paragraph
@@ -457,6 +467,14 @@ end paragraph
 
 public attach-grid receives grid as Widget, child as Widget, column as number, row as number, column-span as number, row-span as number returns Result of boolean, text begin paragraph
     give ui-success with (ui-provider-grid-attach with grid.handle, child.handle, column, row, column-span, row-span)
+end paragraph
+
+public place-widget receives area as Widget, child as Widget, x as number, y as number, width as number, height as number returns Result of boolean, text begin paragraph
+    give ui-success with (ui-provider-place-widget with area.handle, child.handle, x, y, width, height)
+end paragraph
+
+public raise-widget receives child as Widget returns Result of boolean, text begin paragraph
+    give ui-success with (ui-provider-raise-widget with child.handle)
 end paragraph
 
 public widget-text receives control as Widget returns Result of text, text begin paragraph

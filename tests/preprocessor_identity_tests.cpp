@@ -47,6 +47,7 @@ int main() {
     ny::preprocessor direct;
     require(direct.options().builtin_macros.at("__NIL_VERSION__") == NIL_VERSION,
             "constructor product version differs from generated identity");
+    verify_expansion(direct, NIL_VERSION);
     auto defaults = ny::make_default_preprocessor();
     verify_expansion(defaults, NIL_VERSION);
 
@@ -58,6 +59,15 @@ int main() {
     require(direct_override.options().builtin_macros.at("__NIL_VERSION__") ==
                 "9.8.7-test.4",
             "constructor overwrote explicit version");
+    verify_expansion(direct_override, "9.8.7-test.4");
+    const auto changed = direct_override.preprocess_text(
+        "@define TEMP 7\n@undef __NIL_VERSION__\n", "reset.ny");
+    require(changed.success && direct_override.lookup_macro("TEMP") &&
+                !direct_override.lookup_macro("__NIL_VERSION__"),
+            "reset fixture did not change the macro table");
+    direct_override.reset();
+    require(!direct_override.lookup_macro("TEMP"), "reset retained a local macro");
+    verify_expansion(direct_override, "9.8.7-test.4");
     auto overridden = ny::make_default_preprocessor(options);
     verify_expansion(overridden, "9.8.7-test.4");
     require(overridden.lookup_macro("__DATE__")->replacement == "explicit-date" &&

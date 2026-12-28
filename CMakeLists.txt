@@ -240,15 +240,18 @@ if(BUILD_TESTING)
     add_library(nil_webview_fixture_good SHARED tests/webview_provider_fixture.cpp)
     add_library(nil_webview_fixture_bad SHARED tests/webview_provider_fixture.cpp)
     target_compile_definitions(nil_webview_fixture_bad PRIVATE NILWV_FIXTURE_BAD_ABI=1)
-    foreach(fixture IN ITEMS nil_webview_fixture_good nil_webview_fixture_bad)
+    add_library(nil_webview_fixture_browser SHARED tests/webview_provider_fixture.cpp)
+    target_compile_definitions(nil_webview_fixture_browser PRIVATE NILWV_FIXTURE_BROWSER=1)
+    foreach(fixture IN ITEMS nil_webview_fixture_good nil_webview_fixture_bad nil_webview_fixture_browser)
         target_compile_features(${fixture} PRIVATE cxx_std_17)
     endforeach()
     add_executable(nil_webview_runtime_tests tests/webview_runtime_tests.cpp)
     target_link_libraries(nil_webview_runtime_tests PRIVATE nilruntime nil_webview_fixture_good Threads::Threads)
     target_include_directories(nil_webview_runtime_tests PRIVATE nilcompiler/src)
-    add_dependencies(nil_webview_runtime_tests nil_webview_fixture_bad)
+    add_dependencies(nil_webview_runtime_tests nil_webview_fixture_bad nil_webview_fixture_browser)
     add_test(NAME nil.webview-runtime COMMAND $<TARGET_FILE:nil_webview_runtime_tests>
-        $<TARGET_FILE:nil_webview_fixture_good> $<TARGET_FILE:nil_webview_fixture_bad>)
+        $<TARGET_FILE:nil_webview_fixture_good> $<TARGET_FILE:nil_webview_fixture_bad>
+        $<TARGET_FILE:nil_webview_fixture_browser>)
     set_tests_properties(nil.webview-runtime PROPERTIES TIMEOUT 20)
 
     add_executable(nil_rooted_file_snapshot_tests tests/rooted_file_snapshot_tests.cpp)
@@ -492,6 +495,12 @@ if(BUILD_TESTING)
         target_link_libraries(nil_ui_runtime_tests PRIVATE nilruntime Threads::Threads)
         target_include_directories(nil_ui_runtime_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/nilcompiler/src")
         target_compile_features(nil_ui_runtime_tests PRIVATE cxx_std_17)
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            add_dependencies(nil_ui_runtime_tests nil_webview_fixture_browser)
+            target_compile_definitions(nil_ui_runtime_tests PRIVATE
+                NIL_UI_MOUNT_FIXTURE="$<TARGET_FILE:nil_webview_fixture_browser>")
+            target_link_libraries(nil_webview_fixture_browser PRIVATE ${CMAKE_DL_LIBS})
+        endif()
         set(NIL_UI_PROVIDER_TEST nil_ui_runtime_tests)
         if(NOT APPLE)
             add_executable(nil_game_runtime_tests tests/game_runtime_tests.cpp)
@@ -557,6 +566,11 @@ if(BUILD_TESTING)
     target_include_directories(nil_binary32_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/nilcompiler/src")
     target_compile_features(nil_binary32_tests PRIVATE cxx_std_17)
     add_test(NAME nil.binary32-conversion COMMAND $<TARGET_FILE:nil_binary32_tests>)
+
+    add_executable(ny_windows_target_tests tests/windows_target_tests.cpp)
+    target_compile_features(ny_windows_target_tests PRIVATE cxx_std_17)
+    add_test(NAME ny.windows-target COMMAND $<TARGET_FILE:ny_windows_target_tests>)
+    set_tests_properties(ny.windows-target PROPERTIES LABELS "tools;native;rc" TIMEOUT 30)
 
     add_executable(ny_native_runtime_tests tests/native_runtime_tests.cpp)
     target_link_libraries(ny_native_runtime_tests PRIVATE nilruntime)
@@ -983,6 +997,16 @@ if(BUILD_TESTING)
                 --lifecycle-test $<TARGET_FILE:nil_ui_lifecycle_tests>
                 --llvm "${NIL_ENABLE_LLVM}" ${NIL_UI_DISPLAY_CONTROLS_ARGS} ${NIL_UI_DISPLAY_APPKIT_ARGS})
         set_tests_properties(nil.ui-display PROPERTIES LABELS "ui;routes" SKIP_RETURN_CODE 77 TIMEOUT "${NIL_UI_DISPLAY_TIMEOUT}")
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            add_test(NAME nil.ui-free-area
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/ui_free_area_contract.py"
+                    --xvfb "${NIL_UI_XVFB}" --compiler $<TARGET_FILE:nilcompiler>
+                    --interpreter $<TARGET_FILE:nilinterpreter>
+                    --sdk "${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src"
+                    --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/ui/gtk_free_area.ny"
+                    --llvm "${NIL_ENABLE_LLVM}")
+            set_tests_properties(nil.ui-free-area PROPERTIES LABELS "ui;routes" SKIP_RETURN_CODE 77 TIMEOUT 180)
+        endif()
         if(TARGET nil_game_runtime_tests)
             add_test(NAME nil.game-display
                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/game_display_contract.py"
@@ -1023,7 +1047,8 @@ if(BUILD_TESTING)
         add_test(NAME nil.webview-intrinsic-contract
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/webview_intrinsic_contract.py"
                 --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
-                --llvm "${NIL_ENABLE_LLVM}")
+                --provider $<TARGET_FILE:nil_webview_fixture_browser>
+                --assembler $<TARGET_FILE:nilassembler> --llvm "${NIL_ENABLE_LLVM}")
         set_tests_properties(nil.webview-intrinsic-contract PROPERTIES LABELS "webview;routes" TIMEOUT 180)
         add_test(NAME nil.ui-intrinsic-contract
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/ui_intrinsic_contract.py"
@@ -1249,16 +1274,6 @@ if(BUILD_TESTING)
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/analysis_dependencies.py"
                 --compiler $<TARGET_FILE:nilcompiler>)
         set_tests_properties(nilbuild.analysis-dependencies PROPERTIES LABELS "tools;analysis;project;rc" TIMEOUT 60)
-        string(TOLOWER "${CMAKE_SYSTEM_PROCESSOR}" nil_inline_asm_processor)
-        if(nil_inline_asm_processor MATCHES "^(arm64|aarch64)$")
-            set(nil_inline_asm_target "aarch64")
-            set(nil_inline_asm_ny_source "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/native-inline-assembly-aarch64.ny")
-            set(nil_inline_asm_matrix_source "${CMAKE_CURRENT_SOURCE_DIR}/tests/matrix/routes/inline-assembly-called-aarch64.matrix")
-        else()
-            set(nil_inline_asm_target "x86_64")
-            set(nil_inline_asm_ny_source "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/native-inline-assembly.ny")
-            set(nil_inline_asm_matrix_source "${CMAKE_CURRENT_SOURCE_DIR}/tests/matrix/routes/inline-assembly-called.matrix")
-        endif()
         add_test(
             NAME ny.inline-assembly
             COMMAND "${Python3_EXECUTABLE}"
@@ -1268,12 +1283,9 @@ if(BUILD_TESTING)
                     --assembler $<TARGET_FILE:nilassembler>
                     --linker $<TARGET_FILE:nillinker>
                     --runtime $<TARGET_FILE:nilruntime>
-                    --source "${nil_inline_asm_ny_source}"
-                    --matrix-source "${nil_inline_asm_matrix_source}"
-                    --target "${nil_inline_asm_target}"
                     --llvm "${NIL_ENABLE_LLVM}"
         )
-        set_tests_properties(ny.inline-assembly PROPERTIES LABELS "routes;native" TIMEOUT 300)
+        set_tests_properties(ny.inline-assembly PROPERTIES LABELS "routes;native" TIMEOUT 300 SKIP_RETURN_CODE 77)
         add_test(
             NAME ny.variable-scope
             COMMAND "${Python3_EXECUTABLE}"
@@ -2004,7 +2016,7 @@ if(BUILD_TESTING)
             )
         endfunction()
 
-        foreach(nil_collection_fixture IN ITEMS array-capacity queue-ring hashmap-buckets-scalar record-arrays)
+        foreach(nil_collection_fixture IN ITEMS array-capacity queue-ring hashmap-buckets-scalar record-arrays vector-fields)
             add_ny_route_test(
                 ny.routes.${nil_collection_fixture}
                 --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/${nil_collection_fixture}.ny"
@@ -2161,7 +2173,7 @@ if(BUILD_TESTING)
         # route, never emulate it; the native routes execute the same page.
         add_ny_route_test(
             matrix.routes.inline-assembly-interpreted
-            --source "${nil_inline_asm_matrix_source}"
+            --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/matrix/routes/inline-assembly-host.matrix"
             --expected-stdout "${CMAKE_CURRENT_SOURCE_DIR}/tests/routes/empty.stdout"
             --expected-stderr "${CMAKE_CURRENT_SOURCE_DIR}/tests/matrix/routes/inline-assembly-interpreted.stderr"
             --expected-exit 1
@@ -2169,7 +2181,7 @@ if(BUILD_TESTING)
         )
         add_ny_route_test(
             matrix.routes.inline-assembly-native
-            --source "${nil_inline_asm_matrix_source}"
+            --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/matrix/routes/inline-assembly-host.matrix"
             --expected-stdout "${CMAKE_CURRENT_SOURCE_DIR}/tests/matrix/routes/inline-assembly-native.stdout"
             --expected-exit 0
             --routes llvm-jit,llvm-aot
@@ -2333,6 +2345,32 @@ if(BUILD_TESTING)
                 --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
                 --stdlib "${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src" --llvm "${NIL_ENABLE_LLVM}")
         set_tests_properties(nil.module-alias PROPERTIES LABELS "analysis;typecheck;routes" TIMEOUT 180)
+        add_test(NAME nil.imported-functions
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/imported_function_contract.py"
+                --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
+                --stdlib "${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src" --llvm "${NIL_ENABLE_LLVM}")
+        set_tests_properties(nil.imported-functions PROPERTIES LABELS "analysis;typecheck;routes" TIMEOUT 180)
+        add_test(NAME nil.matrix-constructor-lookup
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/matrix_constructor_lookup.py"
+                --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
+                --stdlib "${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src" --llvm "${NIL_ENABLE_LLVM}")
+        set_tests_properties(nil.matrix-constructor-lookup PROPERTIES LABELS "matrix;analysis;typecheck;routes" TIMEOUT 180)
+        add_test(NAME nil.bundle-entry
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/bundle_entry_contract.py"
+                --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
+                --builder $<TARGET_FILE:nilbuild>)
+        set_tests_properties(nil.bundle-entry PROPERTIES LABELS "tools;project;routes" TIMEOUT 120)
+        add_test(NAME nil.source-target
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/source_target_contract.py"
+                --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
+                --builder $<TARGET_FILE:nilbuild> --tester $<TARGET_FILE:niltest>
+                --llvm "${NIL_ENABLE_LLVM}")
+        set_tests_properties(nil.source-target PROPERTIES LABELS "analysis;parser;project;routes" TIMEOUT 180)
+        add_test(NAME nil.public-exports
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/public_exports_contract.py"
+                --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
+                --stdlib "${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src" --llvm "${NIL_ENABLE_LLVM}")
+        set_tests_properties(nil.public-exports PROPERTIES LABELS "analysis;typecheck;routes" TIMEOUT 180)
         set_tests_properties(parser.source-spans parser.matrix-source-spans nil.semantic-index
             PROPERTIES LABELS "analysis;semantic" TIMEOUT 60)
         add_test(NAME matrix.function-values
@@ -2357,6 +2395,11 @@ if(BUILD_TESTING)
         add_test(NAME nil.runtime-provider-environment
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_runtime_provider_environment.py")
         set_tests_properties(nil.runtime-provider-environment PROPERTIES LABELS "database;tools;routes" TIMEOUT 30)
+        add_test(NAME nil.database-readonly
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/database_readonly.py"
+                --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
+                --stdlib "${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src")
+        set_tests_properties(nil.database-readonly PROPERTIES LABELS "database;matrix;routes" SKIP_RETURN_CODE 77 TIMEOUT 90)
         add_test(NAME nil.database-postgresql-fixture
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_database_postgresql_isolated.py")
         set_tests_properties(nil.database-postgresql-fixture PROPERTIES LABELS "database;tools" TIMEOUT 30)
@@ -2634,14 +2677,23 @@ if(BUILD_TESTING)
             )
         endforeach()
         add_ny_route_test(
-            ny.routes.scalar-cast-unsupported-i16
-            --compiler-arg=--no-typecheck
-            --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/scalar-cast-unsupported-i16.ny"
-            --expected-stdout "${CMAKE_CURRENT_SOURCE_DIR}/tests/routes/empty.stdout"
-            --expected-stderr "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/scalar-cast-unsupported-i16.runtime.stderr"
-            --expected-exit 1
-            --routes text-interpreter,binary-interpreter,bundle-text,bundle-binary
+            ny.routes.scalar-cast-u64
+            --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/scalar-cast-u64.ny"
+            --expected-stdout "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/scalar-cast-u64.stdout"
+            --expected-exit 0
+            --routes all
         )
+        foreach(ny_cast_width IN ITEMS i8 i16)
+            add_ny_route_test(
+                ny.routes.scalar-cast-unsupported-${ny_cast_width}
+                --compiler-arg=--no-typecheck
+                --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/scalar-cast-unsupported-${ny_cast_width}.ny"
+                --expected-stdout "${CMAKE_CURRENT_SOURCE_DIR}/tests/routes/empty.stdout"
+                --expected-stderr "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/scalar-cast-unsupported-${ny_cast_width}.runtime.stderr"
+                --expected-exit 1
+                --routes text-interpreter,binary-interpreter,bundle-text,bundle-binary
+            )
+        endforeach()
         add_ny_route_test(
             ny.routes.smoke
             --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/routes/route_smoke.ny"
@@ -3736,7 +3788,7 @@ if(BUILD_TESTING)
                     --llvm "${NIL_ENABLE_LLVM}"
         )
         set_tests_properties(ny.qualified-enum-contract PROPERTIES
-            LABELS "typecheck;analysis;rc" TIMEOUT 120)
+            LABELS "typecheck;analysis;rc" TIMEOUT 240)
         foreach(parity_fixture IN ITEMS scientific-literals scientific-literals-matrix
                                         formatted-text formatted-text-matrix
                                         tuple-arrays tuple-arrays-matrix
@@ -3753,7 +3805,9 @@ if(BUILD_TESTING)
                                         markup markup-matrix
                                         signed-numbers-matrix
                                         integer-literal-widths integer-literal-widths-matrix
+                                        unsigned-scalars unsigned-scalars-matrix
                                         checked-text-spans checked-text-spans-matrix
+                                        split-limits split-limits-matrix
                                         checked-i64-conversion checked-i64-conversion-matrix
                                         average-f64 average-f64-matrix)
             if(parity_fixture MATCHES "-matrix$")

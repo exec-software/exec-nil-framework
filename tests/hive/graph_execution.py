@@ -75,7 +75,7 @@ def execution_program():
     return module("graph_test") + swap_function() + bytes(bump) + bytes(forward) + bytes(g)
 
 
-EXPECTED = '93\n2\n1\n11\n16\n7\nraw "quote" and \\ slash\n-9223372036854775808\n9223372036854775807\n65535\n4294967295\n-1\n4294967297\n'
+EXPECTED = '93\n2\n1\n11\n16\n7\nraw "quote" and \\ slash\n-9223372036854775808\n9223372036854775807\n65535\n4294967295\n18446744073709551615\n4294967297\n'
 
 
 def wire(payload, version=1, params=b""):

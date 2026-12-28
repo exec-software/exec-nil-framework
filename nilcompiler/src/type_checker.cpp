@@ -366,7 +366,8 @@ void type_checker::capture_completion(const ast_identifier_expr &expression) {
           *binding->module != *current_module_) binding = nullptr;
       if (!binding && current_module_) binding = symbols_.lookup(*current_module_ + "::" + name);
       if (!binding)
-        if (const auto imported = resolve_imported_symbol(name)) binding = symbols_.lookup(*imported);
+        if (const auto imported = resolve_imported_declaration(name, symbol_kind::function_symbol))
+          binding = symbols_.lookup(*imported);
     }
     if (!binding || binding->kind == symbol_kind::type_symbol ||
         !is_symbol_visible(binding, current_module_.value_or(""))) continue;
@@ -1156,26 +1157,11 @@ type_info type_checker::resolve_type(const std::string &name) {
       }
     }
   } else {
-    // Qualified name provided (e.g. option::option)
-    // Try to resolve the first segment as an import
-    size_t first_sep = name.find("::");
-    std::string prefix = name.substr(0, first_sep);
-    std::string suffix = name.substr(first_sep); // includes ::
-
-    auto resolved_prefix = resolve_type_name_with_imports(prefix);
-    // resolve_type_name_with_imports returns fully qualified name of the symbol
-    // imported. e.g. "option" -> "core::option" (if it was a module import? No,
-    // module imports return empty string in resolve_imported_symbol?)
-    // resolve_type_name_with_imports calls resolve_imported_symbol.
-    // resolve_imported_symbol returns candidate string.
-    // If import core::*, "option" -> "core::option".
-
-    if (resolved_prefix.has_value()) {
-      candidate = *resolved_prefix + suffix;
-    } else {
-      // Try alias resolution (resolve_qualified_name logic)
-      // For now, just use the name as is.
-      candidate = name;
+    candidate = expand_module_alias(name);
+    if (candidate == name && !symbols_.lookup(candidate)) {
+      const auto split = name.find("::");
+      if (auto prefix = resolve_type_name_with_imports(name.substr(0, split)))
+        candidate = *prefix + name.substr(split);
     }
   }
 
@@ -1197,223 +1183,42 @@ type_info type_checker::resolve_type(const std::string &name) {
 // found, or `std::nullopt` if no cross-module mapping could be determined.
 std::optional<std::string> type_checker::resolve_type_name_with_imports(
     const std::string &type_name) const {
-  // Debug: report call context
-  // Debug: report call context
-  // std::cerr << "[type_checker] resolve_type_name_with_imports: name='"
-  //           << type_name << "'";
-  // if (current_module_)
-  //   std::cerr << " current_module='" << *current_module_ << "'";
-  // std::cerr << std::endl;
-
-  static thread_local int loop_guard = 0;
-  loop_guard++;
-  if (loop_guard > 5000) {
-    if (loop_guard % 1000 == 0) {
-      /* std::cerr << "resolve_type_name_with_imports looping! " << type_name <<
-       * std::endl; */
-    }
-    if (loop_guard > 10000)
-      return std::nullopt; // Force break
+  if (type_name.find("::") != std::string::npos)
+    return expand_module_alias(type_name);
+  if (current_module_) {
+    const auto local = *current_module_ + "::" + type_name;
+    if (const auto *s = symbols_.lookup(local); s && s->defining_node)
+      return local;
   }
-  struct LoopGuard {
-    ~LoopGuard() { loop_guard--; }
-  } lg;
+  if (auto imported = resolve_imported_symbol(type_name)) return imported;
 
-  // If the type is already qualified, verify it exists or try fallback via
-  // imports
-  if (type_name.find("::") != std::string::npos) {
-    // First try direct lookup - if found, it's valid
-    if (symbols_.lookup(type_name)) {
-      return std::optional<std::string>(type_name);
-    }
-
-    // Not found directly - check if the first segment is an imported module
-    // e.g., "ny::testing::TestRunner" where "ny" is imported
-    size_t first_sep = type_name.find("::");
-    std::string first_segment = type_name.substr(0, first_sep);
-    std::string rest = type_name.substr(first_sep + 2);
-
-    // Check if this module is imported
-    std::string importer = current_module_.value_or("<global>");
-    auto it = imports_.find(importer);
-    if (it != imports_.end()) {
-      const auto &import_map = it->second;
-      auto nit = import_map.find(first_segment);
-      if (nit != import_map.end()) {
-        // Module is imported - try looking up the full qualified name
-        // The symbol might be registered under the imported qualified name.
-        // Or it could be registered differently
-        std::string candidate = first_segment + "::" + rest;
-        if (symbols_.lookup(candidate)) {
-          return std::optional<std::string>(candidate);
-        }
-      }
-    }
-
-    // Return as-is for further fallback attempts
-    return std::optional<std::string>(type_name);
-  }
-
-  // If no module context is active, try local lookup only
-  if (!current_module_) {
-    // Source files are allowed to omit an explicit `module` declaration. Their
-    // imports are recorded under the global source context and must still be
-    // consulted before parser-created unqualified placeholders.
-    auto global_imports = imports_.find("<global>");
-    if (global_imports != imports_.end()) {
-      const auto &import_map = global_imports->second;
-      auto named = import_map.find(type_name);
-      if (named != import_map.end() && !named->second.target_path.empty() &&
-          named->second.target_path != "*") {
-        return std::optional<std::string>(named->second.target_path);
-      }
-      for (const auto &entry_pair : import_map) {
-        const auto &entry = entry_pair.second;
-        if (entry.target_path == "*" || entry.target_path.empty()) {
-          std::string imported_type = entry_pair.first + "::" + type_name;
-          if (symbols_.lookup(imported_type)) {
-            return std::optional<std::string>(imported_type);
-          }
-        }
-      }
-    }
-
-    // Try local lookup
-    if (const symbol *s = symbols_.lookup(type_name)) {
-      // std::cerr << "[type_checker] resolve_type_name_with_imports: found
-      // local "
-      //              "symbol (no module ctx) -> '"
-      //           << type_name << "' kind=" << (int)s->kind << " node=" <<
-      //           (s->defining_node ? "yes" : "no") << std::endl;
-      return std::optional<std::string>(type_name);
-    }
-    if (ny::is_debug_enabled()) {
-      ny::diag_debug("[type_checker] resolve_type_name_with_imports: no "
-                     "current module, giving up for '" +
-                     type_name + "'");
-    }
-    return std::nullopt;
-  }
-
-  // First try module-qualified lookup (current_module::type_name)
-  {
-    std::string qualified = *current_module_ + "::" + type_name;
-    const symbol *s = symbols_.lookup(qualified);
-    if (s && s->defining_node) {
-      if (ny::is_debug_enabled()) {
-        ny::diag_debug("[type_checker] resolve_type_name_with_imports: found "
-                       "module-qualified symbol with defining node -> '" +
-                       qualified + "'");
-      }
-      return std::optional<std::string>(qualified);
-    }
-  }
-
-  // Check imports
-  auto it = imports_.find(*current_module_);
-  if (it != imports_.end()) {
-    const auto &import_map = it->second;
-
-    // Named imports (local name -> fully-qualified)
-    auto nit = import_map.find(type_name);
-    if (nit != import_map.end()) {
-      const auto &entry = nit->second;
-      if (!entry.target_path.empty() && entry.target_path != "*") {
-        return std::optional<std::string>(entry.target_path);
-      }
-    }
-
-    // Module imports and glob imports (target_path == "" or target_path == "*")
-    for (const auto &entry_pair : import_map) {
-      const std::string &module_or_local = entry_pair.first;
-      const auto &entry = entry_pair.second;
-      if (entry.target_path == "*" || entry.target_path.empty()) {
-        std::string candidate = module_or_local + "::" + type_name;
-        const symbol *s = symbols_.lookup(candidate);
-        if (s) {
-          return std::optional<std::string>(candidate);
-        }
-        // An import names a FILE; the declarations in it belong to the module
-        // that file declares, which may be a prefix of the import path. In
-        // Matrix a book is routinely written across several pages --
-        // `read nilshell.types` brings in a page of book `nilshell`, where the
-        // record is `nilshell::Frame` and never `nilshell::types::Frame`. Ny
-        // has the same shape wherever a module spans files. Without this, the
-        // type still resolved by name, so a parameter could be DECLARED of an
-        // imported record type and then had no fields: every member access on
-        // it failed with "has no member", while the identical value returned
-        // from a call worked, because that carried its qualified type with it.
-        std::string prefix = module_or_local;
-        for (;;) {
-          const std::size_t last = prefix.rfind("::");
-          if (last == std::string::npos) break;
-          prefix.resize(last);
-          const std::string shortened = prefix + "::" + type_name;
-          if (const symbol *outer = symbols_.lookup(shortened)) {
-            // Only a real declaration answers here. A module whose own name
-            // ends in the word being resolved -- `nil::std::text` for the
-            // primitive `text` -- is registered too, and accepting it would
-            // rename a builtin to a module path.
-            if (outer->kind == symbol_kind::type_symbol && outer->defining_node &&
-                (outer->defining_node->kind == ast_node_kind::struct_decl_node ||
-                 outer->defining_node->kind == ast_node_kind::class_decl_node ||
-                 outer->defining_node->kind == ast_node_kind::enum_decl_node)) {
-              return std::optional<std::string>(shortened);
-            }
-          }
-        }
-      }
-    }
-
-    // Transitive re-export resolution: `pub use X::*` inside an imported
-    // module. When this module imports M (target_path=""), check M's PUBLIC
-    // glob re-exports for type_name.
-    for (const auto &entry_pair : import_map) {
-      const std::string &imported_module = entry_pair.first;
-      const auto &entry = entry_pair.second;
-      if (entry.target_path.empty()) {
-        auto re_it = imports_.find(imported_module);
-        if (re_it == imports_.end())
-          continue;
-        for (const auto &re_entry_pair : re_it->second) {
-          const std::string &re_module = re_entry_pair.first;
-          const auto &re_entry = re_entry_pair.second;
-
-          // Only follow PUBLIC re-exports
-          if (re_entry.visibility != visibility_kind::visibility_public)
-            continue;
-
-          if (re_entry.target_path == "*") {
-            // Resolve potentially relative re-module path
-            std::string full_re_module = re_module;
-            if (!re_module.empty() &&
-                re_module.find("::") == std::string::npos) {
-              full_re_module = imported_module + "::" + re_module;
-            }
-            std::string candidate = full_re_module + "::" + type_name;
-            if (symbols_.lookup(candidate)) {
-              return std::optional<std::string>(candidate);
-            }
-          }
+  // A page such as nilshell.types may declare records in the parent book
+  // nilshell. Only a type declaration can answer a shortened path. A module
+  // called nil.std.text must never rename the primitive text.
+  const auto imports = imports_.find(current_module_.value_or("<global>"));
+  if (imports != imports_.end()) {
+    for (const auto &[path, entry] : imports->second) {
+      if (!entry.target_path.empty() && entry.target_path != "*") continue;
+      auto prefix = path;
+      for (;;) {
+        const auto split = prefix.rfind("::");
+        if (split == std::string::npos) break;
+        prefix.resize(split);
+        const auto shortened = prefix + "::" + type_name;
+        const auto *outer = symbols_.lookup_type(shortened);
+        if (!outer || !outer->defining_node) continue;
+        switch (outer->defining_node->kind) {
+        case ast_node_kind::struct_decl_node:
+        case ast_node_kind::class_decl_node:
+        case ast_node_kind::enum_decl_node:
+        case ast_node_kind::type_alias_decl_node:
+          return shortened;
+        default: break;
         }
       }
     }
   }
-
-  // Fallback to local/unqualified lookup
-  if (const symbol *s = symbols_.lookup(type_name)) {
-    // std::cerr << "[type_checker] resolve_type_name_with_imports: fallback
-    // local "
-    //              "symbol -> '"
-    //           << type_name << "' kind=" << (int)s->kind << " node=" <<
-    //           (s->defining_node ? "yes" : "no") << std::endl;
-    return std::optional<std::string>(type_name);
-  }
-
-  // Not resolved
-  // Not resolved
-  // std::cerr << "[type_checker] resolve_type_name_with_imports: unresolved '"
-  //           << type_name << "'" << std::endl;
+  if (symbols_.lookup(type_name)) return type_name;
   return std::nullopt;
 }
 
@@ -1843,6 +1648,121 @@ bool type_checker::type_requires_dynamic_initialization(const std::string &writt
   return contains(written);
 }
 
+// Both contextual checking and inference must recognize the same constructor.
+// In particular a same-named lexical receiver is still an ordinary value.
+const ast_enum_variant *type_checker::constructor_variant(
+    const ast_expr &callee, const symbol &owner) const {
+  if (!owner.defining_node || owner.defining_node->kind != ast_node_kind::enum_decl_node)
+    return nullptr;
+  const auto &declaration = static_cast<const ast_enum_decl &>(*owner.defining_node);
+  std::string variant_name;
+  std::string written_owner;
+  if (callee.kind == ast_node_kind::member_access_expr_node) {
+    const auto &member = static_cast<const ast_member_access_expr &>(callee);
+    if (!member.object || member.object->kind != ast_node_kind::identifier_expr_node)
+      return nullptr;
+    written_owner = static_cast<const ast_identifier_expr &>(*member.object).name;
+    if (const auto *binding = symbols_.lookup(written_owner);
+        binding && binding->kind != symbol_kind::type_symbol)
+      return nullptr;
+    variant_name = member.member_name;
+  } else if (callee.kind == ast_node_kind::identifier_expr_node) {
+    const auto &id = static_cast<const ast_identifier_expr &>(callee);
+    if (id.resolved_function_name) return nullptr;
+    const auto separator = id.name.rfind("::");
+    if (separator != std::string::npos) {
+      written_owner = id.name.substr(0, separator);
+      variant_name = id.name.substr(separator + 2);
+    } else {
+      const auto *binding = symbols_.lookup(id.name);
+      if (!binding || binding->defining_node || !binding->type_name ||
+          *binding->type_name != owner.name)
+        return nullptr;
+      variant_name = id.name;
+    }
+  } else return nullptr;
+  if (!written_owner.empty()) {
+    const auto *declared = resolve_pattern_type_symbol(written_owner);
+    if (!declared || declared->defining_node != owner.defining_node)
+      return nullptr;
+  }
+  const auto variant = std::find_if(declaration.variants.begin(), declaration.variants.end(),
+      [&](const ast_enum_variant &candidate) { return candidate.name == variant_name; });
+  return variant == declaration.variants.end() ? nullptr : &*variant;
+}
+
+std::vector<std::string> type_checker::enum_payload_fields(const ast_enum_variant &variant) {
+  if (!variant.associated_type) return {};
+  const auto &payload = *variant.associated_type;
+  // A declared (A,B) is two fields. A tuple<A,B> is exactly one.
+  if (payload.size() >= 2 && payload.front() == '(' && payload.back() == ')')
+    return parse_generic_type_string("tuple<" + payload.substr(1, payload.size() - 2) + ">").type_args;
+  return {payload};
+}
+
+// Only infer a fresh generic constructor when there is no destination type.
+// An annotation such as Option<i64> must still supply the width of Some(1).
+std::optional<type_info> type_checker::infer_enum_initializer(ast_call_expr &call) {
+  if (!call.callee) return std::nullopt;
+  const auto &result = call.callee->kind == ast_node_kind::member_access_expr_node
+      ? call.callee->inferred_type : call.inferred_type;
+  if (!result || result->find('<') != std::string::npos) return std::nullopt;
+  const auto *owner = symbols_.lookup_type(*result);
+  if (!owner || owner->generic_params.empty()) return std::nullopt;
+  const auto *variant = constructor_variant(*call.callee, *owner);
+  if (!variant) return std::nullopt;
+  const auto fields = enum_payload_fields(*variant);
+  if (fields.size() != call.args.size()) {
+    add_error(call.line, "Enum variant '" + variant->name + "' requires " +
+        std::to_string(fields.size()) + " initialized payload values");
+    return std::nullopt;
+  }
+
+  auto arguments = call.type_args;
+  if (arguments.empty()) {
+    std::map<std::string, std::string> inferred;
+    for (const auto &param : owner->generic_params) inferred.emplace(param.name, "");
+    const auto infer = [&](const auto &self, const std::string &expected,
+                           const std::string &actual) -> void {
+      if (actual == "any" || actual.empty() || actual.front() == '<') return;
+      if (auto param = inferred.find(expected); param != inferred.end()) {
+        if (param->second.empty()) param->second = actual;
+        else if (param->second != actual)
+          add_error(call.line, "Conflicting types inferred for generic parameter '" +
+              expected + "' in enum variant '" + variant->name + "'");
+        return;
+      }
+      const auto pattern = parse_generic_type_string(expected);
+      const auto value = parse_generic_type_string(actual);
+      if (pattern.base_name == value.base_name && pattern.type_args.size() == value.type_args.size())
+        for (std::size_t i = 0; i < pattern.type_args.size(); ++i)
+          self(self, pattern.type_args[i], value.type_args[i]);
+    };
+    for (std::size_t i = 0; i < fields.size(); ++i)
+      if (call.args[i] && call.args[i]->inferred_type)
+        infer(infer, fields[i], *call.args[i]->inferred_type);
+    for (const auto &param : owner->generic_params) {
+      // One arm of Result<T,E>, for example, cannot identify both T and E.
+      if (inferred.at(param.name).empty()) return std::nullopt;
+      arguments.push_back(inferred.at(param.name));
+    }
+  }
+  if (arguments.size() != owner->generic_params.size()) {
+    add_error(call.line, "Enum '" + owner->name + "' expects " +
+        std::to_string(owner->generic_params.size()) + " type arguments");
+    return std::nullopt;
+  }
+  if (!validate_generic_args(owner->generic_params, arguments, call.line)) return std::nullopt;
+  std::string type = owner->name + "<";
+  for (std::size_t i = 0; i < arguments.size(); ++i) {
+    if (i) type += ", ";
+    type += arguments[i];
+  }
+  const auto concrete = resolve_type(type + ">");
+  check_enum_constructor(call, concrete.name);
+  return concrete;
+}
+
 // Only a fresh constructor may acquire the destination's generic arguments.
 // nullopt leaves ordinary calls, existing values and unrelated enum inference
 // to the normal compatibility rules. A checked constructor returns its verdict.
@@ -1856,58 +1776,17 @@ std::optional<bool> type_checker::check_enum_constructor(
     return std::nullopt;
   const auto parts = parse_generic_type_string(target);
   const auto *owner = symbols_.lookup_type(parts.base_name);
-  if (!owner || !owner->defining_node ||
-      owner->defining_node->kind != ast_node_kind::enum_decl_node) return std::nullopt;
+  const auto *variant = owner ? constructor_variant(*callee, *owner) : nullptr;
+  if (!variant) return std::nullopt;
   const auto &declaration = static_cast<const ast_enum_decl &>(*owner->defining_node);
-  std::string variant_name;
-  std::string written_owner;
-  if (callee->kind == ast_node_kind::member_access_expr_node) {
-    const auto &member = static_cast<const ast_member_access_expr &>(*callee);
-    if (!member.object || member.object->kind != ast_node_kind::identifier_expr_node)
-      return std::nullopt;
-    written_owner = static_cast<const ast_identifier_expr &>(*member.object).name;
-    if (const auto *binding = symbols_.lookup(written_owner);
-        binding && binding->kind != symbol_kind::type_symbol)
-      return std::nullopt;
-    variant_name = member.member_name;
-  } else {
-    const auto &id = static_cast<const ast_identifier_expr &>(*callee);
-    if (id.resolved_function_name) return std::nullopt;
-    const auto separator = id.name.rfind("::");
-    if (separator != std::string::npos) {
-      written_owner = id.name.substr(0, separator);
-      variant_name = id.name.substr(separator + 2);
-    } else {
-      const auto *binding = symbols_.lookup(id.name);
-      if (!binding || binding->defining_node || !binding->type_name ||
-          *binding->type_name != parts.base_name)
-        return std::nullopt;
-      variant_name = id.name;
-    }
-  }
-  if (!written_owner.empty()) {
-    const auto *declared = resolve_pattern_type_symbol(written_owner);
-    if (!declared || declared->defining_node != owner->defining_node)
-      return std::nullopt;
-  }
-  const auto variant = std::find_if(declaration.variants.begin(), declaration.variants.end(),
-      [&](const ast_enum_variant &candidate) { return candidate.name == variant_name; });
-  if (variant == declaration.variants.end()) return std::nullopt;
 
   std::map<std::string, std::string> substitutions;
   const auto &arguments = parts.type_args.empty() && call ? call->type_args : parts.type_args;
   for (std::size_t i = 0; i < declaration.generic_params.size() && i < arguments.size(); ++i)
     substitutions[declaration.generic_params[i].name] = arguments[i];
-  std::vector<std::string> fields;
-  if (variant->associated_type) {
-    const auto &payload = *variant->associated_type;
-    if (!payload.empty() && payload.front() == '(' && payload.back() == ')')
-      fields = parse_generic_type_string("tuple<" + payload.substr(1, payload.size() - 2) + ">").type_args;
-    else
-      fields.push_back(payload);
-    for (auto &field : fields)
-      field = instantiate_generic_type(field, substitutions);
-  }
+  auto fields = enum_payload_fields(*variant);
+  for (auto &field : fields)
+    field = instantiate_generic_type(field, substitutions);
   // Check both arms of Result<Class, Error>, including the non-class arm.
   // Existing containers still require identical types at assignment.
   const bool class_context = type_contains_class(target);
@@ -1918,7 +1797,10 @@ std::optional<bool> type_checker::check_enum_constructor(
     return type.find("anything") != std::string::npos || type_contains_class(type) ||
            type_contains_tuple(type) || parse_generic_type_string(type).base_name == "array";
   });
-  if (!class_context && !managed_payload) return std::nullopt;
+  // Payload count is a property of the declaration even for scalar-only
+  // variants. Do not emit a count that contradicts the selected schema.
+  if (!class_context && !managed_payload && (!call || fields.size() == call->args.size()))
+    return std::nullopt;
   if (class_context) {
     requires_feature_check_ = true;
     if (declaration.generic_params.size() != parts.type_args.size()) {
@@ -1936,7 +1818,7 @@ std::optional<bool> type_checker::check_enum_constructor(
     }
   }
   if (fields.size() != (call ? call->args.size() : 0U)) {
-    add_error(value.line, "Enum variant '" + variant_name + "' requires " +
+    add_error(value.line, "Enum variant '" + variant->name + "' requires " +
         std::to_string(fields.size()) + " initialized payload values");
     if (managed_payload) value.rejected_dynamic_operation = "Incomplete dynamic enum payload";
     return false;
@@ -1966,7 +1848,8 @@ bool type_checker::check_assignment_type(const type_info &expected,
   const auto target = resolve_type(expected.name).name;
   const auto source = resolve_type(actual.name).name;
   const auto numeric_storage = [](const std::string &type) {
-    return type == "i32" || type == "i64" || type == "u8" || type == "f32" || type == "f64";
+    return type == "i32" || type == "i64" || unsigned_scalar_width(type) ||
+           type == "f32" || type == "f64";
   };
   // An f32 destination is a rounding boundary. Whole arrays remain invariant;
   // only individual scalar values can narrow, and widening f32 to f64 is exact.
@@ -2914,21 +2797,13 @@ void type_checker::bind_pattern_to_type(ast_pattern &pattern,
         // Find the variant in the enum declaration
         for (const auto &v : enum_decl.variants) {
           if (v.name == variant_name) {
-            std::vector<std::string> payload_types;
-            if (v.associated_type.has_value()) {
-              // Substitute inside each payload's complete structure, then
-              // bind its corresponding pattern. A tuple payload is one
-              // field; the parenthesized enum payload list is several.
-              std::map<std::string, std::string> substitutions;
-              for (std::size_t index = 0; index < enum_decl.generic_params.size() &&
-                   index < type_parts.type_args.size(); ++index)
-                substitutions[enum_decl.generic_params[index].name] = type_parts.type_args[index];
-              const auto associated = instantiate_generic_type(*v.associated_type, substitutions);
-              if (associated.size() >= 2 && associated.front() == '(' && associated.back() == ')')
-                payload_types = parse_generic_type_string(
-                    "tuple<" + associated.substr(1, associated.size() - 2) + ">").type_args;
-              else payload_types.push_back(associated);
-            }
+            auto payload_types = enum_payload_fields(v);
+            std::map<std::string, std::string> substitutions;
+            for (std::size_t index = 0; index < enum_decl.generic_params.size() &&
+                 index < type_parts.type_args.size(); ++index)
+              substitutions[enum_decl.generic_params[index].name] = type_parts.type_args[index];
+            for (auto &field : payload_types)
+              field = instantiate_generic_type(field, substitutions);
             if (payload_types.size() != pattern.subpatterns.size()) {
               add_error(line, "Enum pattern '" + pattern.name + "' requires " +
                   std::to_string(payload_types.size()) + " payload patterns, got " +
@@ -3116,6 +2991,75 @@ void type_checker::visit(ast_program &p) {
       const auto &alias = static_cast<const ast_namespace_alias_decl &>(*declaration);
       global_namespace_aliases_[global_module][alias.alias] = alias.target_module;
     }
+  }
+  // Propagate public declarations along reverse import edges. Only a new
+  // spelling extends the worklist. A diamond reaches a binding once, and a
+  // cycle cannot keep adding aliases. Never clone partially checked symbols.
+  struct export_edge {
+    std::string owner;
+    const ast_import_decl *declaration;
+  };
+  std::map<std::string, std::vector<export_edge>> dependents;
+  for (const auto &[owner, imports] : global_imports_) {
+    if (owner.empty()) continue;
+    for (const auto *edge : imports) {
+      if (edge->get_visibility() == visibility_kind::visibility_public)
+        dependents[edge->module_path].push_back({owner, edge});
+    }
+  }
+  if (!dependents.empty()) {
+    std::vector<std::string> pending;
+    for (const auto &[path, declaration] : declaration_owners) {
+      if (declaration->get_visibility() == visibility_kind::visibility_public &&
+          dependents.count(path.substr(0, path.rfind("::"))))
+        pending.push_back(path);
+    }
+    std::sort(pending.begin(), pending.end());
+    for (size_t index = 0; index < pending.size(); ++index) {
+      const auto path = pending[index];
+      const auto split = path.rfind("::");
+      if (split == std::string::npos) continue;
+      const auto edges = dependents.find(path.substr(0, split));
+      if (edges == dependents.end()) continue;
+      const auto name = path.substr(split + 2);
+      const auto original = export_target(path);
+      for (const auto &[owner, edge] : edges->second) {
+        if (!edge->names.empty() &&
+            std::find(edge->names.begin(), edge->names.end(), name) == edge->names.end())
+          continue;
+        const auto exposed = owner + "::" + name;
+        if (exposed == original) continue;
+        const auto [binding, inserted] = reexports_.emplace(exposed, original);
+        if (declaration_owners.count(exposed) || binding->second != original) {
+          diagnostic_source_scope scope(diagnostic_source_file_, edge->source_file);
+          const auto other = declaration_owners.count(exposed) ? exposed : binding->second;
+          add_error(edge->line, "Ambiguous re-export '" + exposed + "' from '" +
+              other + "' and '" + original + "'");
+          declaration_conflict = true;
+        } else if (inserted) {
+          pending.push_back(exposed);
+        }
+      }
+    }
+    // Reject bad selectors even if no caller uses the missing name.
+    for (const auto &[target, edges] : dependents) {
+      for (const auto &binding : edges) {
+        const auto *edge = binding.declaration;
+        for (const auto &name : edge->names) {
+          const auto path = target + "::" + name;
+          const auto found = declaration_owners.find(export_target(path));
+          if (found != declaration_owners.end() &&
+              found->second->get_visibility() == visibility_kind::visibility_public)
+            continue;
+          diagnostic_source_scope scope(diagnostic_source_file_, edge->source_file);
+          add_error(edge->line, "Cannot re-export " +
+              std::string(found == declaration_owners.end() ? "unknown" : "private") +
+              " declaration '" + path + "'");
+          declaration_conflict = true;
+        }
+      }
+    }
+    if (declaration_conflict) return;
   }
   // First pass: register impl methods with mangled names
   std::optional<std::string> module_ctx = std::nullopt;
@@ -3911,6 +3855,9 @@ void type_checker::visit(ast_variable_decl &p) {
     }
   } else if (p.initializer) {
     // Inference: take initializer's deduced/known type
+    if (p.initializer->kind == ast_node_kind::call_expr_node)
+      if (auto inferred = infer_enum_initializer(static_cast<ast_call_expr &>(*p.initializer)))
+        init_type = *inferred;
     var_type_name = init_type.name;
     // std::cerr << "[type_checker] visit(variable_decl): var='" << p.name
     //           << "' inferred_type='" << var_type_name << "'";
@@ -3939,7 +3886,7 @@ void type_checker::visit(ast_variable_decl &p) {
   // Annotate the initializer expression with the resolved type
   // This enables codegen to determine type arguments for generic calls
   const auto scalar_type = [](const std::string &type) {
-    return type == "i32" || type == "i64" || type == "u8" ||
+    return type == "i32" || type == "i64" || unsigned_scalar_width(type) ||
            type == "bool" || type == "f32" || type == "f64";
   };
   const auto canonical_variable_type = resolve_type(var_type_name).name;
@@ -4486,8 +4433,8 @@ void type_checker::visit(ast_type_alias_decl &p) {
         add_error(p.line, "Unknown trait '" + bound + "' in generic bound");
   // Alias expansion is bounded even if no function happens to use the alias.
   // Unknown target-type validation remains separate from this cycle guard.
-  if (normalize_trait_type(p.target_type).find("<invalid-trait-type>") !=
-      std::string::npos)
+  const auto normalized = normalize_trait_type(p.target_type, {}, 0, p.is_public() ? &p : nullptr);
+  if (normalized.find("<invalid-trait-type>") != std::string::npos)
     add_error(p.line, "Type alias '" + p.name +
                          "' is cyclic or exceeds the alias resolution limit");
   symbols_.leave_scope();
@@ -4702,14 +4649,12 @@ void type_checker::visit(ast_member_access_expr &e) {
         // Check if member is a variant
         for (const auto &v : enum_decl.variants) {
           if (v.name == e.member_name) {
-            // Found variant!
-
-            // Whether it has payload or not, for MVP we just return the Enum
-            // type. If it's a call, visit(ast_call_expr) will handle it
-            // (currently returns type_any for non-identifiers). If it's a value
-            // (unit variant), it is the Enum type.
-            std::string enum_type_name = id->name; // Or canonical name?
-            last_expr_type_ = resolve_type(enum_type_name);
+            // A dotted constructor is a call through a static receiver. Losing
+            // that receiver here used to turn Op.Two(...) into an untyped call
+            // even though Op::Two(...) already retained the same declaration.
+            last_expr_type_ = resolve_type(sym->name);
+            if (enum_decl.generic_params.empty())
+              id->inferred_type = last_expr_type_->name;
             e.inferred_type = last_expr_type_->name;
             return;
           }
@@ -4814,6 +4759,21 @@ void type_checker::visit(ast_struct_literal_expr &e) {
     last_expr_type_ = type_unknown;
     return;
   }
+  // A constructor is a type reference even if a local value has exactly the
+  // same spelling. Resolve its owner before alias expansion and field checks.
+  if (e.type_name.find("::") == std::string::npos &&
+      !symbols_.lookup_type(e.type_name) &&
+      !(current_module_ && symbols_.lookup_type(*current_module_ + "::" + e.type_name))) {
+    if (auto imported = resolve_imported_declaration(e.type_name, symbol_kind::type_symbol, e.line)) {
+      if (imported->empty()) {
+        last_expr_type_ = type_unknown;
+        e.inferred_type.reset();
+        return;
+      }
+      if (symbols_.lookup_type(*imported)) e.type_name = *imported;
+    }
+  }
+
   // Build full type name with generic args
   std::string full_type_name = e.type_name;
   if (!e.type_args.empty()) {
@@ -4835,7 +4795,7 @@ void type_checker::visit(ast_struct_literal_expr &e) {
   // retain the alias spelling in NIL when no local binding supplies context.
   const auto constructor_name = resolve_type_name_with_imports(parts.base_name);
   const auto *constructor_symbol =
-      symbols_.lookup(constructor_name.value_or(parts.base_name));
+      symbols_.lookup_type(constructor_name.value_or(parts.base_name));
   if (constructor_symbol && constructor_symbol->defining_node &&
       constructor_symbol->defining_node->kind == ast_node_kind::type_alias_decl_node) {
     const auto constructor_type = resolve_type(full_type_name);
@@ -4852,20 +4812,30 @@ void type_checker::visit(ast_struct_literal_expr &e) {
 
   // Look up struct declaration to get field types
   // Try unqualified name first, then module-qualified
-  const symbol *sym = symbols_.lookup(parts.base_name);
+  const symbol *sym = symbols_.lookup_type(parts.base_name);
   std::string qualified_base_name =
       parts.base_name; // Track the fully qualified name
   if (!sym && current_module_) {
     qualified_base_name = *current_module_ + "::" + parts.base_name;
-    sym = symbols_.lookup(qualified_base_name);
+    sym = symbols_.lookup_type(qualified_base_name);
   }
 
   // Also try via import resolution
   if (!sym) {
     if (auto imported = resolve_type_name_with_imports(parts.base_name)) {
       qualified_base_name = *imported;
-      sym = symbols_.lookup(qualified_base_name);
+      sym = symbols_.lookup_type(qualified_base_name);
     }
+  }
+
+  // The built-in range constructor has an intrinsic result with its own
+  // name and no separate record declaration. Ordinary functions and lexical
+  // values must never stand in for a missing type.
+  if (!sym) {
+    const auto *intrinsic = symbols_.lookup(parts.base_name);
+    if (intrinsic && intrinsic->kind == symbol_kind::function_symbol &&
+        !intrinsic->defining_node && intrinsic->type_name == parts.base_name)
+      sym = intrinsic;
   }
 
   if (const auto *class_symbol = resolve_class_symbol(parts.base_name))
@@ -4913,6 +4883,10 @@ void type_checker::visit(ast_struct_literal_expr &e) {
   if (sym && sym->defining_node &&
       sym->defining_node->kind == ast_node_kind::struct_decl_node) {
     struct_decl = &static_cast<const ast_struct_decl &>(*sym->defining_node);
+    if (!is_symbol_visible(sym, current_module_.value_or(""))) {
+      add_error(e.line, "Record '" + sym->name + "' is private to its module");
+      requires_feature_check_ = true;
+    }
 
     // Update the AST with the fully qualified struct name so codegen can use it
     // Rebuild full_type_name with qualified base + generics
@@ -5540,7 +5514,7 @@ std::optional<type_info> type_checker::check_switch(ast_node &node,
   if (target) target->accept(*this);
   const auto target_type = last_expr_type_.value_or(type_unknown);
   const auto integral = [](const std::string &type) {
-    return type == "i32" || type == "i64" || type == "u8";
+    return type == "i32" || type == "i64" || unsigned_scalar_width(type);
   };
   const auto enum_parts = parse_generic_type_string(target_type.name);
   const symbol *enum_symbol = resolve_pattern_type_symbol(enum_parts.base_name);
@@ -5856,39 +5830,10 @@ bool type_checker::check_runtime_primitive(ast_call_expr &e) {
     if (symbols_.lookup_non_global(identifier.name)) {
       add_error(e.line, "parallel_map requires a static source function, not a local function value");
     } else {
-      if (current_module_) worker = symbols_.lookup(*current_module_ + "::" + identifier.name);
-      if (!worker) worker = symbols_.lookup(identifier.name);
-      if (!worker) worker = resolve_qualified_name(identifier.name);
-      if (!worker) {
-        std::set<std::string> imported_candidates;
-        const auto scope = imports_.find(current_module_.value_or("<global>"));
-        bool named_import = false;
-        if (scope != imports_.end()) {
-          const auto named = scope->second.find(identifier.name);
-          if (named != scope->second.end() && !named->second.target_path.empty() &&
-              named->second.target_path != "*") {
-            named_import = true;
-            imported_candidates.insert(named->second.target_path);
-          } else {
-            for (const auto &entry : scope->second) {
-              if (!entry.second.target_path.empty() && entry.second.target_path != "*") continue;
-              const auto candidate = entry.first + "::" + identifier.name;
-              const auto *found = symbols_.lookup(candidate);
-              if (found && found->kind == symbol_kind::function_symbol &&
-                  is_symbol_visible(found, current_module_.value_or("")))
-                imported_candidates.insert(candidate);
-            }
-          }
-        }
-        if (imported_candidates.size() > 1) {
-          add_error(e.line, "parallel_map worker name is ambiguous across imports; qualify its module explicitly");
-        } else if (imported_candidates.size() == 1) {
-          worker = symbols_.lookup(*imported_candidates.begin());
-        } else if (!named_import) {
-          if (const auto imported = resolve_imported_symbol(identifier.name))
-            worker = symbols_.lookup(*imported);
-        }
-      }
+      // The argument visit has already resolved the worker, including any
+      // selectors or re-exports. A second name search can pick a different body.
+      if (identifier.resolved_function_name)
+        worker = symbols_.lookup(*identifier.resolved_function_name);
     }
   }
   if (!worker || worker->kind != symbol_kind::function_symbol ||
@@ -6169,6 +6114,14 @@ void type_checker::visit(ast_call_expr &e) {
   }
   checking_class_call_ = saved_class_call;
   direct_call_ = saved_direct_callee;
+  if (e.callee && e.callee->kind == ast_node_kind::identifier_expr_node &&
+      static_cast<const ast_identifier_expr &>(*e.callee).resolved_function_name == "") {
+    // No declaration was selected, so argument inference cannot choose one.
+    named_arguments_handled = true;
+    last_expr_type_ = type_unknown;
+    e.inferred_type = type_unknown.name;
+    return;
+  }
   const bool signature_eligible = signature_selected && diagnostics_.size() == signature_errors;
 
   // A direct `ref local` argument can mean an object handle or a caller binding.
@@ -7804,12 +7757,6 @@ void type_checker::visit(ast_binary_expr &e) {
   const bool bitwise = e.op == token_kind::amp || e.op == token_kind::pipe ||
       e.op == token_kind::caret || e.op == token_kind::less_less ||
       e.op == token_kind::greater_greater;
-  const auto integer = [](const std::string &type) {
-    return type == "i32" || type == "i64" || type == "u8";
-  };
-  const auto numeric = [&](const std::string &type) {
-    return integer(type) || type == "f32" || type == "f64";
-  };
   if ((arithmetic || bitwise) &&
       (left_type.name == "bool" || right_type.name == "bool")) {
     add_error(e.line, "Boolean arithmetic is unsupported; cast explicitly to an integer");
@@ -7824,27 +7771,20 @@ void type_checker::visit(ast_binary_expr &e) {
     e.inferred_type = last_expr_type_->name;
     return;
   }
-  if ((arithmetic || bitwise) && numeric(left_type.name) &&
-      numeric(right_type.name)) {
-    // Shifts retain the left operand's width. Other scalar operations use
-    // symmetric promotion, never the incidental physical width of a value.
-    std::string type = left_type.name;
-    if (e.op != token_kind::less_less && e.op != token_kind::greater_greater) {
-      type = left_type.name == "f64" || right_type.name == "f64" ? "f64" :
-             left_type.name == "f32" || right_type.name == "f32" ? "f32" :
-             left_type.name == "i64" || right_type.name == "i64" ? "i64" :
-             left_type.name == "i32" || right_type.name == "i32" ? "i32" : "u8";
+  if (const auto promoted = promoted_scalar_join(left_type.name, right_type.name)) {
+    if (arithmetic || bitwise) {
+      // A shift's precision is determined by its left operand. The count
+      // remains a full word until the runtime has checked its bounds.
+      const bool shift = e.op == token_kind::less_less || e.op == token_kind::greater_greater;
+      last_expr_type_ = resolve_type(shift ? left_type.name : *promoted);
+      e.inferred_type = last_expr_type_->name;
+      return;
     }
-    last_expr_type_ = resolve_type(type);
-    e.inferred_type = type;
-    return;
-  }
-
-  if (is_comparison && numeric(left_type.name) && numeric(right_type.name) &&
-      (left_type.name == "f32" || right_type.name == "f32")) {
-    last_expr_type_ = type_bool;
-    e.inferred_type = "bool";
-    return;
+    if (is_comparison) {
+      last_expr_type_ = type_bool;
+      e.inferred_type = "bool";
+      return;
+    }
   }
 
   // Non-numeric operations retain their existing nominal compatibility rules.
@@ -8042,8 +7982,8 @@ void type_checker::visit(ast_unary_expr &e) {
     add_error(e.line, "Boolean arithmetic is unsupported; cast explicitly to an integer");
   if (e.op == token_kind::tilde && last_expr_type_ &&
       last_expr_type_->name != "i32" && last_expr_type_->name != "i64" &&
-      last_expr_type_->name != "u8")
-    add_error(e.line, "Bitwise complement requires i32, i64, or u8");
+      !unsigned_scalar_width(last_expr_type_->name))
+    add_error(e.line, "Bitwise complement requires an integer operand");
 
   if (e.op == token_kind::star) {
     // Handle both ptr<T> and ref<T> dereference
@@ -8441,7 +8381,13 @@ void type_checker::visit(ast_identifier_expr &e) {
 
   // 2. Try imported symbols
   if (!s) {
-    if (auto imported_name = resolve_imported_symbol(e.name)) {
+    if (auto imported_name = resolve_imported_declaration(e.name, symbol_kind::function_symbol, e.line)) {
+      if (imported_name->empty()) {
+        e.resolved_function_name = *imported_name;
+        last_expr_type_ = type_unknown;
+        e.inferred_type.reset();
+        return;
+      }
       s = symbols_.lookup(*imported_name);
     }
   }
@@ -9486,7 +9432,8 @@ void type_checker::visit(ast_enum_decl &p) {
 // coercions and `any` compatibility at calls cannot alter a declared contract.
 std::string type_checker::normalize_trait_type(
     const std::string &name,
-    const std::map<std::string, std::string> &substitutions, unsigned depth) {
+    const std::map<std::string, std::string> &substitutions, unsigned depth,
+    const ast_type_alias_decl *public_alias) {
   if (depth > 64)
     return "<invalid-trait-type>";
   auto substituted = substitutions.find(name);
@@ -9501,7 +9448,7 @@ std::string type_checker::normalize_trait_type(
       substitutions.count(name.substr(0, separator)))
     return instantiate_generic_type(name, substitutions);
   if (!name.empty() && name.front() == '*')
-    return "ptr<" + normalize_trait_type(name.substr(1), substitutions, depth + 1) + ">";
+    return "ptr<" + normalize_trait_type(name.substr(1), substitutions, depth + 1, public_alias) + ">";
   // Function-valued parameters are structural too, including generic types
   // nested in their argument and result positions.
   if (name.rfind("fn(", 0) == 0) {
@@ -9518,13 +9465,13 @@ std::string type_checker::normalize_trait_type(
     std::string result = "fn(";
     for (size_t i = 0; i < parameters.type_args.size(); ++i) {
       if (i) result += ", ";
-      result += normalize_trait_type(parameters.type_args[i], substitutions, depth + 1);
+      result += normalize_trait_type(parameters.type_args[i], substitutions, depth + 1, public_alias);
     }
     result += ") -> ";
     const auto arrow = name.find("->", close);
     std::string return_type = arrow == std::string::npos ? "void" : name.substr(arrow + 2);
     return_type.erase(0, return_type.find_first_not_of(" \t"));
-    return result + normalize_trait_type(return_type, substitutions, depth + 1);
+    return result + normalize_trait_type(return_type, substitutions, depth + 1, public_alias);
   }
   const auto parts = parse_generic_type_string(name);
   const auto qualified_base = resolve_type_name_with_imports(parts.base_name);
@@ -9532,6 +9479,11 @@ std::string type_checker::normalize_trait_type(
   if (base_symbol && base_symbol->defining_node &&
       base_symbol->defining_node->kind == ast_node_kind::type_alias_decl_node) {
     const auto &alias = static_cast<const ast_type_alias_decl &>(*base_symbol->defining_node);
+    if (!is_symbol_visible(base_symbol, current_module_.value_or(""))) {
+      add_error(alias.line, "Type alias '" + base_symbol->name + "' is private to module '" +
+          base_symbol->module.value_or("") + "'");
+      return "<error>";
+    }
     if (alias.generic_params.size() != parts.type_args.size()) {
       add_error(alias.line, "Type alias '" + alias.name + "' expects " +
           std::to_string(alias.generic_params.size()) + " type argument(s), got " +
@@ -9542,7 +9494,7 @@ std::string type_checker::normalize_trait_type(
       std::map<std::string, std::string> alias_substitutions;
       std::vector<std::string> arguments;
       for (size_t i = 0; i < parts.type_args.size(); ++i) {
-        arguments.push_back(normalize_trait_type(parts.type_args[i], substitutions, depth + 1));
+        arguments.push_back(normalize_trait_type(parts.type_args[i], substitutions, depth + 1, public_alias));
         alias_substitutions[alias.generic_params[i].name] = arguments.back();
       }
       // Guard declaration recursion, not just textual depth. An alias such as
@@ -9566,9 +9518,22 @@ std::string type_checker::normalize_trait_type(
           pending_alias_requirements_.push_back(
               {&alias, arguments, current_module_, signature_parameters_});
       }
-      std::string result = normalize_trait_type(alias.target_type, alias_substitutions, depth + 1);
+      std::string result = normalize_trait_type(alias.target_type, alias_substitutions, depth + 1, public_alias);
       current_module_ = caller_module;
       return result;
+    }
+  }
+  // Transparent aliases expose their expanded type, including the element
+  // types of nested containers and the arguments and results of callbacks.
+  if (public_alias && base_symbol && base_symbol->defining_node &&
+      base_symbol->kind == symbol_kind::type_symbol &&
+      base_symbol->visibility != visibility_kind::visibility_public) {
+    const auto kind = base_symbol->defining_node->kind;
+    if (kind == ast_node_kind::struct_decl_node || kind == ast_node_kind::class_decl_node ||
+        kind == ast_node_kind::enum_decl_node || kind == ast_node_kind::trait_decl_node) {
+      add_error(public_alias->line, "Public type alias '" + public_alias->name +
+          "' exposes private type '" + base_symbol->name + "'");
+      return "<error>";
     }
   }
   const std::string base = resolve_type(parts.base_name).name;
@@ -9577,7 +9542,7 @@ std::string type_checker::normalize_trait_type(
   std::string result = base + "<";
   for (size_t i = 0; i < parts.type_args.size(); ++i) {
     if (i) result += ", ";
-    result += normalize_trait_type(parts.type_args[i], substitutions, depth + 1);
+    result += normalize_trait_type(parts.type_args[i], substitutions, depth + 1, public_alias);
   }
   return result + ">";
 }
@@ -10386,8 +10351,12 @@ bool type_checker::is_symbol_visible(const symbol *sym,
   return false;
 }
 
-const symbol *
-type_checker::resolve_qualified_name(const std::string &requested_path) const {
+std::string type_checker::export_target(const std::string &path) const {
+  const auto binding = reexports_.find(path);
+  return binding == reexports_.end() ? path : binding->second;
+}
+
+std::string type_checker::expand_module_alias(const std::string &requested_path) const {
   // Namespace aliases belong to their declaring module. The parser's symbol
   // table is separate from this checker, so expand the exact predeclared alias
   // map here as we already do for module globals and fault identities.
@@ -10401,10 +10370,17 @@ type_checker::resolve_qualified_name(const std::string &requested_path) const {
       const auto prefix = qualified_path.substr(0, split);
       const auto alias = aliases->second.find(prefix);
       if (alias == aliases->second.end()) break;
-      if (!expanded.insert(prefix).second || expanded.size() > 64) return nullptr;
+      if (!expanded.insert(prefix).second || expanded.size() > 64) return {};
       qualified_path = alias->second + qualified_path.substr(split);
     }
   }
+  return export_target(qualified_path);
+}
+
+const symbol *
+type_checker::resolve_qualified_name(const std::string &requested_path) const {
+  const auto qualified_path = expand_module_alias(requested_path);
+  if (qualified_path.empty()) return nullptr;
   // Split path: std::io::println -> ["std", "io", "println"]
   std::vector<std::string> parts;
   size_t start = 0;
@@ -10525,37 +10501,34 @@ type_checker::resolve_source_global(const std::string &name, int line) {
   if (global_declarations_.count(local)) return local;
   if (global_declarations_.count(name)) return name;
   if (name.find("::") != std::string::npos) {
-    const auto prefix_end = name.find("::");
-    const auto alias = global_namespace_aliases_[module].find(name.substr(0, prefix_end));
-    if (alias != global_namespace_aliases_[module].end()) {
-      const auto candidate = alias->second + name.substr(prefix_end);
-      if (global_declarations_.count(candidate)) return candidate;
-    }
+    const auto candidate = expand_module_alias(name);
+    if (global_declarations_.count(candidate)) return candidate;
     if (const auto *symbol = resolve_qualified_name(name);
         symbol && global_declarations_.count(symbol->name))
       return symbol->name;
   }
   std::set<std::string> candidates;
-  const auto add = [&](const std::string &candidate) {
-    if (global_declarations_.count(candidate)) candidates.insert(candidate);
-  };
   for (const auto *import : global_imports_[module]) {
-    if (!import->names.empty()) {
-      if (std::find(import->names.begin(), import->names.end(), name) != import->names.end())
-        add(import->module_path.empty() ? name : import->module_path + "::" + name);
-    } else {
-      add(import->module_path + "::" + name);
-      if (!import->is_glob) {
-        for (const auto *reexport : global_imports_[import->module_path]) {
-          if (!reexport->is_glob ||
-              reexport->get_visibility() != visibility_kind::visibility_public) continue;
-          std::string target = reexport->module_path;
-          if (!target.empty() && target.find("::") == std::string::npos)
-            target = import->module_path + "::" + target;
-          add(target + "::" + name);
-        }
-      }
+    if (!import->names.empty() &&
+        std::find(import->names.begin(), import->names.end(), name) == import->names.end())
+      continue;
+    const bool named = !import->names.empty();
+    const auto candidate = export_target(
+        import->module_path.empty() ? name : import->module_path + "::" + name);
+    const auto declaration = global_declarations_.find(candidate);
+    if (declaration == global_declarations_.end()) continue;
+    // A whole-module import does not introduce another module's private
+    // storage into the caller's namespace. Let identifier resolution bind the
+    // caller's own function; explicit private access diagnostics and the
+    // ambiguity checks for exported globals are unaffected.
+    if (!named &&
+        declaration->second->get_visibility() == visibility_kind::visibility_private) {
+      const auto *own = symbols_.lookup(local);
+      if (own && own->kind == symbol_kind::function_symbol &&
+          own->module == current_module_)
+        continue;
     }
+    candidates.insert(candidate);
   }
   if (candidates.size() > 1) {
     add_error(line, "Ambiguous imported global '" + name + "'; qualify its module explicitly");
@@ -10565,75 +10538,71 @@ type_checker::resolve_source_global(const std::string &name, int line) {
 }
 
 std::optional<std::string>
-type_checker::resolve_imported_symbol(const std::string &name) const {
-  // Resolve imports in the context of the current module only. Imports are
-  // keyed by importer (the module that performed the import).
-  std::string importer = current_module_.value_or("<global>");
+type_checker::resolve_imported_declaration(const std::string &name, symbol_kind kind,
+                                           std::optional<int> line) {
+  const auto module = current_module_.value_or("");
+  const auto scope = global_imports_.find(module);
+  if (name.find("::") != std::string::npos || scope == global_imports_.end())
+    return resolve_imported_symbol(name);
 
-  auto it = imports_.find(importer);
-  if (it == imports_.end())
-    return std::nullopt;
-
-  const auto &import_map = it->second;
-
-  // 1) Direct named import mapping -> stored as fully-qualified earlier
-  auto nit = import_map.find(name);
-  if (nit != import_map.end()) {
-    const auto &entry = nit->second;
-    if (!entry.target_path.empty() && entry.target_path != "*")
-      return entry.target_path; // fully-qualified name
-    // fall-through when target_path is '*' (glob) or empty (module import)
-  }
-
-  // 2) Check module import or glob import entries by attempting module::name
-  // lookup for each imported module key.
-  for (const auto &entry_pair : import_map) {
-    const std::string &module_or_local = entry_pair.first;
-    const auto &entry = entry_pair.second;
-    if (entry.target_path == "*" || entry.target_path.empty()) {
-      std::string candidate = module_or_local + "::" + name;
-      const symbol *s = symbols_.lookup(candidate);
-      if (s) {
-        return candidate;
-      }
-    }
-  }
-
-  // 3) Transitive re-export resolution: `pub use X::*` inside an imported
-  // module. When this module imports M (target_path=""), check M's PUBLIC glob
-  // re-exports for name.
-  for (const auto &entry_pair : import_map) {
-    const std::string &imported_module = entry_pair.first;
-    const auto &entry = entry_pair.second;
-    if (entry.target_path.empty()) {
-      // Follow one level of re-exports from the imported module
-      auto re_it = imports_.find(imported_module);
-      if (re_it == imports_.end())
+  // The general import map retains only one entry per spelling. Inspect the
+  // original edges so competing selectors survive, and compare the targets
+  // so two paths through the same façade count only once.
+  std::set<std::string> candidates;
+  bool selected = false;
+  for (const auto *edge : scope->second) {
+    if (!edge->names.empty()) {
+      if (std::find(edge->names.begin(), edge->names.end(), name) == edge->names.end())
         continue;
-      for (const auto &re_entry_pair : re_it->second) {
-        const std::string &re_module = re_entry_pair.first;
-        const auto &re_entry = re_entry_pair.second;
-
-        // Only follow PUBLIC re-exports
-        if (re_entry.visibility != visibility_kind::visibility_public)
-          continue;
-
-        if (re_entry.target_path == "*") {
-          // re_module may be a relative path (e.g. "router" inside "nyhttp").
-          // Qualify it with the imported module if it has no "::" separator.
-          std::string full_re_module = re_module;
-          if (!re_module.empty() && re_module.find("::") == std::string::npos) {
-            full_re_module = imported_module + "::" + re_module;
-          }
-          std::string candidate = full_re_module + "::" + name;
-          if (symbols_.lookup(candidate)) {
-            return candidate;
-          }
-        }
-      }
-    }
+      if (!selected) candidates.clear();
+      selected = true;
+    } else if (selected) continue;
+    const auto path = export_target(edge->module_path + "::" + name);
+    const auto *binding = symbols_.lookup(path);
+    if (!binding || binding->kind != kind || !binding->defining_node ||
+        !is_symbol_visible(binding, module)) continue;
+    const auto node = binding->defining_node->kind;
+    if (node == ast_node_kind::function_decl_node || node == ast_node_kind::struct_decl_node ||
+        node == ast_node_kind::class_decl_node || node == ast_node_kind::type_alias_decl_node)
+      candidates.insert(path);
   }
+  // Preserve the ordinary fallback for private names and other declarations.
+  if (candidates.empty()) return resolve_imported_symbol(name);
+  if (candidates.size() == 1) return *candidates.begin();
+  if (line) {
+    std::string choices;
+    for (const auto &candidate : candidates) {
+      if (!choices.empty()) choices += ", ";
+      choices += "'" + candidate + "'";
+    }
+    const std::string subject = kind == symbol_kind::function_symbol ? "function" : "type";
+    add_error(*line, "Ambiguous imported " + subject + " '" + name + "' matches " + choices,
+              "Qualify the " + subject + " with its module or select it from just one import");
+    // Even diagnostic recovery must never emit an arbitrary call target.
+    requires_feature_check_ = true;
+  }
+  return std::string{};
+}
 
+std::optional<std::string>
+type_checker::resolve_imported_symbol(const std::string &name) const {
+  if (name.find("::") != std::string::npos) {
+    const auto expanded = expand_module_alias(name);
+    if (expanded != name && symbols_.lookup(expanded)) return expanded;
+    return std::nullopt;
+  }
+  const auto it = imports_.find(current_module_.value_or("<global>"));
+  if (it == imports_.end()) return std::nullopt;
+  const auto &bindings = it->second;
+  const auto named = bindings.find(name);
+  if (named != bindings.end() && !named->second.target_path.empty() &&
+      named->second.target_path != "*")
+    return export_target(named->second.target_path);
+  for (const auto &[path, entry] : bindings) {
+    if (!entry.target_path.empty() && entry.target_path != "*") continue;
+    const auto candidate = export_target(path + "::" + name);
+    if (symbols_.lookup(candidate)) return candidate;
+  }
   return std::nullopt;
 }
 
@@ -10882,7 +10851,7 @@ void type_checker::visit(ast_assert_expr &e) {
     if (argument) argument->inferred_type = type;
   }
   const auto numeric = [](const std::string &t) {
-    return t == "i32" || t == "i64" || t == "u8" || t == "f32" || t == "f64";
+    return t == "i32" || t == "i64" || unsigned_scalar_width(t) || t == "f32" || t == "f64";
   };
   const auto text = [](const std::string &t) { return t == "String" || t == "text"; };
   if (boolean && !types.empty() && types[0] != "bool")
@@ -11170,7 +11139,7 @@ void type_checker::validate_scalar_text_calls() {
       diagnostic_source_scope source_scope(diagnostic_source_file_, edge.source_file);
       add_error(edge.line, "Function '" + edge.callee->name +
           "' interpolates generic type '" + parameter + "', but this call supplies '" +
-          type + "'; expected text, bool, i32, i64, u8, f32 or f64; call an explicit formatter for other types");
+          type + "'; expected text, bool, i32, i64, u8, u16, u32, u64, f32 or f64; call an explicit formatter for other types");
     }
   }
 }
@@ -11189,7 +11158,7 @@ void type_checker::visit(ast_interpolated_string_expr &e) {
       if (!supports_scalar_text(type) && !(symbol && symbol->is_generic_parameter))
         add_error(part.expression->line,
             "Cannot interpolate value of type '" + type +
-            "'; expected text, bool, i32, i64, u8, f32 or f64; "
+            "'; expected text, bool, i32, i64, u8, u16, u32, u64, f32 or f64; "
             "call an explicit formatter for other types");
     }
   }

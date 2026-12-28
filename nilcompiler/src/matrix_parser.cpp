@@ -73,8 +73,8 @@ const char *machine_nil_type(kw word) {
 const char *rejected_machine_reason(kw word) {
   switch (word) {
   case kw::unsigned_:
-    return "NIL's only unsigned type is 'byte'; u16, u32 and u64 have no "
-           "cross-route implementation";
+    return "use 'override unsigned short', 'override unsigned integer' or "
+           "'override unsigned long' for a fixed width";
   case kw::decimal:
     return "NIL has no fixed-point type";
   case kw::short_:
@@ -400,6 +400,15 @@ void parser::register_declaration_name(const token &name) {
         "Matrix names fold case and separators, so these are one name; rename one declaration");
 }
 
+std::string parser::resolve_constructor_name(const std::string &written) const {
+  // A value binding may share the folded key of an imported type. Only a
+  // type declared on this page can supply a different constructor spelling.
+  if (written.find('.') != std::string::npos || written.find("::") != std::string::npos)
+    return nil_path(written);
+  const auto type = declared_types_.find(fold_key(written));
+  return nil_symbol(type == declared_types_.end() ? written : type->second);
+}
+
 std::string parser::resolve_name(const std::string &written) const {
   // A QUALIFIED name is a path: its dots normalise to '::', because Ny's
   // module declaration does the same and NIL identity uses '::'. A book-local
@@ -566,7 +575,7 @@ bool parser::report_foreign_keyword(const token &at) {
       {"u8", "'override byte' -- 'u8' is the Ny spelling"},
       {"f32", "'override single' -- 'f32' is the Ny spelling"},
       {"f64", "'floating', or 'override double' -- 'f64' is the Ny spelling"},
-      {"uint", "unsigned widths beyond 'override byte' are not available"},
+      {"uint", "'override unsigned integer' for exactly 32 bits"},
       {"float", "'floating'"},
       {"string", "'text'"},
       {"str", "'text'"},
@@ -693,6 +702,14 @@ std::optional<std::string> parser::parse_type() {
   }
 
   if (match(kw::override)) {
+    if (match(kw::unsigned_)) {
+      if (match(kw::short_)) return std::string("u16");
+      if (match(kw::integer)) return std::string("u32");
+      if (match(kw::long_)) return std::string("u64");
+      error(peek(), "'override unsigned' requires a width",
+            "use short, integer or long after unsigned, or write 'override byte'");
+      return std::nullopt;
+    }
     const token &machine = peek();
     if (const char *reason = rejected_machine_reason(machine.word)) {
       error(machine,
@@ -900,22 +917,10 @@ std::shared_ptr<ny::ast_decl> parser::parse_read() {
                                                  true, line);
   }
 
-  // Distinguish 'read a, b from book' from 'read book [as alias]' by looking
-  // for a ',' or a 'from' before any dot.
-  size_t probe = pos_;
-  bool selective = false;
-  while (probe < tokens_.size()) {
-    const token &t = tokens_[probe];
-    if (t.kind == matrix::token_kind::comma) { selective = true; break; }
-    if (t.is(kw::from)) { selective = true; break; }
-    if (t.kind == matrix::token_kind::dot ||
-        t.kind == matrix::token_kind::statement_end ||
-        t.is(kw::as) || t.kind == matrix::token_kind::end_of_file)
-      break;
-    ++probe;
-  }
-
-  if (selective) {
+  // A selective read must have a comma or "from" immediately after its
+  // first name. Scanning ahead can mistake an argument list in the next
+  // paragraph for a selector when newlines are implicit.
+  if (peek(1).kind == matrix::token_kind::comma || peek(1).is(kw::from)) {
     std::vector<std::string> names;
     do {
       if (!peek().is_name()) {
@@ -2019,7 +2024,7 @@ std::shared_ptr<ny::ast_stmt> parser::parse_raise() {
        peek(1).kind == matrix::token_kind::statement_end ||
        peek(1).line != peek().line)) {
     const int payload_line = peek().line;
-    const std::string type_name = resolve_name(parse_dotted_name());
+    const std::string type_name = resolve_constructor_name(parse_dotted_name());
     std::vector<std::pair<std::string, ny::ast_expr_ptr>> fields;
     if (match(kw::with)) {
       do {
@@ -3763,7 +3768,7 @@ ny::ast_expr_ptr parser::parse_build() {
     expected_name("after 'build'");
     return nullptr;
   }
-  const std::string type_name = resolve_name(parse_dotted_name());
+  const std::string type_name = resolve_constructor_name(parse_dotted_name());
 
   // 'build envelope of number with ...' carries explicit type arguments.
   std::vector<std::string> type_args;

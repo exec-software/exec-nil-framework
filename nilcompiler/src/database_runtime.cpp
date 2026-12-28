@@ -31,6 +31,10 @@
 #endif
 #ifdef NIL_DB_SQLITE
 #include <sqlite3.h>
+#include <filesystem>
+#if defined(SQLITE_OPEN_NOFOLLOW) && defined(SQLITE_PREPARE_NO_VTAB) && defined(SQLITE_DBCONFIG_TRUSTED_SCHEMA) && !defined(SQLITE_OMIT_AUTHORIZATION)
+#define NIL_SQLITE_READONLY 1
+#endif
 #endif
 #ifdef NIL_DB_POSTGRESQL
 #include <libpq-fe.h>
@@ -116,7 +120,17 @@ struct SQLite {
  X(sqlite3_initialize)
 #define FIELD(name) decltype(&::name) name = nullptr;
  DB_SQLITE_FUNCTIONS(FIELD)
+#ifdef NIL_SQLITE_READONLY
+ // Optional symbols must not change availability of the existing SQLite driver.
+ FIELD(sqlite3_libversion_number)
+ FIELD(sqlite3_db_config)
+ FIELD(sqlite3_db_readonly)
+ FIELD(sqlite3_prepare_v3)
+ FIELD(sqlite3_set_authorizer)
+ FIELD(sqlite3_stricmp)
+#endif
 #undef FIELD
+ bool readonly_loaded = false;
  int (*error_offset)(sqlite3 *) = nullptr;
  bool loaded = false;
  SQLite() {
@@ -137,9 +151,80 @@ struct SQLite {
    // will not initialize is reported unavailable rather than used.
    if (sqlite3_initialize() != SQLITE_OK) return;
    loaded = true;
+#ifdef NIL_SQLITE_READONLY
+   // Older SQLite releases can silently ignore unknown open flags. Require
+   // the 3.37 API baseline used by changes64 as well as the optional APIs.
+   readonly_loaded = symbol(h, sqlite3_libversion_number, "sqlite3_libversion_number")
+       && sqlite3_libversion_number() >= 3037000
+       && symbol(h, sqlite3_db_config, "sqlite3_db_config")
+       && symbol(h, sqlite3_db_readonly, "sqlite3_db_readonly")
+       && symbol(h, sqlite3_prepare_v3, "sqlite3_prepare_v3")
+       && symbol(h, sqlite3_set_authorizer, "sqlite3_set_authorizer")
+       && symbol(h, sqlite3_stricmp, "sqlite3_stricmp");
+#endif
  }
 };
 SQLite &sqlite() { static SQLite value; return value; }
+#ifdef NIL_SQLITE_READONLY
+bool readonly_file(const std::string &address) {
+ namespace fs = std::filesystem;
+ try {
+   const auto path = fs::u8path(address);
+   std::error_code error;
+   // A literal absolute filename excludes SQLite URI syntax, :memory: and
+   // temporary stores. NOFOLLOW below also applies at the actual open.
+   return path.is_absolute() && fs::is_regular_file(fs::symlink_status(path, error)) && !error
+       && fs::canonical(path, error) == path && !error;
+ } catch (const fs::filesystem_error &) {
+   return false;
+ }
+}
+
+int readonly_action(void *context, int action, const char *first, const char *second, const char *schema, const char *) {
+ switch (action) {
+   case SQLITE_SELECT:
+   case SQLITE_RECURSIVE:
+     return SQLITE_OK;
+   case SQLITE_READ:
+     // SQLite omits the schema for some aggregate reads such as count(*).
+     return !schema || std::strcmp(schema, "main") == 0 ? SQLITE_OK : SQLITE_DENY;
+   case SQLITE_TRANSACTION:
+     return first && (!std::strcmp(first, "BEGIN") || !std::strcmp(first, "COMMIT") || !std::strcmp(first, "ROLLBACK"))
+         ? SQLITE_OK : SQLITE_DENY;
+   case SQLITE_FUNCTION: {
+     auto compare = static_cast<SQLite *>(context)->sqlite3_stricmp;
+     return second && compare(second, "load_extension") && compare(second, "writefile") && compare(second, "fts3_tokenizer")
+         ? SQLITE_OK : SQLITE_DENY;
+   }
+   default:
+     // Includes PRAGMAs (which can act at prepare time), DDL, temp writes,
+     // ATTACH and DETACH. sqlite3_stmt_readonly alone permits some of these.
+     return SQLITE_DENY;
+ }
+}
+
+bool restrict_sqlite(SQLite &s, sqlite3 *db) {
+ int enabled = -1;
+ if (s.sqlite3_db_readonly(db, "main") != 1
+     || s.sqlite3_db_config(db, SQLITE_DBCONFIG_ENABLE_LOAD_EXTENSION, 0, &enabled) != SQLITE_OK || enabled != 0
+     || s.sqlite3_db_config(db, SQLITE_DBCONFIG_TRUSTED_SCHEMA, 0, &enabled) != SQLITE_OK || enabled != 0) return false;
+ // Unsupported PRAGMAs may succeed without doing anything. Read the flag
+ // back before installing the authorizer and exposing the handle.
+ for (bool verify : {false, true}) {
+   sqlite3_stmt *stmt = nullptr;
+   const char *sql = verify ? "PRAGMA query_only" : "PRAGMA query_only=ON";
+   if (s.sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK || !stmt) return false;
+   int status = s.sqlite3_step(stmt);
+   bool valid = status == SQLITE_DONE;
+   if (verify) {
+     const auto *value = status == SQLITE_ROW ? s.sqlite3_column_text(stmt, 0) : nullptr;
+     valid = value && value[0] == '1' && value[1] == 0;
+   }
+   if (s.sqlite3_finalize(stmt) != SQLITE_OK || !valid) return false;
+ }
+ return s.sqlite3_set_authorizer(db, readonly_action, &s) == SQLITE_OK;
+}
+#endif
 Result sqlite_error(sqlite3 *db, int status, const char *phase) {
  Result result;
  result.error = std::string("database: SQLite ") + phase + " failed (" + sqlite().sqlite3_errstr(status) + ")";
@@ -208,6 +293,7 @@ struct Rows {
 struct Connection {
  enum class Kind { sqlite, postgres } kind;
  void *value;
+ bool readonly = false;
  ~Connection() {
 #ifdef NIL_DB_SQLITE
    if (kind == Kind::sqlite) sqlite().sqlite3_close_v2(static_cast<sqlite3 *>(value));
@@ -235,6 +321,7 @@ bool Context::empty() const noexcept { return impl_->connections.empty() && impl
 bool available(const std::string &driver) {
 #ifdef NIL_DB_SQLITE
  if (driver == "sqlite") return sqlite().loaded;
+ if (driver == "sqlite-readonly") return sqlite().readonly_loaded;
 #endif
 #ifdef NIL_DB_POSTGRESQL
  if (driver == "postgresql") return postgres().loaded;
@@ -249,17 +336,31 @@ Result Context::open(const std::string &driver, const std::string &address, std:
  auto handle = token();
  if (!handle) return fail("database: handle space exhausted");
 #ifdef NIL_DB_SQLITE
- if (driver == "sqlite") {
+ if (driver == "sqlite" || driver == "sqlite-readonly") {
    sqlite3 *db = nullptr;
    auto &s = sqlite();
-   int status = s.sqlite3_open_v2(address.c_str(), &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX, nullptr);
+   const bool readonly = driver == "sqlite-readonly";
+   int flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE;
+#ifdef NIL_SQLITE_READONLY
+   if (readonly) {
+     if (!readonly_file(address)) return fail("database: expected an existing absolute SQLite file without symbolic links");
+     flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_NOFOLLOW | SQLITE_OPEN_PRIVATECACHE;
+   }
+#endif
+   int status = s.sqlite3_open_v2(address.c_str(), &db, flags | SQLITE_OPEN_NOMUTEX, nullptr);
    if (status != SQLITE_OK) { auto error = sqlite_error(db, status, "open"); if (db) s.sqlite3_close_v2(db); return error; }
+#ifdef NIL_SQLITE_READONLY
+   if (readonly && !restrict_sqlite(s, db)) {
+     s.sqlite3_close_v2(db);
+     return fail("database: SQLite read-only controls unavailable");
+   }
+#endif
    s.sqlite3_busy_timeout(db, static_cast<int>(timeout_ms));
    s.sqlite3_limit(db, SQLITE_LIMIT_LENGTH, static_cast<int>(max_bytes));
    s.sqlite3_limit(db, SQLITE_LIMIT_SQL_LENGTH, static_cast<int>(max_sql));
    s.sqlite3_limit(db, SQLITE_LIMIT_COLUMN, static_cast<int>(max_columns));
    s.sqlite3_limit(db, SQLITE_LIMIT_VARIABLE_NUMBER, static_cast<int>(max_parameters));
-   impl_->connections.emplace(handle, std::unique_ptr<Connection>(new Connection{Connection::Kind::sqlite, db}));
+   impl_->connections.emplace(handle, std::unique_ptr<Connection>(new Connection{Connection::Kind::sqlite, db, readonly}));
    return number(handle);
  }
 #endif
@@ -350,10 +451,17 @@ Result Context::execute(std::int64_t connection, const std::string &sql,
    s.sqlite3_progress_handler(db, 1000, [](void *data) -> int { return Clock::now() >= *static_cast<Clock::time_point *>(data); }, &deadline);
    struct Progress { SQLite &s; sqlite3 *db; ~Progress() { s.sqlite3_progress_handler(db, 0, nullptr, nullptr); s.sqlite3_busy_handler(db, nullptr, nullptr); } } progress{s, db};
    sqlite3_stmt *raw = nullptr; const char *tail = nullptr;
-   int prepared = s.sqlite3_prepare_v2(db, sql.c_str(), static_cast<int>(sql.size()), &raw, &tail);
+   int prepared;
+#ifdef NIL_SQLITE_READONLY
+   if (found->second->readonly)
+     prepared = s.sqlite3_prepare_v3(db, sql.c_str(), static_cast<int>(sql.size()), SQLITE_PREPARE_NO_VTAB, &raw, &tail);
+   else
+#endif
+     prepared = s.sqlite3_prepare_v2(db, sql.c_str(), static_cast<int>(sql.size()), &raw, &tail);
    if (prepared != SQLITE_OK) return sqlite_error(db, prepared, "preparation");
    struct Statement { SQLite &s; sqlite3_stmt *value; ~Statement() { if (value) s.sqlite3_finalize(value); } } statement{s, raw};
    if (!raw) return fail("database: expected one SQL statement");
+   if (found->second->readonly && !s.sqlite3_stmt_readonly(raw)) return fail("database: expected a read-only SQLite statement");
    if (s.sqlite3_bind_parameter_count(raw) != static_cast<int>(parameters.size())) return fail("database: SQL parameter count does not match bindings");
    for (std::size_t i = 0; i < parameters.size(); ++i) {
      int status = nulls[i] ? s.sqlite3_bind_null(raw, static_cast<int>(i + 1)) : s.sqlite3_bind_text(raw, static_cast<int>(i + 1), parameters[i].data(), static_cast<int>(parameters[i].size()), SQLITE_TRANSIENT);

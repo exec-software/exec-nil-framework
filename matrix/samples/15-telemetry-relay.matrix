@@ -81,8 +81,8 @@ constant BYTE-MASK        as override long is 0xFF
 constant SHORT-MASK       as override long is 0xFFFF
 constant WORD-MASK        as override long is 0xFFFFFFFF
 
-!!! The reflected CRC-32 polynomial will not fit in an integer, so it is a
-!!! long. Matrix has no u32, because Ny rejects u32 arithmetic.
+!!! Use the same long representation for the polynomial, masks and
+!!! accumulator. A standalone 32-bit word can use override unsigned integer.
 constant CRC-POLYNOMIAL   as override long is 0xEDB88320
 constant CRC-SEED         as override long is 0xFFFFFFFF
 

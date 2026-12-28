@@ -1,5 +1,6 @@
 #include "../common/standard_streams.hpp"
 #include "../common/compiler_feature_options.hpp"
+#include "../nilcompiler/src/source_target.hpp"
 #include "project_format.hpp"
 #include "../common/content_digest.hpp"
 #include "../common/private_directory.hpp"
@@ -825,14 +826,12 @@ std::string build_key(const project &value, const build_task &task, const std::v
   features.object["patternLoops"] = json::flag(policy.pattern_loops);
   features.object["effects"] = json::flag(policy.effects);
   features.object["proofs"] = json::flag(policy.proofs);
+  features.object["source"] = json::list();
+  for (const auto &name : policy.cfg_features)
+    features.object["source"].array.push_back(json::str(name));
   description.object["features"] = std::move(features);
-#if defined(__APPLE__)
-#if defined(__aarch64__) || defined(__arm64__)
-  description.object["hostArchitecture"] = json::str("arm64");
-#else
-  description.object["hostArchitecture"] = json::str("x86_64");
-#endif
-#endif
+  description.object["hostPlatform"] = json::str(std::string(ny::compiler_target.platform));
+  description.object["hostArchitecture"] = json::str(std::string(ny::compiler_target.arch));
   description.object["inputs"] = json::map();
   for (const auto &[path, digest] : *task.inputs) description.object["inputs"].object[path] = json::str(digest);
   auto environment = json::map();

@@ -159,6 +159,7 @@ private:
   // the written spelling for names declared elsewhere (a read book, the
   // standard library) whose declaration this page never sees.
   std::string resolve_name(const std::string &written) const;
+  std::string resolve_constructor_name(const std::string &written) const;
 
   // ---- token helpers ----
   const token &peek(size_t ahead = 0) const;

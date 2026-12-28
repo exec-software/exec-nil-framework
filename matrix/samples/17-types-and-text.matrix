@@ -19,9 +19,9 @@
 !!! keyword -- the default path is ergonomic, and every drop to an exact
 !!! width is marked and greppable.
 !!!
-!!! "short", "unsigned", "decimal" and "letter" are reserved and
-!!! REJECTED with a specific message, because NIL cannot carry them: its only
-!!! unsigned type is byte, it has no fixed-point type, and it has no char.
+!!! Use "override unsigned short" for u16, "override unsigned integer" for
+!!! u32 and "override unsigned long" for u64. An unsigned width is required.
+!!! Bare "short", "decimal" and "letter" remain reserved.
 !!! Encoding and one-letter text belong to the standard library, not here.
 
 book demo.text

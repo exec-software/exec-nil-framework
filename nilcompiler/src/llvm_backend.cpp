@@ -1570,7 +1570,7 @@ bool NativeCodegen::initialize() {
 #endif
   const std::string target_triple =
       cross_target ? llvm::Triple::normalize(impl_->requested_triple)
-                   : llvm::sys::getDefaultTargetTriple();
+                   : llvm::sys::getProcessTriple();
   std::string target_error;
   const llvm::Target *target =
       llvm::TargetRegistry::lookupTarget(target_triple, target_error);
@@ -2819,7 +2819,7 @@ bool NativeCodegen::generateModule(const nil_module &mod) {
 
       const std::string scalar_type = normalize_nil_type(field_type);
       if (scalar_type == "i32" || scalar_type == "i64" ||
-          scalar_type == "bool" || scalar_type == "u8") {
+          scalar_type == "bool" || unsigned_scalar_width(scalar_type)) {
         field_llvm_types.push_back(llvm::Type::getInt64Ty(ctx));
         continue;
       }
@@ -5263,15 +5263,16 @@ bool NativeCodegen::generateModule(const nil_module &mod) {
             ? (lhs->getType()->isFloatingPointTy() ||
                (rhs && rhs->getType()->isFloatingPointTy()) ? "f64" : "i64")
             : minstr.args.front();
-        if (type != "i32" && type != "i64" && type != "u8" &&
+        if (type != "i32" && type != "i64" && !unsigned_scalar_width(type) &&
             !(native_floating_type(type) && !bitwise)) {
           std::cerr << "[NativeCodegen] unsupported scalar arithmetic type '"
                     << type << "' in function '" << fn.name << "'\n";
           return false;
         }
         const bool floating = native_floating_type(type);
-        const bool unsigned_integer = type == "u8";
-        const unsigned width = type == "i32" ? 32 : unsigned_integer ? 8 : 64;
+        const unsigned unsigned_width = unsigned_scalar_width(type);
+        const bool unsigned_integer = unsigned_width != 0;
+        const unsigned width = unsigned_integer ? unsigned_width : type == "i32" ? 32 : 64;
         llvm::Value *shift_count = nullptr;
         if (floating) {
           lhs = type == "f32" ? impl_->roundToF32(lhs) : impl_->coerceToDouble(lhs);
@@ -5356,9 +5357,8 @@ bool NativeCodegen::generateModule(const nil_module &mod) {
             : impl_->builder->CreateAShr(lhs, rhs); break;
         default: break;
         }
-        // u8's existing ABI is a nonnegative integer word; keep the arithmetic
-        // itself at eight bits, then restore that canonical representation.
-        if (unsigned_integer)
+        // Operate at the declared width, then restore canonical word storage.
+        if (unsigned_integer && width < 64)
           result = impl_->builder->CreateZExt(result, llvm::Type::getInt64Ty(ctx));
         if (type == "f32") result = impl_->roundToF32(result);
         impl_->pushValue(result, type);
@@ -6788,13 +6788,10 @@ bool NativeCodegen::generateModule(const nil_module &mod) {
             return false;
           }
 
-          const unsigned unsigned_width =
-              normalized_target == "u8"  ? 8  :
-              normalized_target == "u16" ? 16 :
-              normalized_target == "u32" ? 32 :
-              normalized_target == "u64" ? 64 : 0;
+          const unsigned unsigned_width = unsigned_scalar_width(normalized_target);
           if (normalized_target != "bool" && normalized_target != "i32" &&
-              normalized_target != "i64" && !unsigned_width && !target_is_float) {
+              normalized_target != "i64" && !unsigned_scalar_width(normalized_target) &&
+              !target_is_float) {
             std::cerr << "[NativeCodegen] CAST: unsupported scalar target '"
                       << target_type
                       << "'; supported targets are bool, i32, i64, u8, u16, u32, u64, f32, f64\n";
@@ -9182,7 +9179,7 @@ bool NativeCodegen::generateModule(const nil_module &mod) {
         const auto type = minstr.args.empty() ? (actual == "bool" ? "i64" : actual)
                                              : scalar_text_type(minstr.args[0]);
         const auto integer_type = [](const std::string &name) {
-          return name == "i32" || name == "i64" || name == "u8" || name == "bool";
+          return name == "i32" || name == "i64" || unsigned_scalar_width(name) || name == "bool";
         };
         if (!value || minstr.args.size() > 1 || !supports_scalar_text(type) ||
             !supports_scalar_text(actual) ||
@@ -9204,7 +9201,12 @@ bool NativeCodegen::generateModule(const nil_module &mod) {
         } else if (integer_type(type) && value->getType()->isIntegerTy()) {
           argument_type = llvm::Type::getInt64Ty(ctx);
           value = impl_->coerceToI64(value);
-          symbol = type == "bool" ? "nyrt_text_bool" : "nyrt_text_i64";
+          const unsigned width = minstr.args.empty() ? 0 : unsigned_scalar_width(type);
+          if (width && width < 64)
+            value = impl_->builder->CreateAnd(value, llvm::ConstantInt::get(
+                ctx, llvm::APInt::getLowBitsSet(64, width)), "ny.text.unsigned");
+          symbol = type == "bool" ? "nyrt_text_bool" :
+                   width == 64 ? "nyrt_text_u64" : "nyrt_text_i64";
         } else {
           std::cerr << "[NativeCodegen] TO_STRING scalar storage disagrees with metadata\n";
           return false;
@@ -9985,6 +9987,7 @@ int NativeCodegen::executeJIT(const std::vector<std::string> &program_args) {
   expose_runtime_symbol("nyrt_webview_v1_configure", &nyrt_webview_v1_configure);
   expose_runtime_symbol("nyrt_webview_v1_window", &nyrt_webview_v1_window);
   expose_runtime_symbol("nyrt_webview_v1_mount", &nyrt_webview_v1_mount);
+  expose_runtime_symbol("nyrt_webview_v1_browser", &nyrt_webview_v1_browser);
   expose_runtime_symbol("nyrt_webview_v1_show", &nyrt_webview_v1_show);
   expose_runtime_symbol("nyrt_webview_v1_poll", &nyrt_webview_v1_poll);
   expose_runtime_symbol("nyrt_webview_v1_release_event", &nyrt_webview_v1_release_event);
@@ -10024,6 +10027,8 @@ int NativeCodegen::executeJIT(const std::vector<std::string> &program_args) {
   expose_runtime_symbol("nyrt_ui_v1_window", &nyrt_ui_v1_window);
   expose_runtime_symbol("nyrt_ui_v1_widget", &nyrt_ui_v1_widget);
   expose_runtime_symbol("nyrt_ui_v1_grid_attach", &nyrt_ui_v1_grid_attach);
+  expose_runtime_symbol("nyrt_ui_v1_place_widget", &nyrt_ui_v1_place_widget);
+  expose_runtime_symbol("nyrt_ui_v1_raise_widget", &nyrt_ui_v1_raise_widget);
   expose_runtime_symbol("nyrt_ui_v1_set_text", &nyrt_ui_v1_set_text);
   expose_runtime_symbol("nyrt_ui_v1_set_image", &nyrt_ui_v1_set_image);
   expose_runtime_symbol("nyrt_ui_v1_set_string", &nyrt_ui_v1_set_string);
@@ -10081,6 +10086,7 @@ int NativeCodegen::executeJIT(const std::vector<std::string> &program_args) {
   expose_runtime_symbol("nyrt_panic", &nyrt_panic);
   expose_runtime_symbol("nyrt_text_substr", &nyrt_text_substr);
   expose_runtime_symbol("nyrt_text_i64", &nyrt_text_i64);
+  expose_runtime_symbol("nyrt_text_u64", &nyrt_text_u64);
   expose_runtime_symbol("nyrt_text_f64", &nyrt_text_f64);
   expose_runtime_symbol("nyrt_text_bool", &nyrt_text_bool);
   expose_runtime_symbol("nyrt_bool_i64", &nyrt_bool_i64);

@@ -874,6 +874,12 @@ Result Context::widget(const std::string &kind, std::int64_t parent, const std::
   return success(handle);
 }
 
+Result Context::place_widget(std::int64_t, std::int64_t, std::int64_t, std::int64_t,
+                             std::int64_t, std::int64_t) {
+  return failure(not_on_macos);
+}
+Result Context::raise_widget(std::int64_t) { return failure(not_on_macos); }
+
 Result Context::grid_attach(std::int64_t grid, std::int64_t child, std::int64_t column,
                             std::int64_t row, std::int64_t column_span, std::int64_t row_span) {
   if (!impl_) return failure("context allocation failed");

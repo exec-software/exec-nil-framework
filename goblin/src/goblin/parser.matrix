@@ -1,7 +1,7 @@
 !!! goblin.parser — tokens to a tagged AST.
 !!!
-!!! Recursive descent over the minimum slice of ADR 0010's grammar, carried
-!!! over unchanged by ADR 0002 except for the version keyword.
+!!! Recursive descent over the minimum slice of Anomalous decision 0010's grammar, carried
+!!! over unchanged by Execute decision 0002 except for the version keyword.
 !!!
 !!! The parser state is held in book variables rather than threaded through
 !!! every paragraph.  Matrix passes records by value, so an arena threaded
@@ -194,7 +194,7 @@ end paragraph
 !!! Matrix.
 !!!
 !!! **One exception, and it resolves a conflict in the specification rather
-!!! than relaxing it.**  ADR 0010's EBNF says `argument = identifier, ":",
+!!! than relaxing it.**  Anomalous decision 0010's EBNF says `argument = identifier, ":",
 !!! expression`, with no positional form, while the same document's prose
 !!! writes `path("./src")`, `duration("250ms")` and `byte_size("8 MiB")`.  Both
 !!! cannot be right, and the examples are the part people copy.
@@ -208,7 +208,7 @@ end paragraph
 !!! leaves multi-argument calls exactly as strict as they were.
 !!!
 !!! Recorded in `docs/grammar.ebnf` and in the Djinn roadmap as a correction
-!!! owed back to `exec-anomalous` ADR 0010.
+!!! owed back to Anomalous decision 0010.
 
 argument-list receives inside as text returns number begin paragraph
     value opened is peek with nothing
@@ -530,7 +530,7 @@ end paragraph
 
 !!! --- Does a pipeline continue on a later line?
 !!!
-!!! ADR 0010: a newline terminates a statement "except directly before or
+!!! Anomalous decision 0010: a newline terminates a statement "except directly before or
 !!! after an infix operator that still requires an operand".  A pipeline
 !!! written down the page is the normal way to write one, so the terminator
 !!! has to yield to a "|>" that follows it.  Looked ahead rather than guessed:
@@ -555,7 +555,7 @@ end paragraph
 !!!
 !!! A stage must be a call.  Piping into a bare name looks like it should mean
 !!! "call it with one argument", and that is exactly the implicit conversion
-!!! ADR 0010 refuses: the stage says which parameter it is receiving or it is
+!!! Anomalous decision 0010 refuses: the stage says which parameter it is receiving or it is
 !!! not a stage.
 
 pipeline returns number begin paragraph

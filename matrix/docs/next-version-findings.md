@@ -2522,11 +2522,12 @@ the same module identity. Tests cover declaration order, visibility, Ny, and
 valid extension/test names. The library factories are `create-text-model` and
 `create-flag-model`.
 
-**Remaining friction:** Imported type names and page-local values can still
-interact awkwardly with page-wide folding. UI code uses distinct names such as
-`surface`, `control` and `notification`, and qualifies record constructions.
-Type-position and value-position resolution deserve a separate namespace audit;
-authors should never receive an unresolved generated variable for this case.
+**Constructor follow-up.** `build TextModel` and `raise TextModel` preserve
+the imported type when a local is called `text-model`. An exact-name local
+also leaves field validation intact. Expressions still resolve the local.
+Competing imported constructors need qualification or one named selector.
+See [NIL-0050](../../docs/design/NIL-0050-matrix-constructor-lookup.md) and the
+[source and binary regression](../../tests/tools/matrix_constructor_lookup.py).
 
 ### F85 — Pattern arms need an explicit boundary for nested conditionals
 
@@ -2896,6 +2897,7 @@ from where a reader would look for it. Source, reflection and NIL all accepted
 NIL is not a capability, and this is the second finding in this document to
 turn on that distinction.
 
+
 ### F102 — Appending to converted text could leave its length unchanged
 
 A padding loop that appended a byte to `to_bytes("ACL1")` kept reading
@@ -2905,3 +2907,13 @@ compact byte vector. Its append operation handled only generic array slots.
 compact storage and gives it the same growth and indexing operations. The
 [Matrix regression](../../tests/matrix/execution/byte-access.matrix) checks
 that an alias observes the appended byte and the reserved capacity.
+
+### F101 — Importing an existing SQLite file could create it
+
+**Fixed on the tested Linux interpreter.** Matrix and Ny could open
+SQLite for writing, even when the caller only needed a consistent view of
+another application's database. A missing path created an empty file.
+The optional [read-only driver](../../docs/design/NIL-0053-read-only-sqlite.md)
+uses the same handles. The provider test checks missing paths and the
+[language test](../../tests/tools/database_readonly.py) reads a bound
+row, attempts a write and compares the source bytes after each frontend.

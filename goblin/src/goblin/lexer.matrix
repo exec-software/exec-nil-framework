@@ -1,12 +1,12 @@
 !!! goblin.lexer — source text to tokens.
 !!!
-!!! The surface is ADR 0002's: Canticle's, renamed.  ASCII snake_case
+!!! The surface is Execute decision 0002's: Canticle's, renamed.  ASCII snake_case
 !!! identifiers, qualified names joined with ".", "|>" for pure pipelines,
 !!! K&R braces, "//" line comments, and double-quoted strings with no
 !!! interpolation of any kind.
 !!!
 !!! Two rules here are security properties rather than conveniences, and both
-!!! come from ADR 0010:
+!!! come from Anomalous decision 0010:
 !!!
 !!!   * A string is inert.  There is no $name, no ${...}, no backtick, no
 !!!     command substitution.  A string is never re-lexed, never split on
@@ -69,7 +69,7 @@ end paragraph
 
 
 is-ident-start receives code as number returns boolean begin paragraph
-    !!! [a-z_] only.  Not A-Z: ADR 0010 fixes identifiers as snake_case, and a
+    !!! [a-z_] only.  Not A-Z: Anomalous decision 0010 fixes identifiers as snake_case, and a
     !!! lexer that quietly accepts CamelCase makes the rule a style guide.
     give (is-lower with code being code) or code equals 95
 end paragraph
@@ -331,7 +331,7 @@ end record
 
 !!! --- Scan from the opening quote to the closing one.
 !!!
-!!! The escape set is ADR 0010's and nothing more: \\ \" \n \r \t, \u{hex},
+!!! The escape set is Anomalous decision 0010's and nothing more: \\ \" \n \r \t, \u{hex},
 !!! and \0 only inside a byte literal.  An unknown escape is an error rather
 !!! than a pass-through, because pass-through is how \e and \x creep in and
 !!! become a dialect nobody wrote down.
@@ -369,24 +369,24 @@ scan-string receives source as text, opens-at as number, total as number,
                         line being line, column being column),
                     next being total
             end when
-            value escape is byte_at with s being source, index being offset
+            value escape-code is byte_at with s being source, index being offset
             variable handled as boolean is true
-            when escape equals 92 then
+            when escape-code equals 92 then
                 set decoded to decoded plus (from_byte with code being 92)
             end when
-            when escape equals 34 then
+            when escape-code equals 34 then
                 set decoded to decoded plus quote
             end when
-            when escape equals 110 then
+            when escape-code equals 110 then
                 set decoded to decoded plus newline
             end when
-            when escape equals 114 then
+            when escape-code equals 114 then
                 set decoded to decoded plus (from_byte with code being 13)
             end when
-            when escape equals 116 then
+            when escape-code equals 116 then
                 set decoded to decoded plus tab
             end when
-            when escape equals 48 then
+            when escape-code equals 48 then
                 !!! \0 is a byte, not a character.  A NUL inside a text value
                 !!! is the classic truncation bug against any C consumer
                 !!! downstream, so text refuses it and bytes allows it.
@@ -399,7 +399,7 @@ scan-string receives source as text, opens-at as number, total as number,
                 end when
                 set decoded to decoded plus (from_byte with code being 0)
             end when
-            when escape equals 117 then
+            when escape-code equals 117 then
                 value unicode is scan-unicode-escape with source being source,
                     offset being (offset plus 1), total being total
                 when not unicode.ok then
@@ -412,14 +412,14 @@ scan-string receives source as text, opens-at as number, total as number,
                 set decoded to decoded plus unicode.produced
                 set offset to unicode.next minus 1
             end when
-            value known is escape equals 92 or escape equals 34 or escape equals 110
-                or escape equals 114 or escape equals 116 or escape equals 48
-                or escape equals 117
+            value known is escape-code equals 92 or escape-code equals 34 or escape-code equals 110
+                or escape-code equals 114 or escape-code equals 116 or escape-code equals 48
+                or escape-code equals 117
             when not known then
                 give build scanned-string with
                     made being (build token with kind being "error",
                         content being ("that escape is not one goblin has: backslash "
-                            plus (from_byte with code being escape)),
+                            plus (from_byte with code being escape-code)),
                         line being line, column being column),
                     next being (offset plus 1)
             end when
