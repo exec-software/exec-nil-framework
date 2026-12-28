@@ -200,10 +200,19 @@ def normal(sdk):
         assert counts["metrics"]["elapsed_ns"]["max"] == vm.profile["boundary"]["elapsed_ns"] > 0
         assert counts["mean_delta"]["allocated_bytes"] == 992
         assert counts["mean_delta"]["errors"] == 124
+        with raises(ValueError):
+            vm.profile(paired=True)  # Run 1 after reload, runs 1 and 2 before.
         assert compare(repeated, vm.profile, sort="errors")["delta"] == 124
         exported = summary(vm.profile)
         assert exported["timing"] is False and exported["totals"] == vm.profile["totals"]
         assert "pid" not in exported and "sites" not in exported
+        vm.rerun(timeout=TIMEOUT)
+        paired = vm.profile_frames(paired=True, budget_ms=1)["paired"]
+        assert paired["frames"] == 2 and sum(paired["budget"].values()) == 2
+        assert paired["metrics"]["allocated_bytes"]["min"] == 992
+        assert paired["metrics"]["errors"]["higher"] == 2
+        assert "elapsed_ns" in paired["metrics"] and "ns" not in paired["metrics"]
+        assert vm.run == 2 and vm.generation == 2
 
 
 def calls(sdk):
