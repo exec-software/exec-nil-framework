@@ -288,6 +288,29 @@ int binary32_failure_case(const std::string &mode) {
   return 0;
 }
 
+void check_unsigned_array_contract(bool &ok) {
+  constexpr auto high = std::uint64_t{1} << 63;
+  constexpr auto maximum = std::numeric_limits<std::uint64_t>::max();
+  auto *words = nyrt_array_new_with_value(NYRT_ARRAY_U64, 2, maximum);
+  if (!expect(words != nullptr, "could not allocate u64 array")) { ok = false; return; }
+  const auto before = nyrt_managed_bytes();
+  ok &= expect(nyrt_array_reserve(words, NYRT_ARRAY_U64, 64) == 1 &&
+                   nyrt_managed_bytes() - before == (64 - 2) * sizeof(std::uint64_t) &&
+                   nyrt_array_set(words, NYRT_ARRAY_U64, 0, high) == 1 &&
+                   nyrt_array_push(words, NYRT_ARRAY_U64, maximum) == 1,
+               "u64 array changed stride or failed to grow");
+  ok &= expect(nyrt_array_length(words, NYRT_ARRAY_I64) == -1 &&
+                   nyrt_array_set(words, NYRT_ARRAY_I64, 0, 0) == 0 &&
+                   nyrt_array_push(words, NYRT_ARRAY_I64, 0) == 0 &&
+                   nyrt_array_length(words, NYRT_ARRAY_U64) == 3 &&
+                   nyrt_array_get(words, NYRT_ARRAY_U64, 0) == high &&
+                   nyrt_array_get(words, NYRT_ARRAY_U64, 1) == maximum &&
+                   nyrt_array_get(words, NYRT_ARRAY_U64, 2) == maximum,
+               "u64 array lost word bits or accepted signed access");
+  ok &= expect(nyrt_buffer_new(NYRT_ARRAY_U64, 1) == nullptr,
+               "u64 arrays expanded raw pointer storage");
+}
+
 void check_array_contract(bool &ok) {
   ok &= expect(nyrt_array_new(999, 0) == nullptr,
                "unknown array kind was accepted");
@@ -1553,6 +1576,7 @@ int main(int argc, char **argv) {
 
   check_substring_contract(ok);
   check_scalar_formatting(ok);
+  check_unsigned_array_contract(ok);
   check_array_contract(ok);
   check_buffer_contract(ok);
   check_conversion_contract(ok);

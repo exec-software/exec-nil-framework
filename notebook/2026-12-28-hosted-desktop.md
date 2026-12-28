@@ -30,8 +30,11 @@ back to the caller.
 Compiling the entire CLI from this kit is a separate test. Its reachable
 library calls exposed missing native support for `substring`. After
 adding both forms, the next failure was the `array<u64>` field in
-`nil.std.collections.vec<u64>`. Keep that case separate from the driver
-test. The framework itself uses its pinned Djinn bootstrap.
+`nil.std.collections.vec<u64>`. [NIL-0235](../docs/design/NIL-0235-unsigned-array-routes.md)
+now covers this case. Rebuilding the complete CLI reaches the next
+unsupported native operation, `file.inspect_rooted_directory`. Retain
+the checked filesystem calls in the CLI. The framework itself uses
+its pinned Djinn bootstrap.
 
 ## WebView lifetime
 

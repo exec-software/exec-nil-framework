@@ -188,6 +188,13 @@ def main() -> int:
                            "CALL array__push 2", "requires an exact f64 element"),
         "wrong-text-push": ("NEW_ARRAY_LITERAL 0 text\nPUSH_CONST 1\n"
                             "CALL array__push 2", "requires an exact text element"),
+        # Equal storage widths do not make signed and unsigned rows interchangeable.
+        "nested-signed-as-unsigned": (
+            "NEW_ARRAY_LITERAL 0 i64\nNEW_ARRAY_LITERAL 1 array<u64>\nPOP",
+            "requires an exact nested array element of type 'array<u64>'"),
+        "nested-unsigned-as-signed": (
+            "NEW_ARRAY_LITERAL 0 u64\nNEW_ARRAY_LITERAL 1 array<i64>\nPOP",
+            "requires an exact nested array element of type 'array<i64>'"),
         "nested-unsupported-width": ("NEW_ARRAY_LITERAL 0 array<i16>\nPOP",
                          "pointer-valued array elements are not implemented"),
         "unsupported-width": ("NEW_ARRAY_LITERAL 0 i16\nPOP",

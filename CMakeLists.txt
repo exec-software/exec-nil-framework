@@ -3904,6 +3904,7 @@ if(BUILD_TESTING)
                                         signed-numbers-matrix
                                         integer-literal-widths integer-literal-widths-matrix
                                         unsigned-scalars unsigned-scalars-matrix
+                                        unsigned-arrays unsigned-arrays-matrix
                                         checked-text-spans checked-text-spans-matrix
                                         split-limits split-limits-matrix
                                         checked-i64-conversion checked-i64-conversion-matrix

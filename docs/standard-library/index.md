@@ -387,7 +387,15 @@ end paragraph
 The output is `1` then `3`; the array becomes `[1, 1, 2, 3]`. Ny calls the same
 function as `try_copy_range(pixels, 0, pixels, 1, 3)`.
 
-The scalar test slice covers `i32`, `i64`, `u8`, `bool`, `f64`, and NUL-free
+Use `array<u64>` in Ny or `array of override unsigned long` in Matrix to
+store unsigned 64-bit values. Arrays, nested rows and `vec<u64>` preserve
+the full range through `18446744073709551615` on the VM and hosted LLVM
+routes. Signed and unsigned arrays have distinct element types. Link new
+native objects with the runtime from the same SDK. See the
+[Ny](../../tests/language/unsigned-arrays.ny) and
+[Matrix](../../tests/language/unsigned-arrays-matrix.matrix) examples.
+
+The checked range tests cover `i32`, `i64`, `u8`, `bool`, `f64`, and NUL-free
 `text`. The [tuple-array contract](../../tests/tools/tuple_array_contract.py)
 adds generic construction, indexed/intrinsic access and overlapping checked
 copies with exact tuple schemas. Copies preserve tuple values and contained

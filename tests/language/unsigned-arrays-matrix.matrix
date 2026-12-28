@@ -1,0 +1,30 @@
+book tests.unsigned-arrays-matrix
+read everything from nil.std.core
+read everything from nil.std.collections
+
+main returns override integer begin paragraph
+    value high is (1 becomes override unsigned long) shifted left by 63
+    value maximum is (minus 1) becomes override unsigned long
+    value words as array of override unsigned long is [0]
+    set words at 0 to high
+    append maximum to words
+    say words at 0
+    say words at 1
+    set words at 1 to high
+    say (words at 1) shifted right by 63
+
+    value rows as array of array of override unsigned long is [words, []]
+    append (words at 0) to (rows at 1)
+    set (rows at 0) at 1 to maximum
+    say (rows at 1) at 0
+    say (rows at 0) at 1
+    say (words at 1) is greater than ((rows at 1) at 0)
+
+    variable values as vec of override unsigned long is vec.new with nothing
+    evaluate values.push with ((rows at 1) at 0)
+    say (values.get with 0).unwrap with nothing
+    evaluate values.set with 0, (words at 1)
+    say (values.get with 0).unwrap with nothing
+    say ((values.get with 0).unwrap with nothing) over (2 becomes override unsigned long)
+    give 0
+end paragraph
