@@ -82,6 +82,44 @@ class Windows(unittest.TestCase):
         history.record(frame(generation=5))
         self.assertNotIn("previous", history())
 
+    def test_call_targets(self):
+        history = FrameWindow()
+        for run in (1, 2):
+            raw = frame(run, node=run * 10)
+            for row in raw["sites"]:
+                row["target"] = "shade"
+            measured = history.record(raw)
+        # A target spelling alone cannot distinguish callers, and a target
+        # on a host or VM row cannot establish a graph identity.
+        draw = dict(file="scene.hvb", function="draw", target="shade")
+        view = measured(group="target", budget_ms=1)
+        self.assertEqual((view["metric"], view["group"]), ("calls", "target"))
+        self.assertEqual(view["hotspots"], [
+            dict(draw, total=4, mean=2), dict(draw, function="fill", total=2, mean=1),
+            dict(draw, file="sky.hvb", total=2, mean=1)])
+        self.assertEqual(view["missed_hotspots"][0], dict(draw, total=2, mean=2))
+        self.assertEqual((view["unattributed"], view["missed_unattributed"]), (4, 2))
+        self.assertEqual(view, measured(group="target", sort="calls", budget_ms=1))
+        self.assertTrue(measured(group="target", limit=1)["truncated"])
+        for sort in ("instructions", "time", "allocated"):
+            with self.assertRaisesRegex(ValueError, "calls"):
+                measured(group="target", sort=sort)
+
+        # Regenerate both call sites, switching just one target. Total VM
+        # dispatches are unchanged, even though the per-target means move.
+        edited = frame(generation=2, node=501)
+        for row in edited["sites"][:4]:
+            row["target"] = "shade"
+        edited["sites"][1]["target"] = "paint"
+        history.record(edited)
+        result = history(group="target")
+        self.assertEqual(result["previous"]["frames"], 2)
+        self.assertEqual(result["mean_delta"]["calls"], 0)
+        self.assertEqual(result["changes"], [
+            dict(draw, target="paint", before=0, after=1, delta=1),
+            dict(draw, before=2, after=1, delta=-1)])
+        self.assertEqual(measured(group="target", budget_ms=1), view)
+
     def test_modes(self):
         history = FrameWindow()
         counts = history.record(frame(timed=False))
@@ -89,6 +127,8 @@ class Windows(unittest.TestCase):
         self.assertNotIn("ns", counts()["metrics"])
         self.assertEqual(counts()["metric"], "instructions")
         self.assertEqual(counts(sort="calls")["hotspots"][0]["total"], 2)
+        targets = counts(group="target")
+        self.assertEqual((targets["hotspots"], targets["unattributed"]), ([], 6))
         self.assertEqual(counts(sort="errors")["hotspots"], [])
         with self.assertRaises(ValueError):
             counts(sort="time")
@@ -99,12 +139,16 @@ class Windows(unittest.TestCase):
             del row["calls"]
         history.record(old)
         self.assertNotIn("slowest_run", history(frames=1))
+        with self.assertRaisesRegex(ValueError, "call counts"):
+            history(group="target")
         for options in ({}, dict(frames=1, budget_ms=20), dict(frames=1, sort="calls")):
             with self.assertRaises(ValueError):
                 history(**options)
         history.record(frame(generation=2))
         with self.assertRaises(ValueError):
             history(frames=1, sort="instructions")
+        with self.assertRaisesRegex(ValueError, "call counts"):
+            history(frames=1, group="target")
         self.assertEqual(history(compare=False)["frames"], 1)
 
     def test_counter_precision(self):
@@ -167,6 +211,28 @@ class Windows(unittest.TestCase):
         with self.assertRaises(ValueError):
             history.record(invalid)(frames=1)
         self.assertEqual(history.record(frame(6))(frames=1)["last_run"], 6)
+
+    def test_target_limits(self):
+        # Five function groups fit twice. One extra target in each frame
+        # forces eviction, even when two graph sites share that target.
+        history = FrameWindow()
+        with patch("hive.frames._MAX_GROUPS", 10):
+            for run in (1, 2):
+                raw = frame(run)
+                for row in raw["sites"][:2]:
+                    row["target"] = "shade"
+                history.record(raw)
+            self.assertEqual(history(group="target")["frames"], 1)
+        with patch("hive.frames._MAX_NAMES", 128):
+            raw = frame(3)
+            raw["sites"][0]["target"] = "é" * 40
+            with self.assertRaisesRegex(ValueError, "history limit"):
+                history.record(raw)(frames=1, group="target")
+            raw["run"] = 4
+            raw["sites"][0]["calls"] = 0
+            raw["totals"]["calls"] -= 1
+            untaken = history.record(raw)(frames=1, group="target")
+            self.assertEqual((untaken["groups"], untaken["unattributed"]), (0, 5))
 
 
 if __name__ == "__main__":
