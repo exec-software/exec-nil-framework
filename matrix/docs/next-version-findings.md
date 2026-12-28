@@ -3050,3 +3050,25 @@ The optional [read-only driver](../../docs/design/NIL-0053-read-only-sqlite.md)
 uses the same handles. The provider test checks missing paths and the
 [language test](../../tests/tools/database_readonly.py) reads a bound
 row, attempts a write and compares the source bytes after each frontend.
+
+### F103 — A freestanding host could not call a Ny function directly
+
+**Status:** Fixed for x86-64 ELF. Verified on Linux with LLVM 18.1.3.
+
+**Evidence:** A Ny function taking two `i64` values and a `ptr<i32>`
+compiled to unbundled NIL with its qualified name intact. Adding a dummy
+`main` to satisfy the native program route produced `__ny_entry` and five
+runtime imports. The unused function disappeared. Calling it from `main`
+retained the body with internal linkage.
+
+Under [NIL-0236](../../docs/design/NIL-0236-freestanding-export.md) the
+[reproducer](../../docs/advanced/freestanding-targets.md#exporting-one-function)
+exports only `reply__result` and imports nothing. The
+[native caller](../../tests/tools/freestanding_export_contract.py) linked
+separate Ny and Matrix objects above 4 GiB without a runtime. It verified
+the full 64-bit return value, the unchanged slot on success and a write
+confined to the four-byte slot on failure.
+
+**Next step / acceptance:** Keep `nil.freestanding-export` alongside
+`nil.native-symbol-surface` and `nil.freestanding-runtime`. All three
+passed on the tested host.

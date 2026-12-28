@@ -22,7 +22,8 @@ nilassembler --unmanaged --freestanding --no-red-zone -o program.o program.nil
 
 | Option | Effect |
 | --- | --- |
-| `--freestanding` | Emits the entry as `__ny_entry()` and defines no C `main`. |
+| `--freestanding` | By default, emits the program entry as `__ny_entry()` and defines no C `main`. |
+| `--export <name>` | Emits [one callable function](#exporting-one-function) in place of the program entry. Requires `--unmanaged --freestanding --no-red-zone`. |
 | `--no-red-zone` | Marks every generated definition `noredzone`. |
 | `--code-model <small\|large>` | The code model generated code assumes. The default keeps the target's own, which on x86-64 is `small`. |
 | `--emit-llvm <path>` | Writes the generated LLVM IR, so an attribute that does not survive into an object can still be inspected. |
@@ -37,15 +38,84 @@ branch of the page tables occupies the first entry — passes
 address. The shipped runtime archive needs no such option: it reaches its own
 statics relative to the instruction pointer and imports nothing.
 
-The options are independent. `--no-red-zone` is separate from `--freestanding`
+For programs, `--no-red-zone` is separate from `--freestanding`
 because they answer different questions: a target whose interrupt entry
 switches stacks can keep the red zone in its userspace code, while a
 kernel-reentrant one cannot, and that is the consumer's call rather than a
 consequence of having no libc.
 
+## Exporting one function
+
+Use `--export` when the host already owns startup and needs to call a single
+Ny or Matrix function. This mode targets x86-64 ELF. It emits a relocatable
+object with one global function and no undefined symbols. The host can
+link it directly without a NIL runtime archive.
+
+Save the following as `reply.ny`.
+
+```ny
+module reply
+
+pub fn result(value: i64, carry: i64, slot: ptr<i32>) -> i64
+    if carry != 0 then
+        slot[0] = value as i32
+        return -1
+    end if
+    return value
+end fn
+```
+
+Compile to unbundled textual NIL. Give the assembler the exact function
+name from the NIL declaration, including the module prefix and both
+underscores. The name must start with an ASCII letter and contain only
+ASCII letters, digits and underscores.
+
+```sh
+nilcompiler --unmanaged --no-stdlib --no-bundle -o reply.nil reply.ny
+nilassembler --unmanaged --freestanding --no-red-zone --code-model large \
+    --export reply__result -o reply.o reply.nil
+nm -g --defined-only reply.o
+nm -u reply.o
+```
+
+The first `nm` command should list only `reply__result`. The second should
+print nothing. To check the calling convention on x86-64 Linux, save this
+host as `caller.c`.
+
+```c
+#include <stdint.h>
+
+extern int64_t reply__result(int64_t value, int64_t carry, int32_t *slot);
+
+int main(void) {
+    int32_t slot = 99;
+    if (reply__result(7, 0, &slot) != 7 || slot != 99) return 1;
+    if (reply__result(5, 1, &slot) != -1 || slot != 5) return 2;
+    return 0;
+}
+```
+
+```sh
+cc caller.c reply.o -o caller && ./caller
+```
+
+The caller owns the storage. A zero exit status means the function
+preserved the slot on success and stored the error on failure.
+
+Use an `i64` result and at most six parameters of type `i64` or `ptr<i32>`.
+The selected function must be a leaf, meaning it makes no calls. It can
+use locals, constants, casts, indexed loads and stores, comparisons,
+branches, negation, addition, subtraction and multiplication. The
+assembler also checks that lowering introduced no calls or imports.
+
+Use a standalone textual executable module. It needs no `main`. Binary
+NIL, `--emit-library` output, dependencies, globals and `--embed-context`
+are unsupported. If you request `--emit-llvm`, give the IR, input and
+object distinct paths.
+
 ## Entry
 
-A freestanding object exports `__ny_entry` and no `main`:
+Without `--export`, a freestanding object exports `__ny_entry` and no `main`:
 
 ```c
 long __ny_entry(void);   // returns what Ny's main returned
@@ -69,7 +139,7 @@ that does not exist.
 
 ## The hooks a host must satisfy
 
-Five, always:
+The program entry requires five hooks. An exported leaf requires none.
 
 ```c
 uint32_t nyrt_abi_version(void);
@@ -305,9 +375,12 @@ succeeding against the build host's C library.
 
 ## What is checked, and where
 
-Two registered tests pin this contract; they are the authority if this page
-and the toolchain disagree.
+The following registered tests check the two object forms.
 
+- [`nil.freestanding-export`](../../tests/tools/freestanding_export_contract.py)
+  inspects each object's symbols and calls two Ny functions and a Matrix
+  function from one executable linked above 4 GiB. It also checks that
+  rejected exports preserve an existing output.
 - `nil.native-symbol-surface` (`tests/tools/native_symbol_surface.py`) reads
   the ELF symbol table directly and pins the import surface: that a
   non-allocating object imports only the five hooks, that an allocating

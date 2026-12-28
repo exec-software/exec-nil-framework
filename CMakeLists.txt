@@ -1187,6 +1187,12 @@ if(BUILD_TESTING)
         # Prove the freestanding boundary closes: object plus runtime, linked
         # with no C library and its own entry, actually runs.
         if(NIL_ENABLE_LLVM AND NOT MSVC)
+            add_test(NAME nil.freestanding-export
+                COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/freestanding_export_contract.py"
+                    --compiler $<TARGET_FILE:nilcompiler> --assembler $<TARGET_FILE:nilassembler>
+                    --cxx "${CMAKE_CXX_COMPILER}")
+            set_tests_properties(nil.freestanding-export PROPERTIES
+                LABELS "native;abi;rc" SKIP_RETURN_CODE 77 TIMEOUT 180)
             add_test(NAME nil.freestanding-runtime
                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/freestanding_runtime_contract.py"
                     --compiler $<TARGET_FILE:nilcompiler> --assembler $<TARGET_FILE:nilassembler>

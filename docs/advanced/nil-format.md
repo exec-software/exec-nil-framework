@@ -3,7 +3,11 @@
 NIL is the shared stack-machine intermediate representation for Ny and Matrix. Text and binary
 executables carry the same schemas, function declarations, constants and
 instructions in the current compiler. They are inputs to `nilinterpreter` and
-`nilassembler`; the latter emits an ordinary host object for `nillinker`.
+`nilassembler`. For programs, the assembler emits an ordinary host object
+for `nillinker`. The optional
+[`--export` mode](freestanding-targets.md#exporting-one-function) accepts
+only a standalone textual executable module. It selects a function by
+name, so the module can omit `main`. The host links that object directly.
 
 ## Version boundary
 
