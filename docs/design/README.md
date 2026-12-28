@@ -93,6 +93,7 @@ not assigned architecture identifiers.
 | NIL-0194 | [Pin include-safe source units](NIL-0194-pin-include-safe-source-units.md) | Framework integration and Djinn validation |
 | NIL-0195 | [Assemble the pinned framework on first use](NIL-0195-first-run.md) | Implemented in the framework launcher and SDK checks |
 | NIL-0197 | [Check the same component list before every framework build](NIL-0197-build-inputs.md) | Shared Djinn mount verification and CMake checkout diagnostics |
+| NIL-0198 | [Query regenerated Hivemind graphs](NIL-0198-regenerated-graphs.md) | SDK editor and function profiling |
 
 ## Retained Ny feature references
 

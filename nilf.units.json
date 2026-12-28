@@ -17,7 +17,7 @@
   "hive": {
     "repository": "exec-nilf-hive",
     "version": "v1-rc.1",
-    "commit": "d4261fc7f9f37e7ab09f2349162d14fdc96bc6a0"
+    "commit": "648799a375e1097757f320a926b9194eff3acca8"
   },
   "nilagent": {
     "repository": "exec-nilf-agent",

@@ -6,7 +6,7 @@ all three share one type system and one semantic core, and can run on the NIL
 virtual machine or compile to native code through LLVM.
 
 [Build the SDK](#build-the-sdk) · [Ny reference](ny/README.md) ·
-[Matrix guide](matrix/MATRIX-GUIDE.md) · [Hivemind](https://github.com/exec-software/exec-nilf-hive/blob/d4261fc7f9f37e7ab09f2349162d14fdc96bc6a0/README.md) ·
+[Matrix guide](matrix/MATRIX-GUIDE.md) · [Hivemind](https://github.com/exec-software/exec-nilf-hive/blob/648799a375e1097757f320a926b9194eff3acca8/README.md) ·
 [Standard library](docs/standard-library/index.md) ·
 [Developer tools](docs/tools/index.md) ·
 [Support Execute Software on Ko-fi](https://ko-fi.com/execsoftware)
@@ -57,10 +57,12 @@ directly, and Ny and Matrix can embed a graph with
 
 The SDK exposes graph functions and tests, checked edits to individual input
 edges, typed state that survives an edit, and live inspection by node ID,
-including a [node profiler](https://github.com/exec-software/exec-nilf-hive/blob/d4261fc7f9f37e7ab09f2349162d14fdc96bc6a0/README.md#profile-graph-nodes) that ranks
-time, calls, logical allocations and faults. See the
-[Hivemind guide](https://github.com/exec-software/exec-nilf-hive/blob/d4261fc7f9f37e7ab09f2349162d14fdc96bc6a0/README.md) and the
-[NIL binding example](https://github.com/exec-software/exec-nilf-hive/blob/d4261fc7f9f37e7ab09f2349162d14fdc96bc6a0/samples/nil_interop/README.md), which shows a
+including a [node profiler](https://github.com/exec-software/exec-nilf-hive/blob/648799a375e1097757f320a926b9194eff3acca8/README.md#profile-graph-nodes) that ranks
+time, calls, logical allocations and faults. Use `nilprofile --by-function`
+to compare regenerated functions and `python3 -m hive FILE FUNCTION --find-int N`
+to find a constant's current IDs. See the
+[Hivemind guide](https://github.com/exec-software/exec-nilf-hive/blob/648799a375e1097757f320a926b9194eff3acca8/README.md) and the
+[NIL binding example](https://github.com/exec-software/exec-nilf-hive/blob/648799a375e1097757f320a926b9194eff3acca8/samples/nil_interop/README.md), which shows a
 handwritten NIL program calling a graph that calls back into NIL.
 
 Live profiling requires a POSIX host.
