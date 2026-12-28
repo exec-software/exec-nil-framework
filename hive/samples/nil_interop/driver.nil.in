@@ -1,0 +1,28 @@
+# The compiled graph owns bridge__relay. This file owns main and bridge__step.
+module driver
+
+@nil_import
+function bridge__relay(input: i64) -> i64:
+end function
+
+function bridge__step(value: i64) -> i64:
+    STORE_LOCAL value
+    LOAD_LOCAL value
+    PUSH_CONST 2
+    MUL i64
+    RET
+end function
+
+function main -> i32:
+    PUSH_CONST 7
+    CAST i64
+    CALL bridge__relay 1
+    CALL println 1
+    PUSH_CONST 5000000000
+    CAST i64
+    CALL bridge__relay 1
+    CALL println 1
+    PUSH_CONST 0
+    CAST i32
+    RET
+end function

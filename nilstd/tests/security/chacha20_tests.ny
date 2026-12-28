@@ -8,8 +8,6 @@
 # OpenSSL, no experimental module.  If any of these fail, the cipher is wrong.
 #
 # Vectors used:
-#   - RFC 8439 section 2.1.1  (the quarter round, in isolation)
-#   - RFC 8439 section 2.3.2  (the block function)
 #   - RFC 8439 section 2.4.2  (full ChaCha20 encryption, "sunscreen")
 # =============================================================================
 
@@ -45,8 +43,8 @@ fn chacha20_test_key() -> vec<u8>
     return chacha20_test_bytes(vals)
 end fn
 
-# Test: encrypt the RFC 8439 2.4.2 "sunscreen" plaintext and compare the first
-# 16 ciphertext bytes against the published value.  Returns true on match.
+# Test: encrypt the RFC 8439 2.4.2 "sunscreen" plaintext and compare all
+# 114 ciphertext bytes against the published value.  Returns true on match.
 pub fn test_chacha20_rfc8439_242() -> bool
     let key = chacha20_test_key()
     # Nonce 00:00:00:00:00:00:00:4a:00:00:00:00 (0x4a at index 7).
@@ -79,48 +77,12 @@ pub fn test_chacha20_rfc8439_242() -> bool
         println("[FAIL] ChaCha20 returned an error: " + ciphertext_result.unwrap_error())
         return false
     end if
-    return chacha20_check_242(ciphertext_result.unwrap(), plaintext.length())
-end fn
-
-# Compare a ciphertext against the RFC 8439 2.4.2 expected first 16 bytes.
-fn chacha20_check_242(ciphertext: vec<u8>, pt_len: i32) -> bool
-    # RFC 8439 2.4.2 expected ciphertext, first 16 bytes:
-    #   6e 2e 35 9a 25 68 f9 80 41 ba 07 28 dd 0d 69 81
-    let mut expected_vals: vec<i32> = vec<i32>.new()
-    expected_vals.push(110)
-    expected_vals.push(46)
-    expected_vals.push(53)
-    expected_vals.push(154)
-    expected_vals.push(37)
-    expected_vals.push(104)
-    expected_vals.push(249)
-    expected_vals.push(128)
-    expected_vals.push(65)
-    expected_vals.push(186)
-    expected_vals.push(7)
-    expected_vals.push(40)
-    expected_vals.push(221)
-    expected_vals.push(13)
-    expected_vals.push(105)
-    expected_vals.push(129)
-    let expected_first16 = expected_vals
-    let mut ok = ciphertext.length() == pt_len
-    let mut k: i32 = 0
-    while k < 16 do
-        match expected_first16.get(k)
-            Option.Some(exp) ->
-                match ciphertext.get(k)
-                    Option.Some(got) ->
-                        if got != exp as u8 then
-                            ok = false
-                        end if
-                    Option.None -> ok = false
-                end match
-            Option.None -> ok = false
-        end match
-        k = k + 1
-    end while
-
+    # https://www.rfc-editor.org/rfc/rfc8439#section-2.4.2
+    let expected = "6e2e359a2568f98041ba0728dd0d6981e97e7aec1d4360c20a27afccfd9fae0b" +
+                   "f91b65c5524733ab8f593dabcd62b3571639d624e65152ab8f530c359f0861d8" +
+                   "07ca0dbf500d6a6156a38e088a22b65e52bc514d16ccf806818ce91ab7793736" +
+                   "5af90bbf74a35be6b40b8eedf2785e42874d"
+    let ok = hex_encode(ciphertext_result.unwrap()) == expected
     if ok then
         println("[pass] ChaCha20 RFC 8439 2.4.2 encryption vector")
         return true

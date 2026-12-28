@@ -75,10 +75,11 @@ Use explicit byte operations to inspect or construct raw content.
 | `byte_at(s: text, index: i64) -> i64` | The byte at an index, `0..255`, or minus one when the index is outside the text. |
 | `from_byte(code: i64) -> text` | One byte as text; empty text for a code outside `0..255`. |
 | `from_bytes(data: array<u8>) -> text` | An independent text copy of the array. Native execution faults if any byte is zero. |
+| `try_from_bytes(data: array<u8>) -> Result<text, text>` | Copy NUL-free bytes or return an error for a zero byte or input over 512 MiB. |
 | `to_bytes(s: text) -> array<u8>` | A fresh array containing the bytes of the text, excluding the native terminator. |
 
 These operations run in the interpreter, LLVM JIT and native executables.
-Both bulk conversions accept up to 512 MiB and preserve the original byte
+The bulk conversions accept up to 512 MiB and preserve the original byte
 order, even for invalid UTF-8. Empty input gives empty output. Mutating an
 array after either conversion leaves the text unchanged. The result of
 `to_bytes` supports `push`, `reserve` and `capacity` like a byte array literal.
@@ -87,6 +88,28 @@ Aliases see the same length and contents after growth.
 The interpreter preserves embedded NUL. Native text is NUL-terminated, so
 `from_byte(0)` and `from_bytes` with any zero byte fail at runtime before
 returning a partial string. Keep arbitrary binary data in `array<u8>`.
+
+Use `try_from_bytes` when a binary record contains a text field. Check the
+record's declared length first, then pass only the field bytes. A zero in
+a length prefix or another field has no bearing on the conversion. Empty
+input succeeds. Both the interpreter and native execution return
+`Result.Error` for a zero anywhere in the field, without a partial value.
+The checked conversion preserves nonzero bytes, including invalid UTF-8.
+Validate the encoding separately when the file format requires it.
+
+```ny
+match nil::std::text::try_from_bytes(field_bytes)
+    Result.Ok(value) -> println(value)
+    Result.Error(reason) -> println(reason)
+end match
+```
+
+```matrix
+consider nil.std.text::try-from-bytes with data being field-bytes
+    when Result.Ok holding content then say content
+    when Result.Error holding reason then say reason
+end consider
+```
 
 The conversion that looks like it would do this is
 `nil.std.core`'s `convert.char_to_i32`, and it will not: it takes a whole

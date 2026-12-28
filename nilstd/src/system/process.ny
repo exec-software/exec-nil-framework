@@ -1,12 +1,12 @@
 # =============================================================================
-# nil.std.system.process — bounded process execution
+# nil.std.system.process — captured and foreground process execution
 # =============================================================================
 #
 # Run an external program and capture what it printed and whether it succeeded.
 # This is the primitive a build or management tool drives its pipeline with:
 # run the compiler, run the tests, run the linker — and learn the outcome.
 #
-# The contract is deliberately small and bounded:
+# The capture contract for run and run_wait is bounded:
 #
 #   - No shell.  program is executed directly and args are passed as an array,
 #     never through a shell string.  There is no `sh -c`, so there is no
@@ -64,4 +64,13 @@ end fn
 # Run program with args and no timeout, waiting for it to finish.
 @intrinsic("process.run")
 pub fn run_wait(program: text, args: array<text>) -> Result<process_result, text>
+end fn
+
+# Run an interactive application directly with inherited stdin, stdout and
+# stderr. No capture, timeout or shell. The VM waits for its child. A normal
+# exit returns that status (on POSIX, a signal returns 128 + the signal).
+# An invalid argument, launch failure or wait failure returns Result.Error.
+# Use run instead when the caller needs to bound execution or inspect output.
+@intrinsic("process.run_foreground")
+pub fn run_foreground(program: text, args: array<text>) -> Result<i64, text>
 end fn

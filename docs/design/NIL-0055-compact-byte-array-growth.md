@@ -1,4 +1,4 @@
-# NIL-0048: Growing compact byte arrays
+# NIL-0055: Growing compact byte arrays
 
 - **Status:** Implemented in the interpreter. Installed SDK qualification is separate.
 - **Scope:** Arrays returned by text conversion and file reads in Ny and Matrix.

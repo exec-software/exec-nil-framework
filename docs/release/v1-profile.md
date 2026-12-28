@@ -106,9 +106,9 @@ parallel map, and sleep. The manuals define their precise limits:
 Source `println` has exactly one argument on every route, including unchecked
 frontend mode. Use `println("")` for a blank line.
 
-Current development SDKs package eleven commands: `nilcompiler`, `nilinterpreter`,
+Current development SDKs include `nilcompiler`, `nilinterpreter`,
 `nilassembler`, `nillinker`, `nildebugger`, `nillsp`, `nilbuild`, `niltest`,
-`nilschema`, `nilagent`, and `aperture`. `niltest` supplies the implemented
+`nilschema`, `nilagent`, `nilprofile`, and `aperture`. `niltest` supplies the implemented
 [co-located test profile](../tools/testing.md); adding a tool to development
 packages does not qualify new release binaries.
 `nilschema` and `nilagent` are experimental utilities, not v1 language guarantees.

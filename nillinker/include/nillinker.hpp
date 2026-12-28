@@ -15,6 +15,11 @@
 
 namespace ny {
 
+// Resolve @nil_import signatures using complete NIL function definitions.
+// Throws on malformed input, unresolved imports or publication failure.
+void bind_nil_modules(const std::vector<std::filesystem::path> &inputs,
+                      const std::filesystem::path &output, bool binary);
+
 // Links genuine host object files with the NIL native runtime. The portable NIL
 // executable representation remains NIL; nillinker deliberately does not read
 // or emit the abandoned NYOBJ/NYEXE prototype containers.

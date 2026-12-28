@@ -25,6 +25,7 @@ class Context {
   Context(const Context &) = delete;
   Context &operator=(const Context &) = delete;
   void clear() noexcept;
+  bool empty() const noexcept;
   Result open(const std::string &driver, const std::string &address,
               std::int64_t timeout_ms);
   Result execute(std::int64_t connection, const std::string &sql,

@@ -69,7 +69,7 @@ class QualificationTests(unittest.TestCase):
 
     def test_new_tool_hashes_are_bound_and_historical_evidence_remains_valid(self):
         value = fixture()
-        for name in ("niltest", "aperture"):
+        for name in ("nilprofile", "niltest", "aperture"):
             value["qualification"]["evidence"]["tools"][name] = "e" * 64
             self.rejection(value, "tool hashes differ")
             value["tools"] = [tool for tool in value["tools"] if tool["name"] != name]
@@ -528,27 +528,19 @@ class RuntimeLayoutTests(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "freestanding runtime fails supported archive framing"):
             self.package.validate_stage_input(self.root)
 
-    def test_new_packages_require_executable_aperture(self):
-        aperture = self.root / self.package.executable_name("aperture")
-        aperture.unlink()
-        with self.assertRaisesRegex(SystemExit, "missing files=.*aperture"):
-            self.package.validate_stage_input(self.root)
-        if os.name != "nt":
-            aperture.write_text("fixture", newline='\n')
-            aperture.chmod(0o644)
-            with self.assertRaisesRegex(SystemExit, "tool is not executable.*aperture"):
-                self.package.validate_stage_input(self.root)
-
-    def test_new_packages_require_executable_niltest(self):
-        tester = self.root / self.package.executable_name("niltest")
-        tester.unlink()
-        with self.assertRaisesRegex(SystemExit, "missing files=.*niltest"):
-            self.package.validate_stage_input(self.root)
-        if os.name != "nt":
-            tester.write_text("fixture", newline='\n')
-            tester.chmod(0o644)
-            with self.assertRaisesRegex(SystemExit, "tool is not executable.*niltest"):
-                self.package.validate_stage_input(self.root)
+    def test_new_packages_require_every_executable(self):
+        for name in self.package.REQUIRED_TOOLS:
+            with self.subTest(name=name):
+                path = self.root / self.package.executable_name(name)
+                path.unlink()
+                with self.assertRaisesRegex(SystemExit, "missing files=.*" + name):
+                    self.package.validate_stage_input(self.root)
+                path.write_text("fixture", newline='\n')
+                if os.name != "nt":
+                    path.chmod(0o644)
+                    with self.assertRaisesRegex(SystemExit, "tool is not executable.*" + name):
+                        self.package.validate_stage_input(self.root)
+                    path.chmod(0o755)
 
     def test_sealed_tool_inventory_accepts_historical_tools_and_rejects_mismatch(self):
         spec = importlib.util.spec_from_file_location("nil_validator_inventory_test", ROOT / "scripts/validate-sdk.py")
@@ -567,39 +559,41 @@ class RuntimeLayoutTests(unittest.TestCase):
                      "sha256": validator.sha256(self.root / validator.executable_name(name))}
                     for name in names]
 
-        full_records = records(validator.REQUIRED_TOOLS)
-        errors = validator.root_layout_errors(self.root)
-        files, directories = validator.inventory_tree(self.root, errors)
-        validator.validate_exact_layout(self.root, files, directories, errors)
-        validator.validate_tools(full_records, files, errors)
-        self.assertEqual(errors, [])
-        errors = []
-        validator.validate_tools(full_records[:-1], files, errors)
-        self.assertTrue(any("canonical ordered tool set" in error for error in errors), errors)
-        tester = self.root / validator.executable_name("niltest")
-        tester.unlink()
-        errors = validator.root_layout_errors(self.root)
-        files, directories = validator.inventory_tree(self.root, errors)
-        validator.validate_exact_layout(self.root, files, directories, errors)
-        aperture_records = full_records[:-1]
-        validator.validate_tools(aperture_records, files, errors)
-        self.assertEqual(errors, [])
-        validator.validate_tools(full_records, files, errors)
-        self.assertTrue(any("missing file: niltest" in error for error in errors), errors)
-        aperture = self.root / validator.executable_name("aperture")
-        aperture.write_text("changed payload", newline='\n')
-        errors = []
-        validator.validate_tools(full_records, files, errors)
-        expected = validator.executable_name("aperture") + " hash mismatch"
-        self.assertTrue(any(expected in error for error in errors), errors)
-        aperture.unlink()
-        errors = validator.root_layout_errors(self.root)
-        files, directories = validator.inventory_tree(self.root, errors)
-        validator.validate_exact_layout(self.root, files, directories, errors)
-        validator.validate_tools(full_records[:-2], files, errors)
-        self.assertEqual(errors, [])
-        validator.validate_tools(aperture_records, files, errors)
-        self.assertTrue(any("missing file: aperture" in error for error in errors), errors)
+        from hive_sdk import HIVE_ARCHIVE, write_hive_zip
+        archive = self.root / HIVE_ARCHIVE
+        write_hive_zip(ROOT, archive)
+        inventories = (validator.REQUIRED_TOOLS, validator.NILTEST_TOOLS,
+                       validator.APERTURE_TOOLS, validator.LEGACY_TOOLS)
+        previous = None
+        for supported in inventories:
+            with self.subTest(tools=supported):
+                self.assertEqual(validator.inventory_tools(validator.executable_name(n) for n in supported),
+                                 supported)
+                current = records(supported)
+                errors = validator.root_layout_errors(self.root)
+                files, directories = validator.inventory_tree(self.root, errors)
+                validator.validate_exact_layout(self.root, files, directories, errors)
+                validator.validate_tools(current, files, errors)
+                self.assertEqual(errors, [])
+                if previous:
+                    validator.validate_tools(previous, files, errors)
+                    missing = previous[-1]["path"]
+                    self.assertTrue(any("missing file: " + missing in error for error in errors), errors)
+                errors = []
+                validator.validate_tools(current[:-1], files, errors)
+                self.assertTrue(any("canonical ordered tool set" in error for error in errors), errors)
+                if supported == validator.LEGACY_TOOLS:
+                    break
+                last = current[-1]["path"]
+                tool = self.root / last
+                tool.write_text("changed payload", newline='\n')
+                errors = []
+                validator.validate_tools(current, files, errors)
+                self.assertTrue(any(last + " hash mismatch" in error for error in errors), errors)
+                tool.unlink()
+                if supported == validator.REQUIRED_TOOLS:
+                    archive.unlink()
+                previous = current
         (self.root / "unexpected-tool").write_text("fixture", newline='\n')
         self.assertTrue(validator.root_layout_errors(self.root))
         self.assertIn("9 tools", validator.validation_success_message(False, 1, 1, 9))
