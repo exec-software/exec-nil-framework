@@ -1247,6 +1247,20 @@ if(BUILD_TESTING)
                     --cxx "${CMAKE_CXX_COMPILER}")
             set_tests_properties(nil.freestanding-runtime PROPERTIES
                 LABELS "native;abi;runtime;rc" SKIP_RETURN_CODE 77 TIMEOUT 300)
+            # The component probe uses Linux x86-64 syscalls and a high fixed
+            # address. Unoptimized Clang emits short absolute BSS relocations.
+            if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CROSSCOMPILING
+               AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$"
+               AND (CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR
+                    CMAKE_BUILD_TYPE MATCHES "^(Release|RelWithDebInfo|MinSizeRel)$"))
+                add_test(NAME nil.freestanding-boolean
+                    COMMAND "${CMAKE_COMMAND}" -E env
+                        "NIL_SDK=$<TARGET_FILE_DIR:nilcompiler>" "CXX=${CMAKE_CXX_COMPILER}"
+                        bash "${CMAKE_CURRENT_SOURCE_DIR}/nilruntime-freestanding/tests/boolean.sh"
+                        $<TARGET_FILE:nilruntime_freestanding>)
+                set_tests_properties(nil.freestanding-boolean PROPERTIES
+                    LABELS "native;abi;runtime;rc" TIMEOUT 60)
+            endif()
         endif()
         add_test(NAME nil.ui-models
             COMMAND $<TARGET_FILE:niltest> run
