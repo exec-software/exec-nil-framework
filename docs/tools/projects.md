@@ -250,6 +250,40 @@ merge keys, block strings, tab indentation and multiple documents are rejected.
 This bounded project reader does not define or restrict the standard library's
 YAML functionality.
 
+## Portable source labels
+
+An ordinary build reports a failed assertion as `main.ny:42` followed by
+the assertion details. Native memory profiles still identify functions and
+lines. The compiler leaves private source directory names out of those
+records by default. To distinguish files with the same name, give each
+tree a stable label. For example, from the project root on a POSIX host,
+run the following command.
+
+```sh
+nilbuild build --target all "--source-prefix-map=$(pwd -P)=app"
+```
+
+A source at `src/main.ny` now reports `app/src/main.ny:42`. The same
+option works with `nilbuild run` and direct `nilcompiler` application builds.
+Changing the ordered mappings invalidates the relevant cached outputs.
+Each option is one argument. Repeat it for additional source directories.
+
+- Use an existing absolute directory for `FROM`. The first equals sign
+  after the option separates the directory from its label.
+- Use a relative label such as `app` or `sdk/src` for `TO`. Separate nonempty
+  components with forward slashes. Dot and parent components, backslashes,
+  colons, equals signs and control characters are invalid.
+- Matching uses canonical directories and whole components. The deepest
+  matching root wins. For the same root the last mapping wins.
+- `nilcompiler --debug-info` also applies mappings to source capsules.
+  Unmatched debug paths remain absolute. Use original paths for local
+  debugging unless the editor can resolve the mapped labels.
+
+Analysis, compiler diagnostics and test discovery still use local paths.
+Library builds retain their own logical source names. Mappings leave user
+strings and embedded context untouched. Inspect application data and
+third-party libraries separately before public distribution.
+
 ## Commands
 
 ```text
@@ -257,8 +291,8 @@ nilbuild init     --name NAME --entry FILE [--project FILE] [--format nildata|js
 nilbuild convert  --project FILE --output FILE [--format nildata|json|yaml]
 nilbuild describe [--project FILE] [--format nildata|json|yaml]
 nilbuild check    [--project FILE] [--format nildata|json|yaml]
-nilbuild build    [--project FILE] [--target vm|native|all] [--no-bundle] [--jobs N] [--rebuild]
-nilbuild run      [--project FILE] [--target vm|native] [--no-bundle] [--jobs N] [--rebuild] [-- PROGRAM_ARGUMENTS...]
+nilbuild build    [--project FILE] [--target vm|native|all] [--no-bundle] [--source-prefix-map=FROM=TO] [--jobs N] [--rebuild]
+nilbuild run      [--project FILE] [--target vm|native] [--no-bundle] [--source-prefix-map=FROM=TO] [--jobs N] [--rebuild] [-- PROGRAM_ARGUMENTS...]
 nilbuild test     [--project FILE] [--target vm|native|all] [--jobs N] [--filter TEXT] [--test-id ID] [--timeout SECONDS] [--format human|json|nildata]
 nilbuild fetch    [--project FILE] [--update | --locked]
 ```

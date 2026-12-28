@@ -214,6 +214,7 @@ Reordering flags or repeating a name preserves the effective set.
 | `--emit-library` | Emit a NIL library capsule (v2, or v4 when carrying classes). Requires `--emit-binary-nil --no-bundle`, cannot be combined with `--native`, and expects all explicit inputs to declare one logical module. |
 | `--embed-context` | Opt native file output into retaining annotated declaration context. Requires `--native`, not JIT. x86_64 ELF/PE or thin x86_64/arm64 Mach-O; see the container profile and platform evidence below. |
 | `--debug-info` | Retain source paths and lexical variable maps in executable NIL for source debugging. Binary output uses v5. Not available with `--native` or `--emit-library`. |
+| `--source-prefix-map=FROM=TO` | [Map source labels](projects.md#portable-source-labels) in application assertions and explicit debug metadata. Repeat for additional roots. |
 
 A bundled program needs exactly one generated `main` function with no
 parameters. An unspecialized generic or a test-only function cannot supply

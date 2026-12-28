@@ -78,7 +78,10 @@ native shared libraries or application assets.
 
 ## Opt-in source debugging
 
-Source file paths and lexical bindings are retained only with `--debug-info`.
+Source capsules and lexical bindings require `--debug-info`. This includes
+compiler-generated reference storage. Application assertions use file names
+by default. [Source mappings](../tools/projects.md#portable-source-labels)
+also apply to requested source capsules.
 They may reveal private project layout, are unauthenticated metadata, and are
 not permissions to read a host file. Existing `@ai_context` retention and
 native context embedding remain independent of this switch.

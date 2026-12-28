@@ -115,11 +115,18 @@ The interpreted routes also support explicit text conversions:
 - Scalar to text retains decimal integer formatting, `0`/`1` for booleans,
   and six fractional digits for `f32` and `f64`.
 
-Native ordinary `as` supports the same text-to-boolean spellings and rejects
-unrecognized text. Other text/scalar casts remain unavailable on the native
-route and are rejected explicitly. Exact, statically checked identity casts
-preserve values such as
-`ptr<i32>` or a concrete struct; they do not reinterpret storage. Changing a
+Native code accepts the same text-to-boolean spellings and rejects
+unrecognized text. Both execution engines format `i32`, `i64` and all four
+unsigned widths as decimal text. In Matrix, use `becomes text` with
+`override integer` or `number` for signed 32-bit or 64-bit values. Recompile
+older NIL from source to use signed integer formatting in native code.
+
+Native code still rejects explicit text-to-number casts and explicit casts
+from booleans or floating-point values to text. Formatted strings use
+`true` or `false` and shortest round-trip floating-point spelling.
+
+Exact, statically checked identity casts preserve values such as
+`ptr<i32>` or a concrete struct without reinterpreting storage. Changing a
 pointer element type, converting integers to pointers, changing nominal types,
 or erasing/recovering types through `any` is rejected.
 

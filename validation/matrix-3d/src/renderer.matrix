@@ -11,10 +11,8 @@
 !!! arrays, records returned from paragraphs, nested loops, floating arithmetic
 !!! and the standard library's transcendental functions.
 !!!
-!!! Output shape: one channel per line. P3 separates pixel samples with
-!!! arbitrary whitespace, and a newline is whitespace, so this is a valid PPM.
-!!! See the README -- writing "r g b" per pixel needs a number-to-text cast,
-!!! which the LLVM native backend currently rejects.
+!!! Emit one RGB triple per line, exercising signed decimal conversion
+!!! and text concatenation for every pixel.
 
 book matrix.render
 
@@ -279,9 +277,10 @@ main returns number begin paragraph
                 set blue to (1.0 minus t) plus (t times 0.95)
             end when
 
-            say (sample-of with channel being red)
-            say (sample-of with channel being green)
-            say (sample-of with channel being blue)
+            value r is (sample-of with channel being red) becomes text
+            value g is (sample-of with channel being green) becomes text
+            value b is (sample-of with channel being blue) becomes text
+            say r plus " " plus g plus " " plus b
 
             set column to column plus 1
         end repeat

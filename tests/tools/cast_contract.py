@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check cast boundaries, text Boolean parity, and interpreted numeric text conversions."""
+"""Check cast boundaries, integer formatting, Boolean parsing, and interpreted text conversions."""
 
 from __future__ import annotations
 
@@ -206,6 +206,42 @@ def main() -> None:
                         success(result, expected)
 
         interpreted(valid, expected)
+
+        # Concatenation requires actual text, even when the decimal output
+        # would look the same if a cast were silently dropped before println.
+        signed_ny = source("signed_ny", """
+let small_min: i32 = -2147483647 - 1
+let small_max: i32 = 2147483647
+let wide_min: i64 = -9223372036854775807 - 1
+let wide_max: i64 = 9223372036854775807
+println("i32=" + (small_min as text) + "," + (small_max as text))
+println("i64=" + (wide_min as text) + "," + (wide_max as text))
+println("literal=" + (12 as text))
+""")
+        signed_matrix = root / "signed_matrix.matrix"
+        signed_matrix.write_text("""book nil.tests.signed_text_casts
+
+main returns override integer begin paragraph
+    value small-min as override integer is minus 2147483647 minus 1
+    value small-max as override integer is 2147483647
+    value wide-min as number is minus 9223372036854775807 minus 1
+    value wide-max as number is 9223372036854775807
+    say "i32=" plus (small-min becomes text) plus "," plus (small-max becomes text)
+    say "i64=" plus (wide-min becomes text) plus "," plus (wide-max becomes text)
+    say "literal=" plus (12 becomes text)
+    give 0
+end paragraph
+""", encoding="utf-8", newline='\n')
+        expected_signed = ("i32=-2147483648,2147483647\n"
+                           "i64=-9223372036854775808,9223372036854775807\nliteral=12\n")
+        for path in (signed_ny, signed_matrix):
+            interpreted(path, expected_signed)
+            if native:
+                executable = root / (path.stem + "_native")
+                success(run([*base, "--native", "--output", executable, path]))
+                success(run([executable]), expected_signed)
+                success(run([*base, "--native", "--jit", "--output", root / "signed-jit", path]), expected_signed)
+
         invalid_text = []
         for text in ('""', '"12tail"', '" 12"', '"12 "', '"0x10"',
                      '"9223372036854775808"', '"-9223372036854775809"', '"+"'):
@@ -260,7 +296,8 @@ def main() -> None:
 
         if native:
             for name, expression in (("text_to_scalar", '"12" as i64'),
-                                     ("scalar_to_text", "12 as text")):
+                                     ("boolean_to_text", "true as text"),
+                                     ("float_to_text", "2.5 as text")):
                 path = source(name, "println(" + expression + ")")
                 output = root / "protected-native"
                 output.write_bytes(sentinel)
@@ -273,7 +310,7 @@ def main() -> None:
           f"{len(invalid_text)} malformed text conversions, "
           f"{len(runtime_rejections)} unchecked runtime rejections, "
           "3 raw NIL operand rejections, concrete generic member controls, "
-          "valid Boolean text controls, and interpreted numeric text controls" +
+          "Ny and Matrix signed integer formatting, Boolean parsing, and interpreted numeric text controls" +
           ("; native boundaries tested" if native else "; native routes unavailable"))
 
 

@@ -68,32 +68,18 @@ Every route is checked twice, and a row is `PASS` only if both hold:
 **Current result: 8 of 8 routes pass, byte-identical, with zero differing
 pixels against the oracle.** See `reports/validation.json`.
 
-## Known limitation: number-to-text casts on native routes
+## Integer sample formatting
 
-This program writes its PPM one channel per line rather than as `r g b` triples.
-That is not a style choice. P3 separates raster samples with arbitrary
-whitespace and a newline is whitespace, so the output is a valid PPM, but the
-shape exists because of a compiler defect this project surfaced:
+The renderer writes one `r g b` triple per pixel. Each channel is rounded
+to a whole number and converted with `becomes text`. The three values are
+joined with spaces before the program writes the line. This exercises the
+same signed integer conversion on all eight routes. The independent oracle
+checks the pixel values, and the route comparison checks the exact bytes.
 
-```text
-<number or floating> becomes text
-```
-
-compiles and runs correctly on all four interpreted routes, and fails to
-compile on every native route:
-
-```text
-[NativeCodegen] ordinary CAST cannot convert 'i32' to native handle ty
-```
-
-The failure reproduces with just `say (5 becomes text)`. Text literals, text
-bindings, `text plus text` and `say <number>` all work on every route; only the
-numeric-to-text cast is affected. Writing the conventional `r g b` line would
-need exactly that cast, so until it is fixed the renderer emits three samples
-per line, which costs nothing and keeps all eight routes green.
-
-This is a real finding rather than an expected-failure exemption: the harness
-does not skip the native routes, it runs them and they pass.
+Older native compilers rejected the conversion. Recompile from Matrix source
+with a compiler that includes [NIL-0246](../../docs/design/NIL-0246-signed-text-routes.md).
+Direct floating-point casts to text still have a different formatting
+contract and remain interpreter-only.
 
 ## Layout
 

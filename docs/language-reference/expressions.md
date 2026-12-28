@@ -357,7 +357,10 @@ shorthand lambdas, and native indirect calls are not supported by this example.
 
 ```ny
 let n: f64 = 42 as f64
+let offset: i64 = -42
+let label = "offset=" + (offset as text)
 ```
 
-See [types](types.md) for the scalar conversion contract. Legacy interpreted
-text casts are not evidence of equivalent native conversion behavior.
+The interpreter and native code both produce `offset=-42`. Matrix uses
+`offset becomes text` for the same conversion. See [types](types.md) for
+the supported scalar casts and their formatting rules.

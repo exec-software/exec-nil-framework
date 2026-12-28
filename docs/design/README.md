@@ -123,6 +123,11 @@ not assigned architecture identifiers.
 | NIL-0239 | [Require explicit host decisions for WebView downloads](NIL-0239-webview-download-approval.md) | Optional Linux provider extension |
 | NIL-0240 | [Preserve directory entries and conditional saves on native routes](https://github.com/exec-software/exec-nilf-compiler/blob/a7bda770ef3caebe5c77eea42984d9a0bde7bee2/docs/design/NIL-0240-native-workspace-operations.md) | Compiler and hosted runtime |
 | NIL-0241 | [Qualify workspace browsing and saving across hosted routes](NIL-0241-workspace-route-parity.md) | SDK and application checks |
+| NIL-0242 | [Separate emitted source labels from diagnostic paths](https://github.com/exec-software/exec-nilf-compiler/blob/b6a9adb05bc65d23c739c862d9db2e260d898cff/docs/design/NIL-0242-source-labels.md) | Compiler and native memory profiler |
+| NIL-0243 | [Forward source mappings in project builds](https://github.com/exec-software/exec-nilf-build/blob/5b58c2ea4f84d38110ead8bd4aa1aba71808d50e/docs/design/NIL-0243-source-prefix-map.md) | Project driver and build cache |
+| NIL-0244 | [Qualify portable application builds in the combined SDK](NIL-0244-portable-application-builds.md) | SDK and application checks |
+| NIL-0245 | [Lower signed integer casts to typed decimal formatting](https://github.com/exec-software/exec-nilf-compiler/blob/0ff5565555a11a928ffde078f796190fd24d0136/docs/design/NIL-0245-signed-text-casts.md) | Shared code generator |
+| NIL-0246 | [Check signed integer text casts across Ny and Matrix](NIL-0246-signed-text-routes.md) | Cross-route validation |
 
 ## Retained Ny feature references
 

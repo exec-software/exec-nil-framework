@@ -146,6 +146,9 @@ and `nilbuild run` builds and launches it. Use `nilbuild build --target native`
 for machine code or `nilbuild build --no-bundle` for a separate NIL file.
 See [application outputs](docs/tools/projects.md#application-outputs) for
 filenames and deployment requirements.
+Release assertions show the filename and line. Use
+[`--source-prefix-map`](docs/tools/projects.md#portable-source-labels)
+for portable project labels such as `app/src/main.ny`.
 
 ## Develop an application
 
@@ -247,8 +250,9 @@ the output with independent Python calculations and across execution modes.
 | ![A triangle mesh with towers on uneven terrain](validation/ny-3d/images/mesh-terrain.png) | ![Five shaded spheres on a checkerboard](validation/matrix-3d/images/matrix-spheres.png) |
 
 The Ny suite also includes a separate [scene playback case](validation/ny-3d/README.md#known-finding-scene-player-disagrees-with-its-oracle)
-with a documented mismatch. The Matrix guide records a
-[native numeric conversion limitation](validation/matrix-3d/README.md#known-limitation-number-to-text-casts-on-native-routes).
+with a documented mismatch. The Matrix renderer exercises
+[signed integer conversion](validation/matrix-3d/README.md#integer-sample-formatting)
+while formatting every RGB triple.
 
 ## Platform support and contributions
 
