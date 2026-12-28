@@ -250,7 +250,9 @@ def validate_dependency_policy(policy: dict[str, Any], notices: bytes,
 
 
 def validate_tool_versions(sdk: Path, version: str) -> dict[str, str]:
-    for name in sdk_validator.LEGACY_TOOLS:
+    for name in sdk_validator.inventory_tools(path.name for path in sdk.iterdir()):
+        if name == "aperture":
+            continue
         if capture([str(sdk / name), "--version"]).strip() != name + " " + version:
             raise ReleaseError(name + " --version does not match committed VERSION")
     auxiliary = {}

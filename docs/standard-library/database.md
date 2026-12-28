@@ -60,7 +60,7 @@ The optional driver requires SQLite 3.37 or later and support for no-follow
 opens, authorizers, trusted-schema controls and preparation without virtual
 tables. It rejects writes, database attachments, PRAGMAs and virtual tables.
 Use trusted queries with bound values. SQLite may still use temporary
-storage, locks and WAL sidecars. See [NIL-0040](../design/NIL-0040-read-only-sqlite.md)
+storage, locks and WAL sidecars. See [NIL-0053](../design/NIL-0053-read-only-sqlite.md)
 for the scope of the guarantee.
 
 `postgresql` accepts libpq

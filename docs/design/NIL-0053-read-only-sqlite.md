@@ -1,4 +1,4 @@
-# NIL-0040: Reading an existing SQLite database
+# NIL-0053: Reading an existing SQLite database
 
 - **Status** Implemented in the shared database provider. Tested with the
   Linux ELF interpreter, Ny and Matrix.

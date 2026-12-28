@@ -108,8 +108,9 @@ def main() -> None:
                 success(run([*base, "--native", "--output", executable, path]))
                 rejection(run([executable]), diagnostic)
 
-        # ADR 0180 enables unsigned casts in the interpreter. The LLVM
-        # backend must still refuse these widths without replacing its output.
+        # NIL-0180 enables unsigned casts, and the native backend now lowers
+        # them too, so both routes must agree. The values are chosen to
+        # truncate: each one overflows the narrower widths and survives u64.
         for width, value, expected in (("u16", "65537", "1"),
                                        ("u32", "4294967297", "1"),
                                        ("u64", "4294967297", "4294967297")):
@@ -122,12 +123,15 @@ def main() -> None:
                 assert (result.returncode, result.stdout, result.stderr) == (0, expected + "\n", ""), (
                     width, binary, result.returncode, result.stdout, result.stderr)
             if native:
-                protected = root / "protected-native"
-                protected.write_bytes(b"previous artifact")
-                rejection(run([*base, "--no-typecheck", "--native", "--output", protected, path]),
-                          "CAST: unsupported scalar target '" + width + "'")
-                assert protected.read_bytes() == b"previous artifact"
+                # Differential: the compiled route must truncate identically.
+                executable = root / ("unsigned_" + width + ".native")
+                success(run([*base, "--native", "--output", executable, path]))
+                result = run([executable])
+                assert (result.returncode, result.stdout, result.stderr) == (0, expected + "\n", ""), (
+                    width, result.returncode, result.stdout, result.stderr)
 
+        # f32 became a supported target in the same merge, so only the widths
+        # the compiler still refuses are checked here.
         for width in ("i8", "i16"):
             path = source("unsupported_" + width, "1 as " + width)
             diagnostic = "CAST: unsupported scalar target '" + width + "'"

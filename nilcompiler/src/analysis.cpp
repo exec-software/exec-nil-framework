@@ -24,6 +24,18 @@
 #include <tuple>
 
 namespace ny {
+std::string source_extension(const std::string &path) {
+  auto ext = std::filesystem::path(path).extension().string();
+  for (char &c : ext)
+    if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+  return ext;
+}
+
+bool analysis_session::is_hive_source(const std::string &path) const {
+  // The logical primary path selects the frontend even through a symlink.
+  return path == primary_path ? language == "hive" : source_extension(path) == ".hvb";
+}
+
 namespace {
 constexpr std::size_t source_limit = 2 * 1024 * 1024;
 constexpr std::size_t workspace_limit = 8 * 1024 * 1024;
@@ -65,9 +77,8 @@ std::string ny_literal(const std::string &text) {
 std::string absolute_path(const std::string &path) {
   return analysis_source_identity(path);
 }
-bool supported_source_path(const std::string &path) {
-  auto ext = std::filesystem::path(path).extension().string();
-  std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+bool supported_workspace_text_path(const std::string &path) {
+  const auto ext = source_extension(path);
   return ext == ".ny" || ext == ".matrix" || ext == ".mat";
 }
 std::string read_bounded(std::istream &input, std::size_t limit, const std::string &label) {
@@ -102,7 +113,7 @@ void read_workspace_request(analysis_session &session, const std::string &reques
     const auto &path = source.at("path").text;
     const auto &text = source.at("text").text;
     if (path.empty() || path.size() > 4096 || path.find('\0') != std::string::npos ||
-        !std::filesystem::path(path).is_absolute() || !supported_source_path(path))
+        !std::filesystem::path(path).is_absolute() || !supported_workspace_text_path(path))
       throw std::runtime_error("workspace source path must be an absolute .ny, .matrix or .mat path of at most 4096 bytes");
     if (text.find('\0') != std::string::npos) throw std::runtime_error("workspace source contains a NUL byte");
     if (text.size() > source_limit) throw std::runtime_error("analysis source exceeds 2 MiB: " + path);
@@ -200,8 +211,12 @@ std::optional<std::string> analysis_session::read_workspace_source(const std::st
 
 void analysis_session::record_workspace_source(const std::string &path, const std::string &source) {
   if (sources.count(path)) return;
-  validate_analysis_utf8(source);
-  if (source.find('\0') != std::string::npos) throw std::runtime_error("workspace source contains a NUL byte: " + path);
+  if (is_hive_source(path)) {
+    semantic_binary_dependencies = true;
+  } else {
+    validate_analysis_utf8(source);
+    if (source.find('\0') != std::string::npos) throw std::runtime_error("workspace source contains a NUL byte: " + path);
+  }
   if (source.size() > source_limit) throw std::runtime_error("analysis source exceeds 2 MiB: " + path);
   if (sources.size() >= workspace_source_limit) throw std::runtime_error("analysis workspace exceeds 256 source files");
   if (source.size() > workspace_limit - workspace_read_bytes) throw std::runtime_error("analysis workspace source reads exceed 8 MiB");
@@ -243,7 +258,16 @@ void analysis_session::add(std::string code, std::string severity,
   analysis_diagnostic d{std::move(code), std::move(severity), std::move(message),
                         path, std::move(hint), {}, {}, {}};
   auto source = sources.find(path);
-  if (source != sources.end() && line > 0 && source->second.find("@include") == std::string::npos) {
+  if (source != sources.end() && line > 0 && is_hive_source(path)) {
+    // HVB carries a one-based byte position in the AST line field. Highlight
+    // the offending opcode or the empty range at EOF for truncated inputs.
+    const auto offset = static_cast<std::size_t>(line - 1);
+    if (offset <= source->second.size()) {
+      d.start = offset;
+      d.length = offset < source->second.size() ? 1 : 0;
+    }
+  } else if (source != sources.end() && line > 0 &&
+             source->second.find("@include") == std::string::npos) {
     const auto &text = source->second;
     std::size_t begin = 0;
     for (int n = 1; n < line && begin <= text.size(); ++n) {
@@ -268,9 +292,11 @@ void analysis_session::reflect(const ast_program &program, const std::string &pa
   if (primary_reflection && path != primary_path) return;
   constexpr std::size_t reflection_limit = 1024 * 1024;
   const auto source = sources.find(path);
-  const bool expanded = source != sources.end() &&
+  const bool expanded = !is_hive_source(path) && source != sources.end() &&
                         source->second.find("@include") != std::string::npos;
-  const auto source_line = [&](int line) { return expanded ? 0 : line; };
+  const auto source_line = [&](int line, const std::string &owner) {
+    return expanded && owner == path ? 0 : line;
+  };
   const auto reserve_bytes = [&](std::size_t bytes) {
     if (bytes > reflection_limit - reflection_bytes) {
       truncated = true;
@@ -285,7 +311,7 @@ void analysis_session::reflect(const ast_program &program, const std::string &pa
         value.name.size() + value.qualified_name.size() + value.type_name.size() +
         value.source_path.size();
     if (!reserve_bytes(bytes)) return -1;
-    value.line = source_line(value.line);
+    value.line = source_line(value.line, value.source_path);
     int id = static_cast<int>(declarations.size());
     declarations.push_back(std::move(value));
     if (node) for (const auto &a : node->annotations) {
@@ -301,7 +327,8 @@ void analysis_session::reflect(const ast_program &program, const std::string &pa
         bytes += sizeof(annotation_argument) + argument.kind.size() + argument.value.size() +
                  (argument.name ? argument.name->size() : 0);
       if (!reserve_bytes(bytes)) break;
-      annotations.push_back({id, a.name, a.args.value_or(""), source_line(a.line), std::move(typed)});
+      annotations.push_back({id, a.name, a.args.value_or(""),
+                             source_line(a.line, declarations[id].source_path), std::move(typed)});
     }
     return id;
   };
@@ -309,7 +336,8 @@ void analysis_session::reflect(const ast_program &program, const std::string &pa
   visit = [&](const ast_decl &d, const std::string &scope, int parent) {
     if (truncated) return;
     reflected_declaration r;
-    r.source_path = path; r.line = d.line; r.parent_id = parent;
+    r.source_path = d.source_file.empty() ? path : d.source_file;
+    r.line = d.line; r.parent_id = parent;
     r.is_public = d.is_public(); r.semantic_checked = semantic_checked;
     const std::vector<ast_struct_field> *fields = nullptr;
     const std::vector<std::shared_ptr<ast_function_decl>> *methods = nullptr;
@@ -365,7 +393,8 @@ void analysis_session::reflect(const ast_program &program, const std::string &pa
         truncated = true;
         return;
       }
-      associated_types.push_back({id, source_line(item.line), item.name, item.type_name});
+      associated_types.push_back({id, source_line(item.line, r.source_path), item.name,
+                                  item.type_name});
     }
     if (function && function->declared_effects) {
       if (effects.size() >= declaration_limit || !reserve_bytes(sizeof(reflected_effect))) {
@@ -373,7 +402,7 @@ void analysis_session::reflect(const ast_program &program, const std::string &pa
         return;
       }
       for (const auto &a : function->annotations) if (a.has_name("effects")) {
-        effects.push_back({id, source_line(a.line), *function->declared_effects,
+        effects.push_back({id, source_line(a.line, r.source_path), *function->declared_effects,
                            semantic_checked && function->checked_effects});
         break;
       }
@@ -383,7 +412,7 @@ void analysis_session::reflect(const ast_program &program, const std::string &pa
         truncated = true;
         return;
       }
-      preconditions.push_back({id, source_line(condition.line),
+      preconditions.push_back({id, source_line(condition.line, r.source_path),
                                semantic_checked && function->checked_proofs});
     }
     if (function) for (const auto &[loop_line, line] : function->invariant_lines) {
@@ -391,7 +420,8 @@ void analysis_session::reflect(const ast_program &program, const std::string &pa
         truncated = true;
         return;
       }
-      invariants.push_back({id, source_line(loop_line), source_line(line),
+      invariants.push_back({id, source_line(loop_line, r.source_path),
+                            source_line(line, r.source_path),
                             semantic_checked && function->checked_proofs});
     }
     if (function) for (const auto &claim : function->proof_clauses) {
@@ -399,12 +429,12 @@ void analysis_session::reflect(const ast_program &program, const std::string &pa
         truncated = true;
         return;
       }
-      properties.push_back({id, source_line(claim.line), bool(claim.guard),
+      properties.push_back({id, source_line(claim.line, r.source_path), bool(claim.guard),
                             semantic_checked && function->checked_proofs});
     }
     if (function) for (const auto &p : function->params)
       if (append({"parameter", p.name, join(r.qualified_name, p.name),
-              p.type_name.value_or(""), path, p.line, id, false, semantic_checked}, nullptr) < 0) return;
+              p.type_name.value_or(""), r.source_path, p.line, id, false, semantic_checked}, nullptr) < 0) return;
     if (fields) for (const auto &f : *fields)
       if (append({"field", f.name, join(r.qualified_name, f.name), f.type_name,
               path, f.line, id, r.is_public, semantic_checked}, nullptr) < 0) return;
@@ -423,7 +453,8 @@ void analysis_session::reflect(const ast_program &program, const std::string &pa
         // A copy has no source method at this site. Anchor the inheritance
         // to the impl header, even when the trait lives in another module.
         const int line = m->default_origin.has_value() ? d.line : m->line;
-        trait_defaults.push_back({id, source_line(line), m->name, m->default_origin.has_value()});
+        trait_defaults.push_back({id, source_line(line, r.source_path), m->name,
+                                  m->default_origin.has_value()});
       }
       if (!m->default_origin.has_value()) visit(*m, r.qualified_name, id);
     }
@@ -438,6 +469,7 @@ void analysis_session::reflect(const ast_program &program, const std::string &pa
 }
 
 void analysis_session::lint() {
+  if (language == "hive") return; // Whitespace rules only apply to text sources.
   const auto found = sources.find(primary_path);
   if (found == sources.end()) return;
   const auto &source = found->second;
@@ -582,10 +614,7 @@ std::string analysis_session::completion_json() const {
       const auto source = sources.find(candidate.path);
       if (source == sources.end() || !candidate.span.length || candidate.span.start > source->second.size() ||
           candidate.span.length > source->second.size() - candidate.span.start) continue;
-      auto extension = std::filesystem::path(candidate.path).extension().string();
-      std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) {
-        return static_cast<char>(std::tolower(c));
-      });
+      const auto extension = source_extension(candidate.path);
       matrix_declaration = extension == ".matrix" || extension == ".mat";
       if (!matrix_declaration && extension != ".ny") continue;
       original = source->second.substr(candidate.span.start, candidate.span.length);
@@ -649,10 +678,7 @@ std::string analysis_session::signature_json() const {
   if (declaration == sources.end() || !query.declaration_span || !query.declaration_span->length ||
       query.declaration_span->start > declaration->second.size() ||
       query.declaration_span->length > declaration->second.size() - query.declaration_span->start) return "null";
-  auto extension = std::filesystem::path(query.declaration_path).extension().string();
-  std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) {
-    return static_cast<char>(std::tolower(c));
-  });
+  const auto extension = source_extension(query.declaration_path);
   const bool matrix_declaration = extension == ".matrix" || extension == ".mat";
   if (!matrix_declaration && extension != ".ny") return "null";
   const auto original = declaration->second.substr(query.declaration_span->start, query.declaration_span->length);
@@ -717,13 +743,6 @@ std::string analysis_session::semantic_json() const {
   if (!semantic_checked || semantic_binary_dependencies || !semantics || !semantics->available ||
       semantics->symbols.size() > 32768 || semantics->references.size() > 131072)
     return "null";
-  const auto extension = [](const std::string &path) {
-    auto ext = std::filesystem::path(path).extension().string();
-    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) {
-      return static_cast<char>(std::tolower(c));
-    });
-    return ext;
-  };
   const auto native_source = [&](const std::string &path) {
     if (path.empty() || !std::filesystem::path(path).is_absolute() || !sources.count(path))
       return false;
@@ -733,7 +752,7 @@ std::string analysis_session::semantic_json() const {
   const auto valid_span = [&](const std::string &path, source_span span,
                               std::string name) {
     if (!native_source(path)) return false;
-    const auto ext = extension(path);
+    const auto ext = source_extension(path);
     if (ext != ".ny" && ext != ".matrix" && ext != ".mat") return false;
     const auto &text = sources.at(path);
     if (!span.length || span.start > text.size() || span.length > text.size() - span.start)
@@ -813,7 +832,7 @@ std::string analysis_session::semantic_json() const {
   std::size_t identifier_count = 0;
   for (auto &[path, source] : editing_sources) {
     const auto &text = sources.at(path);
-    const auto ext = extension(path);
+    const auto ext = source_extension(path);
     source.language = ext == ".ny" ? "ny" : "matrix";
     const auto record = [&](const std::string &key, std::size_t start, std::size_t length) {
       if (!source.available) return;
@@ -1121,8 +1140,10 @@ std::string analysis_session::json(bool success) const {
   std::set<std::string> emitted;
   first = true;
   for (const auto &d : diagnostics) {
+    // Dependent HVB files are identified by their digest above. A text
+    // snapshot cannot faithfully represent an arbitrary byte stream.
     if (d.path.empty() || d.path == primary_path || !d.start || !d.length ||
-        !emitted.insert(d.path).second) continue;
+        is_hive_source(d.path) || !emitted.insert(d.path).second) continue;
     const auto source = sources.find(d.path);
     if (source == sources.end()) continue;
     const auto entry = "{\"path\":" + quoted(d.path) + ",\"text\":" + quoted(source->second) + '}';
@@ -1380,11 +1401,12 @@ int run_analysis_cli(int argc, char **argv, compilation_entry compile) {
       throw std::runtime_error("--proof-record requires an on-disk analysis without editor recovery or reflection export");
     session.logical_path = std::filesystem::absolute(inputs.front()).lexically_normal().string();
     session.primary_path = absolute_path(inputs.front());
-    auto ext = std::filesystem::path(session.logical_path).extension().string();
-    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return char(std::tolower(c)); });
-    if (ext != ".ny" && ext != ".matrix" && ext != ".mat")
-      throw std::runtime_error("analysis source must end in .ny, .matrix or .mat");
-    session.language = ext == ".ny" ? "ny" : "matrix";
+    const auto ext = source_extension(session.logical_path);
+    if (ext != ".ny" && ext != ".matrix" && ext != ".mat" && ext != ".hvb")
+      throw std::runtime_error("analysis source must end in .ny, .matrix, .mat or .hvb");
+    session.language = ext == ".ny" ? "ny" : (ext == ".hvb" ? "hive" : "matrix");
+    if (session.workspace_stdin && session.language == "hive")
+      throw std::runtime_error("Hivemind requires raw --source-stdin or a file, not a text workspace overlay");
     if (session.source_stdin || session.workspace_stdin) {
 #ifdef _WIN32
       if (_setmode(_fileno(stdin), _O_BINARY) == -1)

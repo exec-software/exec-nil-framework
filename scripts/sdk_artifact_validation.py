@@ -458,7 +458,10 @@ def _parse_nil_library_section(
             source_contents = cursor.string()
             if (
                 _unsafe_source_path(source_path)
-                or b"\0" in source_contents
+                or (b"\0" in source_contents and not (
+                    source_path.lower().endswith(b".hvb")
+                    and len(source_path.rsplit(b"/", 1)[-1]) > 4
+                ))
                 or source_path in source_paths
             ):
                 raise _NilReadError("unsafe or duplicate source entry")

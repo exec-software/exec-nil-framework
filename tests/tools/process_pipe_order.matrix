@@ -1,0 +1,53 @@
+!!! Copyright (C) MMVIII - MMXXVI Execute Software.  All rights reserved.
+!!! Linux VM regression for nil.std.system.process.run. Wait until the parent
+!!! has retired the first pipe before writing the last bytes to the other one.
+!!! This verifies the two streams separately without guessing a sleep.
+!!! From the repository root on Linux (requires Python 3 and procfs)
+!!! build/bin/nilcompiler -I nilstd/src tests/tools/process_pipe_order.matrix -o build/pipe-order
+!!! build/pipe-order
+book main
+
+read everything from nil.std.system
+read everything from nil.std.core
+read nil.std.system.process
+
+check-order receives first-fd as text, expected-out as text, expected-err as text returns number begin paragraph
+    value helper is ("import os, sys, time" plus newline plus
+        "first = int(sys.argv[1])" plus newline plus
+        "parent = '/proc/%d/fd' % os.getppid()" plus newline plus
+        "pipe = os.readlink('/proc/self/fd/%d' % first)" plus newline plus
+        "os.write(first, b'early')" plus newline plus
+        "os.close(first)" plus newline plus
+        "deadline = time.monotonic() + 0.8" plus newline plus
+        "while True:" plus newline plus
+        "    try:" plus newline plus
+        "        if all(os.readlink(parent + '/' + fd) != pipe for fd in os.listdir(parent)): break" plus newline plus
+        "    except FileNotFoundError: continue" plus newline plus
+        "    if time.monotonic() > deadline: sys.exit(91)" plus newline plus
+        "    time.sleep(0.002)" plus newline plus
+        "os.write(3 - first, b'late')" plus newline plus
+        "sys.exit(23)")
+    variable args as array of text is []
+    append "-I" to args
+    append "-c" to args
+    append helper to args
+    append first-fd to args
+    value ran is nil.std.system.process::run with "python3", args, 1500
+    when ran.is-error with nothing then
+        say ("FAIL close fd " plus first-fd plus " first: " plus ran.unwrap_error with nothing)
+        give 1
+    end when
+    value result is ran.unwrap with nothing
+    when result.exit_code does not equal 23 or result.stdout does not equal expected-out or result.stderr does not equal expected-err then
+        say (formatted "FAIL close fd {first-fd} first: code={result.exit_code}, stdout=[{result.stdout}], stderr=[{result.stderr}]")
+        give 1
+    end when
+    say (formatted "PASS close fd {first-fd} first: code={result.exit_code}, stdout=[{result.stdout}], stderr=[{result.stderr}]")
+    give 0
+end paragraph
+
+main returns number begin paragraph
+    value out-first is check-order with first-fd being "1", expected-out being "early", expected-err being "late"
+    value err-first is check-order with first-fd being "2", expected-out being "late", expected-err being "early"
+    give out-first plus err-first
+end paragraph

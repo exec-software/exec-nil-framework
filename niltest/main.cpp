@@ -8,6 +8,7 @@
 #include "../common/tool_discovery.hpp"
 #include "nil_version.hpp"
 
+#include <cctype>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -46,6 +47,7 @@ std::string clean_text(const std::string &value) {
 }
 void usage() {
   std::cout << "Usage: niltest <list|run> [options] SOURCE...\n"
+      "  SOURCE                      Ny (.ny), Matrix (.matrix, .mat) or Hivemind (.hvb)\n"
       "  --target vm|native|all       Execution routes (default vm)\n"
       "  --compiler PATH             Compiler override\n"
       "  --interpreter PATH          Interpreter override\n"
@@ -110,12 +112,13 @@ options parse(int argc, char **argv) {
       result.timeout = std::chrono::milliseconds(static_cast<std::int64_t>(std::ceil(seconds * 1000)));
     }
   }
-  if (result.sources.empty()) throw std::runtime_error("at least one Ny or Matrix source is required");
+  if (result.sources.empty()) throw std::runtime_error("at least one Ny, Matrix or Hivemind source is required");
   for (auto &source : result.sources) {
     source = fs::absolute(source).lexically_normal().string();
-    const auto extension = fs::path(source).extension().string();
-    if (extension != ".ny" && extension != ".matrix" && extension != ".mat")
-      throw std::runtime_error("test source must use .ny, .matrix, or .mat: " + source);
+    auto extension = fs::path(source).extension().string();
+    for (auto &c : extension) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (extension != ".ny" && extension != ".matrix" && extension != ".mat" && extension != ".hvb")
+      throw std::runtime_error("test source must use .ny, .matrix, .mat or .hvb: " + source);
     if (!fs::is_regular_file(source)) throw std::runtime_error("test source is not a regular file: " + source);
   }
   return result;

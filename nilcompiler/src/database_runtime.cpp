@@ -317,6 +317,7 @@ struct Context::Impl {
 Context::Context() : impl_(std::make_unique<Impl>()) {}
 Context::~Context() = default;
 void Context::clear() noexcept { impl_->results.clear(); impl_->connections.clear(); }
+bool Context::empty() const noexcept { return impl_->connections.empty() && impl_->results.empty(); }
 bool available(const std::string &driver) {
 #ifdef NIL_DB_SQLITE
  if (driver == "sqlite") return sqlite().loaded;
