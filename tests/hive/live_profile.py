@@ -36,13 +36,25 @@ def transport():
 
     old = decode(chunk, end)
     assert "calls" not in old["totals"] and "calls" not in old["sites"][0]
+    assert "boundary" not in old
     assert rank(old)["sort"] == "time"
     assert rank(old, sort="instructions")["totals"]["instructions"] == 2
     untimed = dict(chunk, rows=[[0, 0, 2, 0, 0, 0, 0]])
     counts_end = dict(end, timing=False, untimed_instructions=2)
-    check_counts_only(old, decode(untimed, counts_end))
+    old_counts = decode(untimed, counts_end)
+    check_counts_only(old, old_counts)
+    assert "boundary" not in old_counts
+    # A counts-only VM can measure elapsed time once per frame, even though
+    # the instruction rows must still carry zeroes in their timing column.
+    boundary = dict(elapsed_ns=123, live_bytes=4, live_objects=1, collections=0)
+    assert decode(untimed, dict(counts_end, **boundary))["boundary"] == boundary
+    for key in boundary:
+        partial = dict(end, **boundary)
+        del partial[key]
+        with raises(ValueError):
+            decode(chunk, partial)
     with raises(ValueError):
-        decode(chunk, counts_end)  # A counts-only frame cannot contain elapsed time.
+        decode(chunk, counts_end)
     with raises(ValueError):
         decode(untimed, dict(counts_end, untimed_instructions=1))
 
@@ -62,6 +74,11 @@ def frame(vm, receipt):
     assert report["schema"] == "nil.frame-profile.v1" and not report["truncated"]
     for key in ("pid", "generation", "run"):
         assert report[key] == receipt[key] == getattr(vm, key)
+    boundary = report["boundary"]
+    assert set(boundary) == {"elapsed_ns", "live_bytes", "live_objects", "collections"}
+    assert all(type(n) is int and n >= 0 for n in boundary.values())
+    assert boundary["elapsed_ns"] >= report["totals"]["ns"]
+    assert boundary.keys().isdisjoint(report["totals"])
     assert "activity-must-stay-private" not in json.dumps(report)
     for field in ("instructions", "calls", "ns", "allocated_bytes", "allocated_objects",
                   "raises", "rethrows", "errors"):
@@ -118,6 +135,8 @@ def normal(sdk):
     with LiveBuffer(name, {name: pure()}, sdk=sdk, stdout=subprocess.DEVNULL) as live:
         live.wait(timeout=TIMEOUT)
         assert live.vm.profile is None
+        with raises(RuntimeError):
+            live.vm.profile_frames()
 
     with LiveBuffer(name, {name: typed()}, sdk=sdk, profile=True, stdout=subprocess.DEVNULL) as live:
         vm = live.vm
@@ -128,6 +147,14 @@ def normal(sdk):
         counted_frame(vm, vm.rerun(timeout=TIMEOUT), 3)
         repeated = vm.profile
         assert (vm.generation, vm.run) == (1, 2)
+        history = vm.profile(budget_ms=1)
+        assert history == vm.profile_frames(budget_ms=1)
+        assert (history["first_run"], history["last_run"], history["frames"]) == (1, 2, 2)
+        elapsed = [report["boundary"]["elapsed_ns"] for report in (original, repeated)]
+        assert history["metrics"]["elapsed_ns"]["max"] == max(elapsed) > 0
+        assert history["missed"] == sum(n > 1_000_000 for n in elapsed)
+        assert vm.profile(frames=1)["first_run"] == 2
+        assert original()["frames"] == 1
 
         # A wider integer shifts subsequent debug positions while preserving IDs.
         candidate = live.source(name).edit("main", {4: 65})
@@ -136,13 +163,23 @@ def normal(sdk):
         assert changed["line"] > first["line"]
         assert (vm.generation, vm.run) == (2, 1)
         comparison(sdk, original, vm.profile)
+        window = vm.profile(sort="allocated")
+        assert (window["frames"], window["previous"]["frames"]) == (1, 2)
+        assert window["mean_delta"]["allocated_bytes"] == 992
+        change, = window["changes"]
+        assert (change["function"], change["before"], change["after"]) == ("main", 56, 1048)
         accepted = json.dumps(vm.profile, sort_keys=True)
         with raises(LiveError):
             live.push(name, b"\xff", timeout=TIMEOUT)
         assert json.dumps(vm.profile, sort_keys=True) == accepted
+        assert vm.profile(sort="allocated") == window
         restored = counted_frame(vm, live.restore(1, timeout=TIMEOUT), 3)
         assert restored["line"] == first["line"]
         assert (vm.pid, vm.generation, vm.run) == (original["pid"], 3, 1)
+        restored_window = vm.profile(sort="allocated")
+        assert restored_window["previous"]["generation"] == 2
+        assert restored_window["mean_delta"]["allocated_bytes"] == -992
+        assert repeated(budget_ms=1) == history
         assert json.dumps(original, sort_keys=True) == frozen
 
     # Compare corresponding windows. The cold VM entry can add an
@@ -158,6 +195,11 @@ def normal(sdk):
         live.push(name, candidate, timeout=TIMEOUT)
         assert (vm.pid, vm.generation, vm.run) == (first["pid"], 2, 1)
         check_counts_only(edited, vm.profile)
+        counts = vm.profile(budget_ms=1)
+        assert counts["metric"] == "instructions" and "ns" not in counts["metrics"]
+        assert counts["metrics"]["elapsed_ns"]["max"] == vm.profile["boundary"]["elapsed_ns"] > 0
+        assert counts["mean_delta"]["allocated_bytes"] == 992
+        assert counts["mean_delta"]["errors"] == 124
         assert compare(repeated, vm.profile, sort="errors")["delta"] == 124
         exported = summary(vm.profile)
         assert exported["timing"] is False and exported["totals"] == vm.profile["totals"]
@@ -223,6 +265,12 @@ def suspended(sdk):
         assert third["totals"]["allocated_bytes"] == 0
         assert vm.probe["values"]["3"] == 53
         assert (vm.pid, vm.generation, vm.run) == (first["pid"], 2, 1)
+        for report in (first, second, third):
+            boundary = report["boundary"]
+            assert (boundary["live_bytes"], boundary["live_objects"]) == (4, 1)
+        window = vm.profile(sort="allocated")
+        assert window["mean_delta"]["live_bytes"] == 0
+        assert window["mean_delta"]["allocated_bytes"] == -2
 
 
 def growth(sdk):
