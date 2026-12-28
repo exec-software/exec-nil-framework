@@ -104,7 +104,11 @@ not assigned architecture identifiers.
 | NIL-0204 | [Keep the game test display available between windows](NIL-0204-game-test-display.md) | Linux game display contract and private Xvfb lifetime |
 | NIL-0205 | [Check that niltest continues after a timeout](NIL-0205-niltest-timeout-fixture.md) | Per-case process fixture deadline and post-timeout evidence |
 | NIL-0206 | [Restore hosted Matrix submissions in the compiler unit](https://github.com/exec-software/exec-nilf-compiler/blob/f4fd311478befb46e7007431080bbf4a38d017ae/docs/design/NIL-0206-matrix-sessions.md) | Hosted compiler and VM |
-| NIL-0207 | [Query regenerated Hivemind graphs](NIL-0207-regenerated-graphs.md) | SDK editor and function profiling |
+| NIL-0207 | [Include the NIL binding source in the linker archive](https://github.com/exec-software/exec-nilf-linker/blob/4fcdca4616167aae68fd3649ab2984264c2074ba/docs/design/NIL-0207-package-linker-binding.md) | Linker source package |
+| NIL-0208 | [Ship the Hivemind project test in the niltest archive](https://github.com/exec-software/exec-nilf-test/blob/35fb565233ccfe05afd99a5e1d9d1ea823a7e89c/docs/design/NIL-0208-package-hivemind-project-test.md) | Test runner source package |
+| NIL-0209 | [Keep VSIX contents consistent in Djinn source packages](https://github.com/exec-software/exec-nilf-vscode/blob/13c4e7c0be2c3767bcd75f51d4de0cd166ca59fe/docs/design/NIL-0209-vsix-source-packaging.md) | Editor source package and VSIX contents |
+| NIL-0210 | [Verify Djinn archives against the pinned source](NIL-0210-source-archive-coverage.md) | Per-unit packaging and first-run CI |
+| NIL-0211 | [Query regenerated Hivemind graphs](NIL-0211-regenerated-graphs.md) | SDK editor and function profiling |
 
 ## Retained Ny feature references
 

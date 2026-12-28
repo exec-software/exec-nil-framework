@@ -34,3 +34,17 @@ printf 'value amount is 40\namount plus 2\n:quit\n' | nilcompiler --matrix-shell
 The second submission should print `42`. This tests retained immutable
 values in the hosted VM. Native applications use the ordinary Matrix
 compilation route. The session does not run native code or system commands.
+
+## Verify the source packages separately
+
+The first Djinn export completed for all 21 pins. Comparing the archives
+with Git identified three omissions. The linker needed `nil_binding.cpp`,
+niltest needed its Hivemind project fixture and the editor needed its VSIX
+file selection. The editor now specifies the selection in `package.json`
+because Djinn excludes hidden files. A mounted checkout and a standalone
+package produce the same VSIX contents.
+
+After the fixes, the 21 archives contained 958 files. Their bytes and modes
+matched the selected revisions. Only root Git ignore files and GitHub
+metadata stayed outside the archives. [NIL-0210](../docs/design/NIL-0210-source-archive-coverage.md)
+records the automated check and how to repeat it.

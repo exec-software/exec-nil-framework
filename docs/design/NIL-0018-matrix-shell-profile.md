@@ -60,10 +60,10 @@ Their projection is local; persistence or disclosure to another principal is
 an explicit operation. Automatic checked-result propagation would require a
 separate, shared language decision and must not silently call `unwrap`.
 
-Current queries cannot use the record rows shown here: the shared query profile
-admits scalar/text and supported tuple elements. Named record rows are a real
-language/runtime prerequisite for this interface, not a new shell-only table
-type. The [executable syntax proof](../../matrix/samples/shell-profile-preview.matrix)
+Ordinary Matrix programs support arrays of records on both backends.
+The interactive profile still needs to admit and retain named record rows
+to support the proposed interface. The
+[executable syntax proof](../../matrix/samples/shell-profile-preview.matrix)
 uses tuples and explicit `Result` handling under the existing contract.
 
 The prompt should accept a submission containing statements and a final
@@ -282,7 +282,7 @@ remain requirements before selecting a deployable Anomalous profile.
    observations remain future catalog work.
 4. Generate command signatures for completion/help from the same versioned
    catalog used by checking and dispatch, starting with typed mock observations.
-   Add native named record-row support through the shared language implementation.
+   Define how named record rows use the shared value representation in sessions.
 5. Qualify Anomalous interpreter execution and its observation adapters under
    its existing ADRs; run the shared language corpus and profile rejection cases.
 6. Add mutations only with verified preview, commit, freshness, revocation,

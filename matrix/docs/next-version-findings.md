@@ -2375,10 +2375,10 @@ prompt submissions. The README previously implied that shell grammar support shi
 that status has been corrected. The VM's program load resets state, so replaying
 prior submissions to recreate bindings would also replay their effects.
 
-The shared query/native array profile accepts supported scalar, text and tuple
-elements, not direct record rows. Tuple field indexes work but obscure the intent
-of a human-facing query. Named record arrays should extend the shared language
-and runtime rather than become a second collection system inside the shell.
+The original preview used tuple indexes for query rows. Ordinary Matrix
+programs now support [arrays of records](../../tests/language/record-arrays-matrix.matrix)
+in both the VM and native code. The interactive profile still needs a way
+to retain and display named records across submissions.
 `value` also prevents rebinding, not mutation through array aliases; session
 state needs explicit ownership and publication rules.
 

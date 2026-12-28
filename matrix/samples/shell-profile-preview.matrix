@@ -1,7 +1,7 @@
 !!! Host-only syntax proof. Observations are fixed in-memory fixture data.
 !!! This is an ordinary Matrix page, not a shell, OS adapter, or permission model.
-!!! Tuple rows keep the example within both VM and native query support;
-!!! direct arrays of records are not in the current native array profile.
+!!! The preview uses tuple rows to stay within the interactive value profile.
+!!! Ordinary Matrix pages also support arrays of records.
 book anomalous.shell.syntax-proof
 
 read everything from nil.std.core
