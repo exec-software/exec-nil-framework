@@ -1385,7 +1385,10 @@ std::shared_ptr<VM::CheckpointState> VM::cloneCheckpointState(
     copied.data.reserve(copied_capacity);
     for (const auto &value : block.data)
       copied.data.push_back(clone.value(value));
-    clone.charge(block.byte_data.size());
+    const auto byte_capacity = block.compact_bytes()
+        ? block.byte_data.capacity() : block.byte_data.size();
+    clone.charge(byte_capacity);
+    copied.byte_data.reserve(byte_capacity);
     copied.byte_data = block.byte_data;
     result->heap_.emplace(pointer, std::move(copied));
   }
@@ -1886,7 +1889,7 @@ void VM::executeInstruction(const Instruction &instr) {
       // Value slots. They retain the same exact array<u8> language identity.
       // Do not admit raw u8 pointer allocations or any other array element.
       if (found != heap_.end() && expected == "array<u8>" &&
-          found->second.type_name == "bytes" && found->second.data.empty() &&
+          found->second.compact_bytes() && found->second.data.empty() &&
           found->second.element_count == found->second.byte_data.size())
         return;
       if (found == heap_.end() || found->second.type_name != "array" ||
@@ -2587,24 +2590,28 @@ void VM::executeInstruction(const Instruction &instr) {
       std::reverse(args.begin(), args.end());
       const auto *handle = std::get_if<ArrayHandle>(&args.at(0));
       const auto found = handle ? heap_.find(handle->address) : heap_.end();
-      if (found == heap_.end() || found->second.type_name != "array")
+      if (found == heap_.end() || !found->second.is_array())
         throw std::runtime_error("array capacity operation requires a typed array handle");
-      auto &data = found->second.data;
+      auto &block = found->second;
       if (fn_name == "array__reserve") {
         const auto *minimum = std::get_if<std::int64_t>(&args.at(1));
         if (!minimum || *minimum < 0 ||
             *minimum > std::numeric_limits<std::int32_t>::max())
           throw std::runtime_error("array.reserve capacity must be between 0 and 2147483647");
-        data.reserve(static_cast<std::size_t>(*minimum));
+        if (block.compact_bytes())
+          block.byte_data.reserve(static_cast<std::size_t>(*minimum));
+        else
+          block.data.reserve(static_cast<std::size_t>(*minimum));
       } else {
-        if (data.capacity() > static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max()))
+        const auto capacity = block.compact_bytes() ? block.byte_data.capacity()
+                                                    : block.data.capacity();
+        if (capacity > static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max()))
           throw std::runtime_error("array capacity exceeds the i32 range");
-        pushStack(static_cast<std::int64_t>(data.capacity()));
+        pushStack(static_cast<std::int64_t>(capacity));
       }
       break;
     }
     // array__push(self: array<T> handle, elem: T) -> void
-    // Appends an element to a heap-allocated array (NEW_ARRAY_LITERAL).
     if (fn_name == "array__push") {
       std::vector<Value> args;
       for (int i = 0; i < arg_count; ++i) args.push_back(popStack());
@@ -2612,11 +2619,10 @@ void VM::executeInstruction(const Instruction &instr) {
       if (args.size() >= 2 && std::holds_alternative<ArrayHandle>(args[0])) {
         int64_t handle = std::get<ArrayHandle>(args[0]).address;
         auto it = heap_.find(handle);
-        if (it != heap_.end() && it->second.type_name == "array") {
+        if (it != heap_.end() && it->second.is_array()) {
           const auto prior = live_profile_ ? profileHeapBlockBytes(it->second) : 0;
-          it->second.data.push_back(
+          it->second.array_push(
               canonical_pointer_value(it->second, args[1], "array__push"));
-          it->second.element_count++;
           // Match the GC statistics' logical heap slots, independently of
           // Aperture's typed payload bytes. Charge only a successful append.
           account_heap_allocation(total_allocated_bytes_,
@@ -2644,11 +2650,11 @@ void VM::executeInstruction(const Instruction &instr) {
         int64_t handle = std::get<ArrayHandle>(args[0]).address;
         int64_t idx = std::holds_alternative<int64_t>(args[1]) ? std::get<int64_t>(args[1]) : 0;
         auto it = heap_.find(handle);
-        if (it != heap_.end() && it->second.type_name == "array" &&
-            idx >= 0 && idx < (int64_t)it->second.data.size()) {
-          pushStack(canonical_pointer_value(it->second, it->second.data[(size_t)idx], "array__get"));
+        if (it != heap_.end() && it->second.is_array() &&
+            idx >= 0 && idx < (int64_t)it->second.array_size()) {
+          pushStack(canonical_pointer_value(it->second, it->second.array_get((size_t)idx), "array__get"));
         } else {
-          pushStack(it != heap_.end() && it->second.type_name == "array"
+          pushStack(it != heap_.end() && it->second.is_array()
                         ? array_default_value(it->second) : Value(int64_t(0)));
         }
       } else {
@@ -2664,7 +2670,7 @@ void VM::executeInstruction(const Instruction &instr) {
       if (!args.empty() && std::holds_alternative<ArrayHandle>(args[0])) {
         int64_t handle = std::get<ArrayHandle>(args[0]).address;
         auto it = heap_.find(handle);
-        if (it != heap_.end() && it->second.type_name == "array") {
+        if (it != heap_.end() && it->second.is_array()) {
           pushStack((int64_t)it->second.element_count);
         } else {
           pushStack((int64_t)0);
@@ -2682,7 +2688,7 @@ void VM::executeInstruction(const Instruction &instr) {
       if (!args.empty() && std::holds_alternative<ArrayHandle>(args[0])) {
         int64_t handle = std::get<ArrayHandle>(args[0]).address;
         auto it = heap_.find(handle);
-        if (it != heap_.end() && it->second.type_name == "array") {
+        if (it != heap_.end() && it->second.is_array()) {
           pushStack((int64_t)it->second.element_count);
         } else {
           pushStack((int64_t)0);
@@ -2701,10 +2707,10 @@ void VM::executeInstruction(const Instruction &instr) {
         int64_t handle = std::get<ArrayHandle>(args[0]).address;
         int64_t idx = std::holds_alternative<int64_t>(args[1]) ? std::get<int64_t>(args[1]) : 0;
         auto it = heap_.find(handle);
-        if (it != heap_.end() && it->second.type_name == "array" &&
-            idx >= 0 && idx < (int64_t)it->second.data.size()) {
-          it->second.data[(size_t)idx] =
-              canonical_pointer_value(it->second, args[2], "array__set");
+        if (it != heap_.end() && it->second.is_array() &&
+            idx >= 0 && idx < (int64_t)it->second.array_size()) {
+          it->second.array_set((size_t)idx,
+              canonical_pointer_value(it->second, args[2], "array__set"));
         }
       }
       // A void call has no operand-stack result.
@@ -2725,7 +2731,7 @@ void VM::executeInstruction(const Instruction &instr) {
         } else if (std::holds_alternative<ArrayHandle>(v)) {
           int64_t handle = std::get<ArrayHandle>(v).address;
           auto it = heap_.find(handle);
-          if (it != heap_.end() && it->second.type_name == "array") {
+          if (it != heap_.end() && it->second.is_array()) {
             pushStack((int64_t)it->second.element_count);
           } else {
             pushStack((int64_t)0);
@@ -2789,7 +2795,7 @@ void VM::executeInstruction(const Instruction &instr) {
         int64_t ch = std::get<ArrayHandle>(coll).address;
         auto cit = heap_.find(ch);
         if (cit != heap_.end()) {
-          len = (int64_t)cit->second.data.size();
+          len = (int64_t)cit->second.array_size();
         }
       } else if (std::holds_alternative<ArrayValue>(coll)) {
         len = (int64_t)std::get<ArrayValue>(coll).elements.size();
@@ -2810,8 +2816,8 @@ void VM::executeInstruction(const Instruction &instr) {
       if (std::holds_alternative<ArrayHandle>(coll)) {
         int64_t ch = std::get<ArrayHandle>(coll).address;
         auto cit = heap_.find(ch);
-        if (cit != heap_.end() && idx >= 0 && idx < (int64_t)cit->second.data.size()) {
-          pushStack(cit->second.data[idx]);
+        if (cit != heap_.end() && idx >= 0 && idx < (int64_t)cit->second.array_size()) {
+          pushStack(cit->second.array_get(idx));
         } else {
           pushStack((int64_t)0);
         }
@@ -2843,8 +2849,8 @@ void VM::executeInstruction(const Instruction &instr) {
       } else if (std::holds_alternative<ArrayHandle>(coll)) {
         int64_t handle = std::get<ArrayHandle>(coll).address;
         auto it = heap_.find(handle);
-        if (it != heap_.end() && idx >= 0 && idx < (int64_t)it->second.data.size())
-          pushStack(it->second.data[idx]);
+        if (it != heap_.end() && idx >= 0 && idx < (int64_t)it->second.array_size())
+          pushStack(it->second.array_get(idx));
         else
           pushStack((int64_t)0);
       } else if (std::holds_alternative<std::string>(coll)) {
@@ -3340,7 +3346,7 @@ void VM::executeInstruction(const Instruction &instr) {
           metadata[2] == "1" && metadata[3] == "i64" && args.size() == 1) {
         const auto *handle = std::get_if<ArrayHandle>(&args[0]);
         const auto found = handle ? heap_.find(handle->address) : heap_.end();
-        if (found != heap_.end() && found->second.type_name == "array") {
+        if (found != heap_.end() && found->second.is_array()) {
           metadata[3] = "i32";
           metadata.push_back(found->second.element_type);
         }
@@ -3392,15 +3398,15 @@ void VM::executeInstruction(const Instruction &instr) {
       }
       const auto *handle = std::get_if<ArrayHandle>(&args[0]);
       const auto found = handle ? heap_.find(handle->address) : heap_.end();
-      if (found == heap_.end() || found->second.type_name != "array" ||
+      if (found == heap_.end() || !found->second.is_array() ||
           canonical_array_type(found->second.element_type) != contract.element)
         throw std::runtime_error("array intrinsic requires a matching typed array handle");
       auto &block = found->second;
       if (contract.operation == array_intrinsic_operation::length) {
-        if (block.data.size() > static_cast<std::size_t>(
+        if (block.array_size() > static_cast<std::size_t>(
                 std::numeric_limits<std::int32_t>::max()))
           throw std::runtime_error("array length exceeds the i32 range");
-        pushStack(static_cast<std::int64_t>(block.data.size()));
+        pushStack(static_cast<std::int64_t>(block.array_size()));
         return;
       }
       const auto index = integer(1);
@@ -3408,15 +3414,15 @@ void VM::executeInstruction(const Instruction &instr) {
           index > std::numeric_limits<std::int32_t>::max())
         throw std::runtime_error("array index is outside the i32 range");
       const bool in_bounds = index >= 0 &&
-          static_cast<std::uint64_t>(index) < block.data.size();
+          static_cast<std::uint64_t>(index) < block.array_size();
       if (contract.operation == array_intrinsic_operation::get) {
-        const auto value = in_bounds ? block.data[static_cast<std::size_t>(index)]
+        const auto value = in_bounds ? block.array_get(static_cast<std::size_t>(index))
                                      : array_default_value(block);
         pushStack(canonical_pointer_value(block, value, fn_name));
       } else {
         const auto value = canonical_pointer_value(block, args[2], fn_name);
         if (in_bounds)
-          block.data[static_cast<std::size_t>(index)] = value;
+          block.array_set(static_cast<std::size_t>(index), value);
       }
       return;
     }
@@ -5621,7 +5627,7 @@ void VM::executeInstruction(const Instruction &instr) {
         throw std::runtime_error("text.from_bytes: expected a live byte array");
       const auto &block = found->second;
       std::string result;
-      if (block.type_name == "bytes" && block.data.empty() &&
+      if (block.compact_bytes() && block.data.empty() &&
           block.element_count == block.byte_data.size()) {
         if (block.byte_data.size() > max_intrinsic_file_bytes)
           throw std::runtime_error("text.from_bytes: input exceeds size limit");
@@ -5653,6 +5659,7 @@ void VM::executeInstruction(const Instruction &instr) {
 
       HeapBlock block;
       block.type_name = "bytes";
+      block.element_type = "u8";
       block.element_count = subject.size();
       block.byte_data.assign(subject.begin(), subject.end());
       const int64_t handle = next_ptr_;
@@ -6424,6 +6431,7 @@ void VM::executeInstruction(const Instruction &instr) {
 
       HeapBlock block;
       block.type_name = "bytes";
+      block.element_type = "u8";
       block.element_count = byte_count;
       block.byte_data.resize(byte_count);
       if (byte_count != 0 &&
@@ -6618,6 +6626,7 @@ void VM::executeInstruction(const Instruction &instr) {
         snapshot.string_fields()["sha256"] = hash.finish();
         HeapBlock block;
         block.type_name = "bytes";
+        block.element_type = "u8";
         block.element_count = loaded.bytes.size();
         block.byte_data = std::move(loaded.bytes);
         const std::int64_t handle = next_ptr_;
@@ -6684,6 +6693,7 @@ void VM::executeInstruction(const Instruction &instr) {
 
       HeapBlock block;
       block.type_name = "bytes";
+      block.element_type = "u8";
       block.element_count = loaded.bytes.size();
       block.byte_data = std::move(loaded.bytes);
       const int64_t handle = next_ptr_;
@@ -8834,6 +8844,7 @@ void VM::executeInstruction(const Instruction &instr) {
     // Find the heap block containing this pointer
     bool found = false;
     for (auto &[base_ptr, block] : heap_) {
+      if (block.compact_bytes()) continue;
       const bool byte_block = is_byte_heap_type(block.type_name);
       int64_t end_ptr = base_ptr + static_cast<int64_t>(
                                        byte_block ? block.element_count
@@ -9043,13 +9054,13 @@ void VM::executeInstruction(const Instruction &instr) {
       Value value = (int64_t)0;
 
       const auto exact = heap_.find(ptr);
-      if (array && exact != heap_.end() && exact->second.type_name == "array") {
+      if (array && exact != heap_.end() && exact->second.is_array()) {
         if (idx >= 0 &&
-            static_cast<std::size_t>(idx) < exact->second.data.size())
+            static_cast<std::size_t>(idx) < exact->second.array_size())
           value = canonical_pointer_value(exact->second,
-              exact->second.data[static_cast<std::size_t>(idx)], "GET_INDEX");
+              exact->second.array_get(static_cast<std::size_t>(idx)), "GET_INDEX");
         else {
-          bounds_fault("read from", idx, exact->second.data.size());
+          bounds_fault("read from", idx, exact->second.array_size());
           value = array_default_value(exact->second);
         }
       } else if (const auto current = findHeapPointer(ptr, true)) {
@@ -9093,13 +9104,13 @@ void VM::executeInstruction(const Instruction &instr) {
       int64_t idx = std::get<int64_t>(idx_val);
 
       const auto exact = heap_.find(ptr);
-      if (array && exact != heap_.end() && exact->second.type_name == "array") {
+      if (array && exact != heap_.end() && exact->second.is_array()) {
         if (idx >= 0 &&
-            static_cast<std::size_t>(idx) < exact->second.data.size())
-          exact->second.data[static_cast<std::size_t>(idx)] =
-              canonical_pointer_value(exact->second, val, "SET_INDEX");
+            static_cast<std::size_t>(idx) < exact->second.array_size())
+          exact->second.array_set(static_cast<std::size_t>(idx),
+              canonical_pointer_value(exact->second, val, "SET_INDEX"));
         else
-          bounds_fault("write to", idx, exact->second.data.size()); // then dropped, as specified
+          bounds_fault("write to", idx, exact->second.array_size()); // then dropped, as specified
       } else if (const auto current = findHeapPointer(ptr, true)) {
         const auto moved = moveHeapPointer(*current, idx, false);
         if (moved) {
@@ -9848,7 +9859,7 @@ VM::findHeapPointer(int64_t pointer, bool allow_one_past) {
   // adjacent in the VM's virtual address space.
   if (const auto exact = heap_.find(pointer); exact != heap_.end()) {
     HeapBlock &block = exact->second;
-    if (block.type_name == "array" || block.type_name == "__iter" ||
+    if (block.is_array() || block.type_name == "__iter" ||
         (!allow_one_past && block.element_count == 0))
       return std::nullopt;
     return HeapPointerLocation{pointer, &block, 0,
@@ -9859,7 +9870,7 @@ VM::findHeapPointer(int64_t pointer, bool allow_one_past) {
     return std::nullopt;
   const auto address = static_cast<std::uint64_t>(pointer);
   for (auto &[base_pointer, block] : heap_) {
-    if (base_pointer < 0 || block.type_name == "array" ||
+    if (base_pointer < 0 || block.is_array() ||
         block.type_name == "__iter")
       continue;
 
@@ -9986,7 +9997,7 @@ void VM::storeHeapBlock(int64_t pointer, HeapBlock block) {
   }
   if (memory_profile_.enabled()) {
     const auto &stored = heap_.at(pointer);
-    const auto kind = stored.type_name == "array"
+    const auto kind = stored.is_array()
         ? "array<" + stored.element_type + ">"
         : stored.type_name == "__iter" ? std::string("iterator")
         : (pc_ < program_.size() && program_[pc_].op == Opcode::OWN_ALLOC

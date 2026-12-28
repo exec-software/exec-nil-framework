@@ -19,6 +19,9 @@ fn inspect(snapshot: nil::std::io::FileSnapshot, stamp: i64, digest: text, seed:
         if recovered_content[index] != (((index * 73 + seed) % 256) as u8) then return false end if
         index = index + 1
     end while
+    # Growing this in-memory copy must reach aliases and leave the file alone.
+    recovered_content.push(255 as u8)
+    if snapshot.content.len() != 257 or snapshot.content[256] != (255 as u8) then return false end if
     return true
 end fn
 

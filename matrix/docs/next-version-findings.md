@@ -2897,6 +2897,17 @@ from where a reader would look for it. Source, reflection and NIL all accepted
 NIL is not a capability, and this is the second finding in this document to
 turn on that distinction.
 
+
+### F102 — Appending to converted text could leave its length unchanged
+
+A padding loop that appended a byte to `to_bytes("ACL1")` kept reading
+length four. The interpreter stored converted text and file reads in a
+compact byte vector. Its append operation handled only generic array slots.
+[NIL-0055](../../docs/design/NIL-0055-compact-byte-array-growth.md) keeps
+compact storage and gives it the same growth and indexing operations. The
+[Matrix regression](../../tests/matrix/execution/byte-access.matrix) checks
+that an alias observes the appended byte and the reserved capacity.
+
 ### F101 — Importing an existing SQLite file could create it
 
 **Fixed on the tested Linux interpreter.** Matrix and Ny could open

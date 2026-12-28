@@ -664,6 +664,35 @@ private:
     std::vector<Value> data;     // Stores generic Values
     std::vector<char> byte_data; // For raw byte storage (strings, buffers)
     bool marked = false;         // GC mark flag
+
+    // A compact array has the same stable ArrayHandle as a literal. Raw
+    // buffers can also use "bytes", but never carry array element metadata.
+    bool compact_bytes() const {
+      return type_name == "bytes" && element_type == "u8";
+    }
+    bool is_array() const { return type_name == "array" || compact_bytes(); }
+    size_t array_size() const {
+      return compact_bytes() ? byte_data.size() : data.size();
+    }
+    Value array_get(size_t index) const {
+      if (compact_bytes())
+        return static_cast<int64_t>(static_cast<unsigned char>(byte_data[index]));
+      return data[index];
+    }
+    // Callers canonicalize values against the element type before storage.
+    void array_set(size_t index, Value value) {
+      if (compact_bytes())
+        byte_data[index] = static_cast<char>(std::get<int64_t>(value));
+      else
+        data[index] = std::move(value);
+    }
+    void array_push(Value value) {
+      if (compact_bytes())
+        byte_data.push_back(static_cast<char>(std::get<int64_t>(value)));
+      else
+        data.push_back(std::move(value));
+      element_count = array_size();
+    }
   };
   struct HeapPointerLocation {
     int64_t base = 0;

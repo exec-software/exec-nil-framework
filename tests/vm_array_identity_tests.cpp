@@ -147,6 +147,31 @@ void propagation() {
       "function arguments and returns preserve array identity");
 }
 
+void compact_byte_arrays() {
+  // Exercise legacy CALLs as well as the indexed instructions emitted by
+  // current front ends. The same handle must survive growth and collection.
+  const std::vector<Instruction> grow = {
+      {Opcode::LOAD_GLOBAL, {"injected"}},
+      {Opcode::INTEROP_CALL, {"intrinsic", "text.to_bytes", "1", "i64"}},
+      {Opcode::STORE_LOCAL, {"bytes"}}, {Opcode::LOAD_LOCAL, {"bytes"}},
+      {Opcode::PUSH_CONST, {"511"}}, {Opcode::CALL, {"array__push", "2"}},
+      {Opcode::PUSH_CONST, {"2"}},
+      {Opcode::INTEROP_CALL, {"intrinsic", "gc.collect", "1", "void"}},
+      {Opcode::LOAD_LOCAL, {"bytes"}}};
+  auto length = grow;
+  length.push_back({Opcode::CALL, {"array__length", "1"}});
+  integer(execute(length, std::string("a")), 2, "compact array grew by one byte");
+  auto read = grow;
+  read.push_back({Opcode::PUSH_CONST, {"1"}});
+  read.push_back({Opcode::CALL, {"array__get", "2"}});
+  integer(execute(read, std::string("a")), 255, "compact append preserves unsigned width");
+  auto iterate = grow;
+  iterate.push_back({Opcode::CALL, {"__ritual_iter", "1"}});
+  iterate.push_back({Opcode::CALL, {"__ritual_next", "1"}});
+  iterate.push_back({Opcode::CALL, {"__ritual_value", "1"}});
+  integer(execute(iterate, std::string()), 255, "iteration sees the first appended byte");
+}
+
 void malformed_operations() {
   reject({{Opcode::PUSH_CONST, {"1"}}, {Opcode::CALL, {"array__capacity", "1"}}},
       "array capacity operation requires a typed array handle");
@@ -183,7 +208,7 @@ void malformed_operations() {
 } // namespace
 
 int main() {
-  try { comparisons(); propagation(); malformed_operations(); }
+  try { comparisons(); propagation(); compact_byte_arrays(); malformed_operations(); }
   catch (const std::exception &error) {
     check(false, std::string("unexpected exception: ") + error.what());
   }

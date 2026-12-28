@@ -36,6 +36,30 @@ fn main() -> i32
     let empty: array<u8> = []
     if nil::std::text::from_bytes(empty) != "" then return 63 end if
     if nil::std::text::to_bytes("").len() != 0 then return 72 end if
+    # A converted byte array can grow through any alias. Check length after
+    # the first append so a regression cannot hang a length-based padding loop.
+    let header = nil::std::text::to_bytes("ACL1")
+    let alias = header
+    let neighbor = nil::std::text::to_bytes("next")
+    alias.push(0 as u8)
+    if header.len() != 5 or header[4] != (0 as u8) then return 75 end if
+    header.reserve(64)
+    if alias.capacity() < 64 or alias.len() != 5 then return 76 end if
+    index = 5
+    while index < 64
+        header.push((index + 128) as u8)
+        index = index + 1
+    end while
+    if alias.len() != 64 or alias[63] != (191 as u8) then return 77 end if
+    if alias[0] != (65 as u8) or alias[3] != (49 as u8) then return 78 end if
+    if nil::std::text::from_bytes(neighbor) != "next" then return 79 end if
+    let blank = nil::std::text::to_bytes("")
+    blank.push(511 as u8)
+    if blank.len() != 1 or blank[0] != (255 as u8) then return 80 end if
+    nil::std::collections::set_u8(blank, 0, 65 as u8)
+    if nil::std::collections::get_u8(blank, 0) != (65 as u8) then return 82 end if
+    if nil::std::text::from_bytes(blank) != "A" then return 81 end if
+
     let mut large = nil::std::collections::new_u8(1048576, 255 as u8)
     large[524288] = first as u8
     large[1048575] = 128

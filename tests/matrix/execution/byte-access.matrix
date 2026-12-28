@@ -63,5 +63,11 @@ main returns number begin paragraph
     set copied at 0 to 81 becomes override byte
     when (copied at 0) does not equal (81 becomes override byte)
         or (nil.std.text::byte_at with source, 0) does not equal 99 then give 4 end when
+    value alias is copied
+    append (255 becomes override byte) to alias
+    when (the length of copied) does not equal 8
+        or (copied at 7) does not equal (255 becomes override byte) then give 5 end when
+    evaluate copied.reserve with 64
+    when (alias.capacity with nothing) is less than 64 then give 6 end when
     give 0
 end paragraph
