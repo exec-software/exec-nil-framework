@@ -51,11 +51,9 @@ pub fn test_kdf_hmac_rfc4231_2() -> bool
     end if
 end fn
 
-# A long key (> block size) is hashed down first.  key = sha256("Jefe") repeated
-# is not the test; instead use a key longer than 64 bytes and compare to hashlib.
+# RFC 4231 section 4.7 uses a 131-byte key. Retain the previous
+# 80-byte hashlib case as a separate regression on the same message.
 pub fn test_kdf_hmac_long_key() -> bool
-    # key = 80 bytes of 0xaa, msg = "Test Using Larger Than Block-Size Key - Hash Key First"
-    # (RFC 4231 case 6).  Expected from hashlib.
     let mut key_hex = ""
     let mut i: i32 = 0
     while i < 80 do
@@ -63,8 +61,16 @@ pub fn test_kdf_hmac_long_key() -> bool
         i = i + 1
     end while
     let msg_hex = "54657374205573696e67204c6172676572205468616e20426c6f636b2d53697a65204b6579202d2048617368204b6579204669727374"
+    if kdf_hmac_sha256_hex_hex(key_hex, msg_hex) != "6953025ed96f0c09f80a96f78e6538dbe2e7b820e3dd970e7ddd39091b32352f" then
+        println("[FAIL] HMAC-SHA256 80-byte regression")
+        return false
+    end if
+    while i < 131 do
+        key_hex = key_hex + "aa"
+        i = i + 1
+    end while
     let tag = kdf_hmac_sha256_hex_hex(key_hex, msg_hex)
-    let expected = "6953025ed96f0c09f80a96f78e6538dbe2e7b820e3dd970e7ddd39091b32352f"
+    let expected = "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"
     if tag == expected then
         println("[pass] HMAC-SHA256 RFC 4231 case 6 (long key)")
         return true
@@ -74,16 +80,17 @@ pub fn test_kdf_hmac_long_key() -> bool
     end if
 end fn
 
-# PBKDF2-HMAC-SHA256: passphrase "passwd", salt "salt", 1 iteration, 32 bytes.
+# RFC 7914 section 11, first PBKDF2-HMAC-SHA256 example (two output blocks).
 pub fn test_kdf_pbkdf2_v1() -> bool
-    let result = kdf_pbkdf2_sha256_hex("706173737764", "73616c74", 1, 32)
+    let result = kdf_pbkdf2_sha256_hex("706173737764", "73616c74", 1, 64)
     if result.is_error() then
         println("[FAIL] kdf pbkdf2 v1 errored: " + result.unwrap_error())
         return false
     end if
-    let expected = "55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc"
+    let expected = "55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc" +
+                   "49ca9cccf179b645991664b39d77ef317c71b845b1e30bd509112041d3a19783"
     if result.unwrap() == expected then
-        println("[pass] PBKDF2-HMAC-SHA256 (1 iteration)")
+        println("[pass] PBKDF2-HMAC-SHA256 RFC 7914 section 11")
         return true
     else
         println("[FAIL] PBKDF2 v1: " + result.unwrap())
@@ -93,12 +100,22 @@ end fn
 
 # HKDF-SHA256, RFC 5869 test case 1: extract then expand.
 pub fn test_kdf_hkdf_rfc5869_1() -> bool
-    let ikm = "000102030405060708090a0b0c0d0e0f101112131415"
+    let ikm = "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"
     let salt = "000102030405060708090a0b0c"
     let info = "f0f1f2f3f4f5f6f7f8f9"
+    # Keep the original incremental input as a supplemental, non-RFC case.
+    let supplemental = kdf_hkdf_hex(salt, "000102030405060708090a0b0c0d0e0f101112131415", info, 42)
+    if supplemental.is_error() then
+        println("[FAIL] HKDF incremental input errored")
+        return false
+    end if
+    if supplemental.unwrap() != "17549b357089ac14572d4466381640cc27d6e2d88e06c83266de68c60ad55bfa1a68a49ea9c028819fce" then
+        println("[FAIL] HKDF incremental input regression")
+        return false
+    end if
     # Extract: PRK
     let prk = kdf_hkdf_extract_hex(salt, ikm)
-    let prk_expected = "bac88a49c31c01092e8efbff458270be8caf03e1db37944e6ed272f0dc556783"
+    let prk_expected = "077709362c2e32df0ddc3f0dc47bba6390b6c73bb50f9c3122ec844ad7c2b3e5"
     if prk != prk_expected then
         println("[FAIL] HKDF extract: " + prk)
         return false
@@ -109,7 +126,7 @@ pub fn test_kdf_hkdf_rfc5869_1() -> bool
         println("[FAIL] HKDF expand errored: " + okm_result.unwrap_error())
         return false
     end if
-    let okm_expected = "17549b357089ac14572d4466381640cc27d6e2d88e06c83266de68c60ad55bfa1a68a49ea9c028819fce"
+    let okm_expected = "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865"
     if okm_result.unwrap() == okm_expected then
         println("[pass] HKDF-SHA256 RFC 5869 case 1")
         return true

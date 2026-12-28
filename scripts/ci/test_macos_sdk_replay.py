@@ -163,6 +163,14 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(inventory['counts'], {'passed': 1, 'failed': 1, 'skipped': 1})
         self.assertEqual(origin['source_revision'], REVISION)
 
+    def test_pre_profiler_sdk_replays_with_its_original_executable_inventory(self):
+        with mock.patch.object(gate, 'TOOLS', gate.NILTEST_TOOLS):
+            payload = self.candidate()
+        self.seal()
+        actual, _, _ = gate.verify_candidate(self.artifact, self.sdk, self.binding, self.deadline)
+        self.assertNotIn('nilprofile', actual)
+        self.assertEqual(actual, payload)
+
     def test_collector_seal_rejects_changed_and_extra_bytes(self):
         self.candidate(); self.seal()
         (self.artifact/'ctest-results.xml').write_bytes(b'changed')

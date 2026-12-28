@@ -1,5 +1,7 @@
 #include "../common/standard_streams.hpp"
 #include "codegen.hpp"
+#include "hive_binary.hpp"
+#include "hive_codec.hpp"
 #include "nil_loader.hpp"
 #include "nil_contract.hpp"
 #include "secure_file_io.hpp"
@@ -35,7 +37,10 @@ namespace {
 constexpr std::uint64_t maximum_nil_bytes = 256ULL * 1024ULL * 1024ULL;
 constexpr std::uint64_t maximum_object_bytes = 512ULL * 1024ULL * 1024ULL;
 
+enum class operation { assemble, hvb_check, hvb_dump, hvb_roundtrip };
+
 struct command_line {
+  operation mode = operation::assemble;
   std::filesystem::path input;
   std::filesystem::path output;
   bool help = false;
@@ -54,9 +59,16 @@ void print_usage(std::ostream &stream) {
       << "Usage: nilassembler [-o <output.o>] [--unmanaged] [--freestanding]"
          " [--no-red-zone] [--code-model <model>] [--emit-llvm <ir.ll>]"
          " [--embed-context] [--target <triple>] <input.nil>\n"
+      << "       nilassembler (--hvb-check | --hvb-dump) <input.hvb>\n"
+      << "       nilassembler --hvb-roundtrip <input.hvb> -o <output.hvb>\n"
+      << "\n"
+      << "Hivemind source tools (no LLVM required):\n"
+      << "  --hvb-check          Validate binary structure without type checking\n"
+      << "  --hvb-dump           Emit JSON node spans in bytes [offset, end)\n"
+      << "  --hvb-roundtrip      Decode and write canonical Hivemind source\n"
       << "\n"
       << "Options:\n"
-      << "  -o, --output <path>  Write the host relocatable object to <path>\n"
+      << "  -o, --output <path>  Write the object or round-trip output to <path>\n"
       << "  --unmanaged          Use manual native memory management\n"
       << "  --freestanding       Emit the entry as __ny_entry() with no C main wrapper\n"
       << "  --no-red-zone        Mark generated definitions noredzone\n"
@@ -101,6 +113,20 @@ bool parse_command_line(int argc, char **argv, command_line &result,
         return false;
       }
       result.version = true;
+      continue;
+    }
+    if (options && (argument == "--hvb-check" || argument == "--hvb-dump" ||
+                    argument == "--hvb-roundtrip")) {
+      if (result.mode != operation::assemble) {
+        error = "provide exactly one Hivemind operation";
+        return false;
+      }
+      if (argument == "--hvb-check")
+        result.mode = operation::hvb_check;
+      else if (argument == "--hvb-dump")
+        result.mode = operation::hvb_dump;
+      else
+        result.mode = operation::hvb_roundtrip;
       continue;
     }
     if (options && argument == "--unmanaged") {
@@ -212,9 +238,27 @@ bool parse_command_line(int argc, char **argv, command_line &result,
   if (result.help || result.version) {
     if (!result.input.empty() || output_seen || unmanaged_seen ||
         freestanding_seen || no_red_zone_seen || code_model_seen ||
-        emit_llvm_seen || embed_context_seen ||
+        emit_llvm_seen || embed_context_seen || result.mode != operation::assemble ||
         (result.help && result.version)) {
       error = "--help and --version must be used without input or output paths";
+      return false;
+    }
+    return true;
+  }
+  if (result.mode != operation::assemble) {
+    if (result.input.empty()) {
+      error = "missing Hivemind input";
+      return false;
+    }
+    if (unmanaged_seen || freestanding_seen || no_red_zone_seen ||
+        code_model_seen || emit_llvm_seen || embed_context_seen ||
+        !result.target.empty()) {
+      error = "native object options cannot be used with Hivemind operations";
+      return false;
+    }
+    if (output_seen != (result.mode == operation::hvb_roundtrip)) {
+      error = output_seen ? "--hvb-check and --hvb-dump do not accept -o"
+                          : "--hvb-roundtrip requires -o <output.hvb>";
       return false;
     }
     return true;
@@ -451,6 +495,95 @@ load_executable_nil(const std::filesystem::path &input) {
   return module;
 }
 
+int run_hivemind(const command_line &arguments) {
+  const auto input =
+      ny::detail::read_regular_file_bounded(arguments.input, maximum_nil_bytes);
+  if (!input.ok) {
+    std::cerr << "nilassembler: cannot read Hivemind input: " << input.error
+              << '\n';
+    return 1;
+  }
+  const std::string filename = arguments.input.string();
+  hive::binary_reader reader(std::string(input.bytes.begin(), input.bytes.end()),
+                             filename);
+  if (arguments.mode == operation::hvb_dump)
+    reader.enable_trace();
+  const auto program = reader.decode();
+  if (reader.has_errors() || !program) {
+    for (const auto &diagnostic : reader.diagnostics())
+      std::cerr << "nilassembler: " << filename << ": " << diagnostic.message
+                << '\n';
+    return 1;
+  }
+  if (arguments.mode == operation::hvb_check)
+    return 0;
+  if (arguments.mode == operation::hvb_dump) {
+    // Only fixed opcode names enter JSON strings. Arbitrary source bytes
+    // (including embedded NULs) stay in the indicated ranges of the input.
+    std::cout << "{\"bytes\":" << input.bytes.size() << ",\"nodes\":[";
+    bool first = true;
+    for (const auto &node : reader.nodes()) {
+      if (!first)
+        std::cout << ',';
+      first = false;
+      std::cout << "{\"offset\":" << node.offset << ",\"end\":" << node.end
+                << ",\"depth\":" << node.depth
+                << ",\"opcode\":" << static_cast<unsigned>(node.op)
+                << ",\"name\":\"" << hive::opcode_name(node.op) << "\"";
+      if (node.id) {
+        std::cout << ",\"id\":" << node.id;
+        if (node.effect)
+          std::cout << ",\"effect\":" << *node.effect;
+        std::cout << ",\"inputs\":[";
+        for (std::size_t i = 0; i < node.inputs.size(); ++i) {
+          if (i) std::cout << ',';
+          std::cout << node.inputs[i];
+        }
+        std::cout << "],\"input_offsets\":[";
+        for (std::size_t i = 0; i < node.input_offsets.size(); ++i) {
+          if (i) std::cout << ',';
+          std::cout << node.input_offsets[i];
+        }
+        std::cout << ']';
+      }
+      std::cout << '}';
+    }
+    std::cout << "]}\n" << std::flush;
+    return std::cout ? 0 : 1;
+  }
+
+  std::string encoded;
+  try {
+    encoded = hive::binary_writer{}.encode(*program);
+    // A normalized spelling may change bytes. It must still decode and be
+    // stable on a second pass before replacing any existing file.
+    if (!std::equal(encoded.begin(), encoded.end(), input.bytes.begin(),
+                    input.bytes.end())) {
+      hive::binary_reader verification(encoded, filename);
+      const auto normalized = verification.decode();
+      if (!normalized || verification.has_errors() ||
+          hive::binary_writer{}.encode(*normalized) != encoded)
+        throw std::runtime_error("unstable Hivemind encoding");
+    }
+  } catch (const std::exception &error) {
+    std::cerr << "nilassembler: cannot round-trip Hivemind source: "
+              << error.what() << '\n';
+    return 1;
+  }
+  if (same_path(arguments.input, arguments.output)) {
+    std::cerr << "nilassembler: input and output paths must differ\n";
+    return 2;
+  }
+  const auto publish = ny::detail::write_file_atomic(
+      arguments.output, std::vector<char>(encoded.begin(), encoded.end()), true);
+  if (!publish.ok) {
+    std::cerr << "nilassembler: cannot publish Hivemind source: "
+              << publish.error << '\n';
+    return 1;
+  }
+  return 0;
+}
+
 int run_assembler(const command_line &arguments) {
 #ifndef NY_HAS_LLVM
   (void)arguments;
@@ -556,6 +689,8 @@ int main(int argc, char **argv) {
     return 0;
   }
   try {
+    if (arguments.mode != operation::assemble)
+      return run_hivemind(arguments);
     return run_assembler(arguments);
   } catch (const std::exception &error) {
     std::cerr << "nilassembler: unexpected failure: " << error.what() << '\n';

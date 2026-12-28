@@ -6,7 +6,7 @@
 #
 # A pure-Ny ChaCha20 implementation.  No native dependency: the whole cipher is
 # expressed over u32 words with wrap-around addition, XOR, and rotate — exactly
-# the surface ADR 0180 admitted.  That is the point: a cipher you can read,
+# the surface NIL-0180 admitted.  That is the point: a cipher you can read,
 # audit, and run in the embedded VM without shipping a native shim.
 #
 # ChaCha20 is a stream cipher.  It generates a keystream from a 256-bit key, a

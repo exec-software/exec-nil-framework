@@ -838,6 +838,21 @@ pub fn from_byte(code: i64) -> text
 @intrinsic("text.from_bytes")
 pub fn from_bytes(data: array<u8>) -> text
 
+# Portable byte copy for fields read from binary formats. Reject a zero on
+# every route before calling the native NUL-terminated text conversion.
+# No decoding is performed. Keep binary framing and payloads in array<u8>.
+pub fn try_from_bytes(data: array<u8>) -> Result<text, text>
+    if data.len() > 536870912 then
+        return Result.Error("text.try_from_bytes: input exceeds 512 MiB")
+    end if
+    for octet in data
+        if octet == (0 as u8) then
+            return Result.Error("text.try_from_bytes: input contains NUL")
+        end if
+    end for
+    return Result.Ok(from_bytes(data))
+end fn
+
 # Copy up to 512 MiB of text into a fresh byte array. Preserve every byte,
 # including non-UTF-8 sequences and any NUL in interpreter text. The array
 # excludes the native text terminator.

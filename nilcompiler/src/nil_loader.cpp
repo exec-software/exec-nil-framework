@@ -1,4 +1,5 @@
 #include "nil_loader.hpp"
+#include "builtin_call.hpp"
 #include "annotation_arguments.hpp"
 #include "nil_contract.hpp"
 #include "binding_reference.hpp"
@@ -1485,6 +1486,10 @@ nil_fault_analysis analyze_fault_body(const nil_function &function,
             fail("external calls cannot establish a checked callable result", pc);
           state.stack.push_back(result_type);
         }
+      } else if (live_builtin(args[0])) {
+        if (count != 0) fail("live queries take no arguments", pc);
+        state.stack.push_back(stack_type(
+            args[0] == "__nil_live_is_enabled" ? "bool" : "i32", module));
       } else if (args[0] == "println" || args[0] == "core__print" ||
                  args[0] == "console__writeln" || args[0] == "console__write" ||
                  args[0] == "console__sys_write" || args[0] == "array__push" || args[0] == "array__set") {
@@ -2083,9 +2088,16 @@ void validate_nil_class_provenance(const nil_module &module) {
           std::any_of(instruction.args.begin(), instruction.args.end(),
                       [](const auto &argument) { return contains_binding_cell_type(argument); }))
         invalid_binding("binding-reference instructions require explicit cell schemas");
+      // The compiler puts the one-time initializer before main's per-call
+      // cells. As the very first instruction it has no branch target or
+      // preceding cell whose lifetime could cross a back edge.
+      const bool initial_setup = &instruction == &function.body.front() &&
+          function.name == "main" && function.params.empty() &&
+          instruction.opname == "CALL" &&
+          instruction.args == std::vector<std::string>{"__globals_init__", "0"};
       if (instruction.opname == "LABEL" || instruction.opname == "JMP" ||
           instruction.opname == "JMP_IF" || instruction.opname == "JMP_IF_NOT" ||
-          instruction.opname == "CALL" || instruction.opname == "CALL_METHOD" ||
+          (instruction.opname == "CALL" && !initial_setup) || instruction.opname == "CALL_METHOD" ||
           instruction.opname == "RET" || instruction.opname.rfind("FAULT_", 0) == 0)
         in_prologue = false;
       if (instruction.opname == "NEW_STRUCT" && !instruction.args.empty() &&
@@ -4230,6 +4242,11 @@ nil_library_metadata parseBinaryLibraryMetadata(std::istream &is, std::string *c
         nil_library_source source{section.string("source path"),
                                   section.string("source contents")};
         const std::filesystem::path path(source.path);
+        // Binary Hivemind sources use NUL as a structural delimiter. Names
+        // and embedded text sources retain the original NUL prohibition.
+        auto suffix = path.extension().string();
+        for (char &c : suffix)
+          if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
         if (source.path.empty() ||
             source.path.find('\0') != std::string::npos ||
             source.path.find("//") != std::string::npos ||
@@ -4240,7 +4257,7 @@ nil_library_metadata parseBinaryLibraryMetadata(std::istream &is, std::string *c
                 path.end() ||
             std::find(path.begin(), path.end(), std::filesystem::path("..")) !=
                 path.end() ||
-            source.contents.find('\0') != std::string::npos ||
+            (suffix != ".hvb" && source.contents.find('\0') != std::string::npos) ||
             !source_paths.insert(source.path).second) {
           throw std::runtime_error("NIL library contains an unsafe source entry");
         }

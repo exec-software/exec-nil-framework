@@ -41,6 +41,11 @@ if(NILLINKER_STANDALONE)
     )
 endif()
 
+# The portable binding mode uses the SDK's typed NIL readers and writers.
+add_library(nillinker_binding STATIC nil_binding.cpp)
+target_link_libraries(nillinker_binding PRIVATE nilcompiler_core)
+target_include_directories(nillinker_binding PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+
 add_executable(nillinker main.cpp process_runner.cpp)
 nil_apply_version(nillinker)
 target_compile_features(nillinker PRIVATE cxx_std_17)
@@ -51,7 +56,7 @@ target_include_directories(
         "${CMAKE_CURRENT_SOURCE_DIR}/include"
         "${CMAKE_CURRENT_SOURCE_DIR}/../nilcompiler/src"
 )
-target_link_libraries(nillinker PRIVATE nilruntime)
+target_link_libraries(nillinker PRIVATE nillinker_binding nilruntime)
 if(WIN32)
     target_link_libraries(nillinker PRIVATE shell32 advapi32)
 endif()
@@ -126,7 +131,7 @@ if(BUILD_TESTING)
             "${CMAKE_CURRENT_SOURCE_DIR}/include"
             "${CMAKE_CURRENT_SOURCE_DIR}/../nilcompiler/src"
     )
-    target_link_libraries(nillinker_timeout_fixture PRIVATE nilruntime)
+    target_link_libraries(nillinker_timeout_fixture PRIVATE nillinker_binding nilruntime)
     if(WIN32)
         target_link_libraries(nillinker_timeout_fixture PRIVATE shell32 advapi32)
     endif()

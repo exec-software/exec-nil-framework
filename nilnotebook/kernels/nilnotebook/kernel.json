@@ -1,0 +1,17 @@
+{
+  "argv": [
+    "python",
+    "-m",
+    "nilnotebook.kernel",
+    "-f",
+    "{connection_file}"
+  ],
+  "display_name": "NIL + Python",
+  "language": "python",
+  "metadata": {
+    "debugger": true,
+    "supported_encryption": [
+      "curve"
+    ]
+  }
+}

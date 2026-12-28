@@ -1,4 +1,4 @@
-# NIL-0041 — Local functions and private globals in another module
+# NIL-0054: Local functions and private globals in another module
 
 - **Status** — Implemented
 - **Date** — 2026-12-27

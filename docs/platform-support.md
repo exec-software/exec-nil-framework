@@ -156,6 +156,11 @@ remain outside this profile. See [NIL-0006](design/NIL-0006-ai-module.md).
 DAP keeps VM execution, inspection and UI cleanup on the process main thread.
 Passing interpreter debugging does not establish native debugging.
 
+The separate [live SDK host](../hive/README.md#live-edits-and-probes) uses
+a POSIX socket pair and a Python 3 watcher. Same-process VM replacement
+and probes were exercised on Linux x86-64. Native replacement and Windows
+live sessions are outside this implementation.
+
 ## Web-runtime APIs and deployment boundaries
 
 Sockets, secure randomness and text-byte APIs pass the same six interpreter

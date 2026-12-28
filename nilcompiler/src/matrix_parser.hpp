@@ -63,6 +63,7 @@ struct parser_options {
   std::optional<std::size_t> signature_cursor;
   bool enable_preprocessor = true;
   ny::preprocessor_options preproc_options;
+  ny::inline_hive_loader load_inline_hive;
 };
 
 class parser {
@@ -98,6 +99,7 @@ private:
   std::vector<matrix::diagnostic> rich_;
   std::string filename_;
   std::string processed_source_;
+  ny::inline_hive_loader load_inline_hive_;
   bool original_spans_available_ = true;
   std::optional<std::size_t> signature_cursor_, signature_blank_start_;
   bool recovered_signature_call_ = false;

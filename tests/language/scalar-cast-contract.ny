@@ -8,6 +8,10 @@ fn exponential(value: f64) -> f64
     return 0.0
 end fn
 
+fn unsigned_word(value: i32) -> u64
+    return value as u64
+end fn
+
 fn main() -> i32
     println(0 as bool)
     println(1 as bool)
@@ -36,5 +40,18 @@ fn main() -> i32
     println(4294967297 as int)
     println(square_root(1.0) as bool)
     println(exponential(0.0) as bool)
+    println((-1) as u16)
+    println(65536 as u16)
+    println(65537.9 as u16)
+    println((-1) as u32)
+    println(4294967296 as u32)
+    println((-2.5) as u32)
+    println((-1) as u64)
+    println(4294967296 as u64)
+    println((-9223372036854775808.0) as u64)
+    println(((-1) as u32) as i64)
+    println(((-1) as u64) as u32)
+    println((1 < 2) as u64)
+    println(unsigned_word(-1))
     return 0
 end fn

@@ -6,3 +6,5 @@
 *.jpeg binary
 *.gif binary
 *.ico binary
+
+*.hvb binary
