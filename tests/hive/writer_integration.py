@@ -40,6 +40,7 @@ def check_builder():
         fails(TypeError, lambda: writer([], STROKE))
         fails(TypeError, lambda: writer(out, ("i32",)))
         fails(TypeError, lambda: writer(out, STROKE, start=False))
+        fails(TypeError, lambda: writer(out, STROKE, short_circuit=1))
         fails(ValueError, lambda: writer(foreign, STROKE))
         fails(ValueError, lambda: writer(out, STROKE, start=foreign))
         rows = writer(out, STROKE)
@@ -68,10 +69,17 @@ def check_builder():
     assert Path(diagnostic["path"]).resolve() == Path(__file__).resolve(), diagnostic
 
 
-def program():
+def program(**options):
+    # These low bits alias valid cursor or field values after truncation.
+    minimum, maximum = -(1 << 63), (1 << 63) - 1
+    bad_starts = (-4, -1, 1, 12, 2147483644, 1 << 32, (1 << 32) + 4, minimum, maximum)
+    bad_triples = (-3, 2, 4, 12, 3 << 32)
+    bad_fields = ((1, -1), (1, 1 << 24), (1, (1 << 32) + 1), (1, minimum), (1, maximum),
+                  (-2147483649, 0), (2147483648, 0), (minimum, 0), (maximum, 0))
+
     @fn(defer=True)
-    def append(out: "array<i32>", at: "i64", x: "i64", color):
-        rows = writer(out, STROKE, start=at)
+    def append(out: "array<i32>", at: "i64", x: "i64", color: "i64"):
+        rows = writer(out, STROKE, start=at, **options)
         show(rows.used)
         rows.emit(x, 2, 3, color)
         # If the first attempt failed, valid data still cannot advance it.
@@ -79,11 +87,19 @@ def program():
         return rows.used
 
     @fn
+    def triple(out: "array<i32>", at: "i64"):
+        # Non-power-of-two widths still require a divisibility check.
+        rows = writer(out, layout("i32", "i32", "rgb"), start=at, **options)
+        show(rows.used)
+        rows.emit(7, 8, at.cast("i32") + 6)
+        return rows.used
+
+    @fn
     def main():
         out = array(*([-9] * 10), kind="i32")
-        for at in (-4, -1, 1, 12, 2147483644, 4294967296):
+        for at in bad_starts:
             show(append(out, at, 1, 2))
-        for x, color in ((1, -1), (1, 0x1000000), (-2147483649, 0), (2147483648, 0)):
+        for x, color in bad_fields:
             show(append(out, 0, x, color))
         show(append(out, 8, 1, 2))  # A two-slot tail cannot fit a four-slot row.
         for i in range(10):
@@ -93,22 +109,27 @@ def program():
         for i in range(10):
             show(out[i])
 
+        for at in (*bad_triples, 9, 3):
+            show(triple(out, at))
+        for i in range(10):
+            show(out[i])
+
         # An empty or short array is smaller than the record width itself.
         short = array(-9, -9, -9, kind="i32")
-        rows = writer(short, STROKE)
+        rows = writer(short, STROKE, **options)
         rows.emit(10, 20, 30, 40)
         show(rows.used)
         for i in range(3):
             show(short[i])
         for at in (-4, 1, 12, 1 << 63):
-            show(writer(out, STROKE, start=at).used)
+            show(writer(out, STROKE, start=at, **options).used)
 
         # One traced emit in a loop. Each placement samples the current length.
         target = array(kind="i32")
-        empty = writer(target, STROKE)
+        empty = writer(target, STROKE, **options)
         empty.emit(0, 0, 0, 0)
         show(empty.used)
-        single = writer(target, layout("i32"))
+        single = writer(target, layout("i32"), **options)
 
         @loop
         def fill():
@@ -117,6 +138,7 @@ def program():
             single.emit(single.used + 10)
 
         single.emit(13)
+        # Growing a full buffer cannot revive a failed cursor.
         target.invoke("push", -9)
         single.emit(13)
         show(single.used)
@@ -124,10 +146,12 @@ def program():
             show(target[i])
         return 0
 
-    expected = ([-1, -1] * 6 + [0, -1] * 4 + [8, -1] + [-9] * 10
+    expected = ([-1, -1] * len(bad_starts) + [0, -1] * len(bad_fields) + [8, -1] + [-9] * 10
                 + [0, 4, 4, 8, -2147483648, 2, 3, 0, 2147483647, 2, 3, 0xffffff, -9, -9]
+                + [-1, -1] * len(bad_triples) + [9, -1, 3, 6]
+                + [-2147483648, 2, 3, 7, 8, 9, 3, 0xffffff, -9, -9]
                 + [-1, -9, -9, -9] + [-1] * 5 + [-1, 10, 11, 12, -9])
-    return unit(append, main), "".join(f"{item}\n" for item in expected)
+    return unit(append, triple, main), "".join(f"{item}\n" for item in expected)
 
 
 def main():
@@ -150,23 +174,27 @@ def main():
                 raise AssertionError(f"{command}: {result.stdout}{result.stderr}")
             return result.stdout
 
-        data, expected = program()
-        source.write_bytes(data)
-        run(assembler, "--hvb-roundtrip", source, "-o", copy)
-        assert copy.read_bytes() == data
-        ops = [n["name"] for n in json.loads(run(assembler, "--hvb-dump", source))["nodes"]]
-        assert ops.count("g_typed_array") == 3 and "g_write" in ops
-        assert not set(ops).intersection(("g_tuple", "g_struct", "g_array", "g_alloc"))
-        for mode, flags in (("text", []), ("binary", ["--emit-binary-nil"])):
-            artifact = root / (mode + ".nil")
-            run(compiler, "--no-stdlib", "--no-bundle", *flags, copy, "-o", artifact)
-            actual = run(interpreter, "--strict-bounds", artifact)
-            assert actual == expected, (mode, actual, expected)
-        if args.llvm == "ON":
-            app = root / ("writer.exe" if os.name == "nt" else "writer")
-            run(compiler, "--no-stdlib", "--native", copy, "-o", app)
-            actual = run(app)
-            assert actual == expected, ("native", actual, expected)
+        legacy, expected = program()
+        assert program(short_circuit=False)[0] == legacy
+        guarded = program(short_circuit=True)[0]
+        assert guarded != legacy
+        for label, data in (("default", legacy), ("short_circuit", guarded)):
+            source.write_bytes(data)
+            run(assembler, "--hvb-roundtrip", source, "-o", copy)
+            assert copy.read_bytes() == data
+            ops = [n["name"] for n in json.loads(run(assembler, "--hvb-dump", source))["nodes"]]
+            assert ops.count("g_typed_array") == 3 and "g_write" in ops
+            assert not set(ops).intersection(("g_tuple", "g_struct", "g_array", "g_alloc"))
+            for mode, flags in (("text", []), ("binary", ["--emit-binary-nil"])):
+                artifact = root / (mode + ".nil")
+                run(compiler, "--no-stdlib", "--no-bundle", *flags, copy, "-o", artifact)
+                actual = run(interpreter, "--strict-bounds", artifact)
+                assert actual == expected, (label, mode, actual, expected)
+            if args.llvm == "ON":
+                app = root / ("writer.exe" if os.name == "nt" else "writer")
+                run(compiler, "--no-stdlib", "--native", copy, "-o", app)
+                actual = run(app)
+                assert actual == expected, (label, "native", actual, expected)
 
 
 if __name__ == "__main__":

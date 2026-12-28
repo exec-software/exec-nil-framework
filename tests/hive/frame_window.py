@@ -74,11 +74,40 @@ class MeasuredNodes(unittest.TestCase):
         # Both the line and the frame count must match the measured interval.
         for bad in (dict(row, total=9), dict(row, mean=10), dict(row, line=24),
                     dict(row, function="other"), dict(row, file="other.hvb"), {}, None):
-            with self.assertRaises(ValueError):
-                costs.at(bad)
+            for query in (costs.at, costs.operations):
+                with self.assertRaises(ValueError):
+                    query(bad)
         for limit in (True, 0, 129):
-            with self.assertRaises(ValueError):
-                costs.at(row, limit=limit)
+            for query in (costs.at, costs.operations):
+                with self.assertRaises(ValueError):
+                    query(row, limit=limit)
+
+    def test_operation_groups_include_nodes_outside_the_id_ranking(self):
+        history, costs = FrameWindow(origins=self.maps), NodeCosts(origins=self.maps)
+        point = self.bound.locate("draw", 1)
+        self.bound.locate.side_effect = lambda name, key: point if name == "draw" else None
+        # Every site contributes three instructions when present. Node 2 runs
+        # twice and shares its operator with 6. The other groups tie, including
+        # a numeric operator and a spelling with the same printed form.
+        operators = {1: None, 2: "+", 3: "-", 4: 13, 5: "13", 6: "+"}
+        for run, keys in enumerate(((5, 3), (7, 2), (4, 6), (2, 1)), 1):
+            raw = self.receipt(run, size=3)
+            for site, key in zip(raw["sites"], keys):
+                site["id"] = key
+                if key in operators:
+                    site.update(op="binary", operator=operators[key])
+                else:
+                    site.update(op="branch")
+            costs.record(history.record(raw))
+        row, = history(group="origin")["hotspots"]
+        best = dict(op="binary", operator="+", nodes=2, total=9, mean=2.25)
+        self.assertEqual(costs.at(row, limit=1)["nodes"][0]["total"], 6)
+        self.assertEqual(costs.operations(row, limit=1), dict(operations=[best], remainder=15))
+        tied = dict(op="binary", nodes=1, total=3, mean=0.75)
+        items = [best, tied, dict(tied, operator=13), dict(tied, operator="-"),
+                 dict(tied, operator="13"), dict(tied, op="branch")]
+        self.assertEqual(costs.operations(row), dict(operations=items[:3], remainder=9))
+        self.assertEqual(costs.operations(row, limit=128), dict(operations=items, remainder=0))
 
     def test_metric_ties_and_zero_work(self):
         raw = self.receipt(timed=True)
@@ -96,6 +125,9 @@ class MeasuredNodes(unittest.TestCase):
             row, = history(group="origin", sort=sort)["hotspots"]
             nodes = costs.at(row)["nodes"]
             self.assertEqual([(n["id"], n["total"]) for n in nodes], expected)
+            groups = costs.operations(row)
+            self.assertEqual(groups["remainder"], 0)
+            self.assertEqual([g["total"] for g in groups["operations"]], [n for _, n in expected])
         for sort in ("peak", "live", "instructions/sec", []):
             with self.assertRaises(ValueError):
                 NodeCosts(origins=self.maps, sort=sort)
@@ -107,8 +139,9 @@ class MeasuredNodes(unittest.TestCase):
     def test_rejects_incomplete_or_changed_receipts_atomically(self):
         second = generator_map("b" * 64, 1)
         costs = NodeCosts(origins={"scene.hvb": (self.bound, second)})
-        with self.assertRaises(ValueError):
-            costs.at({})
+        for query in (costs.at, costs.operations):
+            with self.assertRaises(ValueError):
+                query({})
         costs.record(self.receipt())
         for change in (lambda r: r.update(pid=28), lambda r: r.update(generation=2),
                        lambda r: r.update(run=1), lambda r: r.update(run=3),
