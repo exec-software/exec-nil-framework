@@ -23,12 +23,19 @@ int main(int argc, char **argv) {
     Context a, b;
     ny::ui::Context ui;
     require(!a.mount(ui, 1), "unconfigured mount rejected");
+    require(!a.mount_profile(ui, 1, "/tmp/profile"), "unconfigured profile mount rejected");
     require(!a.window("unset", 640, 480), "unconfigured context");
     require(!a.configure("relative-provider"), "relative provider refused");
     require(!a.configure(argv[2]), "incompatible ABI refused");
     auto configured = a.configure(argv[1]);
     require(configured && configured.number == 0, "zero capabilities is successful configuration");
     require(!a.mount(ui, 1), "base v1 provider without a mount entry still usable");
+    const auto unsupported = a.mount_profile(ui, 1, "/tmp/profile");
+    require(!unsupported && !unsupported.number, "missing profile extension returns no handle");
+#ifdef __linux__
+    require(unsupported.error.find("does not support GTK4 website profiles") != std::string::npos,
+            "missing profile symbol rejected before acquiring a GTK slot");
+#endif
     require(bool(a.configure(argv[1])), "same provider configuration is idempotent");
     require(!a.configure(argv[2]), "cannot switch an active provider");
     require(bool(b.configure(argv[1])), "independent context");
@@ -108,6 +115,17 @@ int main(int argc, char **argv) {
     require(bool(view), "create synthetic browser view");
     const auto run = [&](std::int64_t command) { return browser.browser(view.number, command); };
 #ifdef __linux__
+    ny::ui::Context ui;
+    const auto invalid_profile = [&](const std::string &directory) {
+      const auto result = browser.mount_profile(ui, 1, directory);
+      require(!result && !result.number && result.error.find("profile directory") != std::string::npos,
+              "bad profile directory rejected before acquiring a GTK slot");
+    };
+    invalid_profile("");
+    invalid_profile("relative/profile");
+    invalid_profile(std::string("/a\0b", 4));
+    invalid_profile("/\xc0\xaf");
+    invalid_profile("/" + std::string(NILWV_MAX_TEXT_BYTES, 'a'));
     bool refused = false;
     std::thread other([&] { refused = !run(NILWV_BROWSER_ENABLE); }); other.join();
     require(refused, "browser refuses wrong-thread access");

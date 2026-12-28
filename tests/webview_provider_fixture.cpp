@@ -5,6 +5,7 @@
 #if defined(__linux__) && defined(NILWV_FIXTURE_BROWSER)
 #include <dlfcn.h>
 #include <map>
+#include <string_view>
 #include "../common/webview_gtk4_v1.h"
 #endif
 #include <atomic>
@@ -46,11 +47,19 @@ struct nilwv_context_v1 : SyntheticWindow {
 };
 namespace {
 std::atomic<std::int64_t> contexts{0}, releases{0};
+// Observe the provider boundary through the synthetic peer only. No GTK
+// session or production runtime instrumentation is needed for this probe.
+thread_local void (*on_destroy)(void *) = nullptr;
+thread_local void *destroy_data = nullptr;
 void ok(nilwv_result_v1 *r, std::int64_t value = 1) { *r = {sizeof(*r), 0, value, {nullptr, 0}}; }
 void bad(nilwv_result_v1 *r) { static const char text[] = "synthetic invalid handle"; *r = {sizeof(*r), NILWV_E_HANDLE, 0, {text, sizeof(text)-1}}; }
 void probe(nilwv_result_v1 *r) { ok(r); }
 void create(nilwv_context_v1 **c, nilwv_result_v1 *r) { *c = new nilwv_context_v1; ++contexts; ok(r); }
-void destroy(nilwv_context_v1 *c) { delete c; --contexts; }
+void destroy(nilwv_context_v1 *c) {
+  delete c;
+  --contexts;
+  if (on_destroy) on_destroy(destroy_data);
+}
 void window(nilwv_context_v1 *c, nilwv_text_v1, std::int64_t, std::int64_t, nilwv_result_v1 *r) {
   if (c->open) { bad(r); return; }
   static_cast<SyntheticWindow &>(*c) = {};
@@ -147,6 +156,10 @@ extern "C" NILWV_EXPORT const nilwv_api_v1 *NILWV_CALL
 nilwebview_provider_v1_get_api(std::uint32_t version, std::uint32_t size) {
   return version == NILWV_ABI_V1 && size <= sizeof(api) ? &api : nullptr;
 }
+extern "C" NILWV_EXPORT void nilwebview_fixture_watch_destroy(void (*observer)(void *), void *data) {
+  on_destroy = observer;
+  destroy_data = data;
+}
 extern "C" NILWV_EXPORT std::int64_t nilwebview_fixture_live_contexts() { return contexts; }
 extern "C" NILWV_EXPORT std::int64_t nilwebview_fixture_releases() { return releases; }
 
@@ -168,6 +181,21 @@ extern "C" NILWV_EXPORT void NILWV_CALL nilwebview_provider_v1_mount_gtk4(
   append(box, child);
   ok(r, handle);
 }
+#ifndef NILWV_FIXTURE_LEGACY_MOUNT
+extern "C" NILWV_EXPORT void NILWV_CALL nilwebview_provider_v1_mount_profile_gtk4(
+    nilwv_context_v1 *c, void *box, nilwv_text_v1 directory, nilwv_result_v1 *r) {
+  // No filesystem access. Require the precise UTF-8 bytes and byte count so
+  // a missing, truncated or altered argument cannot pass as an ordinary mount.
+  constexpr std::string_view expected = "/tmp/nil profile-\xcf\x80";
+  if (!directory.data || directory.size != expected.size() ||
+      std::string_view(directory.data, directory.size) != expected) {
+    static constexpr char message[] = "synthetic profile refused";
+    *r = {sizeof(*r), NILWV_E_ARGUMENT, 0, {message, sizeof(message) - 1}};
+    return;
+  }
+  nilwebview_provider_v1_mount_gtk4(c, box, r);
+}
+#endif
 #endif
 // Synthetic window 17 stands in for a mounted view without requiring GTK.
 extern "C" NILWV_EXPORT void NILWV_CALL nilwebview_provider_v1_browser(

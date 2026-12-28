@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Check the WebView ABI and run its optional browser symbol without a desktop."""
+"""Check WebView ABI and browser commands, plus profile mounts on a private display."""
 import argparse
+import ctypes
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -16,6 +18,8 @@ def main():
     parser.add_argument('--compiler', required=True, type=Path)
     parser.add_argument('--interpreter', required=True, type=Path)
     parser.add_argument('--provider', required=True, type=Path)
+    parser.add_argument('--legacy-provider', required=True, type=Path)
+    parser.add_argument('--xvfb', type=Path)
     parser.add_argument('--assembler', required=True, type=Path)
     parser.add_argument('--llvm', required=True, choices=('ON', 'OFF'))
     args = parser.parse_args()
@@ -27,9 +31,9 @@ def main():
         work = Path(directory)
         base = [compiler, '--quiet', '--sdk-path', ROOT/'nilstd/src']
 
-        def run(command, status=0):
+        def run(command, status=0, *, env=environment):
             nonlocal checks
-            result = subprocess.run(list(map(str, command)), cwd=work, env=environment,
+            result = subprocess.run(list(map(str, command)), cwd=work, env=env,
                 stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
             assert result.returncode == status, (result.returncode, result.stdout, result.stderr)
             checks += 1
@@ -42,6 +46,10 @@ def main():
             'arity': (imported+'@intrinsic("webview.v1.configure")\nfn provider() -> Result<i64,text>\n', 'exact WebView ABI'),
             'width': (imported+'@intrinsic("webview.v1.show")\nfn provider(handle:i32) -> Result<i64,text>\n', 'exact WebView ABI'),
             'mount-width': (imported+'@intrinsic("webview.v1.mount")\nfn provider(handle:i32) -> Result<i64,text>\n', 'exact WebView ABI'),
+            'profile-arity': (imported+'@intrinsic("webview.v1.mount_profile")\nfn provider(parent:i64) -> Result<i64,text>\n', 'exact WebView ABI'),
+            'profile-parent': (imported+'@intrinsic("webview.v1.mount_profile")\nfn provider(parent:i32,directory:text) -> Result<i64,text>\n', 'exact WebView ABI'),
+            'profile-directory': (imported+'@intrinsic("webview.v1.mount_profile")\nfn provider(parent:i64,directory:i64) -> Result<i64,text>\n', 'exact WebView ABI'),
+            'profile-result': (imported+'@intrinsic("webview.v1.mount_profile")\nfn provider(parent:i64,directory:text) -> Result<text,text>\n', 'exact WebView ABI'),
             'browser-handle': (imported+'@intrinsic("webview.v1.browser")\nfn provider(handle:i32,command:i64) -> Result<text,text>\n', 'exact WebView ABI'),
             'browser-command': (imported+'@intrinsic("webview.v1.browser")\nfn provider(handle:i64,command:i32) -> Result<text,text>\n', 'exact WebView ABI'),
             'browser-result': (imported+'@intrinsic("webview.v1.browser")\nfn provider(handle:i64,command:i64) -> Result<i64,text>\n', 'exact WebView ABI'),
@@ -73,6 +81,7 @@ fn provider(handle:i64) -> Result<i64,text>
             ('arity', imported+'@intrinsic("webview.v1.configure")\nfn provider() -> Result<i64,text>\n', 'provider()'),
             ('return', '@intrinsic("webview.v1.poll")\nfn provider(handle:i64) -> i64\n', 'provider(0)'),
             ('browser', imported+'@intrinsic("webview.v1.browser")\nfn provider(handle:i64,command:i32) -> Result<text,text>\n', 'provider(0,1)'),
+            ('profile', imported+'@intrinsic("webview.v1.mount_profile")\nfn provider(parent:i64,directory:i64) -> Result<i64,text>\n', 'provider(0,1)'),
         ):
             source, output = work/('unchecked-'+name+'.ny'), work/('unchecked-'+name+'.nil')
             source.write_text(declaration+'fn main() -> i32\n let value = '+expression+'\n return 0\nend fn\n', newline='\n')
@@ -90,15 +99,28 @@ fn provider(handle:i64) -> Result<i64,text>
                     assert 'WebView ABI' in result.stderr
                     assert output.read_bytes() == b'previous artifact'
 
-        source = work/'checked.ny'
+        bridge = imported+'''@intrinsic("webview.v1.configure")
+fn configure(path:text) -> Result<i64,text>
+@intrinsic("webview.v1.mount_profile")
+fn mount_profile(parent:i64,directory:text) -> Result<i64,text>
+'''
         # Exercise the public symbol via an absolute path to the synthetic peer.
         # The VM, native runtime and JIT must agree on string results.
         navigation = ''
         expected = ('checked WebView configuration failure\nchecked WebView mount failure\n'
+                    'checked WebView profile failure\n'
                     'checked WebView event failure\nchecked WebView browser failure\n')
         if sys.platform.startswith('linux'):
             navigation = '''
  let configured = configure("BROWSER_PROVIDER").unwrap()
+ match mount_profile(0,"")
+  Result.Ok(value) -> return 14
+  Result.Error(message) -> println(message)
+ end match
+ match mount_profile(0,"relative/profile")
+  Result.Ok(value) -> return 15
+  Result.Error(message) -> println(message)
+ end match
  let handle = open_view("browser",640,480).unwrap()
  println(browser(handle,1).unwrap())
  println(browser(handle,6).unwrap())
@@ -110,10 +132,9 @@ fn provider(handle:i64) -> Result<i64,text>
   Result.Error(message) -> println("invalid command rejected")
  end match
 '''.replace('"BROWSER_PROVIDER"', json.dumps(str(args.provider.resolve()), ensure_ascii=False))
+            expected += 'webview: profile directory must be absolute UTF-8 without NUL\n' * 2
             expected += '1\n0\nhttps://example.test/\n1https://example.test/\ninvalid command rejected\n'
-        source.write_text(imported+'''@intrinsic("webview.v1.configure")
-fn configure(path:text) -> Result<i64,text>
-@intrinsic("webview.v1.window")
+        checked = bridge+'''@intrinsic("webview.v1.window")
 fn open_view(title:text,width:i64,height:i64) -> Result<i64,text>
 @intrinsic("webview.v1.navigate")
 fn navigate(handle:i64,url:text) -> Result<i64,text>
@@ -132,6 +153,10 @@ fn main() -> i32
   Result.Ok(value) -> return 10
   Result.Error(message) -> println("checked WebView mount failure")
  end match
+ match mount_profile(0,"/tmp/profile")
+  Result.Ok(value) -> return 13
+  Result.Error(message) -> println("checked WebView profile failure")
+ end match
  match event_text(0,"payload_json")
   Result.Ok(value) -> return 9
   Result.Error(message) -> println("checked WebView event failure")
@@ -143,23 +168,97 @@ fn main() -> i32
 ''' + navigation + '''
  return 0
 end fn
-''', newline='\n')
-        for route in ['text', 'binary', 'bundle'] + (['native', 'jit'] if args.llvm == 'ON' else []):
-            output = work/('checked-'+route)
-            flags = (['--native', '--jit'] if route == 'jit' else ['--native'] if route == 'native'
-                     else [] if route == 'bundle' else ['--no-bundle'])
-            if route == 'binary': flags += ['--emit-binary-nil']
-            result = run([*base, *flags, '-o', output, source])
-            if route != 'jit':
-                executable = output.with_suffix('.exe') if os.name == 'nt' and route in ('native', 'bundle') else output
-                command = [interpreter, '--no-ai', output] if route in ('text', 'binary') else [executable]
-                result = run(command)
-            assert result.stdout == expected, (route, result.stdout, result.stderr)
-            assert not result.stderr
-            if args.llvm == 'ON' and route in ('text', 'binary'):
-                obj, ir = work/(route+'.o'), work/(route+'.ll')
-                run([assembler, '-o', obj, '--emit-llvm', ir, output])
-                assert obj.stat().st_size and 'call i32 @nyrt_webview_v1_browser(' in ir.read_text()
+'''
+
+        def execute(command, display):
+            if not display:
+                return run(command)
+            from ui_display_contract import isolated_display, session_command
+            # Each application owns a fresh display, including JIT execution.
+            with isolated_display(args.xvfb) as env:
+                env = {k: v for k, v in env.items() if not k.startswith(('NIL_', 'NY_'))}
+                env['G_DEBUG'] = 'fatal-criticals'
+                # Xvfb has no accelerated DRI device. Keep toolkit diagnostics fatal.
+                env.update(LIBGL_ALWAYS_SOFTWARE='1', EGL_LOG_LEVEL='fatal')
+                return run([*session_command(work), *command], env=env)
+
+        def exercise(name, program, expected_output, *, display=False):
+            source = work/(name+'.ny')
+            source.write_text(program, encoding='utf-8', newline='\n')
+            for route in ['text', 'binary', 'bundle'] + (['native', 'jit'] if args.llvm == 'ON' else []):
+                output = work/(name+'-'+route)
+                flags = (['--native', '--jit'] if route == 'jit' else ['--native'] if route == 'native'
+                         else [] if route == 'bundle' else ['--no-bundle'])
+                if route == 'binary': flags += ['--emit-binary-nil']
+                result = execute([*base, *flags, '-o', output, source], display and route == 'jit')
+                if route != 'jit':
+                    executable = output.with_suffix('.exe') if os.name == 'nt' and route in ('native', 'bundle') else output
+                    command = [interpreter, '--no-ai', output] if route in ('text', 'binary') else [executable]
+                    result = execute(command, display)
+                assert result.stdout == expected_output, (name, route, result.stdout, result.stderr)
+                assert not result.stderr, (name, route, result.stderr)
+                if name == 'checked' and args.llvm == 'ON' and route in ('text', 'binary'):
+                    obj, ir = work/(route+'.o'), work/(route+'.ll')
+                    run([assembler, '-o', obj, '--emit-llvm', ir, output])
+                    listing = ir.read_text()
+                    assert obj.stat().st_size and 'call i32 @nyrt_webview_v1_browser(' in listing
+                    assert 'call i32 @nyrt_webview_v1_mount_profile(' in listing
+
+        exercise('checked', checked, expected)
+        if sys.platform.startswith('linux'):
+            # A legacy provider can still configure. No fallback to an ephemeral mount.
+            legacy = bridge+'''fn main() -> i32
+ let configured = configure("LEGACY_PROVIDER").unwrap()
+ match mount_profile(0,"/tmp/profile")
+  Result.Ok(value) -> return 1
+  Result.Error(message) -> println(message)
+ end match
+ return 0
+end fn
+'''.replace('"LEGACY_PROVIDER"', json.dumps(str(args.legacy_provider.resolve()), ensure_ascii=False))
+            exercise('legacy', legacy, 'webview: this provider does not support GTK4 website profiles\n')
+            if not args.xvfb or not args.xvfb.is_file() or not shutil.which('xauth'):
+                print('Profile display checks need Xvfb and xauth')
+            else:
+                try:
+                    ctypes.CDLL('libgtk-4.so.1')
+                except OSError as error:
+                    print(f'Profile display checks need GTK4: {error}')
+                else:
+                    mounted = bridge+'''@intrinsic("ui.v1.window")
+fn ui_window(title:text,width:i64,height:i64) -> Result<i64,text>
+@intrinsic("ui.v1.widget")
+fn ui_widget(kind:text,parent:i64,label:text) -> Result<i64,text>
+@intrinsic("ui.v1.close")
+fn ui_close(handle:i64) -> Result<i64,text>
+@intrinsic("webview.v1.mount")
+fn mount(parent:i64) -> Result<i64,text>
+@intrinsic("webview.v1.show")
+fn show_view(handle:i64) -> Result<i64,text>
+@intrinsic("webview.v1.close")
+fn close_view(handle:i64) -> Result<i64,text>
+fn main() -> i32
+ let configured = configure("BROWSER_PROVIDER").unwrap()
+ let host = ui_window("profile fixture",480,320).unwrap()
+ let slot = ui_widget("column",host,"").unwrap()
+ match mount_profile(slot,"/tmp/refused")
+  Result.Ok(value) -> return 1
+  Result.Error(message) -> println(message)
+ end match
+ let first = mount_profile(slot,"/tmp/nil profile-π").unwrap()
+ if show_view(first).unwrap() != 1 then return 2 end if
+ if mount(slot).is_ok() then return 3 end if
+ if close_view(first).unwrap() != 1 then return 4 end if
+ let second = mount_profile(slot,"/tmp/nil profile-π").unwrap()
+ if first == second or show_view(first).is_ok() then return 5 end if
+ if ui_close(host).unwrap() != 1 then return 6 end if
+ if show_view(second).is_ok() then return 7 end if
+ println("profile slot reused")
+ return 0
+end fn
+'''.replace('"BROWSER_PROVIDER"', json.dumps(str(args.provider.resolve()), ensure_ascii=False))
+                    exercise('mounted', mounted, 'webview: synthetic profile refused\nprofile slot reused\n', display=True)
+                    print('GTK4 profile mount routes passed')
     print(f'WebView intrinsic ABI: {checks} checks passed')
 
 

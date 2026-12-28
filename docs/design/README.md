@@ -108,6 +108,8 @@ not assigned architecture identifiers.
 | NIL-0208 | [Ship the Hivemind project test in the niltest archive](https://github.com/exec-software/exec-nilf-test/blob/35fb565233ccfe05afd99a5e1d9d1ea823a7e89c/docs/design/NIL-0208-package-hivemind-project-test.md) | Test runner source package |
 | NIL-0209 | [Keep VSIX contents consistent in Djinn source packages](https://github.com/exec-software/exec-nilf-vscode/blob/13c4e7c0be2c3767bcd75f51d4de0cd166ca59fe/docs/design/NIL-0209-vsix-source-packaging.md) | Editor source package and VSIX contents |
 | NIL-0210 | [Verify Djinn archives against the pinned source](NIL-0210-source-archive-coverage.md) | Per-unit packaging and first-run CI |
+| NIL-0227 | [Mount a WebView with an explicit website profile](https://github.com/exec-software/exec-nilf-compiler/blob/d40cdb6e5364637470660c7b61a53b4284950c72/docs/design/NIL-0227-webview-profile-mount.md) | Compiler, VM and native runtime |
+| NIL-0228 | [Select a website profile when mounting a Linux view](NIL-0228-linux-website-profiles.md) | Optional GTK4 provider extension |
 | NIL-0229 | [Preserve the process capture contract on native routes](NIL-0229-native-process-run.md) | Hosted process capture and route tests |
 | NIL-0230 | [Share captured process execution between the VM and LLVM](https://github.com/exec-software/exec-nilf-compiler/blob/b19a3c3a66ba029c2e6879b1cdbd105cc4f5437c/docs/design/NIL-0230-hosted-process-capture.md) | Compiler and runtime |
 
