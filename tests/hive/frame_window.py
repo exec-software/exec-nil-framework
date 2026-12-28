@@ -223,6 +223,61 @@ class Windows(unittest.TestCase):
                                             dict(file="waves.ny", mean=20, total=20)])
         self.assertEqual((files["truncated"], files["groups"], files["unattributed"]), (True, 3, 4))
 
+    def test_inclusive_run_selection(self):
+        history = FrameWindow()
+        for generation, sizes in ((1, [14, 20, 9, 40]), (2, [13, 31, 8, 41])):
+            for run, size in enumerate(sizes, 41):
+                receipt = history.record(frame(run, generation, size=size))
+        whole = receipt(paired=True, sort="instructions")
+        peak = whole["paired"]["groups"]["added"]["hotspots"][0]
+        self.assertEqual((peak["max_run"], peak["max"]), (42, 11))
+        options = dict(frames=1, end_run=peak["max_run"], paired=True, sort="instructions")
+        focused = receipt(**options)
+        for view in (focused, focused["previous"]):
+            self.assertEqual((view["first_run"], view["last_run"], view["frames"]), (42, 42, 1))
+        self.assertEqual(focused["changes"], [dict(file="scene.hvb", function="draw",
+                                                    before=23, after=34, delta=11)])
+        self.assertEqual(focused["paired"]["groups"]["added"]["total"], 11)
+        context = history(frames=3, end_run=43, paired=True, budget_ms=42)
+        self.assertEqual((context["first_run"], context["last_run"], context["missed"]), (41, 43, 1))
+        self.assertEqual(context["paired"]["metrics"]["instructions"]["mean"], 3)
+        self.assertEqual(history(frames=120, end_run=41)["frames"], 1)
+        self.assertEqual(receipt(paired=True, sort="instructions"), whole)
+        history.record(frame(1, 3))
+        self.assertEqual(receipt(**options), focused)
+
+    def test_run_selection_refuses_missing_endpoints(self):
+        history = FrameWindow()
+        for run in range(1, 122):
+            history.record(frame(run))
+        for run in (True, False, 0, -1, 2.0, "2"):
+            with self.assertRaisesRegex(ValueError, "end_run"):
+                history(end_run=run)
+        for run in (1, 122):
+            with self.assertRaisesRegex(ValueError, "generation 1 .*2[.][.]121"):
+                history(end_run=run)
+        history.record(frame(1, 2))
+        history.record(frame(2, 2))
+        for paired in (False, True):
+            with self.assertRaisesRegex(ValueError, "run 1 .*generation 1"):
+                history(end_run=1, paired=paired)
+        self.assertEqual(history(end_run=1, compare=False)["last_run"], 1)
+        with self.assertRaisesRegex(ValueError, "identical run numbers"):
+            history(end_run=2, frames=2, paired=True)
+        self.assertEqual(history(end_run=2, frames=1, paired=True)["previous"]["first_run"], 2)
+        with self.assertRaisesRegex(ValueError, "generation 2"):
+            history(end_run=3)
+
+    def test_run_selection_limits_diagnostics_and_chooses_the_selected_mode(self):
+        history = FrameWindow()
+        history.record(frame(5, timed=False))
+        history.record(dict(frame(6), truncated=True))
+        history.record(frame(7))
+        self.assertEqual(history(end_run=5)["metric"], "instructions")
+        self.assertEqual(history(frames=1, end_run=7)["metric"], "ns")
+        with self.assertRaisesRegex(ValueError, "run 6"):
+            history(frames=1, end_run=6)
+
     def test_reload(self):
         history = FrameWindow()
         history.record(frame(size=9))

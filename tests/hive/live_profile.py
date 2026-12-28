@@ -212,6 +212,12 @@ def normal(sdk):
         assert paired["metrics"]["allocated_bytes"]["min"] == 992
         assert paired["metrics"]["errors"]["higher"] == 2
         assert "elapsed_ns" in paired["metrics"] and "ns" not in paired["metrics"]
+        latest = vm.profile
+        focus = vm.profile_frames(frames=1, end_run=1, sort="allocated", paired=True)
+        assert focus == latest(frames=1, end_run=1, sort="allocated", paired=True)
+        assert focus["last_run"] == focus["previous"]["last_run"] == 1
+        assert focus["paired"]["metrics"]["allocated_bytes"]["max"] == 992
+        assert vm.profile is latest
         assert vm.run == 2 and vm.generation == 2
 
 
