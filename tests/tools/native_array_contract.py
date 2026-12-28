@@ -154,6 +154,20 @@ def main() -> int:
         "text-substr-floating-bound": (
             "PUSH_CONST_STR word\nPUSH_CONST 0.5\nPUSH_CONST 1\nCALL String__substr 3\nPOP",
             "String__substr requires text and two integer bounds"),
+        "text-substring-missing-start": (
+            "PUSH_CONST_STR word\nCALL String__substring 1\nPOP", "expected 2 to 3"),
+        "text-substring-extra-bound": (
+            "PUSH_CONST_STR word\nPUSH_CONST 0\nPUSH_CONST 1\nPUSH_CONST 2\nCALL String__substring 4\nPOP",
+            "expected 2 to 3"),
+        "text-substring-wrong-receiver": (
+            "PUSH_CONST 1\nPUSH_CONST 0\nCALL String__substring 2\nPOP",
+            "String__substring requires text and integer bounds"),
+        "text-substring-floating-start": (
+            "PUSH_CONST_STR word\nPUSH_CONST 0.5\nCALL String__substring 2\nPOP",
+            "String__substring requires text and integer bounds"),
+        "text-substring-text-length": (
+            "PUSH_CONST_STR word\nPUSH_CONST 0\nPUSH_CONST_STR word\nCALL String__substring 3\nPOP",
+            "String__substring requires text and integer bounds"),
         "panic-nontext-message": ("PUSH_CONST 1\nCALL panic 1", "panic requires a typed text message"),
         "panic-wrong-count": ("CALL panic 0", "expected 1"),
         "unrecognized-array-method": (

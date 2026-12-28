@@ -21,7 +21,7 @@ launch and timeout return a checked error.
 
 Share the implementation across the strict VM, bundled executables, JIT,
 direct native compilation and standalone assembly with the hosted runtime.
-Interactive foreground execution remains a separate VM operation.
+For interactive execution, see the [foreground contract](NIL-0232-hosted-desktop.md).
 
 ## Tradeoffs
 

@@ -1,4 +1,4 @@
-# Capture a child process
+# Run a child process
 
 Import `nil.std.system.process` in Ny or Matrix. Use `run` for a deadline
 in milliseconds or `run_wait` to wait indefinitely. The hosted VM and LLVM
@@ -72,6 +72,18 @@ share one deadline. On timeout the host stops the POSIX process group or
 Windows Job and waits for the direct child. A descendant that leaves the
 group or Job is outside that guarantee.
 
-For an interactive program, `run_foreground(program, args)` inherits the
-terminal and returns a checked exit code. That operation remains VM-only.
+## Foreground programs
+
+Use `run_foreground(program, args)` in Ny or Matrix to let a child use
+the caller's terminal or redirected input, output and error streams.
+The VM, bundled programs, LLVM JIT and hosted native executables flush
+pending output before launching the child. They wait without a deadline
+and return `Result<i64, text>`. A nonzero exit is a successful launch.
+On POSIX a signal yields 128 plus the signal number. A launch or wait
+failure returns an error.
+
+The child receives literal arguments. Its output goes directly to the
+inherited streams, so the capture limit does not apply. Use `run` when
+you need to limit how long the child may run.
+
 Freestanding builds have no host process service.

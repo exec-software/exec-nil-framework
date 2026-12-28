@@ -1,0 +1,22 @@
+!!! Pair with process_foreground.ny to verify the public Matrix API.
+book nil.tests.process_foreground
+read everything from nil.std.core
+read arg, arg_count from nil.std.system
+read nil.std.system.process
+
+main returns override integer begin paragraph
+    variable args as array of text is []
+    repeat for index from 1 to (arg_count with nothing)
+        append (arg with index) to args
+    end repeat
+    say "parent"
+    value completed is nil.std.system.process::run_foreground with (arg with 0), args
+    when completed.is_error with nothing then
+        say "error"
+        say completed.unwrap_error with nothing
+    otherwise
+        say "exit"
+        say completed.unwrap with nothing
+    end when
+    give 0
+end paragraph

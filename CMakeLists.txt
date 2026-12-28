@@ -910,6 +910,13 @@ if(BUILD_TESTING)
                 --runtime $<TARGET_FILE:nilruntime> --nilstd "${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src"
                 --llvm "${NIL_ENABLE_LLVM}")
         set_tests_properties(nil.process-capture-routes PROPERTIES LABELS "process;stl;routes;rc" TIMEOUT 240)
+        add_test(NAME nil.process-foreground-routes
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/process_foreground_contract.py"
+                --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
+                --assembler $<TARGET_FILE:nilassembler> --linker $<TARGET_FILE:nillinker>
+                --runtime $<TARGET_FILE:nilruntime> --nilstd "${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src"
+                --llvm "${NIL_ENABLE_LLVM}")
+        set_tests_properties(nil.process-foreground-routes PROPERTIES LABELS "process;stl;routes;rc" TIMEOUT 240)
         if(NIL_ENABLE_LLVM)
             add_test(NAME nil.process-capture-abi
                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/process_capture_abi.py"

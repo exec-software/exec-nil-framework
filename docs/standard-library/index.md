@@ -310,8 +310,8 @@ experimental. Agent messaging remains outside the active system library.
 
 [Process capture](process.md) is available through `nil.std.system.process`
 on the hosted VM and LLVM routes. Ny and Matrix can use `run` with a
-deadline or `run_wait` without one. Interactive `run_foreground` remains
-VM-only.
+deadline or `run_wait` without one. Use `run_foreground` on either route
+when the child needs the caller’s terminal or redirected streams.
 
 TCP stream sockets are active as of `nil.std.net.socket`, and secure random
 values as of `nil.std.security.random`; their contracts are checked by

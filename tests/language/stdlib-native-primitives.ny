@@ -51,6 +51,18 @@ fn main() -> i32
     println(source.substr(6, 9223372036854775807))
     println("é".len())
     println("é!".substr(0, 2))
+    println(source.substring(6))
+    println(source.substring(-7))
+    println(source.substring(-7, 2))
+    println(source.substring(1, 3))
+    println(source.substring(0, -1) == "")
+    println(source.substring(11) == "")
+    println(source.substring(12, 3) == "")
+    println("".substring(0) == "")
+    println(source.substring(6, 9223372036854775807))
+    # Bounds are byte offsets, including a split inside one UTF-8 sequence.
+    println("é!".substring(2))
+    println("é!".substring(0, 1) + "é!".substring(1, 1) == "é")
     let failure: Result<array<u8>, text> = Result.Error("invalid input")
     match failure
         Result.Ok(_) -> return 99

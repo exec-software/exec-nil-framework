@@ -112,6 +112,9 @@ not assigned architecture identifiers.
 | NIL-0228 | [Select a website profile when mounting a Linux view](NIL-0228-linux-website-profiles.md) | Optional GTK4 provider extension |
 | NIL-0229 | [Preserve the process capture contract on native routes](NIL-0229-native-process-run.md) | Hosted process capture and route tests |
 | NIL-0230 | [Share captured process execution between the VM and LLVM](https://github.com/exec-software/exec-nilf-compiler/blob/b19a3c3a66ba029c2e6879b1cdbd105cc4f5437c/docs/design/NIL-0230-hosted-process-capture.md) | Compiler and runtime |
+| NIL-0231 | [Inherit terminal streams for foreground child processes](https://github.com/exec-software/exec-nilf-compiler/blob/3cf87fa7e735389de9bcb3a2ad6dbafcd9b723e9/docs/design/NIL-0231-foreground-child-processes.md) | Compiler and runtime |
+| NIL-0232 | [Combine desktop profiles and foreground process execution](NIL-0232-hosted-desktop.md) | Integrated SDK and route tests |
+| NIL-0233 | [Lower both forms of substring on hosted LLVM](https://github.com/exec-software/exec-nilf-compiler/blob/3cf87fa7e735389de9bcb3a2ad6dbafcd9b723e9/docs/design/NIL-0233-native-substring.md) | Native text operations |
 
 ## Retained Ny feature references
 
