@@ -85,7 +85,6 @@ def check_pins(root, rev, links, only, tracking):
         print(f"{mount}: pinned {pin[:12]}, main {tip[:12]}")
     if differences:
         print("Review component releases before updating the framework inventory and gitlinks.")
-        return 1
     return 0
 
 
@@ -106,7 +105,7 @@ def main():
     if links or "nilf.units.json" in tree:
         if args.manifest != "nilf.units.json":
             ap.error("use the committed nilf.units.json when checking source pins")
-        return check_pins(args.framework, rev, links, args.only, args.tracking)
+        return check_pins(args.framework, rev, links, args.only, not args.pinned)
 
     # Historical monolithic revisions have no committed unit inventory.
     with open(os.path.join(args.framework, args.manifest), encoding="utf-8") as source:

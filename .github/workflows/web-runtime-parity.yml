@@ -3,17 +3,14 @@ name: Web runtime platform checks
 "on":
   pull_request:
     paths:
-      - '.gitmodules'
-      - 'nilf.units.json'
-      - 'scripts/nilf_units.py'
-      - 'nilcompiler'
-      - 'nilstd'
       - 'nilinterpreter'
       - 'nilassembler'
       - 'nillinker'
       - '.github/workflows/web-runtime-parity.yml'
       - 'CMakeLists.txt'
+      - 'nilcompiler'
       - 'nilcompiler/**'
+      - 'nilstd'
       - 'nilstd/**'
       - 'common/webview_*'
       - 'common/content_digest.hpp'
@@ -90,9 +87,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      - name: Initialize pinned NIL components
-        run: |
-          "$NIL_CI_PYTHON" -I -B scripts/nilf_units.py init
+          submodules: recursive
       - name: Record source and host
         timeout-minutes: 2
         run: |

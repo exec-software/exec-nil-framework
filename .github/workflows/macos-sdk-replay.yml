@@ -54,9 +54,8 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
+          submodules: recursive
           fetch-depth: 0
-      - name: Initialize pinned NIL components
-        run: python3 -I -B scripts/nilf_units.py init
       - name: Check replay and debugger controls
         timeout-minutes: 2
         run: |

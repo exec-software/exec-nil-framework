@@ -86,6 +86,10 @@ those same inputs. To package just the compiler source, run
 `./djinn package --project nilcompiler`. The [Djinn guide](docs/djinn.md)
 covers independent releases and the full set of source packages.
 
+Native builds can also start with `git clone --recurse-submodules`. After
+updating the framework, save any work in the components before running
+`git submodule update --init --recursive` to select the new pins.
+
 ## Build the SDK
 
 For the [1.0 source release](docs/release/v1-profile.md), install Pandoc and

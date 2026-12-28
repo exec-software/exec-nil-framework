@@ -31,6 +31,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
+          submodules: ${{ matrix.llvm == 'ON' && 'recursive' || 'false' }}
       - name: Exercise first-run Djinn setup
         if: matrix.llvm == 'OFF'
         env:
@@ -41,9 +42,6 @@ jobs:
           ./djinn setup
           ./djinn inspect --offline
           git diff --exit-code --ignore-submodules=none
-      - name: Initialize pinned NIL components
-        if: matrix.llvm == 'ON'
-        run: python3 -I -B scripts/nilf_units.py init
       - name: Verify component revisions and versions
         run: python3 -I -B scripts/nilf_units.py verify
       - name: Install build and test dependencies
@@ -119,9 +117,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      - name: Initialize pinned NIL components
-        working-directory: .
-        run: python3 -I -B scripts/nilf_units.py init
+          submodules: recursive
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"

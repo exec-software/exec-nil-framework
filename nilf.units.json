@@ -22,7 +22,7 @@
   "nilagent": {
     "repository": "exec-nilf-agent",
     "version": "v1-rc.1",
-    "commit": "c41c78ead57c460d8c616a4bab1be61e2f09e3ff"
+    "commit": "bf896e261a62d6e3660d06ca488c611de45069ff"
   },
   "nilaix": {
     "repository": "exec-nilf-aix",
@@ -47,7 +47,7 @@
   "nildebugger": {
     "repository": "exec-nilf-debugger",
     "version": "v1-rc.1",
-    "commit": "04ef1476ae33ce2380e99b9147bcae172ee5cf42"
+    "commit": "e2b1d44aba27ecbf850220d8615043e08b633147"
   },
   "nilinterpreter": {
     "repository": "exec-nilf-interpreter",
@@ -57,7 +57,7 @@
   "nillinker": {
     "repository": "exec-nilf-linker",
     "version": "v1-rc.1",
-    "commit": "5f9151b36ebd161c22bea75d488ff5600d22b188"
+    "commit": "ecdfe4b4985f41e85e50a85273c6ae59fc05dadd"
   },
   "nillsp": {
     "repository": "exec-nilf-lsp",

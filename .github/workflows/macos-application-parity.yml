@@ -3,33 +3,28 @@ name: macOS application platform checks
 "on":
   pull_request:
     paths:
-      - '.gitmodules'
-      - 'nilf.units.json'
-      - 'scripts/nilf_units.py'
-      - 'nilcompiler'
-      - 'nilruntime-freestanding'
-      - 'nilinterpreter'
-      - 'nilstd'
-      - 'nilbuild'
-      - 'niltest'
-      - 'nildebugger'
-      - 'nillsp'
-      - 'aperture'
-      - 'nillinker'
-      - 'nilassembler'
-      - 'vscode'
       - '.github/workflows/macos-application-parity.yml'
       - 'CMakeLists.txt'
+      - 'nilcompiler'
       - 'nilcompiler/**'
+      - 'nilruntime-freestanding'
       - 'nilruntime-freestanding/**'
+      - 'nilinterpreter'
       - 'nilinterpreter/**'
+      - 'nilstd'
       - 'nilstd/**'
+      - 'nilbuild'
       - 'nilbuild/**'
+      - 'niltest'
       - 'niltest/**'
+      - 'nildebugger'
       - 'nildebugger/**'
+      - 'nillsp'
       - 'nillsp/**'
+      - 'aperture'
       - 'aperture/**'
       - 'common/**'
+      - 'nillinker'
       - 'nillinker/**'
       - 'validation/ny-3d/scripts/debugger_process.py'
       - 'scripts/ci/macos-toolchain-census.py'
@@ -72,6 +67,7 @@ name: macOS application platform checks
       - 'tests/tools/project_build_contract.py'
       - 'tests/tools/tool_discovery_contract.py'
       - 'tests/tools/context_manifest.py'
+      - 'nilassembler'
       - 'nilassembler/tests/nilassembler_cli_tests.py'
       - 'scripts/sdk_freestanding_imports.py'
       - 'scripts/package-sdk.py'
@@ -79,6 +75,7 @@ name: macOS application platform checks
       - 'tests/sdk_freestanding_imports_tests.py'
       - 'tests/sdk_matrix_sources_tests.py'
       - 'tests/freestanding_hook_contract.cpp'
+      - 'vscode'
       - 'vscode/**'
   workflow_dispatch:
 
@@ -120,8 +117,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      - name: Initialize pinned NIL components
-        run: python3 -I -B scripts/nilf_units.py init
+          submodules: recursive
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'

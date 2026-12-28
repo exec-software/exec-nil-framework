@@ -1,4 +1,4 @@
-# NIL-0190: Assemble the pinned framework on first use
+# NIL-0195: Assemble the pinned framework on first use
 
 **Status:** Implemented in the framework launcher and SDK checks.
 
@@ -23,7 +23,12 @@ the toolchain and make offline use explicit.
 
 Keep the SDK builder responsible for qualification. Native builds and
 evidence collection verify the component inputs without fetching them.
-Source jobs initialize their checkouts explicitly. Review checks verify
+Most hosted jobs use the recursive checkout from
+[NIL-0190](NIL-0190-materialize-pinned-source-units.md). The Linux
+LLVM-off job starts with an empty cache and no components so it can
+exercise the same first run as a developer. Use the include-safe pins from
+[NIL-0194](NIL-0194-pin-include-safe-source-units.md) for the linker,
+debugger and agent. Review checks verify
 the published pins, while the daily comparison reports branch movement
 without changing what developers build. Legacy projections remain available
 for historical snapshots.

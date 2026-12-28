@@ -89,7 +89,9 @@ not assigned architecture identifiers.
 | NIL-0187 | [Hivemind Revision 1](NIL-0187-hivemind-revision-1.md) | Implemented in the development SDK. Live profiling requires a POSIX host. |
 | NIL-0188 | [Short-circuit graph conditions and call counts](NIL-0188-graph-conditions-and-call-counts.md) | Implemented in Hivemind, the live VM and `nilprofile` |
 | NIL-0189 | [Counts-only profiling and aggregate exports](NIL-0189-counts-and-profile-summaries.md) | Implemented in the development SDK |
-| NIL-0190 | [Assemble the pinned framework on first use](NIL-0190-first-run.md) | Implemented in the framework launcher and SDK checks |
+| NIL-0190 | [Materialize pinned source units before building](NIL-0190-materialize-pinned-source-units.md) | Framework source checkout and hosted build jobs |
+| NIL-0194 | [Pin include-safe source units](NIL-0194-pin-include-safe-source-units.md) | Framework integration and Djinn validation |
+| NIL-0195 | [Assemble the pinned framework on first use](NIL-0195-first-run.md) | Implemented in the framework launcher and SDK checks |
 
 ## Retained Ny feature references
 

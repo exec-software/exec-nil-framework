@@ -80,15 +80,21 @@ class DriftTests(unittest.TestCase):
 
     def check(self, *args):
         with patch.object(sys, "argv", ["check", "--framework", str(self.framework), *args]), \
-                contextlib.redirect_stdout(io.StringIO()):
-            return drift.main()
+                contextlib.redirect_stdout(io.StringIO()) as report:
+            status = drift.main()
+            self.report = report.getvalue()
+            return status
 
-    def test_independent_release_only_fails_explicit_tracking(self):
+    def test_independent_release_is_reported_without_failing_the_pin(self):
         self.assertEqual(self.check("--tracking"), 0)
         (self.unit / "code").write_text("two")
         git(self.unit, "commit", "-qam", "Next release")
         self.assertEqual(self.check(), 0)
-        self.assertEqual(self.check("--tracking"), 1)
+        self.assertIn("main ", self.report)
+        self.assertEqual(self.check("--pinned"), 0)
+        self.assertNotIn("main ", self.report)
+        self.assertEqual(self.check("--tracking"), 0)
+        self.assertIn("main ", self.report)
         self.assertIn(self.pin, git(self.framework, "ls-files", "--stage", MOUNT))
         self.assertFalse((self.framework / MOUNT / ".git").exists())
 
