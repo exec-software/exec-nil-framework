@@ -361,6 +361,26 @@ to `"1"`, history queries to `"0"` or `"1"`, and a URI query to the address
 the first ASCII digit identifies the event kind and the remainder is its URI.
 The book decodes this as a typed event. See [NIL-0044](../design/NIL-0044-mounted-browser-navigation.md).
 
+### Approved downloads on Linux
+
+The optional `webview.v1.download(handle: i64, command: i64, transfer: i64, path: text)`
+intrinsic returns `Result<text,text>`. It requires a live handle on its
+own UI thread and a provider exporting `nilwebview_provider_v1_download`.
+Older providers continue to work and return a checked error for this call.
+
+| Command | Transfer | Path | Success |
+| --- | --- | --- | --- |
+| 1 – Enable for this view | 0 | Empty | Empty text |
+| 2 – Poll one event | 0 | Empty | Provider JSON text, or empty when drained |
+| 3 – Accept | Positive ID | Host-approved absolute UTF-8 path | Empty text |
+| 4 – Cancel | Positive ID | Empty | Empty text |
+
+Keep pumping the normal WebView event loop. Treat suggested filenames and
+URLs as untrusted page data. Ask the user where to save the file in trusted
+host UI. Only the host may supply the destination. The runtime copies each
+event, leaves the JSON schema to the provider and never opens the file.
+No command changes the default permissions of other views.
+
 ## Events
 
 `poll-event(surface)` returns `Result<Option<Event>,text>`. The public

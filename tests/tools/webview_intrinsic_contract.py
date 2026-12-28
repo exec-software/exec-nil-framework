@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check WebView ABI and browser commands, plus profile mounts on a private display."""
+"""Check the WebView ABI, browser navigation, approved downloads and profile mounts."""
 import argparse
 import ctypes
 import json
@@ -41,6 +41,8 @@ def main():
 
         imported = 'import nil.std.core.result\n'
         entry = 'fn main() -> i32\n return 0\nend fn\n'
+        download = ('@intrinsic("webview.v1.download")\n'
+                    'fn download(handle:i64,command:i64,transfer:i64,path:text) -> Result<text,text>\n')
         invalid = {
             'unknown': ('@intrinsic("webview.v1.unknown")\nfn provider() -> bool\n', 'Unknown WebView intrinsic'),
             'arity': (imported+'@intrinsic("webview.v1.configure")\nfn provider() -> Result<i64,text>\n', 'exact WebView ABI'),
@@ -69,6 +71,17 @@ end enum
 fn provider(handle:i64) -> Result<i64,text>
 ''', 'exact WebView ABI'),
         }
+        for name, original, replacement in (
+            ('arity', ',path:text', ''),
+            ('handle', 'handle:i64', 'handle:i32'),
+            ('command', 'command:i64', 'command:i32'),
+            ('transfer', 'transfer:i64', 'transfer:i32'),
+            ('path', 'path:text', 'path:i64'),
+            ('result', 'Result<text,text>', 'Result<i64,text>'),
+            ('error', 'Result<text,text>', 'Result<text,i64>'),
+        ):
+            malformed = download.replace(original, replacement)
+            invalid['download-' + name] = (imported + malformed, 'exact WebView ABI')
         for name, (declaration, diagnostic) in invalid.items():
             source, output = work/(name+'.ny'), work/(name+'.nil')
             source.write_text(declaration+entry, newline='\n')
@@ -81,6 +94,8 @@ fn provider(handle:i64) -> Result<i64,text>
             ('arity', imported+'@intrinsic("webview.v1.configure")\nfn provider() -> Result<i64,text>\n', 'provider()'),
             ('return', '@intrinsic("webview.v1.poll")\nfn provider(handle:i64) -> i64\n', 'provider(0)'),
             ('browser', imported+'@intrinsic("webview.v1.browser")\nfn provider(handle:i64,command:i32) -> Result<text,text>\n', 'provider(0,1)'),
+            ('download', imported + download.replace('transfer:i64', 'transfer:i32'),
+             'download(0,2,0,"")'),
             ('profile', imported+'@intrinsic("webview.v1.mount_profile")\nfn provider(parent:i64,directory:i64) -> Result<i64,text>\n', 'provider(0,1)'),
         ):
             source, output = work/('unchecked-'+name+'.ny'), work/('unchecked-'+name+'.nil')
@@ -99,17 +114,22 @@ fn provider(handle:i64) -> Result<i64,text>
                     assert 'WebView ABI' in result.stderr
                     assert output.read_bytes() == b'previous artifact'
 
-        bridge = imported+'''@intrinsic("webview.v1.configure")
+        bridge = imported + download + '''@intrinsic("webview.v1.configure")
 fn configure(path:text) -> Result<i64,text>
 @intrinsic("webview.v1.mount_profile")
 fn mount_profile(parent:i64,directory:text) -> Result<i64,text>
+@intrinsic("webview.v1.window")
+fn open_view(title:text,width:i64,height:i64) -> Result<i64,text>
+@intrinsic("webview.v1.show")
+fn show_view(handle:i64) -> Result<i64,text>
 '''
         # Exercise the public symbol via an absolute path to the synthetic peer.
         # The VM, native runtime and JIT must agree on string results.
         navigation = ''
         expected = ('checked WebView configuration failure\nchecked WebView mount failure\n'
                     'checked WebView profile failure\n'
-                    'checked WebView event failure\nchecked WebView browser failure\n')
+                    'checked WebView event failure\nchecked WebView browser failure\n'
+                    'checked WebView download failure\n')
         if sys.platform.startswith('linux'):
             navigation = '''
  let configured = configure("BROWSER_PROVIDER").unwrap()
@@ -131,12 +151,32 @@ fn mount_profile(parent:i64,directory:text) -> Result<i64,text>
   Result.Ok(value) -> return 12
   Result.Error(message) -> println("invalid command rejected")
  end match
+ if download(handle,1,0,"").unwrap() != "" then return 17 end if
+ # An invalid poll must not consume the pending event.
+ match download(handle,2,41,"")
+  Result.Ok(value) -> return 18
+  Result.Error(message) -> println(message)
+ end match
+ let offered = download(handle,2,0,"").unwrap()
+ if download(handle,2,0,"").unwrap() != "" then return 19 end if
+ println(offered)
+ # A refused path leaves the transfer available for explicit approval.
+ match download(handle,3,41,"relative")
+  Result.Ok(value) -> return 20
+  Result.Error(message) -> println(message)
+ end match
+ if download(handle,3,41,"/tmp/nil download-π").unwrap() != "" then return 21 end if
+ if download(handle,4,42,"").unwrap() != "" then return 22 end if
+ println("download commands passed")
 '''.replace('"BROWSER_PROVIDER"', json.dumps(str(args.provider.resolve()), ensure_ascii=False))
             expected += 'webview: profile directory must be absolute UTF-8 without NUL\n' * 2
             expected += '1\n0\nhttps://example.test/\n1https://example.test/\ninvalid command rejected\n'
-        checked = bridge+'''@intrinsic("webview.v1.window")
-fn open_view(title:text,width:i64,height:i64) -> Result<i64,text>
-@intrinsic("webview.v1.navigate")
+            expected += ('webview: download enable and poll require zero transfer and empty path\n'
+                         '{"id":41}\n'
+                         'webview: download acceptance requires a positive transfer and '
+                         'an absolute UTF-8 path without NUL\n'
+                         'download commands passed\n')
+        checked = bridge+'''@intrinsic("webview.v1.navigate")
 fn navigate(handle:i64,url:text) -> Result<i64,text>
 @intrinsic("webview.v1.browser")
 fn browser(handle:i64,command:i64) -> Result<text,text>
@@ -164,6 +204,10 @@ fn main() -> i32
  match browser(0,1)
   Result.Ok(value) -> return 11
   Result.Error(message) -> println("checked WebView browser failure")
+ end match
+ match download(0,1,0,"")
+  Result.Ok(value) -> return 16
+  Result.Error(message) -> println("checked WebView download failure")
  end match
 ''' + navigation + '''
  return 0
@@ -203,6 +247,7 @@ end fn
                     listing = ir.read_text()
                     assert obj.stat().st_size and 'call i32 @nyrt_webview_v1_browser(' in listing
                     assert 'call i32 @nyrt_webview_v1_mount_profile(' in listing
+                    assert 'call i32 @nyrt_webview_v1_download(' in listing
 
         exercise('checked', checked, expected)
         if sys.platform.startswith('linux'):
@@ -213,10 +258,20 @@ end fn
   Result.Ok(value) -> return 1
   Result.Error(message) -> println(message)
  end match
+ let handle = open_view("legacy",640,480).unwrap()
+ match download(handle,1,0,"")
+  Result.Ok(value) -> return 2
+  Result.Error(message) -> println(message)
+ end match
+ if show_view(handle).unwrap() != 1 then return 3 end if
+ println("legacy window usable")
  return 0
 end fn
 '''.replace('"LEGACY_PROVIDER"', json.dumps(str(args.legacy_provider.resolve()), ensure_ascii=False))
-            exercise('legacy', legacy, 'webview: this provider does not support GTK4 website profiles\n')
+            exercise('legacy', legacy,
+                     'webview: this provider does not support GTK4 website profiles\n'
+                     'webview: this provider does not support approved downloads\n'
+                     'legacy window usable\n')
             if not args.xvfb or not args.xvfb.is_file() or not shutil.which('xauth'):
                 print('Profile display checks need Xvfb and xauth')
             else:
@@ -233,8 +288,6 @@ fn ui_widget(kind:text,parent:i64,label:text) -> Result<i64,text>
 fn ui_close(handle:i64) -> Result<i64,text>
 @intrinsic("webview.v1.mount")
 fn mount(parent:i64) -> Result<i64,text>
-@intrinsic("webview.v1.show")
-fn show_view(handle:i64) -> Result<i64,text>
 @intrinsic("webview.v1.close")
 fn close_view(handle:i64) -> Result<i64,text>
 fn main() -> i32

@@ -25,6 +25,8 @@ struct SyntheticWindow {
   std::size_t position = 0;
   std::deque<std::pair<std::int64_t, std::string>> pending;
   std::string reported_uri;
+  bool downloads_enabled = false, download_pending = false;
+  std::string reported_download;
 
   void location_changed() {
     for (auto kind : {NILWV_BROWSER_STARTED, NILWV_BROWSER_COMMITTED, NILWV_BROWSER_FINISHED})
@@ -194,6 +196,43 @@ extern "C" NILWV_EXPORT void NILWV_CALL nilwebview_provider_v1_mount_profile_gtk
     return;
   }
   nilwebview_provider_v1_mount_gtk4(c, box, r);
+}
+
+// No transfer or filesystem access. Window 17 provides one borrowed event
+// and checks the exact destination bytes supplied by the host.
+extern "C" NILWV_EXPORT void NILWV_CALL nilwebview_provider_v1_download(
+    nilwv_context_v1 *c, std::int64_t w, std::int64_t command, std::int64_t transfer,
+    nilwv_text_v1 path, nilwv_result_v1 *r) {
+  ok(r, 0);
+  // Any forwarded invalid request would succeed, failing the caller's test.
+  if (c->control == "download-accept-any") return;
+  if (!c->open || w != 17) { bad(r); return; }
+  if (c->control == "unexpected-number") { ok(r, 7); return; }
+  if (c->control == "unexpected-text") { r->text = {"unexpected", 10}; return; }
+  if (c->control == "bad-utf8") { r->text = {"\xc0\xaf", 2}; return; }
+  if (c->control == "nul-event") { r->text = {"a\0b", 3}; return; }
+
+  c->reported_download.assign("overwritten");
+  if (command == 1 && transfer == 0 && path.size == 0) {
+    c->downloads_enabled = c->download_pending = true;
+    return;
+  }
+  if (c->downloads_enabled) {
+    if (command == 2 && transfer == 0 && path.size == 0) {
+      if (c->download_pending) {
+        c->download_pending = false;
+        c->reported_download = R"({"id":41})";
+        r->text = {c->reported_download.data(), c->reported_download.size()};
+      }
+      return;
+    }
+    constexpr std::string_view expected = "/tmp/nil download-\xcf\x80";
+    if (command == 3 && transfer == 41 && path.data && path.size == expected.size() &&
+        std::string_view(path.data, path.size) == expected) return;
+    if (command == 4 && transfer == 42 && path.size == 0) return;
+  }
+  static constexpr char message[] = "synthetic download refused";
+  *r = {sizeof(*r), NILWV_E_ARGUMENT, 0, {message, sizeof(message) - 1}};
 }
 #endif
 #endif

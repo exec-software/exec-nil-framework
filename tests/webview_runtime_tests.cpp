@@ -15,6 +15,69 @@ void require(bool condition, const char *label) {
   ++checks;
   if (!condition) { std::cerr << "FAIL: " << label << '\n'; std::exit(1); }
 }
+void check_downloads(const char *provider) {
+  ny::webview::Context context;
+  require(!context.download(1, 1, 0, ""), "downloads require a configured provider");
+  require(bool(context.configure(provider)), "configure download provider");
+  const auto window = context.window("downloads", 640, 480);
+  require(bool(window), "create synthetic download view");
+  const auto run = [&](std::int64_t command, std::int64_t transfer, const std::string &path) {
+    return context.download(window.number, command, transfer, path);
+  };
+#ifdef __linux__
+  constexpr std::int64_t enable = 1, poll = 2, accept = 3, cancel = 4;
+  const std::string path = "/tmp/nil download-\xcf\x80";
+  require(bool(context.evaluate_function(window.number, "download-accept-any")),
+          "prepare provider that accepts any forwarded request");
+  bool refused = false;
+  std::thread other([&] { refused = !run(enable, 0, ""); });
+  other.join();
+  require(refused, "downloads refuse foreign-thread access");
+  require(!context.download(0, enable, 0, "") && !context.download(INT64_MAX, enable, 0, ""),
+          "downloads reject unknown windows before dispatch");
+  require(!run(0, 0, "") && !run(5, 0, "") && !run(INT64_MAX, 0, ""),
+          "unknown download command rejected before dispatch");
+  for (auto command : {enable, poll})
+    require(!run(command, 1, "") && !run(command, 0, path), "enable and poll take no arguments");
+  for (auto transfer : {0, -1})
+    require(!run(accept, transfer, path) && !run(cancel, transfer, ""), "positive transfer required");
+  require(!run(cancel, 42, path), "cancellation takes no path");
+  require(!run(accept, 41, "") && !run(accept, 41, "relative") &&
+          !run(accept, 41, std::string("/a\0b", 4)) && !run(accept, 41, "/\xc0\xaf") &&
+          !run(accept, 41, "/" + std::string(NILWV_MAX_TEXT_BYTES, 'a')),
+          "download destination must be bounded absolute UTF-8 without NUL");
+
+  require(bool(context.evaluate_function(window.number, "normal")), "restore ordinary provider checks");
+  const auto denied = run(poll, 0, "");
+  require(!denied && denied.error == "webview: synthetic download refused",
+          "provider refusal preserved without enabling downloads");
+  const auto enabled = run(enable, 0, "");
+  require(enabled && !enabled.number && enabled.text.empty(), "enable returns empty success");
+  const auto event = run(poll, 0, "");
+  const auto drained = run(poll, 0, "");
+  require(event && !event.number && event.text == R"({"id":41})" && drained && drained.text.empty(),
+          "poll copies borrowed event before the next provider call");
+  require(!run(accept, 41, "/other") && !run(cancel, 41, ""), "provider checks destination and transfer");
+  const auto accepted = run(accept, 41, path);
+  const auto cancelled = run(cancel, 42, "");
+  require(accepted && accepted.text.empty() && cancelled && cancelled.text.empty(),
+          "accepted and cancelled downloads return empty success");
+  require(context.close(window.number) && !run(poll, 0, ""), "closed download view refused");
+
+  for (const auto *control : {"unexpected-number", "unexpected-text", "bad-utf8", "nul-event"}) {
+    context.clear();
+    require(bool(context.configure(provider)), "reconfigure download provider");
+    const auto w = context.window("invalid download response", 640, 480);
+    require(w && context.download(w.number, enable, 0, "") && context.evaluate_function(w.number, control),
+            "prepare invalid download reply");
+    const auto command = std::string(control) == "unexpected-text" ? enable : poll;
+    require(!context.download(w.number, command, 0, ""), control);
+    require(!context.show(w.number), "malformed download response latches fault");
+  }
+#else
+  require(!run(1, 0, "") && context.show(window.number), "unsupported downloads leave base provider usable");
+#endif
+}
 }
 int main(int argc, char **argv) {
   if (argc != 4) return 2;
@@ -45,6 +108,8 @@ int main(int argc, char **argv) {
     require(!a.window(std::string("\xc0\xaf",2),640,480), "invalid UTF-8 title rejected");
     auto wa = a.window("first",640,480), wb = b.window("second",640,480);
     require(!a.browser(wa.number, NILWV_BROWSER_ENABLE), "base provider lacks browser entry");
+    require(!a.download(wa.number, 1, 0, "") && a.show(wa.number),
+            "missing download extension leaves the base provider usable");
     require(wa && wb && wa.number != wb.number, "context handles distinct despite repeated native handles");
     require(!a.show(wb.number) && !b.show(wa.number), "cross-context window handles refused");
     bool wrong_thread = false;
@@ -107,6 +172,7 @@ int main(int argc, char **argv) {
     }
   }
   require(nilwebview_fixture_live_contexts() == 0, "destructor cleanup");
+  check_downloads(argv[3]);
   {
     Context browser;
     require(!browser.browser(1, NILWV_BROWSER_ENABLE), "browser needs a configured context");

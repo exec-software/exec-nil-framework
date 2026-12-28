@@ -158,6 +158,7 @@ filenames and deployment requirements.
 | Process structured data | Use [NILData](docs/standard-library/nildata.md), [queries](docs/standard-library/queries.md), [text patterns](docs/standard-library/text-patterns.md) or the [database APIs](docs/standard-library/database.md). |
 | Run a child process | [Capture output or inherit the terminal](docs/standard-library/process.md) in Ny and Matrix on hosted VM and native builds. |
 | Create an interface | Use [desktop widgets](docs/standard-library/ui.md) for forms and controls, [overlapping panels](docs/standard-library/ui.md#overlapping-panels-on-linux) for a Linux workspace, or [the canvas API](docs/standard-library/game.md) for custom drawing and input. |
+| Handle browser downloads | [Approve or cancel a proposed download](docs/standard-library/ui.md#approved-downloads-on-linux) with a compatible Linux WebView provider. |
 | Investigate allocations | [Aperture](https://github.com/exec-software/exec-nilf-aperture/blob/5b9b6a0dd35704ce965ddbc590f594328ad92f00/README.md) records allocation sites, retained storage and peak memory use. |
 
 The [application examples](examples/applications/README.md) include a

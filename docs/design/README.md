@@ -115,6 +115,8 @@ not assigned architecture identifiers.
 | NIL-0231 | [Inherit terminal streams for foreground child processes](https://github.com/exec-software/exec-nilf-compiler/blob/3cf87fa7e735389de9bcb3a2ad6dbafcd9b723e9/docs/design/NIL-0231-foreground-child-processes.md) | Compiler and runtime |
 | NIL-0232 | [Combine desktop profiles and foreground process execution](NIL-0232-hosted-desktop.md) | Integrated SDK and route tests |
 | NIL-0233 | [Lower both forms of substring on hosted LLVM](https://github.com/exec-software/exec-nilf-compiler/blob/3cf87fa7e735389de9bcb3a2ad6dbafcd9b723e9/docs/design/NIL-0233-native-substring.md) | Native text operations |
+| NIL-0238 | [Dispatch explicitly approved WebView downloads](https://github.com/exec-software/exec-nilf-compiler/blob/5250130f139601d94f7b6c44916f018dcb58d028/docs/design/NIL-0238-approved-webview-downloads.md) | Compiler, VM and native runtime |
+| NIL-0239 | [Require explicit host decisions for WebView downloads](NIL-0239-webview-download-approval.md) | Optional Linux provider extension |
 
 ## Retained Ny feature references
 
