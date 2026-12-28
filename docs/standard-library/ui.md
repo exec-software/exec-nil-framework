@@ -148,6 +148,35 @@ one cell. `attach-grid` validates the new rectangle against existing child
 rectangles. When rearranging a grid, choose an order that does not temporarily
 overlap another child.
 
+### Overlapping panels on Linux
+
+Use a free area when the application controls each panel's rectangle. The area
+expands in both directions by default. Windows and macOS return a checked
+error for these operations.
+
+| Matrix operation | Ny spelling | Result |
+| --- | --- | --- |
+| `create-free-area(parent)` | `create_free_area` | `Result<Widget,text>` |
+| `place-widget(area, child, x, y, width, height)` | `place_widget` | `Result<boolean,text>` |
+| `raise-widget(child)` | `raise_widget` | `Result<boolean,text>` |
+
+Create each panel directly under the area. A child stays hidden until placed.
+The origin is the top left of the area. Positions range from −65535 through
+65535 and sizes from 1 through 65535 in logical pixels. The area clips its
+children. A panel clips its contents even if a control requests more space.
+After layout, `widget-width` and `widget-height` report the panel frame's size.
+An invalid placement leaves the previous rectangle and visibility intact.
+
+Later children initially appear above earlier ones. Move or resize with another
+placement. Raise a placed child to draw it on top and receive pointer input at
+overlapping points. Neither operation transfers keyboard focus. To mount a
+WebView, place an empty row or column and use it as the dedicated mount slot.
+Use `focus-widget` on that slot when the application wants to transfer focus.
+Hiding and showing a panel preserves its placement.
+
+See the [Ny example](../../tests/ui/gtk_free_area.ny) and
+[design decision](../design/NIL-0047-hosted-free-area.md).
+
 ### Text areas
 
 A text area wraps long lines and scrolls vertically. `widget-text` and change
@@ -209,11 +238,13 @@ moves the value inside it.
 | `create-menu-check(menu, label, shortcut)` | `Result<Widget,text>`; an item with a check mark, which behaves as a checkbox. |
 
 `create-separator` with a menu as its parent divides its items. A shortcut is
-`Ctrl+`, `Shift+` and `Alt+` in that order, then a letter or digit, `F1` to
-`F12` or `Delete`; a letter or digit needs `Ctrl+` or `Alt+`. An empty shortcut
-means none, and two items of one window cannot share one. Menus have no layout:
-only their text, sensitivity, checked state and shortcut can change. Menus
-cannot contain menus.
+made of optional modifiers `Ctrl+`, `Shift+` and `Alt+` in that order, followed
+by a letter, digit, `Left`, `Right`, `F1` to `F12`, `Delete` or `Escape`.
+Letters, digits and arrows require `Ctrl+` or `Alt+`. An empty shortcut means
+none. Two items in one window cannot share a shortcut. GTK gives the window's
+registered commands priority over the focused control, including a WebView.
+Bind only keys the host should handle. Menus support text, sensitivity,
+checked state and shortcuts. They cannot contain menus.
 
 ### Dialogs
 
@@ -258,6 +289,50 @@ ordinary WebView handle and polls for readiness before showing it. Poll UI
 events for the enclosing window separately. Closing the child makes its
 slot reusable. Destroying a parent retires the mounted view and invalidates
 pending operations and retained browser events.
+
+One execution can hold up to **32 live WebViews** across mounted children and
+standalone windows. Count toolbars, hidden tabs and views awaiting readiness.
+At capacity a new mount returns an error and leaves its slot empty. Close a
+view or destroy its parent before retrying. Hiding a tab keeps its place.
+An older runtime or provider may still enforce the previous limit of 16.
+
+### Keyboard focus in a mounted view
+
+Once the child is ready and shown, use `focus-widget(slot)` on its dedicated
+row or column. In Ny the call is `nil::std::ui::focus_widget(slot)`. Linux
+checks native keyboard focus before it reports success. A hidden or disabled
+child cannot take focus. `widget-focused(slot)` reports focus within the slot.
+
+For a shortcut that selects an address field, first transfer focus to the
+trusted address slot. Only after success should the host focus and select the
+field in that document. Selecting text in the DOM alone can leave keystrokes
+going to the previously focused page. The address view can keep its default
+embedded policy. Browser mode is independent of keyboard focus.
+
+### Browser navigation in a mounted view
+
+For browser applications, also read the external book `nilwebview.browser`.
+After the mounted child reports `Ready`, call `enable-browser` while it is
+idle. This opts in only that child until close. Ordinary applications keep
+their existing host-controlled navigation. The Linux GTK4 extension lets
+WebKit handle HTTP(S) links, form submissions, frames, redirects and history.
+It grants no additional page permissions or new windows.
+
+Keep pumping both the host UI and WebView `poll-event`. Drain
+`poll-browser-event` until it returns `Option.None` for main-view load and
+URI changes. Use `browser-uri` for the current address and `browser-can-back`
+and `browser-can-forward` to update navigation controls. The actions are
+`browser-back`, `browser-forward`, `browser-reload` and `browser-stop`.
+Only the original WebView queue completes operations submitted by the host.
+Do not infer the sender of a page message from the address bar.
+
+The [optional browser extension](../../common/webview_browser_v1.h) uses
+`webview.v1.browser(i64, i64) -> Result<text,text>`. A missing extension or
+unsupported platform returns an error. The runtime maps successful actions
+to `"1"`, history queries to `"0"` or `"1"`, and a URI query to the address
+(which can initially be empty). An empty poll returns empty text. Otherwise
+the first ASCII digit identifies the event kind and the remainder is its URI.
+The book decodes this as a typed event. See [NIL-0044](../design/NIL-0044-mounted-browser-navigation.md).
 
 ## Events
 

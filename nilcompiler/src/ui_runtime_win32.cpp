@@ -545,8 +545,15 @@ struct Context::Impl : std::enable_shared_from_this<Impl> {
   static ACCEL accelerator(const Shortcut &shortcut, WORD command) {
     ACCEL result{};
     result.fVirt = static_cast<BYTE>(FVIRTKEY | (shortcut.control ? FCONTROL : 0) | (shortcut.shift ? FSHIFT : 0) | (shortcut.alt ? FALT : 0));
-    result.key = static_cast<WORD>(shortcut.key == Shortcut::erase ? VK_DELETE
-        : shortcut.key > Shortcut::function ? VK_F1 + shortcut.key - Shortcut::function - 1 : shortcut.key);
+    switch (shortcut.key) {
+      case Shortcut::erase: result.key = VK_DELETE; break;
+      case Shortcut::escape: result.key = VK_ESCAPE; break;
+      case Shortcut::left: result.key = VK_LEFT; break;
+      case Shortcut::right: result.key = VK_RIGHT; break;
+      default:
+        const int number = shortcut.function_number();
+        result.key = static_cast<WORD>(number ? VK_F1 + number - 1 : shortcut.key);
+    }
     result.cmd = command;
     return result;
   }
@@ -1237,6 +1244,7 @@ Result Context::widget(const std::string &kind, std::int64_t parent, const std::
   if (!valid_text(supplied)) return failure(text_error);
   Kind named;
   if (!kind_named(kind, named)) return failure(kind_error);
+  if (named == Kind::free_area) return failure("free area placement is unavailable on Windows");
   const std::string label = named == Kind::text_area || has_items(named) ? normalize_lines(supplied) : supplied;
   if (label.size() > max_event_text_bytes - impl_->text_bytes) return failure("stored text limit exceeded (16 MiB per context)");
   if (auto result = check_content(named, label); !result) return result;
@@ -1378,6 +1386,12 @@ Result Context::widget(const std::string &kind, std::int64_t parent, const std::
   }
   return success(handle);
 }
+
+Result Context::place_widget(std::int64_t, std::int64_t, std::int64_t, std::int64_t,
+                             std::int64_t, std::int64_t) {
+  return failure("free area placement is unavailable on Windows");
+}
+Result Context::raise_widget(std::int64_t) { return failure("free area placement is unavailable on Windows"); }
 
 Result Context::grid_attach(std::int64_t grid, std::int64_t child, std::int64_t column,
                             std::int64_t row, std::int64_t column_span, std::int64_t row_span) {

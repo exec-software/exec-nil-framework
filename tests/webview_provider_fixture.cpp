@@ -1,14 +1,48 @@
 /* Synthetic ABI peer, never a browser provider. SPDX-License-Identifier: MIT */
 #define NILWEBVIEW_PROVIDER_BUILD
 #include "../common/webview_provider_v1.h"
+#include "../common/webview_browser_v1.h"
+#if defined(__linux__) && defined(NILWV_FIXTURE_BROWSER)
+#include <dlfcn.h>
+#include <map>
+#include "../common/webview_gtk4_v1.h"
+#endif
 #include <atomic>
 #include <cstdint>
+#include <deque>
 #include <string>
+#include <utility>
+#include <vector>
 
-struct nilwv_context_v1 {
+struct SyntheticWindow {
   bool open = false, event = false;
   std::int64_t kind = NILWV_EVENT_READY, operation = 0;
   std::string payload, detail, control;
+#ifdef NILWV_FIXTURE_BROWSER
+  bool enabled = false;
+  std::vector<std::string> history;
+  std::size_t position = 0;
+  std::deque<std::pair<std::int64_t, std::string>> pending;
+  std::string reported_uri;
+
+  void location_changed() {
+    for (auto kind : {NILWV_BROWSER_STARTED, NILWV_BROWSER_COMMITTED, NILWV_BROWSER_FINISHED})
+      pending.emplace_back(kind, history.at(position));
+  }
+#endif
+};
+struct nilwv_context_v1 : SyntheticWindow {
+#if defined(__linux__) && defined(NILWV_FIXTURE_BROWSER)
+  // Mounted GTK entries and the standalone synthetic window (17) share
+  // a context. Leave capacity enforcement to the runtime under test.
+  std::map<std::int64_t, void *> children;
+  std::int64_t next_child = 18;
+  void (*visible)(void *, int) = nullptr;
+  void (*unparent)(void *) = nullptr;
+  ~nilwv_context_v1() {
+    for (const auto &child : children) unparent(child.second);
+  }
+#endif
 };
 namespace {
 std::atomic<std::int64_t> contexts{0}, releases{0};
@@ -19,12 +53,31 @@ void create(nilwv_context_v1 **c, nilwv_result_v1 *r) { *c = new nilwv_context_v
 void destroy(nilwv_context_v1 *c) { delete c; --contexts; }
 void window(nilwv_context_v1 *c, nilwv_text_v1, std::int64_t, std::int64_t, nilwv_result_v1 *r) {
   if (c->open) { bad(r); return; }
+  static_cast<SyntheticWindow &>(*c) = {};
   c->open = c->event = true; c->kind = NILWV_EVENT_READY; ok(r, 17);
 }
-void show(nilwv_context_v1 *c, std::int64_t w, nilwv_result_v1 *r) { if (c->open && w == 17) ok(r); else bad(r); }
-void navigate(nilwv_context_v1 *c, std::int64_t w, nilwv_text_v1, nilwv_result_v1 *r) {
+void show(nilwv_context_v1 *c, std::int64_t w, nilwv_result_v1 *r) {
+#if defined(__linux__) && defined(NILWV_FIXTURE_BROWSER)
+  const auto child = c->children.find(w);
+  if (child != c->children.end()) { c->visible(child->second, 1); ok(r); return; }
+#endif
+  if (!c->open || w != 17) { bad(r); return; }
+  ok(r);
+}
+void navigate(nilwv_context_v1 *c, std::int64_t w, nilwv_text_v1 url, nilwv_result_v1 *r) {
   if (!c->open || w != 17) { bad(r); return; }
   c->event = true; c->kind = NILWV_EVENT_NAVIGATION_COMPLETED; c->operation = 31; c->payload = "\"about:blank\""; ok(r, 31);
+#ifdef NILWV_FIXTURE_BROWSER
+  if (c->enabled) {
+    if (!c->history.empty()) c->history.resize(c->position + 1);
+    c->history.emplace_back(url.data, url.size);
+    c->position = c->history.size() - 1;
+    c->location_changed();
+    c->payload = "\"" + c->history.back() + "\"";
+  }
+#else
+  (void)url;
+#endif
 }
 void script(nilwv_context_v1 *c, std::int64_t w, nilwv_text_v1 body, nilwv_result_v1 *r) {
   if (!c->open || w != 17) { bad(r); return; }
@@ -70,7 +123,16 @@ void release(nilwv_context_v1 *c, std::int64_t e, nilwv_result_v1 *r) {
   c->event = false; c->payload.assign("released storage"); c->detail.assign("released storage"); ++releases; ok(r);
 }
 void close(nilwv_context_v1 *c, std::int64_t w, nilwv_result_v1 *r) {
-  if (!c->open || w != 17) { bad(r); return; } c->open = c->event = false; ok(r);
+#if defined(__linux__) && defined(NILWV_FIXTURE_BROWSER)
+  const auto child = c->children.find(w);
+  if (child != c->children.end()) {
+    c->unparent(child->second);
+    c->children.erase(child);
+    ok(r); return;
+  }
+#endif
+  if (!c->open || w != 17) { bad(r); return; }
+  c->open = c->event = false; ok(r);
 }
 const nilwv_api_v1 api{
 #ifdef NILWV_FIXTURE_BAD_ABI
@@ -87,3 +149,76 @@ nilwebview_provider_v1_get_api(std::uint32_t version, std::uint32_t size) {
 }
 extern "C" NILWV_EXPORT std::int64_t nilwebview_fixture_live_contexts() { return contexts; }
 extern "C" NILWV_EXPORT std::int64_t nilwebview_fixture_releases() { return releases; }
+
+#ifdef NILWV_FIXTURE_BROWSER
+#if defined(__linux__)
+extern "C" NILWV_EXPORT void NILWV_CALL nilwebview_provider_v1_mount_gtk4(
+    nilwv_context_v1 *c, void *box, nilwv_result_v1 *r) {
+  static void *gtk = dlopen("libgtk-4.so.1", RTLD_NOLOAD | RTLD_NOW | RTLD_LOCAL);
+  if (!gtk || !box) { bad(r); return; }
+  auto entry = reinterpret_cast<void *(*)()>(dlsym(gtk, "gtk_entry_new"));
+  auto append = reinterpret_cast<void (*)(void *, void *)>(dlsym(gtk, "gtk_box_append"));
+  c->visible = reinterpret_cast<decltype(c->visible)>(dlsym(gtk, "gtk_widget_set_visible"));
+  c->unparent = reinterpret_cast<decltype(c->unparent)>(dlsym(gtk, "gtk_widget_unparent"));
+  if (!entry || !append || !c->visible || !c->unparent) { bad(r); return; }
+  const auto handle = c->next_child++;
+  auto *child = entry();
+  c->children.emplace(handle, child);
+  c->visible(child, 0);
+  append(box, child);
+  ok(r, handle);
+}
+#endif
+// Synthetic window 17 stands in for a mounted view without requiring GTK.
+extern "C" NILWV_EXPORT void NILWV_CALL nilwebview_provider_v1_browser(
+    nilwv_context_v1 *c, std::int64_t w, std::int64_t command, nilwv_result_v1 *r) {
+  if (!c->open || w != 17 || (!c->enabled && command != NILWV_BROWSER_ENABLE)) {
+    bad(r); return;
+  }
+  ok(r);
+  const auto text = [&](std::int64_t number, const std::string &uri) {
+    c->reported_uri = uri;
+    r->number = number;
+    r->text = {c->reported_uri.data(), c->reported_uri.size()};
+  };
+  // evaluate_function selects individual malformed replies for contract tests.
+  if (c->control == "unexpected-text") { text(1, "unexpected"); return; }
+  if (c->control == "unexpected-number") { ok(r, 7); return; }
+  if (c->control == "empty-event") { ok(r, NILWV_BROWSER_STARTED); return; }
+  if (c->control == "unknown-event") { text(7, "https://example.test"); return; }
+  if (c->control == "stray-uri") { text(0, "https://example.test"); return; }
+  if (c->control == "bad-utf8") { text(0, "\xc0\xaf"); return; }
+  if (c->control == "nul-uri") { text(0, std::string("a\0b", 3)); return; }
+  if (c->control == "oversize") { r->text = {"x", NILWV_MAX_TEXT_BYTES + 1}; return; }
+  if (c->control == "null-data") { r->text = {nullptr, 2}; return; }
+  switch (command) {
+  case NILWV_BROWSER_ENABLE:
+    c->enabled = true; break;
+  case NILWV_BROWSER_BACK:
+    if (!c->position) { bad(r); return; }
+    --c->position; c->location_changed(); break;
+  case NILWV_BROWSER_FORWARD:
+    if (c->position + 1 >= c->history.size()) { bad(r); return; }
+    ++c->position; c->location_changed(); break;
+  case NILWV_BROWSER_RELOAD:
+    if (c->history.empty()) { bad(r); return; }
+    c->location_changed(); break;
+  case NILWV_BROWSER_STOP:
+    break;
+  case NILWV_BROWSER_CAN_BACK:
+    ok(r, c->position != 0); break;
+  case NILWV_BROWSER_CAN_FORWARD:
+    ok(r, c->position + 1 < c->history.size()); break;
+  case NILWV_BROWSER_POLL:
+    if (c->pending.empty()) { ok(r, 0); break; }
+    text(c->pending.front().first, c->pending.front().second);
+    c->pending.pop_front();
+    break;
+  case NILWV_BROWSER_URI:
+    text(0, c->history.empty() ? "" : c->history.at(c->position)); break;
+  default:
+    // An invalid command must be rejected before entering the provider.
+    ok(r);
+  }
+}
+#endif

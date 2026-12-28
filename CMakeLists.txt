@@ -240,15 +240,18 @@ if(BUILD_TESTING)
     add_library(nil_webview_fixture_good SHARED tests/webview_provider_fixture.cpp)
     add_library(nil_webview_fixture_bad SHARED tests/webview_provider_fixture.cpp)
     target_compile_definitions(nil_webview_fixture_bad PRIVATE NILWV_FIXTURE_BAD_ABI=1)
-    foreach(fixture IN ITEMS nil_webview_fixture_good nil_webview_fixture_bad)
+    add_library(nil_webview_fixture_browser SHARED tests/webview_provider_fixture.cpp)
+    target_compile_definitions(nil_webview_fixture_browser PRIVATE NILWV_FIXTURE_BROWSER=1)
+    foreach(fixture IN ITEMS nil_webview_fixture_good nil_webview_fixture_bad nil_webview_fixture_browser)
         target_compile_features(${fixture} PRIVATE cxx_std_17)
     endforeach()
     add_executable(nil_webview_runtime_tests tests/webview_runtime_tests.cpp)
     target_link_libraries(nil_webview_runtime_tests PRIVATE nilruntime nil_webview_fixture_good Threads::Threads)
     target_include_directories(nil_webview_runtime_tests PRIVATE nilcompiler/src)
-    add_dependencies(nil_webview_runtime_tests nil_webview_fixture_bad)
+    add_dependencies(nil_webview_runtime_tests nil_webview_fixture_bad nil_webview_fixture_browser)
     add_test(NAME nil.webview-runtime COMMAND $<TARGET_FILE:nil_webview_runtime_tests>
-        $<TARGET_FILE:nil_webview_fixture_good> $<TARGET_FILE:nil_webview_fixture_bad>)
+        $<TARGET_FILE:nil_webview_fixture_good> $<TARGET_FILE:nil_webview_fixture_bad>
+        $<TARGET_FILE:nil_webview_fixture_browser>)
     set_tests_properties(nil.webview-runtime PROPERTIES TIMEOUT 20)
 
     add_executable(nil_rooted_file_snapshot_tests tests/rooted_file_snapshot_tests.cpp)
@@ -492,6 +495,12 @@ if(BUILD_TESTING)
         target_link_libraries(nil_ui_runtime_tests PRIVATE nilruntime Threads::Threads)
         target_include_directories(nil_ui_runtime_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/nilcompiler/src")
         target_compile_features(nil_ui_runtime_tests PRIVATE cxx_std_17)
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            add_dependencies(nil_ui_runtime_tests nil_webview_fixture_browser)
+            target_compile_definitions(nil_ui_runtime_tests PRIVATE
+                NIL_UI_MOUNT_FIXTURE="$<TARGET_FILE:nil_webview_fixture_browser>")
+            target_link_libraries(nil_webview_fixture_browser PRIVATE ${CMAKE_DL_LIBS})
+        endif()
         set(NIL_UI_PROVIDER_TEST nil_ui_runtime_tests)
         if(NOT APPLE)
             add_executable(nil_game_runtime_tests tests/game_runtime_tests.cpp)
@@ -983,6 +992,16 @@ if(BUILD_TESTING)
                 --lifecycle-test $<TARGET_FILE:nil_ui_lifecycle_tests>
                 --llvm "${NIL_ENABLE_LLVM}" ${NIL_UI_DISPLAY_CONTROLS_ARGS} ${NIL_UI_DISPLAY_APPKIT_ARGS})
         set_tests_properties(nil.ui-display PROPERTIES LABELS "ui;routes" SKIP_RETURN_CODE 77 TIMEOUT "${NIL_UI_DISPLAY_TIMEOUT}")
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            add_test(NAME nil.ui-free-area
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/ui_free_area_contract.py"
+                    --xvfb "${NIL_UI_XVFB}" --compiler $<TARGET_FILE:nilcompiler>
+                    --interpreter $<TARGET_FILE:nilinterpreter>
+                    --sdk "${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src"
+                    --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/ui/gtk_free_area.ny"
+                    --llvm "${NIL_ENABLE_LLVM}")
+            set_tests_properties(nil.ui-free-area PROPERTIES LABELS "ui;routes" SKIP_RETURN_CODE 77 TIMEOUT 180)
+        endif()
         if(TARGET nil_game_runtime_tests)
             add_test(NAME nil.game-display
                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/game_display_contract.py"
@@ -1023,7 +1042,8 @@ if(BUILD_TESTING)
         add_test(NAME nil.webview-intrinsic-contract
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/webview_intrinsic_contract.py"
                 --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
-                --llvm "${NIL_ENABLE_LLVM}")
+                --provider $<TARGET_FILE:nil_webview_fixture_browser>
+                --assembler $<TARGET_FILE:nilassembler> --llvm "${NIL_ENABLE_LLVM}")
         set_tests_properties(nil.webview-intrinsic-contract PROPERTIES LABELS "webview;routes" TIMEOUT 180)
         add_test(NAME nil.ui-intrinsic-contract
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/ui_intrinsic_contract.py"

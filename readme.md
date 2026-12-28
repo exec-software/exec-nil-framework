@@ -137,7 +137,7 @@ filenames and deployment requirements.
 | Work in VS Code | Set `ny.sdkPath` in the [extension](vscode/README.md) for compiler diagnostics, completion, navigation, tests and debugging. |
 | Test both languages | [niltest](docs/tools/testing.md) discovers tests beside the implementation and runs each in an isolated VM or native process. |
 | Process structured data | Use [NILData](docs/standard-library/nildata.md), [queries](docs/standard-library/queries.md), [text patterns](docs/standard-library/text-patterns.md) or the [database APIs](docs/standard-library/database.md). |
-| Create an interface | Use [desktop widgets](docs/standard-library/ui.md) for forms and controls, or [the canvas API](docs/standard-library/game.md) for custom drawing and input. |
+| Create an interface | Use [desktop widgets](docs/standard-library/ui.md) for forms and controls, [overlapping panels](docs/standard-library/ui.md#overlapping-panels-on-linux) for a Linux workspace, or [the canvas API](docs/standard-library/game.md) for custom drawing and input. |
 | Investigate allocations | [Aperture](aperture/README.md) records allocation sites, retained storage and peak memory use. |
 
 The [application examples](examples/applications/README.md) include a

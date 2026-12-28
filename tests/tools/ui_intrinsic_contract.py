@@ -40,6 +40,9 @@ def main():
             'scalar-width': (imported + '@intrinsic("ui.v1.read_text")\nfn provider(handle: i32) -> Result<text,text>\n', 'exact UI ABI'),
             'capability-result': ('@intrinsic("ui.v1.available")\nfn provider() -> i64\n', 'exact UI ABI'),
             'destroy-result': (imported + '@intrinsic("ui.v1.destroy_widget")\nfn provider(handle: i64) -> Result<bool,text>\n', 'exact UI ABI'),
+            'place-arity': (imported + '@intrinsic("ui.v1.place_widget")\nfn provider(area: i64, child: i64, x: i64, y: i64) -> Result<i64,text>\n', 'exact UI ABI'),
+            'place-width': (imported + '@intrinsic("ui.v1.place_widget")\nfn provider(area: i64, child: i64, x: i64, y: i64, width: i32, height: i64) -> Result<i64,text>\n', 'exact UI ABI'),
+            'raise-result': (imported + '@intrinsic("ui.v1.raise_widget")\nfn provider(child: i64) -> Result<bool,text>\n', 'exact UI ABI'),
             'number-result': (imported + '@intrinsic("ui.v1.poll")\nfn provider(handle: i64) -> Result<bool,text>\n', 'exact UI ABI'),
             'text-result': (imported + '@intrinsic("ui.v1.read_text")\nfn provider(handle: i64) -> Result<i64,text>\n', 'exact UI ABI'),
             'error-payload': (imported + '@intrinsic("ui.v1.poll")\nfn provider(handle: i64) -> Result<i64,i64>\n', 'exact UI ABI'),
@@ -155,6 +158,10 @@ fn provider_available() -> flag
 fn provider_text(handle: i64) -> Result<text,text>
 @intrinsic("ui.v1.destroy_widget")
 fn provider_destroy(handle: i64) -> Result<i64,text>
+@intrinsic("ui.v1.place_widget")
+fn provider_place_widget(area: i64, child: i64, x: i64, y: i64, width: i64, height: i64) -> Result<i64,text>
+@intrinsic("ui.v1.raise_widget")
+fn provider_raise_widget(child: i64) -> Result<i64,text>
 @intrinsic("ui.v1.set_image")
 fn provider_image(handle: i64, path: text) -> Result<i64,text>
 @intrinsic("ui.v1.set_string")
@@ -206,6 +213,16 @@ fn main() -> i32
   Result.Ok(status) -> return 6
   Result.Error(message) -> println("checked open_link failure")
  end match
+ let placed = provider_place_widget(0, 0, 10, 20, 100, 50)
+ match placed
+  Result.Ok(status) -> return 10
+  Result.Error(message) -> println("checked place_widget failure")
+ end match
+ let raised = provider_raise_widget(0)
+ match raised
+  Result.Ok(status) -> return 11
+  Result.Error(message) -> println("checked raise_widget failure")
+ end match
  let destroyed = provider_destroy(0)
  match destroyed
   Result.Ok(status) -> return 8
@@ -230,7 +247,8 @@ end fn
                 result = run(command)
             assert result.stdout == 'checked image failure\n' + ''.join(
                 f'checked {name} failure\n' for name in ('set_string', 'dialog', 'dismiss_dialog', 'set_clipboard',
-                                                         'request_clipboard', 'open_link')) + 'checked destroy failure\nchecked UI failure\n', (route, result.stdout, result.stderr)
+                                                         'request_clipboard', 'open_link', 'place_widget',
+                                                         'raise_widget')) + 'checked destroy failure\nchecked UI failure\n', (route, result.stdout, result.stderr)
     print(f'UI intrinsic ABI: {checks} checks passed')
 
 

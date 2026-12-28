@@ -300,19 +300,20 @@ void input_probe(bool verbose) {
 }
 
 // Enter and Escape in a control reach the window as the commands 1 and 2.
-// Neither may choose a menu item; a shortcut must.
+// They choose a menu item only when explicitly bound.
 void menu_key_contract() {
   ny::ui::Context context;
   const auto number = [&](const ny::ui::Result &result) { require(static_cast<bool>(result), result.error.c_str()); return result.number; };
   const auto window = number(context.window("NIL menu keys", 240, 120));
   const auto menu = number(context.widget("menu", window, "File"));
   const auto first = number(context.widget("menu_item", menu, "First"));
-  number(context.widget("menu_item", menu, "Second"));
+  const auto second = number(context.widget("menu_item", menu, "Second"));
   number(context.set_string(first, "shortcut", "F5"));
   const auto entry = number(context.widget("entry", window, ""));
   number(context.set_number(window, "visible", 1));
   number(context.set_number(entry, "focus", 1));
   const HWND top = FindWindowW(nullptr, L"NIL menu keys");
+  require(top && GetWindowThreadProcessId(top, nullptr) == GetCurrentThreadId(), "menu key fixture owns its window");
   struct Search { HWND edit; } search{nullptr};
   if (top) EnumChildWindows(top, [](HWND candidate, LPARAM raw) -> BOOL {
     wchar_t name[16]{};
@@ -339,6 +340,9 @@ void menu_key_contract() {
   }
   PostMessageW(search.edit, WM_KEYDOWN, VK_F5, 0); PostMessageW(search.edit, WM_KEYUP, VK_F5, 0);
   require(next() == first, "a shortcut chooses its menu item");
+  number(context.set_string(second, "shortcut", "Escape"));
+  PostMessageW(search.edit, WM_KEYDOWN, VK_ESCAPE, 0); PostMessageW(search.edit, WM_KEYUP, VK_ESCAPE, 0);
+  require(next() == second, "explicit Escape binding chooses its menu item");
 }
 
 } // namespace
