@@ -69,3 +69,6 @@ vscode/*.vsix
 # Local Hivemind source history and SQLite companion files
 *.hivejournal
 *.hivejournal-*
+
+# Local Djinn builds and package staging
+/.execute/djinn-void/
