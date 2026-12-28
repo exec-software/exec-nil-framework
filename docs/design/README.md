@@ -114,6 +114,7 @@ not assigned architecture identifiers.
 | NIL-0214 | [Report live frame measurements](https://github.com/exec-software/exec-nilf-interpreter/blob/6483cc958f54cc4113ec03acfa376492b90c4064/docs/design/NIL-0214-live-frame-metrics.md) | Interpreter profiling protocol |
 | NIL-0215 | [Review eager choices and measure live calls](NIL-0215-hivemind-choice-costs.md) | Graph editor, authoring and frame profiling |
 | NIL-0216 | [Trace generated graph operations to their builders](NIL-0216-hivemind-generator-origins.md) | Hivemind SDK, debugger queries and live profiling |
+| NIL-0217 | [Rank measured graph nodes and share repeated literal operands](NIL-0217-hivemind-measured-nodes.md) | Hivemind authoring and live profiling |
 
 ## Retained Ny feature references
 

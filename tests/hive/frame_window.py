@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from hive import FrameWindow, OriginMap
+from hive import FrameWindow, NodeCosts, OriginMap
 from hive.profile import FRAME_SCHEMA, summary
 
 
@@ -42,6 +42,122 @@ def generator_map(digest, node):
     bound.locate.side_effect = lambda name, key: (
         point if name == "draw" and key in (node, node + 1) else None)
     return bound
+
+
+class MeasuredNodes(unittest.TestCase):
+    def setUp(self):
+        self.bound = generator_map("a" * 64, 1)
+        self.maps = {"scene.hvb": self.bound}
+
+    def receipt(self, run=1, *, size=1, timed=False):
+        raw = frame(run, timed=timed, size=size)
+        raw["graph_digests"] = {"scene.hvb": self.bound.digest}
+        for site, op in zip(raw["sites"], ("binary", "branch", "call", "write")):
+            site["op"] = op
+        return raw
+
+    def test_rank_measured_nodes_only(self):
+        history, costs = FrameWindow(origins=self.maps), NodeCosts(origins=self.maps)
+        for run, size in ((2, 1), (3, 3)):
+            raw = self.receipt(run, size=size)
+            raw["sites"][0].update(operator="+", value="private")
+            raw["sites"].reverse()
+            costs.record(history.record(raw))
+            raw["sites"].clear()
+        row, = history(group="origin")["hotspots"]
+        best = dict(id=2, op="branch", total=6, mean=3)
+        other = dict(id=1, op="binary", operator="+", total=4, mean=2)
+        self.assertEqual(costs.at(row, limit=1),
+                         dict(nodes=[best], total=10, remainder=4, truncated=True))
+        self.assertEqual(costs.at(row),
+                         dict(nodes=[best, other], total=10, remainder=0, truncated=False))
+        # Both the line and the frame count must match the measured interval.
+        for bad in (dict(row, total=9), dict(row, mean=10), dict(row, line=24),
+                    dict(row, function="other"), dict(row, file="other.hvb"), {}, None):
+            with self.assertRaises(ValueError):
+                costs.at(bad)
+        for limit in (True, 0, 129):
+            with self.assertRaises(ValueError):
+                costs.at(row, limit=limit)
+
+    def test_metric_ties_and_zero_work(self):
+        raw = self.receipt(timed=True)
+        # One graph operation did not call anything. Never list it in a calls
+        # ranking, even when the generator emitted it before the actual call.
+        raw["sites"][0]["calls"] = 0
+        raw["totals"]["calls"] -= 1
+        history = FrameWindow(origins=self.maps)
+        history.record(raw)
+        for sort, expected in ((None, [(2, 30), (1, 10)]), ("instructions", [(2, 3), (1, 1)]),
+                               ("objects", [(1, 1), (2, 1)]), ("allocated", [(2, 12), (1, 4)]),
+                               ("calls", [(2, 1)])):
+            costs = NodeCosts(origins=self.maps, sort=sort)
+            costs.record(raw)
+            row, = history(group="origin", sort=sort)["hotspots"]
+            nodes = costs.at(row)["nodes"]
+            self.assertEqual([(n["id"], n["total"]) for n in nodes], expected)
+        for sort in ("peak", "live", "instructions/sec", []):
+            with self.assertRaises(ValueError):
+                NodeCosts(origins=self.maps, sort=sort)
+        with self.assertRaises(ValueError):
+            NodeCosts(origins=self.maps, sort="time").record(self.receipt())
+        with self.assertRaises(ValueError):
+            NodeCosts(origins=None)
+
+    def test_rejects_incomplete_or_changed_receipts_atomically(self):
+        second = generator_map("b" * 64, 1)
+        costs = NodeCosts(origins={"scene.hvb": (self.bound, second)})
+        with self.assertRaises(ValueError):
+            costs.at({})
+        costs.record(self.receipt())
+        for change in (lambda r: r.update(pid=28), lambda r: r.update(generation=2),
+                       lambda r: r.update(run=1), lambda r: r.update(run=3),
+                       lambda r: r.update(truncated=True), lambda r: r.update(status="fault"),
+                       lambda r: r.update(unresolved_graphs=["sky.hvb"]),
+                       lambda r: r["sites"][1].update(id=1),
+                       lambda r: r["sites"][1].update(op="call"),
+                       lambda r: r["sites"][0].update(operator="-"),
+                       lambda r: r["sites"][0].update(operator=True),
+                       lambda r: r["sites"][1].pop("op"),
+                       lambda r: r["totals"].update(allocated_objects=0),
+                       lambda r: r.pop("graph_digests"),
+                       lambda r: r["graph_digests"].update({"scene.hvb": second.digest}),
+                       lambda r: r["graph_digests"].update({"scene.hvb": "c" * 64})):
+            bad = self.receipt(2)
+            change(bad)
+            with self.assertRaises(ValueError):
+                costs.record(bad)
+        with self.assertRaises(ValueError):
+            costs.record(self.receipt(2, timed=True))
+        costs.record(self.receipt(2))
+        row = dict(file="scene.hvb", function="draw", path="tools/draw.py",
+                   helper="pixels", line=23, total=8, mean=4)
+        self.assertEqual(costs.at(row)["total"], 8)
+
+    def test_node_storage_limits(self):
+        costs = NodeCosts(origins=self.maps)
+        with patch("hive.frames._MAX_NAMES", 70):
+            with self.assertRaisesRegex(ValueError, "history limit"):
+                costs.record(self.receipt())
+        with patch("hive.frames._MAX_SITES", 6):
+            # Each frame fits individually. Across the batch, all seven
+            # distinct positive-cost IDs cannot fit in this test budget.
+            self.bound.locate.side_effect = lambda f, k: dict(
+                path="tools/draw.py", helper="pixels", line=23)
+            for run in (1, 2):
+                raw = self.receipt(run)
+                raw["sites"][0]["id"] = run * 2 + 1
+                raw["sites"][1]["id"] = run * 2 + 2
+                costs.record(raw)
+            raw = self.receipt(3)
+            raw["sites"][0]["id"] = 7
+            raw["sites"][1]["id"] = 8
+            with self.assertRaisesRegex(ValueError, "history limit"):
+                costs.record(raw)
+        for run in range(3, 121):
+            costs.record(self.receipt(run))
+        with self.assertRaisesRegex(ValueError, "120"):
+            costs.record(self.receipt(121))
 
 
 class Windows(unittest.TestCase):
