@@ -264,6 +264,11 @@ class Windows(unittest.TestCase):
         self.assertEqual(metrics["elapsed_ns"]["min"], -1_000_000)
         self.assertNotIn("ns", metrics)
         self.assertEqual(metrics["calls"]["min_run"], 2)  # Earliest tied run.
+        draw = dict(file="scene.hvb", function="draw")
+        self.assertEqual(paired["groups"]["added"]["hotspots"],
+                         [dict(draw, total=5, runs=1, max=5, max_run=4)])
+        self.assertEqual(paired["groups"]["saved"]["hotspots"],
+                         [dict(draw, total=7, runs=2, max=4, max_run=2)])
         self.assertEqual(metrics.keys(), result["metrics"].keys())
         for field, stats in metrics.items():
             self.assertEqual(stats["mean"], result["mean_delta"][field])
@@ -293,6 +298,49 @@ class Windows(unittest.TestCase):
         history.record(frame(generation=4))
         with self.assertRaisesRegex(ValueError, "previous generation"):
             history(paired=True)
+
+    def test_paired_groups_expose_work_that_cancels(self):
+        history = FrameWindow()
+        for generation in (1, 2):
+            for run in range(2, 6):
+                raw = frame(run, generation, timed=False)
+                # Move six instructions between draw and fill on alternate
+                # ticks. The frame totals and both function means stay flat.
+                if run % 2 == generation - 1:
+                    draw, _, fill = raw["sites"][:3]
+                    draw["instructions"], fill["instructions"] = 4, 10
+                history.record(raw)
+        view = history(paired=True, limit=1)
+        self.assertEqual(view["changes"], [])
+        self.assertEqual(view["paired"]["metrics"]["instructions"]["equal"], 4)
+        self.assertNotIn("paired", history())
+        files = history(group="file", paired=True)["paired"]["groups"]
+        for side, first in (("added", 2), ("saved", 3)):
+            # Both functions tie. Order by identity and keep the first maximum.
+            row = dict(file="scene.hvb", function="draw", total=12, runs=2, max=6, max_run=first)
+            self.assertEqual(view["paired"]["groups"][side],
+                             dict(total=24, remainder=12, groups=2, hotspots=[row]))
+            # Aggregate each file within a run before measuring any movement.
+            self.assertEqual(files[side], dict(total=0, remainder=0, groups=0, hotspots=[]))
+
+    def test_paired_targets_reconcile_missing_and_unattributed_calls(self):
+        history = FrameWindow()
+        for generation in (1, 2):
+            for run in (1, 2):
+                raw = frame(run, generation)
+                if generation == run:
+                    for site in raw["sites"][:generation]:
+                        site["target"] = "paint"
+                history.record(raw)
+        result = history(group="target", paired=True)
+        groups = result["paired"]["groups"]
+        draw = dict(file="scene.hvb", function="draw", target="paint", runs=1)
+        self.assertEqual(groups["added"]["hotspots"], [dict(draw, total=2, max=2, max_run=2)])
+        self.assertEqual(groups["saved"]["hotspots"], [dict(draw, total=1, max=1, max_run=1)])
+        self.assertEqual(groups["unattributed"], dict(added=1, saved=2))
+        net = (groups["added"]["total"] + groups["unattributed"]["added"]
+               - groups["saved"]["total"] - groups["unattributed"]["saved"])
+        self.assertEqual(net, result["frames"] * result["mean_delta"]["calls"])
 
     def test_paired_nearest_rank_and_precision(self):
         history = FrameWindow()
@@ -416,6 +464,12 @@ class Windows(unittest.TestCase):
             raw["graph_digests"] = {"scene.hvb": bound.digest}
             history.record(raw)
         self.assertEqual(history(group="origin")["changed_groups"], 3)
+        lines = history(group="origin", paired=True, sort="allocated")["paired"]["groups"]
+        self.assertEqual([(r["line"], r["total"]) for r in lines["added"]["hotspots"]],
+                         [(50, 40), (51, 12)])
+        self.assertEqual([(r["line"], r["total"]) for r in lines["saved"]["hotspots"]], [(23, 52)])
+        helpers = history(group="helper", paired=True, sort="allocated")["paired"]["groups"]
+        self.assertEqual((helpers["added"]["total"], helpers["saved"]["total"]), (0, 0))
         view = history(group="helper", budget_ms=0.5)
         self.assertEqual(view["hotspots"], [dict(file="scene.hvb", function="draw",
                          path="tools/draw.py", helper="pixels", total=13, mean=13)])
@@ -459,6 +513,8 @@ class Windows(unittest.TestCase):
         result = history(sort="instructions")
         self.assertEqual(result["mean_delta"]["instructions"], 1)
         self.assertEqual(result["changes"][0]["delta"], 1)
+        groups = history(sort="instructions", paired=True)["paired"]["groups"]
+        self.assertEqual(groups["added"]["total"], 1)
 
     def test_invalid(self):
         history = FrameWindow()

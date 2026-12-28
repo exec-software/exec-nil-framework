@@ -124,6 +124,7 @@ not assigned architecture identifiers.
 | NIL-0225 | [Guarded project and standalone builds](https://github.com/exec-software/exec-nilf-build/blob/d8f274bc2f6486a8286fe09cc3091187e85eb774/docs/design/NIL-0225-guarded-project-builds.md) | nilbuild component |
 | NIL-0226 | [Build a consistent Linux desktop SDK](NIL-0226-desktop-sdk.md) | Runtime, source packages and application verification |
 | NIL-0227 | [Group measured operations and short-circuit record validation](NIL-0227-hivemind-operation-costs.md) | Hivemind profiling and checked array writes |
+| NIL-0228 | [Track added and saved work for matching runs](NIL-0228-hivemind-paired-groups.md) | Hivemind profiling across live reloads |
 
 ## Retained Ny feature references
 
