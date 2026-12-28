@@ -6,6 +6,7 @@
 #include "vm.hpp"
 
 #include <cstdint>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -26,6 +27,8 @@
 #include <sys/stat.h>
 #include <unistd.h> // Darwin declares mkdtemp here.
 #endif
+
+extern "C" void nilwebview_fixture_watch_destroy(void (*observer)(void *), void *data);
 
 namespace {
 namespace fs = std::filesystem;
@@ -91,17 +94,19 @@ struct Program {
   std::unordered_map<std::string, ny::Value> constants;
 };
 
-Program fixture(const fs::path &path, bool binary, bool fault) {
+Program fixture(const fs::path &path, const std::string &provider, bool binary, bool fault) {
   ny::nil_module module;
   module.module_name = "durable_vm_lifecycle";
   module.enums = {{token_result, {{"Ok", "i64"}, {"Error", "text"}}},
                   {bool_result, {{"Ok", "bool"}, {"Error", "text"}}}};
-  module.string_constants = {{"lock_path", path.u8string()}};
+  module.string_constants = {{"lock_path", path.u8string()}, {"provider_path", provider}};
   std::vector<ny::nil_instruction> body{
       {"PUSH_CONST_STR", {"lock_path"}}, {"PUSH_CONST", {"0"}}, {"CAST", {"bool"}},
       {"INTEROP_CALL", {"intrinsic", "file.acquire_file_lock", "2", token_result}},
       {"UNWRAP_VARIANT", {"1", token_result, "i64"}},
       {"STORE_GLOBAL", {"opened", "i64"}},
+      {"PUSH_CONST_STR", {"provider_path"}}, {"CALL", {"configure_view", "1"}},
+      {"UNWRAP_VARIANT", {"1", token_result, "i64"}}, {"POP", {}},
       {"LOAD_GLOBAL", {"opened", "i64"}},
       {"INTEROP_CALL", {"intrinsic", "file.file_lock_is_held", "1", bool_result}},
       {"UNWRAP_VARIANT", {"1", bool_result, "bool"}},
@@ -115,6 +120,10 @@ Program fixture(const fs::path &path, bool binary, bool fault) {
   }
   body.push_back({"RET", {}});
   module.functions.push_back(function("main", {}, "i64", std::move(body)));
+  module.functions.push_back(function("configure_view", {"provider:text"}, token_result,
+      {{"STORE_LOCAL", {"provider"}}, {"LOAD_LOCAL", {"provider"}},
+       {"INTEROP_CALL", {"intrinsic", "webview.v1.configure", "1", token_result}},
+       {"RET", {}}}));
   module.functions.push_back(function("release", {"token:i64"}, bool_result,
       {{"STORE_LOCAL", {"token"}}, {"LOAD_LOCAL", {"token"}},
        {"INTEROP_CALL", {"intrinsic", "file.release_file_lock", "1", bool_result}},
@@ -148,6 +157,31 @@ void endpoint(const fs::path &path, bool held, const std::string &phase) {
     require(probe.error.find("lock is busy") != std::string::npos,
             phase + " failed for an unrelated filesystem reason");
 }
+
+// A fresh registry probes the actual lock as the provider returns from
+// destruction. Keep test exceptions on this side of the C ABI.
+class TeardownProbe {
+public:
+  explicit TeardownProbe(const fs::path &path) : path_(path) {
+    nilwebview_fixture_watch_destroy([](void *data) noexcept {
+      auto &self = *static_cast<TeardownProbe *>(data);
+      ++self.calls_;
+      try { endpoint(self.path_, true, "provider destruction"); }
+      catch (...) { self.failure_ = std::current_exception(); }
+    }, this);
+  }
+  ~TeardownProbe() { nilwebview_fixture_watch_destroy(nullptr, nullptr); }
+  void completed(const std::string &phase) {
+    require(calls_ == 1, phase + " must destroy exactly one provider context");
+    if (failure_) std::rethrow_exception(failure_);
+    calls_ = 0;
+    endpoint(path_, false, phase);
+  }
+private:
+  const fs::path &path_;
+  unsigned calls_ = 0;
+  std::exception_ptr failure_;
+};
 
 std::int64_t pause(ny::VM &vm, const Program &program, const fs::path &path) {
   vm.loadProgram(program.code, program.constants);
@@ -183,9 +217,10 @@ void stale(ny::VM &vm, std::int64_t token) {
           "stale token did not report its exact checked failure");
 }
 
-void lifecycle(const fs::path &path, bool binary) {
-  const auto normal = fixture(path, binary, false);
-  const auto faulty = fixture(path, binary, true);
+void lifecycle(const fs::path &path, const std::string &provider, bool binary) {
+  const auto normal = fixture(path, provider, binary, false);
+  const auto faulty = fixture(path, provider, binary, true);
+  TeardownProbe teardown(path);
   ny::VM vm;
   const auto first = pause(vm, normal, path);
   bool checkpoint_rejected = false;
@@ -204,13 +239,13 @@ void lifecycle(const fs::path &path, bool binary) {
     endpoint(path, true, "foreign VM release attempt");
   }
   vm.execute(false);
-  endpoint(path, false, "normal completion");
+  teardown.completed("normal completion");
   stale(vm, first);
 
   const auto second = pause(vm, normal, path);
   require(second > first, "later invocation recycled a completed token");
   vm.resetExecution("main");
-  endpoint(path, false, "debugger reset");
+  teardown.completed("debugger reset");
   // Reset prepares a new main frame. Replacing it before another host call
   // keeps this test within the embedding API's existing frame contract.
   vm.loadProgram(normal.code, normal.constants);
@@ -219,7 +254,7 @@ void lifecycle(const fs::path &path, bool binary) {
   const auto third = pause(vm, normal, path);
   require(third > second, "reset invocation recycled a token");
   vm.loadProgram(normal.code, normal.constants);
-  endpoint(path, false, "program replacement");
+  teardown.completed("program replacement");
   stale(vm, third);
 
   const auto fourth = pause(vm, faulty, path);
@@ -231,7 +266,7 @@ void lifecycle(const fs::path &path, bool binary) {
     failed = std::string(error.what()).find("Division by zero") != std::string::npos;
   }
   require(failed, "fault fixture did not execute its intended runtime error");
-  endpoint(path, false, "failed invocation");
+  teardown.completed("failed invocation");
   vm.loadProgram(normal.code, normal.constants);
   stale(vm, fourth);
 
@@ -241,19 +276,20 @@ void lifecycle(const fs::path &path, bool binary) {
     destroyed_token = pause(*owned, normal, path);
     owned.reset();
   }
-  endpoint(path, false, "paused VM destruction");
+  teardown.completed("paused VM destruction");
   ny::VM replacement;
   replacement.loadProgram(normal.code, normal.constants);
   stale(replacement, destroyed_token);
 }
 } // namespace
 
-int main() {
+int main(int argc, char **argv) {
   try {
 #if defined(__unix__) || defined(__APPLE__) || defined(_WIN32)
+    require(argc == 2, "expected the synthetic WebView provider path");
     fixture_directory owned;
-    lifecycle(owned.lock, false);
-    lifecycle(owned.lock, true);
+    lifecycle(owned.lock, argv[1], false);
+    lifecycle(owned.lock, argv[1], true);
 #endif
     std::cout << "Durable VM lifecycle: " << checks << " checks passed\n";
     return 0;

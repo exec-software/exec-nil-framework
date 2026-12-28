@@ -311,6 +311,12 @@ provider manages its own `data/` and `cache/` inside the directory. Use one
 profile per browser process. The host supplies the path independently of
 page content.
 
+Keep the application's profile lock until the provider is done with its
+storage. When the host finishes or destroys the VM on the UI thread, the
+runtime detaches mounted views and closes the provider before releasing
+any file locks still owned by the invocation. Native context shutdown uses
+the same order. The runtime cannot extend a lock you release explicitly.
+
 An unsupported host, missing provider extension, invalid path or provider
 refusal returns an error. No temporary view is substituted. An unsuccessful
 request leaves an empty slot available. A successful request still requires
