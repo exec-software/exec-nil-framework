@@ -92,6 +92,7 @@ not assigned architecture identifiers.
 | NIL-0190 | [Materialize pinned source units before building](NIL-0190-materialize-pinned-source-units.md) | Framework source checkout and hosted build jobs |
 | NIL-0194 | [Pin include-safe source units](NIL-0194-pin-include-safe-source-units.md) | Framework integration and Djinn validation |
 | NIL-0195 | [Assemble the pinned framework on first use](NIL-0195-first-run.md) | Implemented in the framework launcher and SDK checks |
+| NIL-0196 | [Portable assertion paths in compiled libraries](https://github.com/exec-software/exec-nilf-compiler/blob/f49d55404dca5eee43d2fe2e33f7defddf47640b/docs/design/NIL-0196-library-assertion-paths.md) | Compiler component and SDK packaging |
 | NIL-0197 | [Check the same component list before every framework build](NIL-0197-build-inputs.md) | Shared Djinn mount verification and CMake checkout diagnostics |
 
 ## Retained Ny feature references
