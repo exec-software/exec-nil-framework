@@ -4,6 +4,23 @@ Ny and Matrix are separate frontends over one compiler framework. Changes to
 shared behavior belong in the common semantic/runtime layer where practical;
 changes to surface syntax belong in the corresponding frontend.
 
+## Source units
+
+[Assemble the checkout](docs/getting-started/index.md#assemble-the-source-tree)
+before configuring CMake. Use the [inventory](nilf.units.json) to find
+the repository that owns a mount, for example `exec-nilf-compiler` for
+`nilcompiler/`. Make the source change and its decision record there.
+Once the revision is published, update the submodule commit and matching
+version and commit in the parent inventory in one review. If adding or
+renaming a unit, update `.gitmodules` and `djinn.nilf.nildata` as well.
+
+Keep shared build rules, cross-language tests and the SDK manual here.
+Record decisions that affect how units work together in the framework
+design index. After committing a pin update, run
+`python3 scripts/nilf_units.py verify` and
+`python3 -I scripts/check_unit_drift.py --pinned` before submitting it.
+The older projection and reconciliation scripts describe the pre-split tree.
+
 ## Local workflow
 
 1. Build and run the checks described in [the SDK build instructions](readme.md#build-the-sdk).

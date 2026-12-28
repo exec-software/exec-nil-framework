@@ -40,6 +40,41 @@ compiler rejects any proof clause. A dynamically linked proof-enabled
 compiler needs the Z3 shared library on its host. Proof checking adds
 no solver calls to a compiled program.
 
+## Assemble the source tree
+
+The framework repository pins the compiler, standard library, interpreter
+and other source units as Git submodules. A plain clone leaves their
+directories empty. Use Git to retrieve the versions selected by the parent.
+
+```sh
+git clone --recurse-submodules https://github.com/exec-software/exec-nilf.git
+cd exec-nilf
+python3 scripts/nilf_units.py verify
+```
+
+For an existing checkout, first save any work inside the units. After
+switching the parent revision, run the following from the framework root.
+
+```sh
+git submodule sync --recursive
+git submodule update --init --recursive
+python3 scripts/nilf_units.py verify
+```
+
+The verifier checks the local revisions against the committed inventory,
+submodule links, versions and Djinn manifest. It does not fetch updates.
+A GitHub source archive of the parent alone lacks the mounted sources.
+In a consumer build, check out the desired framework commit first and
+then initialize its submodules. Avoid `--remote` here because it follows
+branch tips independently of the selected framework revision.
+
+With an external [Execute kit](https://github.com/exec-software/exec)
+installed, set `DJINN` to the absolute path of its `.execute/djinn.an`
+launcher. From the assembled framework root, run `"$DJINN" inspect --project .`
+to check the project and `"$DJINN" check --project .` to configure CMake.
+Djinn writes build files under `.execute/djinn-void/`. The SDK packaging
+commands below work directly from the same source tree.
+
 ## Build the SDK
 
 From the repository root, run:
@@ -72,9 +107,8 @@ publication creates its new symlink with mode `0777` even under a restrictive
 caller umask, restoring that umask before activation; it does not change the
 permissions of existing links or SDK directories.
 
-The framework rebrand changes the checkout folder to `exec-nil-framework`,
-with components such as `nilcompiler`, `nilstd`, `ny`, `matrix`, and `vscode`
-directly beneath it; the former `code/` and `ext/` wrapper directories are removed.
+The checkout folder can have any name. Source paths such as
+`nilcompiler/`, `nilstd/` and `vscode/` are unchanged after assembly.
 The generated SDK is at `<checkout>/sdk`, while build files stay in `build`.
 The rebrand also changes
 commands from `nycompiler`/`nyinterpreter`/etc. to `nilcompiler`/`nilinterpreter`/etc.,

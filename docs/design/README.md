@@ -90,6 +90,7 @@ not assigned architecture identifiers.
 | NIL-0188 | [Short-circuit graph conditions and call counts](NIL-0188-graph-conditions-and-call-counts.md) | Implemented in Hivemind, the live VM and `nilprofile` |
 | NIL-0189 | [Counts-only profiling and aggregate exports](NIL-0189-counts-and-profile-summaries.md) | Implemented in the development SDK |
 | NIL-0190 | [Materialize pinned source units before building](NIL-0190-materialize-pinned-source-units.md) | Framework source checkout and hosted build jobs |
+| NIL-0191 | [Check pinned source units](NIL-0191-source-unit-drift.md) | Gitlink, manifest and Djinn consistency with offline regression checks |
 
 ## Retained Ny feature references
 

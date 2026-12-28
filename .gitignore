@@ -4,6 +4,7 @@
 /out/
 /sdk
 /.sdk.store/
+/.execute/djinn-void/
 
 # CMake output (including accidental component-local builds)
 CMakeCache.txt

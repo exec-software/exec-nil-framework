@@ -73,16 +73,21 @@ Ninja, Python 3.12 or later and Pandoc. Install LLVM development packages
 for native builds and Z3 for [compile-time property checks](docs/language-reference/properties.md).
 
 The [setup guide](docs/getting-started/index.md) lists packages, optional
-database providers and build settings. Start with a clean checkout.
+database providers and build settings. The framework pins 21 independently
+versioned [source units](nilf.units.json), including the compiler, interpreter,
+standard library and notebook. Clone them together.
 
 ```sh
 git clone --recurse-submodules https://github.com/exec-software/exec-nilf.git
 cd exec-nilf
+python3 scripts/nilf_units.py verify
 CMAKE_BUILD_PARALLEL_LEVEL=4 CTEST_PARALLEL_LEVEL=4 ./scripts/build-sdk.sh
 ```
 
-In an existing checkout, run `git submodule update --init --recursive` after
-updating the framework revision to fetch its pinned source units.
+If you already cloned the parent, run `git submodule update --init --recursive`
+from its root before verification. Repeat after switching revisions.
+[Working with source units](docs/getting-started/index.md#assemble-the-source-tree)
+covers existing checkouts, Djinn and downstream builds.
 
 The script builds the tools, runs CTest and installs the SDK under `sdk/`.
 That directory contains the executables, matching library sources and

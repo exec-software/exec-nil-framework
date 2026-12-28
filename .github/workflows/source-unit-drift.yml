@@ -1,34 +1,21 @@
-# Copyright (C) 2008 - 2026 Execute Software.  All rights reserved.
+# Copyright (C) 2008 - 2026 Execute Software. All rights reserved.
 # SPDX-License-Identifier: MIT
 
 name: Source unit drift
 
-# A unit's own directory is projected from this tree. If a projected file is
-# edited in the unit instead, the two diverge quietly and the work is found
-# only when somebody next reconciles them. This looks for that, on a change
-# to the inventory or the projection rules and on a daily schedule, so drift
-# surfaces while it is still one commit.
-
+# Check every push and PR. A gitlink changes at the bare mount path, even
+# when neither the inventory nor any file beneath that path has changed.
+# Independent unit releases should alert maintainers on schedule without
+# making an unrelated change to a reproducible framework pin fail.
 "on":
   push:
-    paths:
-      - nilf.units.json
-      - nilf.projection.json
-      - scripts/check_unit_drift.py
-      - scripts/project_units.py
-      - .github/workflows/source-unit-drift.yml
   pull_request:
-    paths:
-      - nilf.units.json
-      - nilf.projection.json
-      - scripts/check_unit_drift.py
-      - scripts/project_units.py
   schedule:
     - cron: "17 6 * * *"
   workflow_dispatch:
     inputs:
       pinned:
-        description: Compare the commit the inventory records instead of each unit's branch
+        description: Verify the recorded commits instead of checking each unit's main branch
         type: boolean
         default: false
 
@@ -41,19 +28,25 @@ concurrency:
 
 jobs:
   drift:
-    name: Projected files match the framework
+    name: Verify framework source units
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
+          persist-credentials: false
           submodules: false
 
-      - name: Compare every unit's projected files with this tree
+      - name: Test mismatched pins and historical projections offline
+        run: python3 -I tests/tools/source_unit_drift.py
+
+      - name: Check the committed inventory and published source units
+        env:
+          CHECK_PINS: ${{ github.event_name == 'push' || github.event_name == 'pull_request' || inputs.pinned }}
         run: |
           set -euo pipefail
-          if [ "${{ inputs.pinned }}" = "true" ]; then
-            python3 -I scripts/check_unit_drift.py --rev HEAD --pinned
+          if [ "$CHECK_PINS" = true ]; then
+            python3 -I scripts/check_unit_drift.py --pinned
           else
-            python3 -I scripts/check_unit_drift.py --rev HEAD
+            python3 -I scripts/check_unit_drift.py
           fi
