@@ -2896,3 +2896,13 @@ from where a reader would look for it. Source, reflection and NIL all accepted
 `ptr<u8>`; only the last lowering step did not. A capability that compiles to
 NIL is not a capability, and this is the second finding in this document to
 turn on that distinction.
+
+### F101 — Importing an existing SQLite file could create it
+
+**Fixed on the tested Linux interpreter.** Matrix and Ny could open
+SQLite for writing, even when the caller only needed a consistent view of
+another application's database. A missing path created an empty file.
+The optional [read-only driver](../../docs/design/NIL-0053-read-only-sqlite.md)
+uses the same handles. The provider test checks missing paths and the
+[language test](../../tests/tools/database_readonly.py) reads a bound
+row, attempts a write and compares the source bytes after each frontend.

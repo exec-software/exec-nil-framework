@@ -46,7 +46,24 @@ SQL casts where PostgreSQL cannot infer a parameter's type.
 ## Providers and deployment
 
 `sqlite` accepts a filesystem path or `:memory:`. It opens read/write, creating a
-missing file. The SQLite URI option is not enabled. `postgresql` accepts libpq
+missing file. The SQLite URI option is not enabled.
+
+For an existing source, check `db_available("sqlite-readonly")`, then use
+`db_open("sqlite-readonly", absolute_path, 1000)`. Supply a canonical
+absolute filename with no symbolic links. A missing file or unsupported
+client returns an error. Never fall back to the writable driver for imports.
+Use a deferred `BEGIN` and `COMMIT` or `ROLLBACK` to read one snapshot across
+queries. Release each result, including transaction results, and close the
+connection on every path.
+
+The optional driver requires SQLite 3.37 or later and support for no-follow
+opens, authorizers, trusted-schema controls and preparation without virtual
+tables. It rejects writes, database attachments, PRAGMAs and virtual tables.
+Use trusted queries with bound values. SQLite may still use temporary
+storage, locks and WAL sidecars. See [NIL-0053](../design/NIL-0053-read-only-sqlite.md)
+for the scope of the guarantee.
+
+`postgresql` accepts libpq
 connection options with one plain numeric IPv4/IPv6 `hostaddr`, or one
 absolute Unix socket `host` on POSIX. IPv6 scope suffixes (`%interface` or
 `%number`), DNS host lookup, multiple hosts, and `service` options are outside this
