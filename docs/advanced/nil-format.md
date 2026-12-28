@@ -8,6 +8,8 @@ for `nillinker`. The optional
 [`--export` mode](freestanding-targets.md#exporting-one-function) accepts
 only a standalone textual executable module. It selects a function by
 name, so the module can omit `main`. The host links that object directly.
+An x86-64 macOS target adds one leading underscore to the external
+Mach-O symbol. The name inside NIL stays the same as for x86-64 ELF.
 
 ## Version boundary
 

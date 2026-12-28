@@ -24,11 +24,12 @@ nilassembler --unmanaged --freestanding --no-red-zone -o program.o program.nil
 | --- | --- |
 | `--freestanding` | By default, emits the program entry as `__ny_entry()` and defines no C `main`. |
 | `--export <name>` | Emits [one callable function](#exporting-one-function) in place of the program entry. Requires `--unmanaged --freestanding --no-red-zone`. |
+| `--target <triple>` | Selects the target. For an x86-64 Mach-O leaf, use [`x86_64-apple-macos11`](#darwin-x86-64). |
 | `--no-red-zone` | Marks every generated definition `noredzone`. |
 | `--code-model <small\|large>` | The code model generated code assumes. The default keeps the target's own, which on x86-64 is `small`. |
 | `--emit-llvm <path>` | Writes the generated LLVM IR, so an attribute that does not survive into an object can still be inspected. |
 
-**Where the object may be linked.** The small model materializes every address
+**Linking x86-64 ELF objects.** The small model materializes every address
 as a 32-bit absolute, so an object linked above 4 GiB fails with truncated
 relocations rather than misbehaving at run time. A consumer whose kernel places
 user code high — above the 512 GiB boundary, for instance, because its own
@@ -47,11 +48,12 @@ consequence of having no libc.
 ## Exporting one function
 
 Use `--export` when the host already owns startup and needs to call a single
-Ny or Matrix function. This mode targets x86-64 ELF. It emits a relocatable
+Ny or Matrix function. This mode supports x86-64 ELF and
+[macOS Mach-O](#darwin-x86-64). It emits a relocatable
 object with one global function and no undefined symbols. The host can
 link it directly without a NIL runtime archive.
 
-Save the following as `reply.ny`.
+Save the following as `reply.ny`. The first example runs on x86-64 Linux.
 
 ```ny
 module reply
@@ -112,6 +114,31 @@ Use a standalone textual executable module. It needs no `main`. Binary
 NIL, `--emit-library` output, dependencies, globals and `--embed-context`
 are unsupported. If you request `--emit-llvm`, give the IR, input and
 object distinct paths.
+
+### Darwin x86-64
+
+Use the same `reply.nil` from the Linux example. Select a Darwin target
+when assembling it. The command below can run on Linux with an
+LLVM-enabled assembler and the LLVM command-line tools.
+
+```sh
+nilassembler --unmanaged --freestanding --no-red-zone --code-model large \
+    --target x86_64-apple-macos11 --export reply__result -o reply.macho.o reply.nil
+llvm-nm -g --defined-only reply.macho.o
+llvm-nm -u reply.macho.o
+llvm-readobj --file-header --relocations reply.macho.o
+```
+
+The object should be a relocatable x86-64 Mach-O with one global
+definition, `_reply__result`, no undefined symbols and no relocations
+for this example. Use `reply__result` in both the C declaration and
+`--export`. LLVM adds the leading underscore for Mach-O. An assembly
+caller references `_reply__result` directly.
+
+`x86_64-apple-darwin` also selects this format. Link with a matching
+Mach-O linker and a host that provides startup. The exported leaf has
+no unwind metadata. See [NIL-0237](../design/NIL-0237-darwin-freestanding-export.md)
+for the validation rules and limits.
 
 ## Entry
 

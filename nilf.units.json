@@ -31,8 +31,8 @@
   },
   "nilassembler": {
     "repository": "exec-nilf-assembler",
-    "version": "v1-rc.2",
-    "commit": "deb3527d36ca52a715a7e81821423d6829b0754b"
+    "version": "v1-rc.3",
+    "commit": "6dfea2fa5fc2032f5be3e98876b144f5a81f954f"
   },
   "nilbuild": {
     "repository": "exec-nilf-build",
@@ -41,8 +41,8 @@
   },
   "nilcompiler": {
     "repository": "exec-nilf-compiler",
-    "version": "v1-rc.2",
-    "commit": "9c6b51c97c359ef328503df0c89cf4e51ab757e9"
+    "version": "v1-rc.3",
+    "commit": "f4c2d2dc1d33be32481dea9dc40e2667c8189a08"
   },
   "nildebugger": {
     "repository": "exec-nilf-debugger",

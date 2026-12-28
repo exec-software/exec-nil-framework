@@ -52,7 +52,7 @@ explicitly when their omitted metadata is required.
 object forms a host can link without libc. By default,
 `nilassembler --freestanding` emits `__ny_entry()`. The
 `nilruntime_freestanding` archive supplies the program hooks and allocates
-from a region the host installs. An x86-64 ELF host can also
+from a region the host installs. For x86-64 ELF or macOS Mach-O, a host can
 [export one function](freestanding-targets.md#exporting-one-function)
 without any runtime imports. Freestanding targets remain outside release
 qualification.

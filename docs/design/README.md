@@ -109,6 +109,7 @@ not assigned architecture identifiers.
 | NIL-0209 | [Keep VSIX contents consistent in Djinn source packages](https://github.com/exec-software/exec-nilf-vscode/blob/13c4e7c0be2c3767bcd75f51d4de0cd166ca59fe/docs/design/NIL-0209-vsix-source-packaging.md) | Editor source package and VSIX contents |
 | NIL-0210 | [Verify Djinn archives against the pinned source](NIL-0210-source-archive-coverage.md) | Per-unit packaging and first-run CI |
 | NIL-0236 | [Export one freestanding function](NIL-0236-freestanding-export.md) | LLVM assembler and x86-64 ELF calling convention |
+| NIL-0237 | [Export a freestanding function for Darwin x86-64](NIL-0237-darwin-freestanding-export.md) | LLVM assembler and x86-64 Mach-O external names |
 
 ## Retained Ny feature references
 

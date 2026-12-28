@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
-"""Link two independently selected NIL functions without an entry or runtime."""
+"""Run freestanding ELF leaves and inspect their Darwin Mach-O counterparts."""
 
 from __future__ import annotations
 
 import argparse
 from pathlib import Path
 import platform
+import struct
 import subprocess
 import sys
 import tempfile
 
-from native_symbol_surface import definitions_without_noredzone, undefined_symbols
+from native_symbol_surface import definitions_without_noredzone, object_profile, undefined_symbols
 
 
 NY = """module reply
@@ -92,8 +93,46 @@ def run(*command, error=None):
     if error is None:
         if process.returncode != 0:
             raise AssertionError((command, process.returncode, process.stdout, process.stderr))
-    elif process.returncode <= 0 or error not in process.stderr:
-        raise AssertionError((command, error, process.returncode, process.stderr))
+    else:
+        expected = (error,) if isinstance(error, str) else error
+        if process.returncode <= 0 or not any(item in process.stderr for item in expected):
+            raise AssertionError((command, error, process.returncode, process.stderr))
+
+
+def check_darwin(obj: Path, name: str) -> None:
+    """These three leaves need just __text and a single defined C symbol."""
+    if object_profile(obj) != ("Mach-O", "x86_64"):
+        raise AssertionError(f"wrong Darwin object profile: {obj}")
+    data = obj.read_bytes()
+    count, size = struct.unpack_from("<II", data, 16)
+    cursor = 32
+    sections, symbols = [], []
+    for _ in range(count):
+        command, length = struct.unpack_from("<II", data, cursor)
+        if length < 8 or cursor + length > 32 + size:
+            raise AssertionError("invalid Mach-O load command")
+        if command == 0x19:  # LC_SEGMENT_64, one section_64
+            if length != 72 + 80 or struct.unpack_from("<I", data, cursor + 64)[0] != 1:
+                raise AssertionError("unexpected sections in Darwin leaf")
+            section = cursor + 72
+            sect, seg, address, extent, offset, _, _, relocs = struct.unpack_from(
+                "<16s16sQQIIII", data, section)
+            if not extent or offset + extent > len(data):
+                raise AssertionError("missing Darwin leaf code")
+            sections.append((seg.rstrip(b"\0"), sect.rstrip(b"\0"), address, relocs))
+        elif command == 2:  # LC_SYMTAB, one nlist_64
+            start, entries, strings, span = struct.unpack_from("<IIII", data, cursor + 8)
+            if length != 24 or entries != 1 or strings + span > len(data):
+                raise AssertionError("unexpected Darwin leaf symbols")
+            index, flags, section, _, value = struct.unpack_from("<IBBHQ", data, start)
+            table = data[strings:strings + span]
+            symbols.append((table[index:table.index(b"\0", index)], flags, section, value))
+        cursor += length
+    if cursor != 32 + size or sections != [(b"__TEXT", b"__text", 0, 0)]:
+        raise AssertionError((obj, sections))
+    # N_SECT | N_EXT in section 1. No imports or alternate global spellings.
+    if symbols != [(("_" + name).encode("ascii"), 0x0F, 1, 0)]:
+        raise AssertionError((obj, symbols))
 
 
 def main() -> int:
@@ -138,6 +177,19 @@ def main() -> int:
                 raise AssertionError(f"non-deterministic object for {name}")
             objects.append(obj)
 
+            for target in ("x86_64-apple-macos11", "x86_64-apple-darwin"):
+                macho = root / f"{name}.{target}.o"
+                darwin = [*assemble, "--target", target]
+                run(*darwin, "--emit-llvm", ir, "-o", macho, module)
+                check_darwin(macho, name)
+                text = ir.read_text()
+                if (definitions_without_noredzone(ir) or f"define i64 @{name}(" not in text
+                        or "nounwind" not in text or "call " in text):
+                    raise AssertionError(text)
+                run(*darwin, "-o", repeat, module)
+                if macho.read_bytes() != repeat.read_bytes():
+                    raise AssertionError(f"non-deterministic Darwin object for {name}")
+
         host = root / "caller.S"
         host.write_text(HOST)
         exe = root / "caller"
@@ -161,7 +213,15 @@ def main() -> int:
         reject("qualified NIL name", *flags, "--export", "result")
         reject("was not found", *flags, "--export", "reply__absent")
         reject("does not support CALL", *flags, "--export", "reply__needs_call")
-        reject("x86_64 ELF", *flags, *export, "--target", "x86_64-apple-macos13")
+        for triple in ("i386-apple-macos10.13", "x86_64-apple-ios15-simulator",
+                       "x86_64-pc-windows-msvc"):
+            reject("x86_64 ELF or macOS Mach-O", *flags, *export, "--target", triple)
+        # An LLVM build without AArch64 rejects this before export selection.
+        reject(("x86_64 ELF or macOS Mach-O", "No available targets"), *flags,
+               *export, "--target", "arm64-apple-macos13")
+        darwin_flags = [*flags, "--target", "x86_64-apple-macos11"]
+        reject("qualified NIL name", *darwin_flags, "--export", "_reply__result")
+        reject("does not support CALL", *darwin_flags, "--export", "reply__needs_call")
         reject("distinct", *flags, *export, "--emit-llvm", nil)
         reject("distinct", *flags, *export, "--emit-llvm", target)
         missing = root / "missing.o"
@@ -179,6 +239,7 @@ def main() -> int:
         invalid = root / "invalid.nil"
         run(*compiler, "-o", invalid, interop)
         reject("interop imports", *flags, *export, module=invalid)
+        reject("interop imports", *darwin_flags, *export, module=invalid)
 
         original = nil.read_text()
         for message, contents in [
@@ -191,8 +252,9 @@ def main() -> int:
         ]:
             invalid.write_text(contents)
             reject(message, *flags, *export, module=invalid)
+            reject(message, *darwin_flags, *export, module=invalid)
 
-    print("PASS: Ny and Matrix freestanding exports, callable above 4 GiB without a runtime")
+    print("PASS: Ny and Matrix freestanding exports, ELF caller above 4 GiB and Darwin Mach-O objects")
     return 0
 
 
