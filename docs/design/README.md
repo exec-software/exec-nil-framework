@@ -115,8 +115,14 @@ not assigned architecture identifiers.
 | NIL-0231 | [Inherit terminal streams for foreground child processes](https://github.com/exec-software/exec-nilf-compiler/blob/3cf87fa7e735389de9bcb3a2ad6dbafcd9b723e9/docs/design/NIL-0231-foreground-child-processes.md) | Compiler and runtime |
 | NIL-0232 | [Combine desktop profiles and foreground process execution](NIL-0232-hosted-desktop.md) | Integrated SDK and route tests |
 | NIL-0233 | [Lower both forms of substring on hosted LLVM](https://github.com/exec-software/exec-nilf-compiler/blob/3cf87fa7e735389de9bcb3a2ad6dbafcd9b723e9/docs/design/NIL-0233-native-substring.md) | Native text operations |
+| NIL-0234 | [Preserve unsigned 64-bit array elements on hosted routes](https://github.com/exec-software/exec-nilf-compiler/blob/fcbd82c9e37f8df9484641520030ea8cd6d4f24f/docs/design/NIL-0234-unsigned-array-storage.md) | Compiler and runtime |
+| NIL-0235 | [Qualify unsigned word collections across the hosted SDK](NIL-0235-unsigned-array-routes.md) | Native ABI and language fixtures |
+| NIL-0236 | [Preserve workspace identity and terminal ownership on native routes](https://github.com/exec-software/exec-nilf-compiler/blob/9a0f84dd8bd632a21ae37655dbbf652992e53594/docs/design/NIL-0236-hosted-workspace-and-terminal.md) | Compiler, VM and hosted runtime |
+| NIL-0237 | [Qualify the workspace and terminal operations used by Djinn](NIL-0237-native-djinn-io.md) | Application and route checks |
 | NIL-0238 | [Dispatch explicitly approved WebView downloads](https://github.com/exec-software/exec-nilf-compiler/blob/5250130f139601d94f7b6c44916f018dcb58d028/docs/design/NIL-0238-approved-webview-downloads.md) | Compiler, VM and native runtime |
 | NIL-0239 | [Require explicit host decisions for WebView downloads](NIL-0239-webview-download-approval.md) | Optional Linux provider extension |
+| NIL-0240 | [Preserve directory entries and conditional saves on native routes](https://github.com/exec-software/exec-nilf-compiler/blob/a7bda770ef3caebe5c77eea42984d9a0bde7bee2/docs/design/NIL-0240-native-workspace-operations.md) | Compiler and hosted runtime |
+| NIL-0241 | [Qualify workspace browsing and saving across hosted routes](NIL-0241-workspace-route-parity.md) | SDK and application checks |
 
 ## Retained Ny feature references
 

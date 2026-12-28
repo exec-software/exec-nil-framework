@@ -1,0 +1,35 @@
+book nil.tests.verified_rooted_snapshot
+
+read everything from nil.std.core
+read nil.std.io.file
+read nil.std.system.std_sys
+
+main returns override integer begin paragraph
+    value root is nil.std.system::arg with 0
+    when (nil.std.system::arg_count with nothing) equals 1 then
+        consider nil.std.io::inspect_rooted_directory with root
+            when Result.Ok holding directory then begin block
+                say directory.path
+                say directory.identity
+            end block
+            when Result.Error holding failure then say failure
+        end consider
+        give 0
+    end when
+
+    value identity is nil.std.system::arg with 1
+    value relative is nil.std.system::arg with 2
+    value parsed is Convert.try-to-i64 with (nil.std.system::arg with 3)
+    value limit is parsed.unwrap with nothing
+    consider nil.std.io::read_verified_rooted_snapshot with root, identity, relative, limit
+        when Result.Ok holding snapshot then begin block
+            say snapshot.modified_ms
+            say snapshot.sha256
+            repeat for each item in snapshot.content
+                say item becomes number
+            end repeat
+        end block
+        when Result.Error holding failure then say failure
+    end consider
+    give 0
+end paragraph

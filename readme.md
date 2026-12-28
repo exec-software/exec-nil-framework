@@ -156,6 +156,7 @@ filenames and deployment requirements.
 | Work in VS Code | Set `ny.sdkPath` in the [extension](https://github.com/exec-software/exec-nilf-vscode/blob/b322b6305b256528ee6f9c81be3e7f7b563e03c1/README.md) for compiler diagnostics, completion, navigation, tests and debugging. |
 | Test both languages | [niltest](docs/tools/testing.md) discovers tests beside the implementation and runs each in an isolated VM or native process. |
 | Process structured data | Use [NILData](docs/standard-library/nildata.md), [queries](docs/standard-library/queries.md), [text patterns](docs/standard-library/text-patterns.md) or the [database APIs](docs/standard-library/database.md). |
+| Build a command-line tool | [Read keys on a terminal](docs/standard-library/terminal.md) or [list, read and conditionally save Linux workspace files](docs/standard-library/rooted-workspace.md) from the VM and hosted native builds. |
 | Run a child process | [Capture output or inherit the terminal](docs/standard-library/process.md) in Ny and Matrix on hosted VM and native builds. |
 | Create an interface | Use [desktop widgets](docs/standard-library/ui.md) for forms and controls, [overlapping panels](docs/standard-library/ui.md#overlapping-panels-on-linux) for a Linux workspace, or [the canvas API](docs/standard-library/game.md) for custom drawing and input. |
 | Handle browser downloads | [Approve or cancel a proposed download](docs/standard-library/ui.md#approved-downloads-on-linux) with a compatible Linux WebView provider. |
@@ -176,6 +177,7 @@ languages.
 | Rule | Ny | Matrix |
 | --- | --- | --- |
 | Use [unsigned scalars](docs/design/NIL-0049-unsigned-scalars.md) for wrapping arithmetic, logical shifts and full-width decimal output. | [Unsigned words](tests/language/unsigned-scalars.ny) | [Unsigned words](tests/language/unsigned-scalars-matrix.matrix) |
+| Keep all 64 bits in [unsigned arrays and vectors](docs/design/NIL-0235-unsigned-array-routes.md), including nested rows. | [Unsigned arrays](tests/language/unsigned-arrays.ny) | [Unsigned arrays](tests/language/unsigned-arrays-matrix.matrix) |
 | [Move an owned audio buffer](docs/advanced/owned-buffers.md#moves-across-branches) on a branch that returns, then use it on the path that continues. | [Downmix](examples/ownership/branches.ny) | [Downmix](examples/ownership/branches.matrix) |
 | [Limit effects](docs/language-reference/effects.md) so a shipping calculation stays free of console output, including in helpers it calls. | [Shipping](examples/effects/shipping.ny) | [Shipping](examples/effects/shipping.matrix) |
 | [Prove a caller meets a function's requirements](docs/language-reference/properties.md#proving-a-caller-meets-a-requirement) before subtracting a packet header. | [Packet length](examples/proofs/calls.ny) | [Packet length](examples/proofs/calls.matrix) |

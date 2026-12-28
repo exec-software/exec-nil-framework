@@ -1,9 +1,17 @@
 # Rooted workspace access
 
-The Linux interpreter supports opening an admitted workspace, listing and
-reading inside it, and replacing a file after comparing its content hash.
-Import `nil.std.io.file` from Matrix or Ny. Existing rooted snapshot behavior
-on other platforms is unchanged.
+Import `nil.std.io.file` from Matrix or Ny. On Linux, the interpreter,
+bundled applications, LLVM JIT and hosted native executables can inspect a
+workspace, list directories, read snapshots and conditionally save edits.
+Pass the returned physical path and identity together on every verified
+operation. An empty or stale identity returns an error. Other platforms
+return an availability error for workspace admission, listing, verified
+reads and conditional replacement.
+
+The [Matrix example](../../tests/matrix/io/rooted-workspace.matrix) uses
+verified calls. The [Ny example](../../tests/tools/rooted_workspace.ny)
+shows the ordinary listing and replacement calls. For a verified read
+in Ny, see [verified_rooted_snapshot.ny](../../tests/tools/verified_rooted_snapshot.ny).
 
 | Operation | Successful result |
 | --- | --- |
@@ -44,7 +52,7 @@ content or namespace check reports `file.replace_rooted_snapshot: content
 changed`. An in-use cooperative lock reports `file.replace_rooted_snapshot:
 destination is busy`.
 
-The interpreter stages content in the target's directory and preserves its
+The shared Linux implementation stages content in the target's directory and preserves its
 ordinary permissions, owner, group, and access ACL. Other extended attributes
 are outside the replacement contract. After staging, it hashes the current
 file through its pinned descriptor, checks that the directory and target names

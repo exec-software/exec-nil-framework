@@ -26,7 +26,10 @@ show-list receives root as text, identity as text, relative as text, limit as nu
     consider nil.std.io::list_verified_rooted_directory with root, identity, relative, limit
         when Result.Ok holding items then begin block
             repeat for each entry in items
-                say entry.name plus tab plus entry.kind plus tab plus (entry.size becomes text)
+                say entry.name
+                say entry.kind
+                say entry.size
+                say entry.modified_ms
             end repeat
             give 0
         end block
@@ -41,7 +44,7 @@ show-snapshot receives root as text, identity as text, relative as text, limit a
     consider nil.std.io::read_verified_rooted_snapshot with root, identity, relative, limit
         when Result.Ok holding snapshot then begin block
             say snapshot.sha256
-            say (the length of snapshot.content) becomes text
+            say the length of snapshot.content
             give 0
         end block
         when Result.Error holding failure then begin block
@@ -73,7 +76,8 @@ main returns number begin paragraph
     when action equals "inspect" then give show-admission with root end when
     value identity is argument with 2
     value relative is argument with 3
-    value limit is (argument with 4) becomes number
+    value parsed is Convert.try-to-i64 with (argument with 4)
+    value limit is parsed.unwrap with nothing
     consider action
         when "list" then give show-list with root, identity, relative, limit
         when "read" then give show-snapshot with root, identity, relative, limit

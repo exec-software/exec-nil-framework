@@ -918,6 +918,11 @@ if(BUILD_TESTING)
                 --llvm "${NIL_ENABLE_LLVM}")
         set_tests_properties(nil.process-foreground-routes PROPERTIES LABELS "process;stl;routes;rc" TIMEOUT 240)
         if(NIL_ENABLE_LLVM)
+            add_test(NAME nil.hosted-io-abi
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/hosted_io_abi.py"
+                    --compiler $<TARGET_FILE:nilcompiler> --assembler $<TARGET_FILE:nilassembler>
+                    --nilstd "${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src")
+            set_tests_properties(nil.hosted-io-abi PROPERTIES LABELS "io;native;abi;rc" TIMEOUT 120)
             add_test(NAME nil.process-capture-abi
                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/process_capture_abi.py"
                     --compiler $<TARGET_FILE:nilcompiler> --assembler $<TARGET_FILE:nilassembler>
@@ -929,8 +934,13 @@ if(BUILD_TESTING)
         # pipe cannot show: a measured window, a key read before Return, and
         # echo actually off.
         if(CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+            add_test(NAME nil.terminal-ownership
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/terminal_ownership.py"
+                    $<TARGET_FILE:nilruntime_shared>)
+            set_tests_properties(nil.terminal-ownership PROPERTIES LABELS "io;native;rc" TIMEOUT 30)
             add_test(NAME nil.terminal-routes
                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/terminal_contract.py"
+                    --interpreter $<TARGET_FILE:nilinterpreter> --llvm "${NIL_ENABLE_LLVM}"
                     --compiler $<TARGET_FILE:nilcompiler>
                     --nilstd "${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src")
             set_tests_properties(nil.terminal-routes PROPERTIES LABELS "io;stl;routes;rc" TIMEOUT 300)
@@ -1699,12 +1709,24 @@ if(BUILD_TESTING)
             endif()
         endif()
         if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            add_test(NAME io.verified-rooted-snapshot-routes
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/verified_rooted_snapshot_contract.py"
+                    --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
+                    --assembler $<TARGET_FILE:nilassembler> --linker $<TARGET_FILE:nillinker>
+                    --runtime $<TARGET_FILE:nilruntime> --nilstd "${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src"
+                    --llvm "${NIL_ENABLE_LLVM}")
+            set_tests_properties(io.verified-rooted-snapshot-routes PROPERTIES LABELS "io;routes;rc" TIMEOUT 240)
+            add_test(NAME io.rooted-workspace-runtime
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/rooted_workspace_runtime.py"
+                    $<TARGET_FILE:nilruntime_shared>)
+            set_tests_properties(io.rooted-workspace-runtime PROPERTIES LABELS "io;native;rc" TIMEOUT 30)
             add_test(NAME io.rooted-workspace-contract
                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/rooted_workspace_contract.py"
-                        --compiler $<TARGET_FILE:nilcompiler>
-                        --interpreter $<TARGET_FILE:nilinterpreter>
-                        --root "${CMAKE_CURRENT_SOURCE_DIR}")
-            set_tests_properties(io.rooted-workspace-contract PROPERTIES LABELS "io;routes" TIMEOUT 60)
+                    --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
+                    --assembler $<TARGET_FILE:nilassembler> --linker $<TARGET_FILE:nillinker>
+                    --runtime $<TARGET_FILE:nilruntime> --nilstd "${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src"
+                    --llvm "${NIL_ENABLE_LLVM}")
+            set_tests_properties(io.rooted-workspace-contract PROPERTIES LABELS "io;routes;rc" TIMEOUT 300)
         endif()
         add_test(NAME nil.file-modified-at-contract
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/file_modified_at_contract.py"
@@ -3904,6 +3926,7 @@ if(BUILD_TESTING)
                                         signed-numbers-matrix
                                         integer-literal-widths integer-literal-widths-matrix
                                         unsigned-scalars unsigned-scalars-matrix
+                                        unsigned-arrays unsigned-arrays-matrix
                                         checked-text-spans checked-text-spans-matrix
                                         split-limits split-limits-matrix
                                         checked-i64-conversion checked-i64-conversion-matrix

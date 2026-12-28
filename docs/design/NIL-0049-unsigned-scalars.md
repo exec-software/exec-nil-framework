@@ -39,8 +39,9 @@ conversions. Native output that formats a full word needs the matching
 runtime's `nyrt_text_u64` helper. Rebuild the tools and runtime together.
 Already compiled expressions need recompiling to receive the new lowering.
 
-Scalar support does not extend the array, pointer or foreign calling
-contracts. The existing checked floating-to-integer conversion still
+[NIL-0235](NIL-0235-unsigned-array-routes.md) adds array storage for `u64`.
+The pointer and foreign calling contracts are unchanged.
+The existing checked floating-to-integer conversion still
 requires a finite input in the signed 64-bit interval before narrowing.
 Signed 8-bit and 16-bit casts remain unsupported.
 
