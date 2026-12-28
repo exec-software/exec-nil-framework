@@ -11,6 +11,8 @@ and explicit about evidence, uncertainty, and implementation status.
 
 ## Contents
 
+- [Native process capture remains open](2026-12-28-native-process-run.md)
+  records the strict VM and native compiler comparison.
 - [Recovering accepted work across the source split](2026-12-28-mainline-recovery.md)
   covers the historical comparison and restored Matrix shell.
 - [Verifying a source-unit migration](2026-12-28-source-units.md)
