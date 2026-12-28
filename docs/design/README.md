@@ -109,6 +109,9 @@ not assigned architecture identifiers.
 | NIL-0209 | [Keep VSIX contents consistent in Djinn source packages](https://github.com/exec-software/exec-nilf-vscode/blob/13c4e7c0be2c3767bcd75f51d4de0cd166ca59fe/docs/design/NIL-0209-vsix-source-packaging.md) | Editor source package and VSIX contents |
 | NIL-0210 | [Verify Djinn archives against the pinned source](NIL-0210-source-archive-coverage.md) | Per-unit packaging and first-run CI |
 | NIL-0211 | [Query regenerated Hivemind graphs](NIL-0211-regenerated-graphs.md) | SDK editor and function profiling |
+| NIL-0212 | [Author and measure live Hivemind frames](NIL-0212-live-hivemind-frames.md) | SDK authoring and passive frame windows |
+| NIL-0213 | [Measure the live VM heap](https://github.com/exec-software/exec-nilf-compiler/blob/0a3e6fda3297fefae2eefb7ab0a687df73df58a9/docs/design/NIL-0213-live-frame-heap.md) | VM heap and collection counters |
+| NIL-0214 | [Report live frame measurements](https://github.com/exec-software/exec-nilf-interpreter/blob/6483cc958f54cc4113ec03acfa376492b90c4064/docs/design/NIL-0214-live-frame-metrics.md) | Interpreter profiling protocol |
 
 ## Retained Ny feature references
 
