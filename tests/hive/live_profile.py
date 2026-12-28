@@ -10,7 +10,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / "scripts")]
-from hive import LiveBuffer, LiveError
+from hive import FrameWindow, LiveBuffer, LiveError, Source, fn, owned, show, trace_origins, unit
 from hive.profile import _Frame, _Sources, call_targets, compare, rank, read, save, summary
 from hive_sdk import write_hive_zip
 from live import cooperative
@@ -300,6 +300,87 @@ end fn
             assert (site["allocated_bytes"], site["allocated_objects"]) == (4, 0)
 
 
+def origins(sdk):
+    name = "scene.hvb"
+    assembler = sdk / "nilassembler"
+
+    def pixels(count):
+        return owned("i32", count)
+
+    def build(count):
+        with trace_origins(root=Path(__file__).parent) as trace:
+            @fn
+            def main():
+                data = pixels(count)
+                show(data[0])
+                return 0
+
+            path = sdk.parent / name
+            path.write_bytes(unit(main))
+        source = Source(path, assembler=assembler)
+        return bytes(source), trace.bind(source)
+
+    initial, small = build(1)
+    changed, large = build(5)
+    unknown, _ = build(3)
+    maps = {name: (small, large)}
+    spot = dict(file=name, function="main", path=Path(__file__).name,
+                helper="pixels", line=pixels.__code__.co_firstlineno + 1)
+    with raises(ValueError):
+        LiveBuffer(name, {name: initial}, sdk=sdk, origins=maps)
+    with LiveBuffer(name, {name: initial}, sdk=sdk, profile="counts", origins=maps,
+                    stdout=subprocess.DEVNULL) as live:
+        vm = live.vm
+        live.wait(timeout=TIMEOUT)
+        assert vm.profile["graph_digests"] == {name: small.digest}
+        assert "graph_digests" not in summary(vm.profile)
+        saved = sdk.parent / "generator.json"
+        save(saved, vm.profile)
+        assert "pixels" not in saved.read_text()
+        vm.rerun(timeout=TIMEOUT)
+        before = vm.profile(group="origin", sort="allocated")
+        assert before["hotspots"] == [dict(spot, total=8, mean=4)]
+        live.push(name, changed, timeout=TIMEOUT)
+        assert vm.profile["graph_digests"] == {name: large.digest}
+        after = vm.profile(group="origin", sort="allocated")
+        assert after["changes"] == [dict(spot, before=4, after=20, delta=16)]
+        assert after["previous"]["frames"] == 2
+
+        live.push(name, unknown, timeout=TIMEOUT)
+        with raises(ValueError):
+            vm.profile(group="origin")
+        assert vm.profile(sort="allocated")["mean_delta"]["allocated_bytes"] == -8
+        live.restore(1, timeout=TIMEOUT)
+        # A stale preceding generation only matters when comparison is requested.
+        with raises(ValueError):
+            vm.profile(group="origin")
+        restored = vm.profile(group="origin", sort="allocated", compare=False)
+        assert restored["hotspots"] == [dict(spot, total=4, mean=4)]
+        assert (vm.generation, vm.run) == (4, 1)
+
+    replay = FrameWindow(origins={name: small}).record(read(saved))
+    assert replay(group="origin", sort="allocated")["hotspots"] == [dict(spot, total=4, mean=4)]
+
+    # A project path and a library path can share a display name. Neither
+    # digest can safely identify every row if the two graphs differ.
+    project, library = sdk.parent / "project", sdk.parent / "library"
+    local, external = project / "nilstd" / name, library / name
+    local.parent.mkdir(parents=True)
+    library.mkdir()
+    local.write_bytes(initial)
+    external.write_bytes(changed)
+    sources = _Sources(project / "main.ny", assembler, library, None,
+                       digests={local: small.digest, external: large.digest})
+    for path in (local, external):
+        assert sources.location(str(path), 0)["file"] == "nilstd/" + name
+    identity = dict(pid=1, generation=1, run=1)
+    capture = _Frame(sources, identity)
+    capture.consume(dict(identity, event="profile_chunk", file=str(local),
+                         rows=[[0, 100, 2, 0, 0, 0, 0]]))
+    capture.consume(dict(identity, event="profile_end", untimed_instructions=0, truncated=False))
+    assert not capture.finish(identity).get("graph_digests")
+
+
 def main():
     parser = argparse.ArgumentParser()
     tools = ("compiler", "assembler", "interpreter")
@@ -318,6 +399,7 @@ def main():
         calls(sdk)
         suspended(sdk)
         growth(sdk)
+        origins(sdk)
 
 
 if __name__ == "__main__":

@@ -5,10 +5,10 @@ import json
 from pathlib import Path
 import sys
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from hive import FrameWindow
+from hive import FrameWindow, OriginMap
 from hive.profile import FRAME_SCHEMA, summary
 
 
@@ -32,6 +32,16 @@ def frame(run=1, generation=1, *, size=10, timed=True, name="draw", node=1):
                 untimed_instructions=0 if timed else totals["instructions"],
                 boundary=dict(elapsed_ns=run * 1_000_000, live_bytes=400 + run,
                               live_objects=5, collections=run % 2))
+
+
+def generator_map(digest, node):
+    bound = Mock(spec=OriginMap)
+    bound.digest = digest
+    point = dict(path="tools/draw.py", helper="pixels", line=23,
+                 via=[dict(path="caller.py", helper="setup", line=57)])
+    bound.locate.side_effect = lambda name, key: (
+        point if name == "draw" and key in (node, node + 1) else None)
+    return bound
 
 
 class Windows(unittest.TestCase):
@@ -150,6 +160,82 @@ class Windows(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "call counts"):
             history(frames=1, group="target")
         self.assertEqual(history(compare=False)["frames"], 1)
+
+    def test_origin_revisions(self):
+        file = "scene.hvb"
+        first, second = generator_map("a" * 64, 1), generator_map("b" * 64, 50)
+        history = FrameWindow(origins={file: (first, second)})
+        for run in (1, 2):
+            raw = frame(run, timed=False)
+            raw["graph_digests"] = {file: first.digest}
+            receipt = history.record(raw)
+        location = dict(file=file, function="draw", path="tools/draw.py", helper="pixels", line=23)
+        view = receipt(group="origin", budget_ms=1)
+        self.assertEqual(view["hotspots"], [dict(location, total=26, mean=13)])
+        self.assertEqual(view["missed_hotspots"], [dict(location, total=13, mean=13)])
+        # One unmapped graph function, another file, Ny and VM instructions.
+        self.assertEqual((view["unattributed"], view["missed_unattributed"]), (24, 12))
+        self.assertNotIn("graph_digests", summary(receipt))
+        self.assertNotIn("caller.py", json.dumps(view))
+        self.assertNotIn("tools/draw.py", json.dumps(receipt))
+        raw["sites"].clear()
+        self.assertEqual(receipt(group="origin", budget_ms=1), view)
+
+        edited = frame(generation=2, size=7, node=50, timed=False)
+        edited["graph_digests"] = {file: second.digest}
+        history.record(edited)
+        comparison = history(group="origin", sort="allocated")
+        self.assertEqual(comparison["changes"], [dict(location, before=52, after=40, delta=-12)])
+        self.assertEqual(comparison["previous"]["frames"], 2)
+        self.assertEqual(history(group="origin", sort="calls")["hotspots"][0]["total"], 2)
+
+    def test_helper_ignores_moved_lines(self):
+        first, second = generator_map("a" * 64, 1), generator_map("b" * 64, 50)
+        history = FrameWindow(origins={"scene.hvb": (first, second)})
+        def moved(name, key):
+            if name == "draw":
+                return dict(path="tools/draw.py", helper="pixels", line=key, via=[])
+        second.locate.side_effect = moved
+        for generation, bound, node in ((1, first, 1), (2, second, 50)):
+            raw = frame(generation=generation, node=node, timed=False)
+            raw["graph_digests"] = {"scene.hvb": bound.digest}
+            history.record(raw)
+        self.assertEqual(history(group="origin")["changed_groups"], 3)
+        view = history(group="helper", budget_ms=0.5)
+        self.assertEqual(view["hotspots"], [dict(file="scene.hvb", function="draw",
+                         path="tools/draw.py", helper="pixels", total=13, mean=13)])
+        self.assertEqual(view["missed_hotspots"], view["hotspots"])
+        self.assertEqual((view["unattributed"], view["changes"]), (12, []))
+
+    def test_origin_validation(self):
+        file = "scene.hvb"
+        bound = generator_map("a" * 64, 1)
+        for invalid in ({file: ()}, {file: (bound, bound)}, {"bad.ny": bound},
+                        {file: generator_map("broken", 1)}, {}):
+            with self.assertRaises(ValueError):
+                FrameWindow(origins=invalid)
+        with self.assertRaises(TypeError):
+            FrameWindow(origins={file: object()})
+        with self.assertRaisesRegex(ValueError, "origins"):
+            FrameWindow().record(frame())(group="origin")
+        for metadata in ({}, {"graph_digests": {file: "b" * 64}}):
+            history = FrameWindow(origins={file: bound})
+            receipt = history.record({**frame(), **metadata})
+            with self.assertRaisesRegex(ValueError, "digest"):
+                receipt(group="origin")
+            for group in ("file", "function", "target"):
+                self.assertEqual(receipt(group=group)["frames"], 1)
+        bound.locate.assert_not_called()
+        # A selected map that has no matching file in the capture is harmless.
+        other = FrameWindow(origins={"other/scene.hvb": bound}).record(frame())
+        self.assertEqual(other(group="origin")["unattributed"], other["totals"]["ns"])
+        # Oversized generator groups must leave the base measurements usable.
+        history = FrameWindow(origins={file: bound})
+        with patch("hive.frames._MAX_GROUPS", 5):
+            measured = history.record(dict(frame(), graph_digests={file: bound.digest}))
+            self.assertEqual(measured()["frames"], 1)
+            with self.assertRaisesRegex(ValueError, "history limit"):
+                measured(group="origin")
 
     def test_counter_precision(self):
         history = FrameWindow()
