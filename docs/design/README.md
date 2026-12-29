@@ -111,6 +111,7 @@ not assigned architecture identifiers.
 | NIL-0230 | [Compile C and C++ companions with Clang](NIL-0230-clang-companion-driver.md) | SDK driver and x86-64 ELF profile |
 | NIL-0231 | [Emit independently linkable freestanding functions](NIL-0231-freestanding-function-sections.md) | Library size and GNU assembly compatibility |
 | NIL-0232 | [Emit Make dependencies for freestanding objects](NIL-0232-freestanding-dependencies.md) | Incremental C and C++ builds |
+| NIL-0233 | [Emit freestanding C and C++ debug information](NIL-0233-freestanding-debug-info.md) | DWARF and source path remapping |
 
 ## Retained Ny feature references
 

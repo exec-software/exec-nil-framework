@@ -17,7 +17,8 @@ fn usage()
     writeln("  -c and -S require -o FILE. Use -o - for standard output.")
     writeln("  -o file  -emit-llvm  -std=...  -O0..3  -Os  -Oz  -I dir  -isystem dir")
     writeln("  -D name[=value]  -U name  -Wall  -Wextra  -Werror  -pedantic-errors")
-    writeln("  -ffunction-sections   emit each function in a separate ELF section")
+    writeln("  -ffunction-sections -fdata-sections   give functions or data separate sections")
+    writeln("  -g -g0..3 -gline-tables-only -gdwarf-4 -gdwarf-5 -ffile-prefix-map=OLD=NEW")
     writeln("  -MD|-MMD -MF FILE [-MT TARGET|-MQ TARGET] [-MP]   Make dependencies")
 end fn
 
@@ -59,10 +60,12 @@ fn allowed_flag(value: text) -> bool
     for option in ["-Wall", "-Wextra", "-Werror", "-Wpedantic", "-pedantic", "-pedantic-errors",
                    "-Wconversion", "-Wshadow", "-Wundef", "-Wunused", "-Wstrict-prototypes",
                    "-O0", "-O1", "-O2", "-O3", "-Os", "-Oz", "-Og", "-dM", "-P", "-v",
-                   "-ffunction-sections"]
+                   "-ffunction-sections", "-fdata-sections", "-g", "-g0", "-g1", "-g2", "-g3",
+                   "-gline-tables-only", "-gdwarf-4", "-gdwarf-5"]
         if value == option then return true end if
     end for
-    return starts_with(value, "-std=") or starts_with(value, "-I") or
+    return starts_with(value, "-ffile-prefix-map=") or
+        starts_with(value, "-std=") or starts_with(value, "-I") or
         starts_with(value, "-D") or starts_with(value, "-U")
 end fn
 

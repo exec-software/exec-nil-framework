@@ -97,8 +97,15 @@ code model to match `nilassembler --freestanding --no-red-zone --code-model larg
 Provide startup and a linker script on the target. Clang may still emit
 calls to memory routines or other helpers that the final link must resolve.
 
-Use `-ffunction-sections` when building small freestanding libraries for
-a linker that can remove unused functions. The consumer chooses the
+Use `-g` for source locations and variable information, or
+`-gline-tables-only` for smaller location tables. Choose a DWARF version
+with `-gdwarf-4` or `-gdwarf-5`. Clang also accepts `-g0` through `-g3`.
+Use `-ffile-prefix-map="$PWD"=/src` to remap a build root in debug paths
+and `__FILE__`. Target linkers must handle nonloaded debug sections.
+See [NIL-0233](../design/NIL-0233-freestanding-debug-info.md).
+
+Use `-ffunction-sections` and `-fdata-sections` when building freestanding
+libraries for a linker that can remove unused functions or data. The consumer chooses the
 linker's collection policy. Freestanding C++ omits Clang autolink metadata
 so GNU `as` can assemble the resulting `-S` output with fatal warnings.
 

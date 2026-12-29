@@ -90,6 +90,28 @@ int main() {
             target(mode, "-ffunction-sections", "-c", "-", "-o", "answer.o", stdin=unit)
             assert section.encode() + b"\0" in (root / "answer.o").read_bytes()
 
+        # Keep debug data in the object and remap machine-local source
+        # paths. Split DWARF would write an additional, unstaged file.
+        debug_source = root / "debug code.c"
+        debug_source.write_text("int counter; const char *where(void) { ++counter; return __FILE__; }\n",
+                                encoding="ascii")
+        for mode, version in (("cc", "-gdwarf-4"), ("c++", "-gdwarf-5")):
+            target(mode, "-c", str(debug_source), "-g", version, "-fdata-sections",
+                   f"-ffile-prefix-map={root}=/sources", "-o", "debug.o")
+            data = (root / "debug.o").read_bytes()
+            assert b".bss.counter\0" in data or b".lbss.counter\0" in data
+            for section in (b".debug_line", b".debug_info"):
+                assert section + b"\0" in data, section
+            assert b"/sources/debug code.c\0" in data and os.fsencode(root) not in data
+            target(mode, "-c", debug_source.name, "-gline-tables-only", "-o", "lines.o")
+            assert b".debug_line\0" in (root / "lines.o").read_bytes()
+            target(mode, "-c", debug_source.name, "-g", "-g0", "-o", "plain.o")
+            assert b".debug_line\0" not in (root / "plain.o").read_bytes()
+        for flag in ("-gsplit-dwarf", "-gmodules", "-gunknown", "-gdwarf-99"):
+            assert target("cc", "-c", debug_source.name, flag, "-o", "debug.o", success=False).returncode == 2
+            assert (root / "debug.o").read_bytes() == data
+        assert not list(root.glob("*.dwo"))
+
         # A host search path must not supply an implicit target library.
         include = root / "external headers"
         include.mkdir()
