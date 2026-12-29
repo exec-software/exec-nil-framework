@@ -1,4 +1,4 @@
-# NIL-0242 — Read bounded output at a live boundary
+# NIL-0242: Read bounded output at a live boundary
 
 **Status** Implemented in the Hivemind unit and packaged through Djinn.
 
