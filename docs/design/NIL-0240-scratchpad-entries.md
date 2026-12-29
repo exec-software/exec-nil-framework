@@ -1,4 +1,4 @@
-# NIL-0240 — Run a scratchpad in any frontend
+# NIL-0240: Run a scratchpad in any frontend
 
 **Status** Implemented in the compiler and Hivemind units, December 28, 2026.
 
