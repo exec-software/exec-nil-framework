@@ -94,10 +94,8 @@ void     *nyrt_mem_copy(void *destination, const void *source, uint64_t size);
 uint64_t  nyrt_str_length(const char *text);
 ```
 
-These replace `calloc`, `memcpy` and `strlen`. A freestanding object imports no
-libc symbol under any configuration; an object for a program that never
-allocates imports only the first five names. The helper that needs them is
-built on first use, so the import surface reflects what the program does.
+These replace `calloc`, `memcpy` and `strlen`. Generated code imports the
+allocation hooks on demand and needs no libc symbols for them.
 
 `nyrt_alloc` returns zeroed memory and `NULL` when it cannot satisfy the
 request. Generated code checks for `NULL` and reports it through `nyrt_fail`,
@@ -132,10 +130,19 @@ A null is not a text value. Rather than read through one, the shipped runtime
 orders a null before any non-null and calls two nulls equal, which keeps the
 comparison total for inputs generated code should never produce.
 
-Comparison needs no allocation, so a program may import this without the three
-names above. Each of the four conditional hooks is required only by the
-construct that uses it, so the import surface states what the program does
-rather than what the language can do.
+Comparison and checked integer-to-Boolean conversion both work without an
+allocation region. Generated code that checks an integer Boolean may import
+one further hook.
+
+```c
+int64_t nyrt_bool_i64(int64_t value);
+```
+
+Ny logical expressions using `and` or `or` can reach this hook, as can an
+explicit integer cast with `as bool`. The hook returns 0 or 1 unchanged.
+Any other integer reaches `nyrt_fail` with the hosted runtime’s diagnostic.
+The host's failure reporter may stop execution itself. If it returns, the
+runtime stops in place.
 
 ## Reaching a symbol the host supplies
 
@@ -216,7 +223,7 @@ an unrelated symbol.
 ## The runtime NIL ships
 
 `nilruntime_freestanding` (`libnilruntime_freestanding.a`) implements all
-eight hooks with no libc, no kernel and no heap of its own. A consumer may
+ten hooks with no libc, no kernel and no heap of its own. A consumer may
 link it instead of writing the boundary. It does not allocate on its own
 behalf, format, read a clock or touch a device.
 
@@ -305,12 +312,11 @@ succeeding against the build host's C library.
 
 ## What is checked, and where
 
-Two registered tests pin this contract; they are the authority if this page
-and the toolchain disagree.
+The framework checks these parts of the freestanding contract.
 
 - `nil.native-symbol-surface` (`tests/tools/native_symbol_surface.py`) reads
-  the ELF symbol table directly and pins the import surface: that a
-  non-allocating object imports only the five hooks, that an allocating
+  the ELF symbol table directly and pins the import surface: that the
+  simple scalar fixture imports only the five core hooks, that an allocating
   freestanding one adds exactly the three allocation hooks and no libc name,
   that a comparing one adds exactly `nyrt_str_compare` where a hosted object
   reaches `strcmp`, that a hosted object is entered through `main` and a
@@ -327,6 +333,10 @@ and the toolchain disagree.
   everything to equal would link and satisfy any symbol check, so the program
   distinguishes unequal from equal and requires `"beta"` to order after
   `"alpha"`.
+- `nil.freestanding-boolean` runs the [runtime component’s Ny fixture](https://github.com/exec-software/exec-nilf-runtime-freestanding/blob/de33c5e198693c82d6b684343426cbbe8dd77529/tests/boolean.ny)
+  on native Linux x86-64 with GCC or an optimized build. It checks
+  short-circuit evaluation, integer casts, failure reporting and a high
+  fixed link address. See [NIL-0241](../design/NIL-0241-freestanding-boolean-integration.md).
 
 ## What this does not provide
 

@@ -78,7 +78,7 @@
   "nilruntime-freestanding": {
     "repository": "exec-nilf-runtime-freestanding",
     "version": "v1-rc.1",
-    "commit": "d6cea9b70edd95f6417f414ba242484b255c5780"
+    "commit": "de33c5e198693c82d6b684343426cbbe8dd77529"
   },
   "nilschema": {
     "repository": "exec-nilf-schema",

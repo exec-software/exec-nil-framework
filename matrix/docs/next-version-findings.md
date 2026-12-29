@@ -3050,3 +3050,11 @@ The optional [read-only driver](../../docs/design/NIL-0053-read-only-sqlite.md)
 uses the same handles. The provider test checks missing paths and the
 [language test](../../tests/tools/database_readonly.py) reads a bound
 row, attempts a write and compares the source bytes after each frontend.
+
+### F103 — Freestanding logical expressions could fail to link
+
+**Fixed on native Linux x86-64.** A Ny program using `and` and `or` in
+Anomalous imported `nyrt_bool_i64`, which the freestanding archive lacked.
+The [framework regression](../../docs/design/NIL-0241-freestanding-boolean-integration.md)
+now links and runs a generated object with that archive at two addresses.
+It checks both logical operators and the strict 0 or 1 integer conversion.

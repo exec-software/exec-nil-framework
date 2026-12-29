@@ -129,6 +129,7 @@ not assigned architecture identifiers.
 | NIL-0229 | [Inspect a retained run and its preceding frames](NIL-0229-hivemind-frame-endpoints.md) | Hivemind live and offline profiling |
 | NIL-0239 | [A monotonic clock for hosted native programs](https://github.com/exec-software/exec-nilf-compiler/blob/c0ad613ec58f245fb6f0c9ba8501db958963803c/docs/design/NIL-0239-native-monotonic-clock.md) | nilcompiler component |
 | NIL-0240 | [Run a scratchpad in any frontend](NIL-0240-scratchpad-entries.md) | Ny, Matrix, Hivemind and the live SDK |
+| NIL-0241 | [Verify freestanding Boolean expressions in the framework](NIL-0241-freestanding-boolean-integration.md) | Native Linux x86-64 check for [runtime decision NIL-0240](https://github.com/exec-software/exec-nilf-runtime-freestanding/blob/de33c5e198693c82d6b684343426cbbe8dd77529/docs/design/NIL-0240-freestanding-integer-booleans.md) |
 | NIL-0242 | [Read bounded output at a live boundary](NIL-0242-live-stdout.md) | SDK host and Djinn live sessions |
 | NIL-0243 | [Preserve finite f64 values in live snapshots](https://github.com/exec-software/exec-nilf-interpreter/blob/db79fe4dd962682fd71dacc1771de1693c9bb617/docs/design/NIL-0243-live-f64-snapshots.md) | Interpreter state inspection |
 | NIL-0244 | [Replay named inputs across live edits](NIL-0244-live-checkpoints.md) | Hivemind SDK and Djinn live sessions |
