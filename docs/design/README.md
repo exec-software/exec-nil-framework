@@ -135,6 +135,7 @@ not assigned architecture identifiers.
 | NIL-0245 | [Elide redundant integer conversions](https://github.com/exec-software/exec-nilf-compiler/blob/c0ad613ec58f245fb6f0c9ba8501db958963803c/docs/design/NIL-0245-integer-boundaries.md) | Shared compiler emitter |
 | NIL-0246 | [Account for both sides of a live profile](NIL-0246-window-totals.md) | SDK profiler and compiler verification |
 | NIL-0247 | [Set a graph probe limit for a live session](NIL-0247-live-probe-limit.md) | Hivemind SDK, Djinn projects and replay |
+| NIL-0248 | [Replay executed Hivemind sites across SDK builds](NIL-0248-probe-regression.md) | nilprofile, Hivemind SDK and Djinn projects |
 
 ## Retained Ny feature references
 
