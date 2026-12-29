@@ -1947,6 +1947,14 @@ if(BUILD_TESTING)
                     --llvm "${NIL_ENABLE_LLVM}"
         )
         set_tests_properties(ny.cast-contract PROPERTIES LABELS "routes;rc" TIMEOUT 240)
+        add_test(
+            NAME ny.scalar-boundaries
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/scalar_boundaries.py"
+                    --compiler $<TARGET_FILE:nilcompiler>
+                    --interpreter $<TARGET_FILE:nilinterpreter>
+                    --llvm "${NIL_ENABLE_LLVM}"
+        )
+        set_tests_properties(ny.scalar-boundaries PROPERTIES LABELS "routes;rc" TIMEOUT 120)
         add_test(NAME nil.class-result
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/class_result.py"
                 --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>

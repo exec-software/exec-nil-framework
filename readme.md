@@ -6,7 +6,7 @@ all three share one type system and one semantic core, and can run on the NIL
 virtual machine or compile to native code through LLVM.
 
 [Build the SDK](#build-the-sdk) · [Ny reference](ny/README.md) ·
-[Matrix guide](matrix/MATRIX-GUIDE.md) · [Hivemind](https://github.com/exec-software/exec-nilf-hive/blob/47aa7201d88698a95c6b7c0c4fe98c4c800ba157/README.md) ·
+[Matrix guide](matrix/MATRIX-GUIDE.md) · [Hivemind](https://github.com/exec-software/exec-nilf-hive/blob/ead9eaa1c0365caa3e7fbdbac3aae3b7368b2380/README.md) ·
 [Standard library](docs/standard-library/index.md) ·
 [Developer tools](docs/tools/index.md) ·
 [Support Execute Software on Ko-fi](https://ko-fi.com/execsoftware)
@@ -57,7 +57,7 @@ directly, and Ny and Matrix can embed a graph with
 
 The SDK exposes graph functions and tests, checked edits to individual input
 edges, typed state that survives an edit, and live inspection by node ID,
-including a [node profiler](https://github.com/exec-software/exec-nilf-hive/blob/47aa7201d88698a95c6b7c0c4fe98c4c800ba157/README.md#profile-graph-nodes) that ranks
+including a [node profiler](https://github.com/exec-software/exec-nilf-hive/blob/ead9eaa1c0365caa3e7fbdbac3aae3b7368b2380/README.md#profile-graph-nodes) that ranks
 time, calls, logical allocations and faults. Use `nilprofile --by-function`
 to compare regenerated functions and `python3 -m hive FILE FUNCTION --find-int N`
 to find a constant's current IDs. Use `@fn(defer=True)` for forward helpers
@@ -84,8 +84,8 @@ regressions across matching runs. Check `paired.groups.added` and
 when their averages remain unchanged. Use
 `vm.profile(frames=1, end_run=n, paired=True)` to inspect the same
 retained tick in both generations without rerunning the guest. See the
-[Hivemind guide](https://github.com/exec-software/exec-nilf-hive/blob/47aa7201d88698a95c6b7c0c4fe98c4c800ba157/README.md) and the
-[NIL binding example](https://github.com/exec-software/exec-nilf-hive/blob/47aa7201d88698a95c6b7c0c4fe98c4c800ba157/samples/nil_interop/README.md), which shows a
+[Hivemind guide](https://github.com/exec-software/exec-nilf-hive/blob/ead9eaa1c0365caa3e7fbdbac3aae3b7368b2380/README.md) and the
+[NIL binding example](https://github.com/exec-software/exec-nilf-hive/blob/ead9eaa1c0365caa3e7fbdbac3aae3b7368b2380/samples/nil_interop/README.md), which shows a
 handwritten NIL program calling a graph that calls back into NIL.
 
 Live profiling requires a POSIX host.
@@ -105,6 +105,9 @@ To [repeat a measurement](docs/design/NIL-0244-live-checkpoints.md), save
 `mark = vm.checkpoint("x")` at a completed boundary before the baseline
 run. After the edit, `vm.replay(mark)` sets `x` back to its saved value and
 runs the new code once in the same VM. Other state continues to advance.
+With `profile="counts"` enabled, `vm.profile_frames(group="file", frames=1,
+paired=True)` shows [both file rankings](docs/design/NIL-0246-window-totals.md)
+for matching runs. Each side reports its exact instruction total.
 
 ## Build the toolchain
 
