@@ -98,6 +98,46 @@ int main() {
         target("cc", "-fsyntax-only", "-", stdin=probe, CPATH=str(include),
                C_INCLUDE_PATH=str(include), success=False)
         target("cc", "-I", str(include), "-DVALUE=17", "-fsyntax-only", "-", stdin=probe)
+
+        # Exercise Make quoting, the distinction between system and local
+        # headers, and final target names even though outputs are staged.
+        unit = root / "dep input.c"
+        unit.write_text('#include "user header.h"\n#include <only_here.h>\n'
+                        'int value(void) { return TEST_VALUE + OFFSET; }\n', encoding="ascii")
+        local = root / "user header.h"
+        local.write_text("#define OFFSET 7\n", encoding="ascii")
+        obj, dep = root / "dep out.o", root / "dep out.d"
+        common = ("-isystem", include.name, unit.name)
+        compile_args = (*common, "-c", "-o", obj.name)
+        target("cc", *compile_args, "-MMD", "-MF", dep.name, "-MP")
+        saved = obj.read_bytes(), dep.read_bytes()
+        assert saved[0].startswith(b"\x7fELF")
+        assert dep.read_text().splitlines() == [r"dep\ out.o: dep\ input.c user\ header.h", r"user\ header.h:"]
+        for option, expected in (("-MT", "one two$:"), ("-MQ", r"one\ two$$:")):
+            target("c++", "-MD", option, "one two$", "-MF", "asm.d", "-o", "asm.s", "-S", *common)
+            rule = (root / "asm.d").read_text().replace("\\\n", "")
+            assert rule.startswith(expected) and r"external\ headers/only_here.h" in rule
+            assert ".nilcc-" not in rule and (root / "asm.s").stat().st_size
+
+        os.link(obj, root / "same-object")
+        os.link(unit, root / "same-source")
+        for flags in (("-MD",), ("-MF", dep.name), ("-MP",), ("-MT", "target"),
+                      ("-MD", "-MMD", "-MF", dep.name), ("-MD", "-MF", dep.name, "-MF", "other.d"),
+                      ("-MD", "-MF", dep.name, "-MT", "one", "-MQ", "two")):
+            assert target("cc", *compile_args, *flags, success=False).returncode == 2, flags
+        deps = ("-MD", "-MF", dep.name)
+        for args in (("-E", "-o", obj.name), ("-fsyntax-only",), ("-c", "-o", "-")):
+            assert target("cc", *common, *args, *deps, success=False).returncode == 2, args
+        for path in ("-", include.name, obj.name, "same-object", unit.name, "same-source"):
+            assert target("cc", *compile_args, "-MD", "-MF", path, success=False).returncode == 2, path
+        assert target("cc", *common, "-c", "-o", "new.o", "-MD", "-MF", "./new.o",
+                      success=False).returncode == 2
+        assert not (root / "new.o").exists()
+        local.unlink()
+        failed = target("cc", *compile_args, *deps, success=False)
+        assert "user header.h" in failed.stderr
+        assert (obj.read_bytes(), dep.read_bytes()) == saved
+
         target("cc", "-fsyntax-only", "-", stdin="#include <stdio.h>", success=False)
         target("c++", "-fsyntax-only", "-", stdin="#include <iostream>", success=False)
         target("c++", "-c", "-", "-o", "bad.o", stdin="void f() { throw 42; }", success=False)

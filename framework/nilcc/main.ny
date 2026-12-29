@@ -18,6 +18,7 @@ fn usage()
     writeln("  -o file  -emit-llvm  -std=...  -O0..3  -Os  -Oz  -I dir  -isystem dir")
     writeln("  -D name[=value]  -U name  -Wall  -Wextra  -Werror  -pedantic-errors")
     writeln("  -ffunction-sections   emit each function in a separate ELF section")
+    writeln("  -MD|-MMD -MF FILE [-MT TARGET|-MQ TARGET] [-MP]   Make dependencies")
 end fn
 
 fn fail(reason: text) -> i32
@@ -85,6 +86,10 @@ fn freestanding(cxx: bool) -> i32
     let mut source = ""
     let mut output = ""
     let mut llvm = false
+    let mut dependencies = false
+    let mut depfile = false
+    let mut target = false
+    let mut phony = false
     let mut i: i64 = 2
     while i < arg_count()
         let value = arg(i)
@@ -94,7 +99,16 @@ fn freestanding(cxx: bool) -> i32
             phase = value
         else if value == "-emit-llvm" then
             llvm = true
-        else if value == "-o" or value == "-I" or value == "-D" or value == "-U" or value == "-isystem" then
+        else if value == "-MD" or value == "-MMD" then
+            if dependencies then return fail("select one dependency mode") end if
+            dependencies = true
+            flags.push(value)
+        else if value == "-MP" then
+            if phony then return fail("duplicate -MP") end if
+            phony = true
+            flags.push(value)
+        else if value == "-o" or value == "-I" or value == "-D" or value == "-U" or value == "-isystem" or
+                value == "-MF" or value == "-MT" or value == "-MQ" then
             let operand = try_arg(i).unwrap_or("")
             if operand == "" or starts_with(operand, "@") or (starts_with(operand, "-") and operand != "-") then
                 return fail("expected a value for " + value)
@@ -102,6 +116,12 @@ fn freestanding(cxx: bool) -> i32
             if value == "-o" then
                 if output != "" then return fail("duplicate -o") end if
                 output = operand
+            else if value == "-MF" then
+                if depfile or operand == "-" then return fail("expected one named -MF file") end if
+                depfile = true
+            else if value == "-MT" or value == "-MQ" then
+                if target then return fail("select one dependency target") end if
+                target = true
             end if
             flags.push(value)
             flags.push(operand)
@@ -119,6 +139,12 @@ fn freestanding(cxx: bool) -> i32
     if source == "" then return fail("missing source file") end if
     if (phase == "-c" or phase == "-S") and output == "" then return fail("specify -o FILE or -o -") end if
     if phase == "-fsyntax-only" and output != "" then return fail("-fsyntax-only has no output file") end if
+    if dependencies or depfile or target or phony then
+        if not dependencies or not depfile then return fail("use -MD or -MMD with -MF FILE") end if
+        if (phase != "-c" and phase != "-S") or output == "-" then
+            return fail("dependencies require -c or -S with a named output")
+        end if
+    end if
     if llvm and phase != "-c" and phase != "-S" then return fail("-emit-llvm requires -c or -S") end if
     if llvm then flags.push("-emit-llvm") end if
     flags.push(phase)

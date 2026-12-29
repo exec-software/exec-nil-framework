@@ -1,4 +1,4 @@
-# NIL-0212: Emit independently linkable freestanding functions
+# NIL-0231: Emit independently linkable freestanding functions
 
 **Status** Implemented for the x86-64 ELF profile in the development SDK.
 
@@ -12,7 +12,7 @@ breaks builds that assemble with fatal warnings.
 
 ## Decision
 
-Allow `-ffunction-sections` in the [freestanding driver](NIL-0211-clang-companion-driver.md).
+Allow `-ffunction-sections` in the [freestanding driver](NIL-0230-clang-companion-driver.md).
 Disable implicit C++ autolinking for that profile. Library selection belongs
 to the consumer's explicit static link. Hosted invocations keep Clang's defaults.
 

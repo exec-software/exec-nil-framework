@@ -108,8 +108,9 @@ not assigned architecture identifiers.
 | NIL-0208 | [Ship the Hivemind project test in the niltest archive](https://github.com/exec-software/exec-nilf-test/blob/35fb565233ccfe05afd99a5e1d9d1ea823a7e89c/docs/design/NIL-0208-package-hivemind-project-test.md) | Test runner source package |
 | NIL-0209 | [Keep VSIX contents consistent in Djinn source packages](https://github.com/exec-software/exec-nilf-vscode/blob/13c4e7c0be2c3767bcd75f51d4de0cd166ca59fe/docs/design/NIL-0209-vsix-source-packaging.md) | Editor source package and VSIX contents |
 | NIL-0210 | [Verify Djinn archives against the pinned source](NIL-0210-source-archive-coverage.md) | Per-unit packaging and first-run CI |
-| NIL-0211 | [Compile C and C++ companions with Clang](NIL-0211-clang-companion-driver.md) | SDK driver and x86-64 ELF profile |
-| NIL-0212 | [Emit independently linkable freestanding functions](NIL-0212-freestanding-function-sections.md) | Library size and GNU assembly compatibility |
+| NIL-0230 | [Compile C and C++ companions with Clang](NIL-0230-clang-companion-driver.md) | SDK driver and x86-64 ELF profile |
+| NIL-0231 | [Emit independently linkable freestanding functions](NIL-0231-freestanding-function-sections.md) | Library size and GNU assembly compatibility |
+| NIL-0232 | [Emit Make dependencies for freestanding objects](NIL-0232-freestanding-dependencies.md) | Incremental C and C++ builds |
 
 ## Retained Ny feature references
 

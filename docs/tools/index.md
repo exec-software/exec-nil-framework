@@ -62,7 +62,7 @@ features on the target you intend to ship.
 ```sh
 nilcc cc -c sum.c -o sum.o
 nilcc c++ main.cpp sum.o -o demo
-nilcc cc --freestanding -c sum.c -o sum-vessel.o
+nilcc cc --freestanding -c sum.c -o sum-vessel.o -MMD -MF sum-vessel.d
 nilcc c++ --freestanding -S -emit-llvm worker.cpp -o worker.ll
 ```
 
@@ -77,6 +77,15 @@ For `-c` and `-S`, specify `-o FILE` or `-o -` for standard output.
 The driver rejects output symlinks and aliases of the source. It replaces
 an existing file only after a successful compile. Preprocessing defaults
 to standard output and syntax checking takes no output path.
+
+For Make or Ninja builds, use `-MD -MF FILE` to include every header or
+`-MMD -MF FILE` to omit system headers. Both require a named `-c` or
+`-S` output. The generated rule names that output with Make quoting.
+Use `-MT TARGET` for a literal target or `-MQ TARGET` for a quoted one.
+Add `-MP` for phony header targets. Compiler errors preserve both
+previous files. See [NIL-0232](../design/NIL-0232-freestanding-dependencies.md)
+for publication order and failure behavior.
+
 Combine `-emit-llvm` with `-c` for bitcode or `-S` for textual IR.
 The default is `-Os`. See `nilcc --help` for include, macro, optimization
 and warning options. Use `-I` or `-isystem` only with target-compatible
