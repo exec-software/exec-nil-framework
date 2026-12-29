@@ -2126,6 +2126,14 @@ if(BUILD_TESTING)
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/routes/ny_route_matrix.py")
 
         function(add_ny_route_test test_name)
+            # These fixtures exercise full array modules or sustained record
+            # iteration. Their VM runs and LLVM compilation can exceed the
+            # short smoke-test deadline on a shared builder (NIL-0247).
+            if(test_name STREQUAL "ny.routes.checked-array-runtime" OR
+               test_name STREQUAL "ny.routes.checked-array-matrix-runtime" OR
+               test_name STREQUAL "ny.routes.record-array-references-matrix")
+                list(APPEND ARGN --timeout 30)
+            endif()
             add_test(
                 NAME "${test_name}"
                 COMMAND "${Python3_EXECUTABLE}" "${NY_ROUTE_HARNESS}"

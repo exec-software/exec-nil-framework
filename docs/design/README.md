@@ -128,6 +128,7 @@ not assigned architecture identifiers.
 | NIL-0244 | [Qualify portable application builds in the combined SDK](NIL-0244-portable-application-builds.md) | SDK and application checks |
 | NIL-0245 | [Lower signed integer casts to typed decimal formatting](https://github.com/exec-software/exec-nilf-compiler/blob/0ff5565555a11a928ffde078f796190fd24d0136/docs/design/NIL-0245-signed-text-casts.md) | Shared code generator |
 | NIL-0246 | [Check signed integer text casts across Ny and Matrix](NIL-0246-signed-text-routes.md) | Cross-route validation |
+| NIL-0247 | [Bound the longer array route checks separately](NIL-0247-array-route-deadlines.md) | Route harness |
 
 ## Retained Ny feature references
 
