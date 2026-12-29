@@ -26,7 +26,9 @@ name: Web runtime platform checks
       - 'tests/tools/webview_intrinsic_contract.py'
       - 'tests/language/rooted-file-snapshot.ny'
       - 'tests/language/text-from-bytes*.ny'
+      - 'scripts/ci/native-application-contracts.py'
       - 'tests/tools/cast_contract.py'
+      - 'tests/tools/unicode_scalar_contract.py'
       - 'tests/tools/formatted_text_contract.py'
       - 'tests/tools/markup_contract.py'
       - 'tests/tools/module_alias_contract.py'
@@ -56,6 +58,10 @@ name: Web runtime platform checks
       - 'tests/tools/windows_compiler_stack.py'
   workflow_dispatch:
     inputs:
+      native_only:
+        description: Run only the Windows and macOS LLVM application contracts
+        type: boolean
+        default: false
       windows_native_only:
         description: Run just the Windows LLVM application contracts
         type: boolean
@@ -72,7 +78,7 @@ concurrency:
 # Windows LLVM toolchain. Neither qualifies native sockets or an installed SDK.
 jobs:
   runtime:
-    if: ${{ !inputs.windows_native_only }}
+    if: ${{ !inputs.windows_native_only && !inputs.native_only }}
     name: ${{ matrix.host.name }} interpreter runtime
     runs-on: ${{ matrix.host.runner }}
     timeout-minutes: 60
@@ -153,7 +159,7 @@ jobs:
           "$NIL_CI_PYTHON" - <<'PY'
           import json, os, re, subprocess
           from pathlib import Path
-          pattern = r'^(net[.](support-contract|lifecycle-contract|socket-contract)|nil[.](file-time-support|file-modified-at-contract|rooted-file-snapshot|rooted-file-snapshot-contract|webview-runtime|webview-intrinsic-contract|formatted-text-contract|markup-contract|module-alias|checked-conversion-intrinsic-contract|console-input-state|durable-file-io|class-contract)|ny[.](global-contract|cast-contract)|matrix[.]execution)$'
+          pattern = r'^(net[.](support-contract|lifecycle-contract|socket-contract)|nil[.](unicode-scalar-contract|file-time-support|file-modified-at-contract|rooted-file-snapshot|rooted-file-snapshot-contract|webview-runtime|webview-intrinsic-contract|formatted-text-contract|markup-contract|module-alias|checked-conversion-intrinsic-contract|console-input-state|durable-file-io|class-contract)|ny[.](global-contract|cast-contract)|matrix[.]execution)$'
           base = ['ctest', '--test-dir', 'build/web-parity', '-C', 'Release', '-R', pattern]
           root = Path('build/web-parity-evidence').resolve()
           inventory = subprocess.check_output(base+['--show-only=json-v1'], timeout=30)
@@ -165,7 +171,7 @@ jobs:
                       'nil.formatted-text-contract', 'nil.markup-contract',
                       'nil.module-alias', 'nil.checked-conversion-intrinsic-contract',
                       'nil.console-input-state', 'nil.durable-file-io',
-                      'nil.class-contract', 'ny.global-contract', 'ny.cast-contract'}
+                      'nil.class-contract', 'ny.global-contract', 'ny.cast-contract', 'nil.unicode-scalar-contract'}
           assert {test['name'] for test in json.loads(inventory)['tests']} == expected
           with (root/'ctest.log').open('wb') as output:
               result = subprocess.run(base+['--no-tests=error', '--output-on-failure',
@@ -484,6 +490,42 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  macos-native:
+    if: inputs.native_only && !inputs.windows_native_only
+    name: ${{ matrix.runner }} native application contracts
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15-intel, macos-15]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - name: Build hosted tools against LLVM 18
+        run: |
+          cmake -S . -B build/native -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_TESTING=ON -DNIL_ENABLE_LLVM=ON -DCMAKE_REQUIRE_FIND_PACKAGE_LLVM=ON \
+            "-DLLVM_DIR=$(brew --prefix llvm@18)/lib/cmake/llvm" \
+            -DNILCOMPILER_SQLITE_INCLUDE_DIR=OFF -DNILCOMPILER_POSTGRESQL_INCLUDE_DIR=OFF
+          cmake --build build/native --parallel 3 --target \
+            nilcompiler nilinterpreter nilassembler nillinker nilruntime nilbuild
+      - name: Run the native application contracts
+        run: python3 -I -B scripts/ci/native-application-contracts.py build/native build/native/results.xml
+      - name: Upload macOS native test evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ matrix.runner }}-native-${{ github.sha }}-${{ github.run_attempt }}
+          path: build/native/results.xml
+          if-no-files-found: error
+          retention-days: 14
+
   windows-native:
     name: Windows x64 native casts, source labels and hosted I/O
     if: github.event_name == 'workflow_dispatch'
@@ -520,7 +562,7 @@ jobs:
           cmd.exe /d /c '7z.exe x -so llvm.tar.xz | 7z.exe x -si -ttar -y -bso0'
           Get-Item "$env:LLVM_DIST/lib/cmake/llvm/LLVMConfig.cmake"
           Remove-Item -LiteralPath llvm.tar.xz
-      - name: Build with the MSVC x64 developer shell and run all four native contracts
+      - name: Build with the MSVC x64 developer shell and run the native application contracts
         timeout-minutes: 50
         run: |
           $ErrorActionPreference = 'Stop'

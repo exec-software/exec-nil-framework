@@ -134,6 +134,8 @@ not assigned architecture identifiers.
 | NIL-0250 | [Coordinate the first publication in snapshot tests](NIL-0250-snapshot-test-startup.md) | Cross-platform file fixtures |
 | NIL-0251 | [Deliver explicitly enabled browser link requests](https://github.com/exec-software/exec-nilf-compiler/blob/443216cf0fdda1237a4f6bb62fada5caa0256485/docs/design/NIL-0251-browser-link-requests.md) | Hosted runtime |
 | NIL-0252 | [Receive browser link requests separately from navigation](NIL-0252-mounted-browser-links.md) | SDK and provider checks |
+| NIL-0253 | [Lower single Unicode scalar conversions in hosted programs](https://github.com/exec-software/exec-nilf-compiler/blob/3cab57376f784c80753fb0b56f51b9f30e02486e/docs/design/NIL-0253-hosted-unicode-scalars.md) | Compiler and hosted runtime |
+| NIL-0254 | [Verify Unicode scalars across installed and hosted routes](NIL-0254-unicode-scalar-routes.md) | SDK and platform checks |
 
 ## Retained Ny feature references
 

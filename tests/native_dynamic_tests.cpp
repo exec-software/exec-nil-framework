@@ -172,6 +172,12 @@ void invalid_values() {
   fails("whitespace text boolean", [] { nyrt_bool_text(" true"); }, "recognized bool");
   fails("numeric text boolean", [] { nyrt_bool_text("2"); }, "recognized bool");
   fails("absent text boolean", [] { nyrt_bool_text(nullptr); }, "recognized bool");
+  fails("native scalar zero", [] { nyrt_convert_i32_to_char(0); }, "native text cannot contain NUL");
+  fails("surrogate code", [] { nyrt_convert_i32_to_char(0xd800); }, "not a Unicode scalar");
+  fails("above Unicode", [] { nyrt_convert_i32_to_char(0x110000); }, "not a Unicode scalar");
+  fails("absent scalar", [] { nyrt_convert_char_to_i32(nullptr); }, "one valid Unicode scalar");
+  for (auto text : {"", "ab", "\xc0\x80", "\xe2\x82", "\xed\xa0\x80", "\xf4\x90\x80\x80", "\xf0\x9f\x9a\x80!"})
+    fails("invalid scalar text", [text] { nyrt_convert_char_to_i32(text); }, "one valid Unicode scalar");
   fails("absent decimal", [] { nyrt_cast_integer_text(nullptr); }, "complete decimal i64");
   fails("decimal overflow", [] { nyrt_cast_integer_text("9223372036854775808"); }, "complete decimal i64");
   fails("absent float", [] { nyrt_cast_float_text(nullptr, 0); }, "complete finite f64");

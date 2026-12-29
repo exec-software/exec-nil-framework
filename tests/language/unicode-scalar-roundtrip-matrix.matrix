@@ -1,0 +1,12 @@
+book validation.unicode-scalar-roundtrip
+read nil.std.core
+
+main returns number begin paragraph
+    value symbol is nil.std.core::Convert.i32_to_char with code being 128640
+    say "launch " plus symbol
+    say nil.std.core::Convert.char_to_i32 with c being symbol
+    say nil.std.core::Convert.char_to_i32 with c being "λ"
+    value last is nil.std.core::Convert.i32_to_char with code being 1114111
+    say nil.std.core::Convert.char_to_i32 with c being last
+    give 0
+end paragraph

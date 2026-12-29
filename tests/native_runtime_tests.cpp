@@ -168,6 +168,11 @@ void check_console_input_contract(bool &ok) {
 }
 
 void check_scalar_formatting(bool &ok) {
+  const auto *rocket = nyrt_convert_i32_to_char(0x1f680);
+  ok &= expect_text(rocket, "\xf0\x9f\x9a\x80", "scalar encoding lost supplementary bytes");
+  ok &= expect(nyrt_convert_char_to_i32(rocket) == 0x1f680 &&
+                   nyrt_convert_char_to_i32("\xf4\x8f\xbf\xbf") == 0x10ffff,
+               "decoding a four-byte scalar changed the code point");
   ok &= expect_text(nyrt_text_i64(std::numeric_limits<std::int64_t>::min()),
                     "-9223372036854775808", "formatting lost the signed minimum");
   ok &= expect_text(nyrt_text_u64(-1), "18446744073709551615", "unsigned maximum formatting failed");

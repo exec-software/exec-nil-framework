@@ -7,6 +7,7 @@ name: macOS application platform checks
       - 'CMakeLists.txt'
       - 'scripts/ci/native-application-contracts.py'
       - 'tests/tools/cast_contract.py'
+      - 'tests/tools/unicode_scalar_contract.py'
       - 'tests/tools/hosted_io_abi.py'
       - 'tests/tools/release_paths.py'
       - 'nilcompiler'

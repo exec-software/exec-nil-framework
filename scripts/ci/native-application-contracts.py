@@ -8,7 +8,7 @@ import subprocess
 import xml.etree.ElementTree as ET
 
 
-EXPECTED = {"ny.cast-contract", "nil.library-assertion-paths",
+EXPECTED = {"ny.cast-contract", "nil.unicode-scalar-contract", "nil.library-assertion-paths",
             "nilbuild.release-source-paths", "nil.hosted-io-abi"}
 
 
@@ -32,6 +32,9 @@ def main():
             raise SystemExit(f"{name} did not pass")
         if name == "ny.cast-contract" and "native boundaries tested" not in case.findtext("system-out", ""):
             raise SystemExit("Native cast routes did not run")
+        if (name == "nil.unicode-scalar-contract" and
+                "Unicode scalar ABI and freestanding rejections passed" not in case.findtext("system-out", "")):
+            raise SystemExit("Native Unicode scalar routes did not run")
 
 
 if __name__ == "__main__":

@@ -85,6 +85,27 @@ a UTF-8 scalar. Rejoining with the original delimiter reproduces the
 input byte for byte. A nonempty delimiter preserves empty fields before,
 between and after occurrences.
 
+## Unicode scalars
+
+Import `nil.std.core` in Ny or read it in Matrix. Use `Convert.i32_to_char`
+to encode one Unicode scalar as UTF-8 and `Convert.char_to_i32` to decode
+exactly one scalar. They work in the interpreter, LLVM JIT and linked programs.
+
+```ny
+let symbol = Convert.i32_to_char(128640)
+println(symbol)                       # 🚀
+println(Convert.char_to_i32(symbol))   # 128640
+```
+
+A scalar lies between U+0000 and U+10FFFF, excluding U+D800 through U+DFFF.
+The VM can encode U+0000. Native text uses a zero terminator, so portable
+applications must keep that value in an integer or byte array.
+
+Invalid integers, empty text, malformed UTF-8 and multiple scalars cause a
+fatal runtime error. An `attempt` cannot recover from it. A letter followed
+by a combining accent counts as two scalars. Check external input before
+converting it. For individual bytes use the operations below.
+
 ## Byte values
 
 `nil.std.text` measures and slices by byte — `length` of `"café"` is 5.
@@ -130,18 +151,6 @@ consider nil.std.text::try-from-bytes with data being field-bytes
     when Result.Error holding reason then say reason
 end consider
 ```
-
-The conversion that looks like it would do this is
-`nil.std.core`'s `convert.char_to_i32`, and it will not: it takes a whole
-Unicode scalar and **aborts the process** on a partial one. That is a fatal
-runtime error, not a fault `attempt` can catch. So a byte in the middle of a
-multi-byte character could not be inspected, and such a character could not be
-isolated in order to inspect it whole, because isolating it needed the same
-test. Percent-encoding anything outside ASCII was unreachable because of this,
-and so was reading arbitrary bytes off a socket.
-
-These operations are about bytes and say so in their names. They know nothing about
-UTF-8; assembling characters from bytes is the caller's job.
 
 `from_byte(195)` is the single byte `0xC3`, where `convert.i32_to_char(195)` is
 the *two* bytes that encode U+00C3. Joining text joins bytes, so a multi-byte
