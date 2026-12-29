@@ -8,7 +8,12 @@ from pathlib import Path
 import socket
 import struct
 import subprocess
+import sys
 import tempfile
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from hive import Graph, Source, module
 
 RERUN = 0xffffffff
 INSPECT = 0xfffffffe
@@ -38,10 +43,13 @@ def records(*items):
 
 
 def compile_image(args, source, program):
-    source.write_text(program)
+    if isinstance(program, bytes):
+        source.write_bytes(program)
+    else:
+        source.write_text(program)
     image = source.with_suffix(".nil")
     subprocess.run([args.compiler, "-q", "--debug-info", "--no-bundle",
-                    "--emit-binary-nil", "-I", Path(__file__).resolve().parents[2] / "nilstd/src",
+                    "--emit-binary-nil", "-I", ROOT / "nilstd/src",
                     source, "-o", image], cwd=source.parent,
                    check=True, timeout=30)
     return image
@@ -173,7 +181,7 @@ end fn
     startup = struct.pack("!III", 0, len(path), 4) + path
     with session(args, image, b"", startup, flags=(stream,)) as (send, event):
         ready = event("ready")
-        assert ready["probe_stream"] is True and "probe_hits" not in ready
+        assert ready["probe_stream"] is True and "probe_hits" not in ready and "probe_caller" not in ready
 
         def check(generation, count, run=1):
             pc = None
@@ -181,6 +189,7 @@ end fn
                 hit = event("probe", run, generation)
                 if number == 1:
                     pc = hit["pc"]
+                    assert "caller" not in hit
                 assert (hit["hit"], hit["pc"], hit["line"], hit["locals"]["i"]) == (
                     number, pc, 4, number - 1), hit
             assert event("waiting", run, generation)["probe_count"] == count
@@ -210,6 +219,97 @@ end fn
             else:
                 assert "probe_hits" not in ready and "hit" not in event("probe")
                 assert "probe_count" not in event("waiting")
+
+
+def probe_caller(args, root):
+    caller = "--live-probe-caller"
+    stream = "--live-probe-stream"
+    for flags in ((caller,), (caller, "--live-probe-hits", "2"), (caller, stream, caller),
+                  (stream, caller)):
+        proc = subprocess.run([args.interpreter, *flags], cwd=root, capture_output=True, timeout=10)
+        assert proc.returncode == 1 and b"--live-probe" in proc.stderr, (flags, proc)
+    flags = (caller, stream)
+    assembler = Path(args.assembler).resolve() if args.assembler else args.compiler.with_name("nilassembler")
+
+    # Two direct graph calls reach the same callee PC from different nodes.
+    # An extra activation distinguishes the immediate caller from the root.
+    leaf = Graph("leaf", ["n"])
+    value = leaf.args[0] + 1
+    leaf.ret(value)
+    pair = Graph("pair", ["a", "b"])
+    calls = [pair.call("leaf", arg) for arg in pair.args]
+    pair.ret(calls[0] + calls[1])
+    main = Graph()
+    main.print(main.call("pair", 3, 5))
+    main.ret(0)
+    graph = root / "nested.hvb"
+    image = compile_image(args, graph, module("nested") + bytes(leaf) + bytes(pair) + bytes(main))
+    source = Source(graph, assembler=assembler)
+    path = os.fsencode(graph)
+    line = source.node("leaf", value.id)["offset"] + 1
+    start = struct.pack("!III", 0, len(path), line) + path
+    with session(args, image, b"10\n10\n", start, flags=flags) as (send, event):
+        assert event("ready")["probe_caller"] is True
+        for call in calls:
+            assert event("probe")["caller"] == {
+                "file": str(graph), "line": source.node("pair", call.id)["offset"] + 1}
+        assert event("waiting")["probe_count"] == 2
+        send(rerun(path=path, line=source.nodes("main")[0]["offset"] + 1))
+        event("rerun", 2)
+        assert event("probe", 2)["caller"] is None
+        assert event("waiting", 2)["probe_count"] == 1
+
+    # The Ny call crosses a module boundary. A reload moves its line.
+    examples = ROOT / "hive/samples/host"
+    graph = root / "accumulator.hvb"
+    graph.write_bytes((examples / graph.name).read_bytes())
+    path = os.fsencode(graph)
+    line = Source(graph, assembler=assembler).node("advance", 6)["offset"] + 1
+    entry = root / "main.ny"
+    program = (examples / entry.name).read_text()
+    image = compile_image(args, entry, program)
+    start = struct.pack("!III", 0, len(path), line) + path
+    with session(args, image, b"6\n12\n", start, flags=flags) as (send, event):
+        assert event("ready")["probe_caller"] is True
+        assert event("probe")["caller"] == {"file": str(entry), "line": 6}
+        assert event("waiting")["probe_count"] == 1
+        data = compile_image(args, entry, "\n" + program).read_bytes()
+        send(struct.pack("!III", len(data), len(path), line) + path + data)
+        event("applied", 1, 2)
+        assert event("probe", 1, 2)["caller"] == {"file": str(entry), "line": 7}
+        assert event("waiting", 1, 2)["probe_count"] == 1
+
+    # Never attribute a callback to its nearest direct ancestor or reuse
+    # the preceding visit's location when the inspection bound is exceeded.
+    entry = root / "boundary.ny"
+    program = """fn leaf(n: i32) -> i32
+    return n + 1
+end fn
+fn down(depth: i32) -> i32
+    if depth == 0 then
+        return leaf(1)
+    end if
+    return down(depth - 1)
+end fn
+fn invoke(cb: fn(i32) -> i32) -> i32
+    return cb(1)
+end fn
+fn main() -> i32
+    println(down(0))
+    println(invoke(leaf))
+    println(down(66))
+    println(down(0))
+    return 0
+end fn
+"""
+    image = compile_image(args, entry, program)
+    path = os.fsencode(entry)
+    start = struct.pack("!III", 0, len(path), 2) + path
+    with session(args, image, b"2\n" * 4, start, flags=flags) as (_, event):
+        assert event("ready")["probe_caller"] is True
+        direct = {"file": str(entry), "line": 6}
+        assert [event("probe")["caller"] for _ in range(4)] == [direct, None, None, direct]
+        assert event("waiting")["probe_count"] == 4
 
 
 def state_wire(args, root):
@@ -426,6 +526,7 @@ def main():
         root = Path(folder).resolve()
         ordinary(args, root)
         probe_stream(args, root)
+        probe_caller(args, root)
         state_wire(args, root)
         cooperative(args, root)
         polling(args, root)
