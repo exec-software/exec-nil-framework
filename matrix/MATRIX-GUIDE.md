@@ -43,12 +43,17 @@ end paragraph
 
 Six things to notice, because they are the whole language in miniature:
 
-- `book <name>` opens every page. A book is a namespace.
+- `book <name>` opens a normal page. A book is a namespace.
 - A declaration is `<name> <clauses> begin <kind>` … `end <kind>`.
 - Arguments are **named**: `with name being "world"`.
 - `say` prints, `give` returns.
 - Operators are words: `plus`, not `+`.
 - Blocks close with the word they opened with, so nothing is ambiguous.
+
+For a [scratchpad](../docs/language-reference/modules.md#scratchpads),
+`say 40 plus 2` is a complete page. Write statements at file scope
+and optionally omit the book header. Use an explicit `main` paragraph
+for regular applications. Only one of these entry forms can be present.
 
 ---
 
