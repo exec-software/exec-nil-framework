@@ -6,7 +6,7 @@ all three share one type system and one semantic core, and can run on the NIL
 virtual machine or compile to native code through LLVM.
 
 [Build the SDK](#build-the-sdk) · [Ny reference](ny/README.md) ·
-[Matrix guide](matrix/MATRIX-GUIDE.md) · [Hivemind](https://github.com/exec-software/exec-nilf-hive/blob/d10e3490967e11164618db87dfb4fd7963159d4d/README.md) ·
+[Matrix guide](matrix/MATRIX-GUIDE.md) · [Hivemind](https://github.com/exec-software/exec-nilf-hive/blob/50db46d9ef3904e74a5fe5a0dadd612a7d5eb12d/README.md) ·
 [Standard library](docs/standard-library/index.md) ·
 [Developer tools](docs/tools/index.md) ·
 [Support Execute Software on Ko-fi](https://ko-fi.com/execsoftware)
@@ -57,7 +57,7 @@ directly, and Ny and Matrix can embed a graph with
 
 The SDK exposes graph functions and tests, checked edits to individual input
 edges, typed state that survives an edit, and live inspection by node ID,
-including a [node profiler](https://github.com/exec-software/exec-nilf-hive/blob/d10e3490967e11164618db87dfb4fd7963159d4d/README.md#profile-graph-nodes) that ranks
+including a [node profiler](https://github.com/exec-software/exec-nilf-hive/blob/50db46d9ef3904e74a5fe5a0dadd612a7d5eb12d/README.md#profile-graph-nodes) that ranks
 time, calls, logical allocations and faults. Use `nilprofile --by-function`
 to compare regenerated functions and `python3 -m hive FILE FUNCTION --find-int N`
 to find a constant's current IDs. Use `@fn(defer=True)` for forward helpers
@@ -84,8 +84,8 @@ regressions across matching runs. Check `paired.groups.added` and
 when their averages remain unchanged. Use
 `vm.profile(frames=1, end_run=n, paired=True)` to inspect the same
 retained tick in both generations without rerunning the guest. See the
-[Hivemind guide](https://github.com/exec-software/exec-nilf-hive/blob/d10e3490967e11164618db87dfb4fd7963159d4d/README.md) and the
-[NIL binding example](https://github.com/exec-software/exec-nilf-hive/blob/d10e3490967e11164618db87dfb4fd7963159d4d/samples/nil_interop/README.md), which shows a
+[Hivemind guide](https://github.com/exec-software/exec-nilf-hive/blob/50db46d9ef3904e74a5fe5a0dadd612a7d5eb12d/README.md) and the
+[NIL binding example](https://github.com/exec-software/exec-nilf-hive/blob/50db46d9ef3904e74a5fe5a0dadd612a7d5eb12d/samples/nil_interop/README.md), which shows a
 handwritten NIL program calling a graph that calls back into NIL.
 
 Live profiling requires a POSIX host.
@@ -128,8 +128,24 @@ nilprofile --regress main.ny --state total --against "$work/before.json"
 Use `--project DIR` in place of the entry for Djinn. The program must
 execute Hivemind nodes. Each selected site needs a separate run.
 Only named globals reset and external effects repeat. Keep detailed
-references private. See the [SDK guide](https://github.com/exec-software/exec-nilf-hive/blob/d10e3490967e11164618db87dfb4fd7963159d4d/README.md#compare-graph-probes)
+references private. See the [SDK guide](https://github.com/exec-software/exec-nilf-hive/blob/50db46d9ef3904e74a5fe5a0dadd612a7d5eb12d/README.md#compare-graph-probes)
 for function selection and the Python API.
+
+For a Ny or Matrix program, use [source-line regression](docs/design/NIL-0249-line-regression.md).
+From `hive/samples/lines`, save a reference and check it again.
+
+```sh
+work="$(mktemp -d)"
+nilprofile --regress main.ny --lines --state total --save "$work/before.json"
+nilprofile --regress main.ny --lines --state total --against "$work/before.json"
+```
+
+Use `--project DIR` instead of an entry to run through Djinn. For a
+focused check, replace `--lines` on both commands with `--line main.ny:5`.
+Line checks compare first-hit local previews, selected globals before
+and after execution, stdout and exit status. See the
+[Ny and Matrix examples](https://github.com/exec-software/exec-nilf-hive/blob/50db46d9ef3904e74a5fe5a0dadd612a7d5eb12d/README.md#compare-ny-and-matrix-source-lines)
+for path conventions, limits and the Python API.
 
 ## Build the toolchain
 

@@ -136,6 +136,7 @@ not assigned architecture identifiers.
 | NIL-0246 | [Account for both sides of a live profile](NIL-0246-window-totals.md) | SDK profiler and compiler verification |
 | NIL-0247 | [Set a graph probe limit for a live session](NIL-0247-live-probe-limit.md) | Hivemind SDK, Djinn projects and replay |
 | NIL-0248 | [Replay executed Hivemind sites across SDK builds](NIL-0248-probe-regression.md) | nilprofile, Hivemind SDK and Djinn projects |
+| NIL-0249 | [Compare Ny and Matrix source lines and checkpoint state](NIL-0249-line-regression.md) | nilprofile, live debugger and Djinn projects |
 
 ## Retained Ny feature references
 
