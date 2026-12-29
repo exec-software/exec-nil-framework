@@ -132,8 +132,10 @@ OpenType. `load-sound` reads WAV and Ogg Vorbis. Relative paths start at the
 working directory.
 
 `play-sound` plays a sound once, `play-music` until it is stopped. Both give a
-`GameVoice` for `stop-voice` and `set-voice-volume`. A computer without sound
-output plays the game in silence. While the game is hidden, sound pauses.
+`GameVoice` for `stop-voice` and `set-voice-volume`. The first valid playback
+request starts audio output. Opening a window or loading a sound leaves the
+device idle. If output is unavailable the game plays in silence. Reopening
+the window allows a fresh attempt. While the game is hidden, sound pauses.
 
 Everything loaded is freed by `close-game`, or earlier by `release-picture`,
 `release-sound` and `release-font`.
@@ -260,15 +262,17 @@ on the canvas or use [`nil.std.ui`](ui.md) for platform widgets.
 
 ## Requirements
 
-Linux needs X11 (or a Wayland desktop with XWayland), EGL, a driver with OpenGL
-3.3 or OpenGL ES 3.0, and ALSA for sound. Windows needs OpenGL 3.3. All are
-found when the game starts, so other programs do not depend on them.
+Linux needs X11 (or a Wayland desktop with XWayland), EGL and a driver with OpenGL
+3.3 or OpenGL ES 3.0. Linux loads ALSA only when playback begins. A
+drawing-only canvas works without it. Windows needs OpenGL 3.3.
 
 ## Testing
 
 `nil.game-display` runs on a private virtual display with software drawing. The
-shared core is checked by exact colors, and one Matrix game must print the same
-in the interpreter and in native code. Windows has been run under Wine only.
+shared core is checked by exact colors. A private audio fixture checks that
+Ny and Matrix drawing leave audio idle, and that the Ny playback sample
+opens the device once per window in the interpreter and in native code.
+The Windows game provider has been tested under Wine only.
 `nil.game-input` injects multi-touch batches and cancellations without a
 display. `nil.game-wait-frame` and `nil.game-responsive` check idle behavior,
 resizing, live density changes, rendered clip boundaries and pointer capture

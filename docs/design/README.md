@@ -136,6 +136,8 @@ not assigned architecture identifiers.
 | NIL-0252 | [Receive browser link requests separately from navigation](NIL-0252-mounted-browser-links.md) | SDK and provider checks |
 | NIL-0253 | [Lower single Unicode scalar conversions in hosted programs](https://github.com/exec-software/exec-nilf-compiler/blob/3cab57376f784c80753fb0b56f51b9f30e02486e/docs/design/NIL-0253-hosted-unicode-scalars.md) | Compiler and hosted runtime |
 | NIL-0254 | [Verify Unicode scalars across installed and hosted routes](NIL-0254-unicode-scalar-routes.md) | SDK and platform checks |
+| NIL-0255 | [Start game audio on the first playback request](https://github.com/exec-software/exec-nilf-compiler/blob/510bb3cd502d4ecbfb108512d33d89b48a7c0f42/docs/design/NIL-0255-defer-game-audio.md) | Game runtime and Linux provider |
+| NIL-0256 | [Verify silent canvases and game audio independently](NIL-0256-canvas-audio-checks.md) | Game tests and SDK documentation |
 
 ## Retained Ny feature references
 

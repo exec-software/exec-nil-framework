@@ -11,7 +11,7 @@ std::vector<Input> batch;
 bool editing = false;
 bool clipboard_available = true;
 std::string clipboard;
-int reads = 0, writes = 0;
+int reads = 0, writes = 0, sound_starts = 0;
 class TestPlatform final : public Platform {
 public:
   void text_input(bool enabled) override { editing = enabled; }
@@ -31,7 +31,7 @@ public:
   void present() override {}
   void *function(const char *) override { return nullptr; }
   bool embedded() const override { return false; }
-  bool start_sound(Mixer, void *) override { return false; }
+  bool start_sound(Mixer, void *) override { ++sound_starts; return false; }
   void stop_sound() override {}
 };
 } // namespace
@@ -49,6 +49,7 @@ int main() {
   };
   Context game;
   const auto window = game.open("Input", 300, 200, true).number;
+  check(window && !sound_starts, "opening the canvas leaves sound idle");
   auto pointer = [](int id, double x, bool down) {
     batch.push_back({Input::Kind::pointer, {}, id, x, 10, down});
   };
@@ -178,7 +179,8 @@ int main() {
   begin();
   check(!read("suspended") && !read("pointer_events"), "resume starts a fresh batch");
   end();
-  check(bool(game.close(window)), "close");
+  check(!game.play(window, 1.0, 0) && !sound_starts, "invalid sound stays idle");
+  check(bool(game.close(window)) && !sound_starts, "close without requesting sound");
   check(!game.read_clipboard(window) && !game.write_clipboard(window, "no") && reads + writes == previous, "no stale transfers");
   std::cout << "ordered multi-touch, cancellation, overflow and suspend passed\n";
 }
