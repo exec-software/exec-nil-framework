@@ -264,7 +264,8 @@ def packaged(root, sdk, files, report):
     matrix_lines(root, run)
 
 
-def main():
+def with_sdk(check):
+    """Test one client against the freshly built tools and matching Python library."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--profiler", type=Path, required=True)
     for tool in ("compiler", "interpreter", "assembler"):
@@ -280,14 +281,18 @@ def main():
             (sdk / ("nil" + tool)).symlink_to(getattr(args, tool).resolve(strict=True))
         (sdk / "nilstd").symlink_to(ROOT / "nilstd/src", target_is_directory=True)
         write_hive_zip(ROOT, sdk / "hive.zip")
-        files = {name: (ROOT / "hive/samples/host" / name).read_bytes()
-                 for name in ("main.ny", "accumulator.hvb")}
-        report = accumulator(sdk, files)
-        branches(sdk)
-        ny_lines(sdk)
-        checkpoint_scalars(sdk)
-        packaged(root, sdk, files, report)
+        check(root, sdk)
+
+
+def sweeps(root, sdk):
+    files = {name: (ROOT / "hive/samples/host" / name).read_bytes()
+             for name in ("main.ny", "accumulator.hvb")}
+    report = accumulator(sdk, files)
+    branches(sdk)
+    ny_lines(sdk)
+    checkpoint_scalars(sdk)
+    packaged(root, sdk, files, report)
 
 
 if __name__ == "__main__":
-    main()
+    with_sdk(sweeps)
