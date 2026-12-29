@@ -2,13 +2,15 @@
 """Replay selected live inputs across a source edit without rewinding the VM."""
 
 import argparse
+import os
 from pathlib import Path
 import sys
 import tempfile
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / "scripts"), str(ROOT / "tests/hive")]
-from hive import LiveBuffer, LiveCheckpoint, LiveError, module, state, unit
+from hive import LiveBuffer, LiveCheckpoint, LiveError, module, scratchpad, show, state, unit
 from hive_sdk import write_hive_zip
 from live_rerun import raises
 
@@ -93,6 +95,52 @@ def edits(sdk):
             assert vm.inspect_state(name, timeout=TIMEOUT)[name]["value"].hex() == value.hex()
 
 
+def probe_limits(sdk):
+    # Each negation has exactly one input. The probe stops before the final
+    # operation, so every node except the root has a visible value.
+    count = state("count", "i32", 1)
+    with scratchpad(count) as pad:
+        chain = [count.v]
+        for _ in range(10):
+            chain.append(-chain[-1])
+        show(chain[-1])
+        count.v = chain[-1] + 1
+    ids = [node.id for node in reversed(chain)]
+    target = ("main", ids[0])
+    name = "chain.hvb"
+    files = {name: bytes(pad)}
+    for bad in (None, True, False, -1, 0, 129, 8.0, "8"):
+        with raises(ValueError), LiveBuffer(name, files, sdk=sdk, probe_limit=bad):
+            pass
+
+    def check(vm, limit, value):
+        probe = vm.probe
+        assert [node[0] for node in probe["nodes"]] == ids[:limit], probe
+        assert probe["edges"] == [[a, b, 0] for a, b in zip(ids[1:limit], ids)]
+        assert probe["truncated"] is (limit < len(ids))
+        assert probe["values"] == {str(key): -value if i % 2 else value
+                                   for i, key in enumerate(ids[1:limit], 1)}
+        # Even a one-node debugger view must preserve the full profiler input.
+        assert set(ids) <= {row["id"] for row in vm.profile["sites"]}
+
+    for options in ({}, {"probe_limit": 1}, {"probe_limit": len(ids)}, {"probe_limit": 128}):
+        limit = options.get("probe_limit", 8)
+        with patch.dict(os.environ, NIL_HIVE_PROBE_LIMIT="2"), LiveBuffer(
+                name, files, sdk=sdk, probe=target, stdout_limit=16,
+                profile="counts", **options) as live:
+            vm = live.vm
+            assert vm.wait("ready", timeout=TIMEOUT)["probe_limit"] == limit
+            assert live.wait(timeout=TIMEOUT)["stdout"] == b"1\n"
+            check(vm, limit, 1)
+            mark = vm.checkpoint("count", timeout=TIMEOUT)
+            assert vm.rerun(timeout=TIMEOUT)["stdout"] == b"2\n"
+            check(vm, limit, 2)
+            assert vm.rerun(probe=None, timeout=TIMEOUT)["stdout"] == b"3\n"
+            assert vm.probe is None
+            assert vm.replay(mark, probe=target, timeout=TIMEOUT)["stdout"] == b"2\n"
+            check(vm, limit, 2)
+
+
 def suspended(sdk):
     source = """let mut count: i32 = 0
 fn main() -> i32
@@ -138,6 +186,7 @@ def main():
             (sdk / ("nil" + tool)).symlink_to(getattr(args, tool).resolve(strict=True))
         (sdk / "nilstd").symlink_to(ROOT / "nilstd/src", target_is_directory=True)
         write_hive_zip(ROOT, sdk / "hive.zip")
+        probe_limits(sdk)
         suspended(sdk)
         edits(sdk)
 

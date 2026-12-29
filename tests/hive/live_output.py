@@ -160,18 +160,23 @@ def event_log(root, sdk):
     path, log = root / "log.ny", root / "events.jsonl"
     path.write_text('println("a guest message")\n')
     env = dict(os.environ, PYTHONPATH=str(sdk / "hive.zip"), NIL_SDK=str(sdk),
-               NIL_HIVE_STDOUT_LIMIT="40")
+               NIL_HIVE_STDOUT_LIMIT="40", NIL_HIVE_PROBE_LIMIT="32")
     parent, child = socket.socketpair()
     with parent, child, parent.makefile("rb") as stream:
         parent.settimeout(TIMEOUT)
         command = [sys.executable, "-B", "-S", "-m", "hive.live", path, "--events", log,
                    "--events-fd", str(child.fileno())]
+        for invalid in ("0", "129", "8.0", "３", "0001"):
+            bad = subprocess.run(command, cwd=root, env=dict(env, NIL_HIVE_PROBE_LIMIT=invalid),
+                                 pass_fds=(child.fileno(),), capture_output=True, timeout=TIMEOUT)
+            assert bad.returncode == 2 and b"invalid live probe limit" in bad.stderr
+            assert not log.exists()
         with subprocess.Popen(command, env=env, cwd=root, pass_fds=(child.fileno(),),
                               stdout=subprocess.DEVNULL) as process:
             child.close()
             try:
                 ready = json.loads(stream.readline())
-                assert ready["stdout_limit"] == 40
+                assert ready["stdout_limit"] == 40 and ready["probe_limit"] == 32
                 frame = json.loads(stream.readline())
                 assert bytes.fromhex(frame["_stdout_hex"]) == b"a guest message\n"
             finally:
