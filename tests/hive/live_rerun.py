@@ -16,8 +16,9 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
-from hive import LiveBuffer, LiveError, LiveSession, Source, fn, module, reload_run, show, unit
+from hive import Graph, LiveBuffer, LiveError, LiveSession, Source, fn, module, reload_run, show, unit
 from hive import _rerun
+from hive.live import _resolve_callers
 from hive_sdk import write_hive_zip
 from live import cooperative
 
@@ -130,7 +131,7 @@ end fn
     # The ordinary single-hit protocol remains compatible even with a stray
     # inherited setting. A multi-hit request explicitly replaces it.
     with patch.dict(os.environ, NIL_HIVE_PROBE_HITS_LIMIT="bogus", NIL_HIVE_PROBE_STREAM="bogus",
-                    NIL_HIVE_PROBE_CALLER="bogus"):
+                    NIL_HIVE_PROBE_CALLER="bogus", NIL_HIVE_CALLER_DEPTH_LIMIT="bogus"):
         with LiveBuffer("main.ny", files, **options) as live:
             vm = live.vm
             assert "probe_count" not in live.wait(timeout=30)
@@ -189,14 +190,16 @@ end fn
 
     def legacy(*args, env, **kwargs):
         env.pop("NIL_HIVE_PROBE_HITS_LIMIT", None)
-        if not env.pop("NIL_HIVE_PROBE_CALLER", None):
+        if not env.pop("NIL_HIVE_CALLER_DEPTH_LIMIT", None) and not env.pop("NIL_HIVE_PROBE_CALLER", None):
             env.pop("NIL_HIVE_PROBE_STREAM", None)
         return launch(*args, env=env, **kwargs)
 
     with patch.object(subprocess, "Popen", legacy):
         for option, settings in (("probe_hits", dict(probe_hits=2)),
                                  ("probe_stream", dict(probe_stream=True)),
-                                 ("probe_caller", dict(probe_caller=True, probe_stream=True, profile="counts"))):
+                                 ("probe_caller", dict(probe_caller=True, probe_stream=True, profile="counts")),
+                                 ("caller_depth", dict(probe_caller=True, probe_stream=True,
+                                                       profile="counts", caller_depth=2))):
             try:
                 with LiveBuffer("main.ny", files, **settings, **options) as live:
                     live.wait(timeout=30)
@@ -208,15 +211,25 @@ end fn
 
 def callers(files, options):
     for bad in (dict(probe_caller=1, probe_stream=True, profile=True),
+                dict(caller_depth=2, probe_stream=True, profile=True),
                 dict(probe_caller=True, profile="counts"), dict(probe_caller=True, probe_stream=True)):
         with raises(ValueError):
             LiveSession("main.ny", **bad, **options)
+    for bad in (True, False, 0, -1, 9, 2.0, "2"):
+        with raises(ValueError):
+            LiveSession("main.ny", probe_stream=True, probe_caller=True, caller_depth=bad,
+                        profile="counts", **options)
     with LiveBuffer("main.ny", files, probe_stream=True, probe_caller=True,
                     profile="counts", **options) as live:
         vm = live.vm
-        assert vm.wait("ready", timeout=30)["probe_caller"] is vm.probe_caller is True
+        ready = vm.wait("ready", timeout=30)
+        assert ready["probe_caller"] is vm.probe_caller is True
+        assert "caller_depth" not in ready and vm.caller_depth == 1
         first = vm.wait("probe", timeout=30)
         assert first["caller"] == {"file": "main.ny", "line": 6}, first
+        assert "ancestors" not in first
+        with raises(LiveError):
+            vm._record(dict(first, hit=2, ancestors=[]))
         next_event = dict(first, hit=2)
         del next_event["caller"]
         with raises(LiveError):
@@ -235,6 +248,66 @@ def callers(files, options):
             assert seen == [None] * 130
 
 
+def nested_callers(sdk):
+    # An unresolvable direct call must not hide malformed VM locations.
+    with raises(ValueError):
+        _resolve_callers(dict(caller=dict(file="/unknown.ny", line=7),
+                              ancestors=[dict(file="/main.ny", line=False)]), None, 2, {})
+    long_path = dict(file="/" + "a" * 8192, line=7)
+    with raises(ValueError):
+        _resolve_callers(dict(caller=long_path, ancestors=[long_path]), None, 2, {})
+    raw = dict(file="/app.ny", line=7)
+    cached = {}
+    with patch("hive.live._caller", return_value=dict(file="app.ny", line=7)) as resolve:
+        for _ in range(3):
+            _resolve_callers(dict(caller=raw, ancestors=[raw]), None, 2, cached)
+        resolve.assert_called_once_with(raw, None)
+    # Repeated activations share one graph binding, even inside the same
+    # event. A second entry point adds only its own inputs, at index 3.
+    leaf = Graph("leaf", ["value"])
+    total = leaf.args[0] + 1
+    leaf.ret(total)
+    relay = Graph("relay", ["n"])
+    n, = relay.args
+    relay.branch(n > 0, lambda: relay.ret(relay.call("relay", n - 1)))
+    call = relay.call("leaf", n)
+    relay.ret(call)
+    main = Graph()
+    entries = [main.call("relay", 3) for _ in range(2)]
+    main.ret(0)
+    files = {"path.hvb": module("path") + bytes(leaf) + bytes(relay) + bytes(main)}
+    with LiveBuffer("path.hvb", files, sdk=sdk, source="path.hvb", probe=("leaf", total.id),
+                    profile="counts", probe_stream=True, probe_caller=True, caller_depth=8) as live:
+        vm = live.vm
+        assert vm.wait("ready", timeout=30)["caller_depth"] == vm.caller_depth == 8
+        first = vm.wait("probe", timeout=30)
+        assert first["caller"] == dict(file="path.hvb", function="relay", id=call.id)
+        assert first["_caller_inputs"] == [[1, None, "param", None]]
+        assert set(first["_ancestor_inputs"]) == {"0", "3"}
+        recursive = first["ancestors"][0]
+        assert recursive["function"] == "relay" and recursive["id"] != call.id
+        assert first["ancestors"] == [recursive] * 3 + [dict(file="path.hvb", function="main", id=entries[0].id)]
+        invalid = dict(first, hit=2)
+        del invalid["ancestors"]
+        for bad in (invalid, dict(invalid, ancestors=None), dict(invalid, ancestors=[None]),
+                    dict(invalid, ancestors=[recursive] * 8), dict(invalid, ancestors=[dict(recursive, id=False)]),
+                    dict(first, hit=2, caller=None), dict(first, hit=2, _ancestor_inputs={"00": []}),
+                    dict(first, hit=2, _ancestor_inputs={"4": []}), dict(first, hit=2, _ancestor_inputs={"0": [[]]})):
+            with raises(LiveError):
+                vm._record(bad)
+        second = vm.wait("probe", timeout=30)
+        assert "_caller_inputs" not in second and set(second["_ancestor_inputs"]) == {"3"}
+        assert second["ancestors"][-1]["id"] == entries[1].id
+        assert live.wait(timeout=30)["probe_count"] == 2
+        seen = []
+        with vm.consume_probes(seen.append):
+            assert vm.rerun()["probe_count"] == 2
+        assert len(seen) == 2
+        for old, new in zip((first, second), seen):
+            assert old["ancestors"] == new["ancestors"] and old["_ancestor_inputs"] == new["_ancestor_inputs"]
+            assert old.get("_caller_inputs") == new.get("_caller_inputs")
+
+
 def streamed(files, options):
     for bad in (dict(probe_stream=1), dict(probe_stream="1"), dict(probe_stream=True, probe_hits=2)):
         with raises(ValueError):
@@ -245,12 +318,16 @@ def streamed(files, options):
     log = sdk / "events.jsonl"
     parent, child = socket.socketpair()
     with parent, child:
-        command = [sys.executable, "-B", "-S", "-m", "hive.live", "main.ny", "--events", log,
+        command = [sys.executable, "-B", "-S", "-m", "hive.live", "main.ny",
                    "--events-fd", str(child.fileno())]
         env = dict(os.environ, PYTHONPATH=str(sdk / "hive.zip"), NIL_SDK=str(sdk), NIL_HIVE_PROBE_STREAM="1")
-        result = subprocess.run(command, cwd=sdk, env=env, pass_fds=(child.fileno(),),
+        result = subprocess.run([*command, "--events", log], cwd=sdk, env=env, pass_fds=(child.fileno(),),
                                 capture_output=True, timeout=10)
         assert result.returncode == 2 and b"probe_stream" in result.stderr and not log.exists()
+        for depth in ("9", "02", "2", "NaN"):
+            result = subprocess.run(command, cwd=sdk, pass_fds=(child.fileno(),), capture_output=True,
+                                    env=dict(env, NIL_HIVE_CALLER_DEPTH_LIMIT=depth), timeout=10)
+            assert result.returncode == 2 and b"caller_depth" in result.stderr
 
     with LiveBuffer("main.ny", files, probe_stream=True, **options) as live:
         vm = live.vm
@@ -368,7 +445,7 @@ def languages(root, sdk):
         assert vm.probe["values"]["3"] == 14 and vm.run == 6
 
     with LiveSession("main.hvb", cwd=app, sdk=sdk, stdout=subprocess.DEVNULL,
-                     profile="counts", probe_stream=True, probe_caller=True) as vm:
+                     profile="counts", probe_stream=True, probe_caller=True, caller_depth=8) as vm:
         vm.wait()
         seen = []
         # Both relay chains start in a tree-form function without graph IDs.
@@ -379,6 +456,15 @@ def languages(root, sdk):
                 seen.clear()
                 assert vm.rerun(source=path, line=6)["probe_count"] == 2
                 assert seen == [caller, caller], seen
+        # The tree-form Hivemind relay between the Matrix modules has no
+        # graph call ID. Never jump that gap to a different Ny caller.
+        seen.clear()
+        with vm.consume_probes(seen.append):
+            assert vm.rerun(source=leaf, probe=("relay", 4))["probe_count"] == 2
+        for event in seen:
+            assert event["caller"] == {"file": "ny_second.ny", "line": 6}
+            assert event["ancestors"] == [{"file": "mx_second.matrix", "line": 6}]
+            assert "_ancestor_inputs" not in event
 
     @fn
     def main():
@@ -442,6 +528,7 @@ def main():
         write_hive_zip(ROOT, sdk / "hive.zip")
         ordinary(root, sdk, tools)
         repeated(sdk)
+        nested_callers(sdk)
         extend(root, sdk)
         languages(root, sdk)
         arguments(root, sdk)
