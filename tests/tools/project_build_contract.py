@@ -219,13 +219,16 @@ def main():
                                  *['--sdk', '../relative sdk'], cwd=sources).stdout)['sdkPath'] == str(root / 'relative sdk')
         save()
 
-        for entry in ('src/main.matrix', 'src/main.ny'):
+        for index, entry in enumerate(('src/main.matrix', 'src/main.ny')):
             save({**base, 'entry': entry})
             checked = json.loads(invoke('check', '--format', 'json').stdout)
             assert checked['schema'] == 'nil.analysis.v1' and checked['success']
             assert checked['diagnostics'] == []
             assert not (root / 'build').exists(), 'checking must not produce artifacts'
-            built = invoke('build')
+            # The first real Darwin build reads the full shared cache cold.
+            # Later VM builds keep the normal deadline (NIL-0179).
+            cold_darwin = sys.platform == 'darwin' and index == 0
+            built = invoke('build', timeout=300 if cold_darwin else None)
             bundled = native_output_path(root / 'build/mixed')
             assert built.stdout.strip() == str(bundled)
             assert 'program executed' not in built.stderr, 'build must not execute main'
