@@ -13,7 +13,7 @@ edit that preserves state.
 
 An explicit `main` remains the normal application structure. Let one
 direct Ny or Matrix input supply statements at file scope. The
-[compiler decision](https://github.com/exec-software/exec-nilf-compiler/blob/b9386467149b872d6de9e305aae022843e4121a5/docs/design/NIL-0240-scratchpad-entries.md)
+[compiler decision](https://github.com/exec-software/exec-nilf-compiler/blob/13441a5850b25da34a17d2f2048d9dc9e918336b/docs/design/NIL-0240-scratchpad-entries.md)
 keeps module storage visible to helpers and preserves statement order.
 The [Hivemind builder](https://github.com/exec-software/exec-nilf-hive/blob/895e93c876a529c3e79230ad2a843fbc3fa44f50/docs/adr/0020-scratchpad.md)
 seals a `scratchpad` block into the same graph as an equivalent explicit
