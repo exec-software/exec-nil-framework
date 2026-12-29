@@ -112,13 +112,13 @@ not assigned architecture identifiers.
 | NIL-0211 | [Query regenerated Hivemind graphs](NIL-0211-regenerated-graphs.md) | SDK editor and function profiling |
 | NIL-0212 | [Author and measure live Hivemind frames](NIL-0212-live-hivemind-frames.md) | SDK authoring and passive frame windows |
 | NIL-0213 | [Measure the live VM heap](https://github.com/exec-software/exec-nilf-compiler/blob/13441a5850b25da34a17d2f2048d9dc9e918336b/docs/design/NIL-0213-live-frame-heap.md) | VM heap and collection counters |
-| NIL-0214 | [Report live frame measurements](https://github.com/exec-software/exec-nilf-interpreter/blob/84c2b4ead58516636624f32a8fd90f7dcf9ba27d/docs/design/NIL-0214-live-frame-metrics.md) | Interpreter profiling protocol |
+| NIL-0214 | [Report live frame measurements](https://github.com/exec-software/exec-nilf-interpreter/blob/2a9e89cacf459b5277b4113169b92ec30d30dd7b/docs/design/NIL-0214-live-frame-metrics.md) | Interpreter profiling protocol |
 | NIL-0215 | [Review eager choices and measure live calls](NIL-0215-hivemind-choice-costs.md) | Graph editor, authoring and frame profiling |
 | NIL-0216 | [Trace generated graph operations to their builders](NIL-0216-hivemind-generator-origins.md) | Hivemind SDK, debugger queries and live profiling |
 | NIL-0217 | [Rank measured graph nodes and share repeated literal operands](NIL-0217-hivemind-measured-nodes.md) | Hivemind authoring and live profiling |
 | NIL-0218 | [Compare matching runs and move scalar literals out of hot loops](NIL-0218-hivemind-paired-frames.md) | Hivemind authoring and live profiling |
 | NIL-0220 | [Preserve typed values across desktop runtime calls](https://github.com/exec-software/exec-nilf-compiler/blob/13441a5850b25da34a17d2f2048d9dc9e918336b/docs/design/NIL-0220-desktop-runtime.md) | nilcompiler component |
-| NIL-0221 | [Inspect workspace modules without running them](https://github.com/exec-software/exec-nilf-interpreter/blob/84c2b4ead58516636624f32a8fd90f7dcf9ba27d/docs/design/NIL-0221-inspect-workspace-modules.md) | nilinterpreter component |
+| NIL-0221 | [Inspect workspace modules without running them](https://github.com/exec-software/exec-nilf-interpreter/blob/2a9e89cacf459b5277b4113169b92ec30d30dd7b/docs/design/NIL-0221-inspect-workspace-modules.md) | nilinterpreter component |
 | NIL-0222 | [Link the configured YAML library into native programs](https://github.com/exec-software/exec-nilf-linker/blob/e70f3e68d63590109767b5bfd450add106d94682/docs/design/NIL-0222-link-native-yaml-dependency.md) | nillinker component |
 | NIL-0223 | [Honor strict array bounds on DAP launch](https://github.com/exec-software/exec-nilf-debugger/blob/047ff7900c16b2e749cf8030ac7ce88e53d78d0b/docs/design/NIL-0223-honor-strict-bounds-on-dap-launch.md) | nildebugger component |
 | NIL-0224 | [Bounded desktop operations in the standard library](https://github.com/exec-software/exec-nilf-std/blob/1c8151bed149cf11e7ac56447f5af26d345a5f48/docs/design/NIL-0224-desktop-library.md) | nilstd component |
@@ -130,6 +130,8 @@ not assigned architecture identifiers.
 | NIL-0239 | [A monotonic clock for hosted native programs](https://github.com/exec-software/exec-nilf-compiler/blob/13441a5850b25da34a17d2f2048d9dc9e918336b/docs/design/NIL-0239-native-monotonic-clock.md) | nilcompiler component |
 | NIL-0240 | [Run a scratchpad in any frontend](NIL-0240-scratchpad-entries.md) | Ny, Matrix, Hivemind and the live SDK |
 | NIL-0242 | [Read bounded output at a live boundary](NIL-0242-live-stdout.md) | SDK host and Djinn live sessions |
+| NIL-0243 | [Preserve finite f64 values in live snapshots](https://github.com/exec-software/exec-nilf-interpreter/blob/2a9e89cacf459b5277b4113169b92ec30d30dd7b/docs/design/NIL-0243-live-f64-snapshots.md) | Interpreter state inspection |
+| NIL-0244 | [Replay named inputs across live edits](NIL-0244-live-checkpoints.md) | Hivemind SDK and Djinn live sessions |
 
 ## Retained Ny feature references
 
