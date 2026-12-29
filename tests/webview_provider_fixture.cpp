@@ -25,6 +25,8 @@ struct SyntheticWindow {
   std::size_t position = 0;
   std::deque<std::pair<std::int64_t, std::string>> pending;
   std::string reported_uri;
+  bool links_enabled = false;
+  std::deque<std::string> links;
   bool downloads_enabled = false, download_pending = false;
   std::string reported_download;
 
@@ -95,6 +97,13 @@ void script(nilwv_context_v1 *c, std::int64_t w, nilwv_text_v1 body, nilwv_resul
   c->event = true; c->kind = NILWV_EVENT_SCRIPT_COMPLETED; c->operation = 32;
   const std::string value(body.data, body.size);
   c->control = value;
+#ifdef NILWV_FIXTURE_BROWSER
+  // Simulate two user requests independently of document loads and history.
+  if (value == "offer-links" && c->links_enabled) {
+    c->links.emplace_back("https://links.test/one?x=1#part");
+    c->links.emplace_back("HtTp://links.test:8080/two");
+  }
+#endif
   c->payload = value == "bad-json" ? "{invalid" : "{\"answer\":42}";
   if (value == "surrogate") c->payload = "\"\\ud800\"";
   if (value == "deep33" || value == "deep64" || value == "deep65") {
@@ -251,6 +260,26 @@ extern "C" NILWV_EXPORT void NILWV_CALL nilwebview_provider_v1_browser(
   // evaluate_function selects individual malformed replies for contract tests.
   if (c->control == "unexpected-text") { text(1, "unexpected"); return; }
   if (c->control == "unexpected-number") { ok(r, 7); return; }
+  if (c->control == "zero-action") { ok(r, 0); return; }
+  if (c->control == "numbered-link") { text(1, "https://links.test/"); return; }
+  if (c->control == "file-link") { text(0, "file:///tmp/document"); return; }
+  if (c->control == "script-link") { text(0, "javascript:void(0)"); return; }
+  if (c->control == "relative-link") { text(0, "//links.test/"); return; }
+  if (c->control == "empty-authority") { text(0, "https://"); return; }
+  if (c->control == "path-only") { text(0, "http:///path"); return; }
+  if (c->control == "port-only") { text(0, "https://:443/"); return; }
+  if (c->control == "empty-host") { text(0, "https://user@/"); return; }
+  if (c->control == "empty-ip") { text(0, "https://[]/"); return; }
+  if (c->control == "unclosed-ip") { text(0, "http://[::1/"); return; }
+  if (c->control == "ipv6") { text(0, "http://[::1]:8080/"); return; }
+  if (c->control == "query-only") { text(0, "https://?query"); return; }
+  if (c->control == "fragment-only") { text(0, "http://#part"); return; }
+  if (c->control == "space-link") { text(0, "https://links.test/x y"); return; }
+  if (c->control == "tab-link") { text(0, "http://links.test/\t"); return; }
+  if (c->control == "control-link") { text(0, "https://links.test/\x7f"); return; }
+  if (c->control == "backslash-link") { text(0, "http://links.test\\path"); return; }
+  if (c->control == "utf8-link") { text(0, "https://links.test/\xc0\xaf"); return; }
+  if (c->control == "nul-link") { text(0, std::string("https://links.test/") + '\0' + "x"); return; }
   if (c->control == "empty-event") { ok(r, NILWV_BROWSER_STARTED); return; }
   if (c->control == "unknown-event") { text(7, "https://example.test"); return; }
   if (c->control == "stray-uri") { text(0, "https://example.test"); return; }
@@ -283,6 +312,23 @@ extern "C" NILWV_EXPORT void NILWV_CALL nilwebview_provider_v1_browser(
     break;
   case NILWV_BROWSER_URI:
     text(0, c->history.empty() ? "" : c->history.at(c->position)); break;
+#ifdef NILWV_FIXTURE_LEGACY_MOUNT
+  case NILWV_BROWSER_ENABLE_LINKS:
+  case NILWV_BROWSER_POLL_LINK: {
+    static constexpr char message[] = "synthetic browser does not support links";
+    *r = {sizeof(*r), NILWV_E_ARGUMENT, 0, {message, sizeof(message) - 1}};
+    break;
+  }
+#else
+  case NILWV_BROWSER_ENABLE_LINKS:
+    c->links_enabled = true; break;
+  case NILWV_BROWSER_POLL_LINK:
+    if (!c->links_enabled) { bad(r); return; }
+    if (c->links.empty()) { text(0, ""); break; }
+    text(0, c->links.front());
+    c->links.pop_front();
+    break;
+#endif
   default:
     // An invalid command must be rejected before entering the provider.
     ok(r);

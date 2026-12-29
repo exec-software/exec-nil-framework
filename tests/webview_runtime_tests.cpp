@@ -108,6 +108,9 @@ int main(int argc, char **argv) {
     require(!a.window(std::string("\xc0\xaf",2),640,480), "invalid UTF-8 title rejected");
     auto wa = a.window("first",640,480), wb = b.window("second",640,480);
     require(!a.browser(wa.number, NILWV_BROWSER_ENABLE), "base provider lacks browser entry");
+    require(!a.browser(wa.number, NILWV_BROWSER_ENABLE_LINKS) &&
+            !a.browser(wa.number, NILWV_BROWSER_POLL_LINK) && a.show(wa.number),
+            "missing browser entry rejects link commands without disrupting the window");
     require(!a.download(wa.number, 1, 0, "") && a.show(wa.number),
             "missing download extension leaves the base provider usable");
     require(wa && wb && wa.number != wb.number, "context handles distinct despite repeated native handles");
@@ -196,8 +199,14 @@ int main(int argc, char **argv) {
     std::thread other([&] { refused = !run(NILWV_BROWSER_ENABLE); }); other.join();
     require(refused, "browser refuses wrong-thread access");
     require(!browser.browser(0, NILWV_BROWSER_ENABLE), "invalid browser handle refused");
-    require(!run(0) && !run(10) && !run(INT64_MAX), "reject unsupported browser commands");
+    require(!run(NILWV_BROWSER_ENABLE_LINKS), "provider requires browser mode before link opt-in");
     require(run(NILWV_BROWSER_ENABLE).text == "1", "enable browser");
+    require(!run(0) && !run(12) && !run(INT64_MAX), "reject unsupported browser commands");
+    require(!run(NILWV_BROWSER_POLL_LINK) && browser.evaluate_function(view.number, "offer-links"),
+            "opt-in is separate from enabling ordinary navigation");
+    require(run(NILWV_BROWSER_ENABLE_LINKS).text == "1", "enable link requests");
+    const auto no_links = run(NILWV_BROWSER_POLL_LINK);
+    require(no_links && no_links.text.empty(), "requests before opt-in are not replayed");
     auto empty = run(NILWV_BROWSER_URI);
     require(empty && empty.text.empty(), "empty initial URI accepted");
     require(!run(NILWV_BROWSER_BACK), "provider can reject unavailable back");
@@ -210,18 +219,40 @@ int main(int argc, char **argv) {
     require(run(NILWV_BROWSER_URI).text == second && initial.text == first, "URI is copied before next provider call");
     require(run(NILWV_BROWSER_CAN_BACK).text == "1" && run(NILWV_BROWSER_CAN_FORWARD).text == "0",
             "end of history");
+    require(bool(browser.evaluate_function(view.number, "offer-links")), "queue synthetic link requests");
+    const auto link = run(NILWV_BROWSER_POLL_LINK);
+    const auto script_event = browser.poll(view.number);
+    require(script_event && browser.event_number(script_event.number, "kind").number == NILWV_EVENT_SCRIPT_COMPLETED &&
+            browser.release_event(script_event.number), "link polling leaves base events pending");
     for (const auto &url : {first, second})
       for (auto event : {"1", "3", "4"})
         require(run(NILWV_BROWSER_POLL).text == event + url, "event prefix and snapshot URI");
     auto drained = run(NILWV_BROWSER_POLL);
     require(drained && drained.text.empty(), "empty queue is a successful empty string");
+    const auto next_link = run(NILWV_BROWSER_POLL_LINK);
+    const auto links_drained = run(NILWV_BROWSER_POLL_LINK);
+    require(link && !link.number && link.text == "https://links.test/one?x=1#part" &&
+            next_link && !next_link.number && next_link.text == "HtTp://links.test:8080/two" &&
+            links_drained && !links_drained.number && links_drained.text.empty(),
+            "copied links retain FIFO order and drain independently of browser events");
+    require(run(NILWV_BROWSER_URI).text == second, "link requests do not navigate the current view");
     require(run(NILWV_BROWSER_BACK).text == "1" && run(NILWV_BROWSER_URI).text == first &&
             run(NILWV_BROWSER_CAN_FORWARD).text == "1", "back updates history");
     require(run(NILWV_BROWSER_FORWARD).text == "1" && run(NILWV_BROWSER_URI).text == second,
             "forward updates history");
     require(run(NILWV_BROWSER_RELOAD).text == "1" && run(NILWV_BROWSER_STOP).text == "1",
             "reload and stop actions");
-    require(bool(browser.close(view.number)) && !run(NILWV_BROWSER_URI), "closed browser handle refused");
+    require(browser.evaluate_function(view.number, "offer-links") && browser.close(view.number) &&
+            !run(NILWV_BROWSER_URI) && !run(NILWV_BROWSER_POLL_LINK), "closed browser handle refused");
+    const auto reopened = browser.window("new browser",640,480);
+    require(reopened && browser.browser(reopened.number, NILWV_BROWSER_ENABLE) &&
+            !browser.browser(reopened.number, NILWV_BROWSER_POLL_LINK) &&
+            browser.browser(reopened.number, NILWV_BROWSER_ENABLE_LINKS), "link opt-in is per view");
+    const auto fresh = browser.browser(reopened.number, NILWV_BROWSER_POLL_LINK);
+    require(fresh && fresh.text.empty(), "reusing a native handle does not expose stale links");
+    require(browser.evaluate_function(reopened.number, "ipv6") &&
+            browser.browser(reopened.number, NILWV_BROWSER_POLL_LINK).text == "http://[::1]:8080/",
+            "preserve a bracketed IPv6 destination and port");
 
     struct Invalid { const char *control; std::int64_t command; };
     const Invalid malformed[] = {
@@ -230,19 +261,33 @@ int main(int argc, char **argv) {
       {"unexpected-number", NILWV_BROWSER_URI}, {"empty-event", NILWV_BROWSER_POLL},
       {"unknown-event", NILWV_BROWSER_POLL}, {"stray-uri", NILWV_BROWSER_POLL},
       {"bad-utf8", NILWV_BROWSER_URI}, {"nul-uri", NILWV_BROWSER_URI},
-      {"oversize", NILWV_BROWSER_URI}, {"null-data", NILWV_BROWSER_URI}
+      {"oversize", NILWV_BROWSER_URI}, {"null-data", NILWV_BROWSER_URI},
+      {"unexpected-text", NILWV_BROWSER_ENABLE_LINKS}, {"zero-action", NILWV_BROWSER_ENABLE_LINKS},
+      {"unexpected-number", NILWV_BROWSER_ENABLE_LINKS}, {"unexpected-number", NILWV_BROWSER_POLL_LINK},
+      {"numbered-link", NILWV_BROWSER_POLL_LINK}, {"file-link", NILWV_BROWSER_POLL_LINK},
+      {"script-link", NILWV_BROWSER_POLL_LINK}, {"relative-link", NILWV_BROWSER_POLL_LINK},
+      {"empty-authority", NILWV_BROWSER_POLL_LINK}, {"path-only", NILWV_BROWSER_POLL_LINK},
+      {"query-only", NILWV_BROWSER_POLL_LINK}, {"fragment-only", NILWV_BROWSER_POLL_LINK},
+      {"port-only", NILWV_BROWSER_POLL_LINK}, {"empty-host", NILWV_BROWSER_POLL_LINK},
+      {"empty-ip", NILWV_BROWSER_POLL_LINK}, {"unclosed-ip", NILWV_BROWSER_POLL_LINK},
+      {"space-link", NILWV_BROWSER_POLL_LINK}, {"tab-link", NILWV_BROWSER_POLL_LINK},
+      {"control-link", NILWV_BROWSER_POLL_LINK}, {"backslash-link", NILWV_BROWSER_POLL_LINK},
+      {"utf8-link", NILWV_BROWSER_POLL_LINK}, {"nul-link", NILWV_BROWSER_POLL_LINK},
+      {"oversize", NILWV_BROWSER_POLL_LINK}, {"null-data", NILWV_BROWSER_POLL_LINK}
     };
     for (const auto &test : malformed) {
       browser.clear();
       require(bool(browser.configure(argv[3])), "reconfigure browser");
       auto w = browser.window("invalid-reply",640,480);
       require(w && browser.browser(w.number, NILWV_BROWSER_ENABLE) &&
+              (test.command != NILWV_BROWSER_POLL_LINK || browser.browser(w.number, NILWV_BROWSER_ENABLE_LINKS)) &&
               browser.evaluate_function(w.number, test.control), "prepare invalid provider reply");
       require(!browser.browser(w.number, test.command), test.control);
       require(!browser.show(w.number), "malformed browser response latches fault");
     }
 #else
-    require(!run(NILWV_BROWSER_ENABLE) && browser.show(view.number),
+    require(!run(NILWV_BROWSER_ENABLE) && !run(NILWV_BROWSER_ENABLE_LINKS) &&
+            !run(NILWV_BROWSER_POLL_LINK) && browser.show(view.number),
             "browser extension unavailable on this host without disrupting base provider");
 #endif
   }

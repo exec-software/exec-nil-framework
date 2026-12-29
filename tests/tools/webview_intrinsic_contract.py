@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the WebView ABI, browser navigation, approved downloads and profile mounts."""
+"""Check WebView navigation, link requests, approved downloads and profile mounts."""
 import argparse
 import ctypes
 import json
@@ -84,7 +84,7 @@ fn provider(handle:i64) -> Result<i64,text>
             invalid['download-' + name] = (imported + malformed, 'exact WebView ABI')
         for name, (declaration, diagnostic) in invalid.items():
             source, output = work/(name+'.ny'), work/(name+'.nil')
-            source.write_text(declaration+entry, newline='\n')
+            source.write_bytes((declaration+entry).encode('utf-8'))
             output.write_bytes(b'previous artifact')
             result = run([*base, '--no-bundle', '-o', output, source], 1)
             assert diagnostic in result.stderr
@@ -99,7 +99,7 @@ fn provider(handle:i64) -> Result<i64,text>
             ('profile', imported+'@intrinsic("webview.v1.mount_profile")\nfn provider(parent:i64,directory:i64) -> Result<i64,text>\n', 'provider(0,1)'),
         ):
             source, output = work/('unchecked-'+name+'.ny'), work/('unchecked-'+name+'.nil')
-            source.write_text(declaration+'fn main() -> i32\n let value = '+expression+'\n return 0\nend fn\n', newline='\n')
+            source.write_bytes((declaration+'fn main() -> i32\n let value = '+expression+'\n return 0\nend fn\n').encode('utf-8'))
             run([*base, '--no-typecheck', '--no-bundle', '-o', output, source])
             result = run([interpreter, '--no-ai', output], 1)
             assert 'WebView ABI' in result.stderr
@@ -122,6 +122,8 @@ fn mount_profile(parent:i64,directory:text) -> Result<i64,text>
 fn open_view(title:text,width:i64,height:i64) -> Result<i64,text>
 @intrinsic("webview.v1.show")
 fn show_view(handle:i64) -> Result<i64,text>
+@intrinsic("webview.v1.browser")
+fn browser(handle:i64,command:i64) -> Result<text,text>
 '''
         # Exercise the public symbol via an absolute path to the synthetic peer.
         # The VM, native runtime and JIT must agree on string results.
@@ -147,10 +149,22 @@ fn show_view(handle:i64) -> Result<i64,text>
  let accepted = navigate(handle,"https://example.test/").unwrap()
  println(browser(handle,9).unwrap())
  println(browser(handle,8).unwrap())
- match browser(handle,10)
+ match browser(handle,12)
   Result.Ok(value) -> return 12
   Result.Error(message) -> println("invalid command rejected")
  end match
+ if browser(handle,11).is_ok() then return 23 end if
+ if browser(handle,10).unwrap() != "1" then return 24 end if
+ if browser(handle,11).unwrap() != "" then return 25 end if
+ let requested = simulate(handle,"offer-links").unwrap()
+ let first_link = browser(handle,11).unwrap()
+ # The existing queue still contains the original document's commit.
+ println(browser(handle,8).unwrap())
+ let second_link = browser(handle,11).unwrap()
+ if browser(handle,11).unwrap() != "" then return 26 end if
+ if browser(handle,9).unwrap() != "https://example.test/" then return 27 end if
+ println(first_link)
+ println(second_link)
  if download(handle,1,0,"").unwrap() != "" then return 17 end if
  # An invalid poll must not consume the pending event.
  match download(handle,2,41,"")
@@ -168,18 +182,24 @@ fn show_view(handle:i64) -> Result<i64,text>
  if download(handle,3,41,"/tmp/nil download-π").unwrap() != "" then return 21 end if
  if download(handle,4,42,"").unwrap() != "" then return 22 end if
  println("download commands passed")
+ let malformed = simulate(handle,"file-link").unwrap()
+ if browser(handle,11).is_ok() then return 28 end if
+ if show_view(handle).is_ok() then return 29 end if
+ println("malformed link latched")
 '''.replace('"BROWSER_PROVIDER"', json.dumps(str(args.provider.resolve()), ensure_ascii=False))
             expected += 'webview: profile directory must be absolute UTF-8 without NUL\n' * 2
             expected += '1\n0\nhttps://example.test/\n1https://example.test/\ninvalid command rejected\n'
+            expected += ('3https://example.test/\nhttps://links.test/one?x=1#part\n'
+                         'HtTp://links.test:8080/two\n')
             expected += ('webview: download enable and poll require zero transfer and empty path\n'
                          '{"id":41}\n'
                          'webview: download acceptance requires a positive transfer and '
                          'an absolute UTF-8 path without NUL\n'
-                         'download commands passed\n')
+                         'download commands passed\nmalformed link latched\n')
         checked = bridge+'''@intrinsic("webview.v1.navigate")
 fn navigate(handle:i64,url:text) -> Result<i64,text>
-@intrinsic("webview.v1.browser")
-fn browser(handle:i64,command:i64) -> Result<text,text>
+@intrinsic("webview.v1.evaluate_function")
+fn simulate(handle:i64,body:text) -> Result<i64,text>
 @intrinsic("webview.v1.mount")
 fn mount(parent:i64) -> Result<i64,text>
 @intrinsic("webview.v1.event_text")
@@ -228,7 +248,7 @@ end fn
 
         def exercise(name, program, expected_output, *, display=False):
             source = work/(name+'.ny')
-            source.write_text(program, encoding='utf-8', newline='\n')
+            source.write_bytes(program.encode('utf-8'))
             for route in ['text', 'binary', 'bundle'] + (['native', 'jit'] if args.llvm == 'ON' else []):
                 output = work/(name+'-'+route)
                 flags = (['--native', '--jit'] if route == 'jit' else ['--native'] if route == 'native'
@@ -241,6 +261,10 @@ end fn
                     result = execute(command, display)
                 assert result.stdout == expected_output, (name, route, result.stdout, result.stderr)
                 assert not result.stderr, (name, route, result.stderr)
+                if route in ('text', 'binary'):
+                    strict = execute([interpreter, '--no-ai', '--strict-bounds', output], display)
+                    assert strict.stdout == expected_output and not strict.stderr, (
+                        name, route, 'strict', strict.stdout, strict.stderr)
                 if name == 'checked' and args.llvm == 'ON' and route in ('text', 'binary'):
                     obj, ir = work/(route+'.o'), work/(route+'.ll')
                     run([assembler, '-o', obj, '--emit-llvm', ir, output])
@@ -263,6 +287,16 @@ end fn
   Result.Ok(value) -> return 2
   Result.Error(message) -> println(message)
  end match
+ if browser(handle,1).unwrap() != "1" then return 4 end if
+ match browser(handle,10)
+  Result.Ok(value) -> return 5
+  Result.Error(message) -> println(message)
+ end match
+ match browser(handle,11)
+  Result.Ok(value) -> return 6
+  Result.Error(message) -> println(message)
+ end match
+ if browser(handle,6).unwrap() != "0" then return 7 end if
  if show_view(handle).unwrap() != 1 then return 3 end if
  println("legacy window usable")
  return 0
@@ -271,6 +305,8 @@ end fn
             exercise('legacy', legacy,
                      'webview: this provider does not support GTK4 website profiles\n'
                      'webview: this provider does not support approved downloads\n'
+                     'webview: synthetic browser does not support links\n'
+                     'webview: synthetic browser does not support links\n'
                      'legacy window usable\n')
             if not args.xvfb or not args.xvfb.is_file() or not shutil.which('xauth'):
                 print('Profile display checks need Xvfb and xauth')

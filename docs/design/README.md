@@ -132,6 +132,8 @@ not assigned architecture identifiers.
 | NIL-0248 | [Share explicit scalar text conversions across hosted runtimes](https://github.com/exec-software/exec-nilf-compiler/blob/dbd600c5f341ab866e776e63b2d5745ad1751e26/docs/design/NIL-0248-hosted-text-casts.md) | Compiler and hosted runtime |
 | NIL-0249 | [Exercise explicit scalar casts on every hosted application route](NIL-0249-portable-scalar-casts.md) | SDK and platform checks |
 | NIL-0250 | [Coordinate the first publication in snapshot tests](NIL-0250-snapshot-test-startup.md) | Cross-platform file fixtures |
+| NIL-0251 | [Deliver explicitly enabled browser link requests](https://github.com/exec-software/exec-nilf-compiler/blob/443216cf0fdda1237a4f6bb62fada5caa0256485/docs/design/NIL-0251-browser-link-requests.md) | Hosted runtime |
+| NIL-0252 | [Receive browser link requests separately from navigation](NIL-0252-mounted-browser-links.md) | SDK and provider checks |
 
 ## Retained Ny feature references
 

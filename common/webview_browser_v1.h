@@ -18,7 +18,9 @@ enum nilwv_browser_command_v1 {
     NILWV_BROWSER_CAN_BACK = 6,
     NILWV_BROWSER_CAN_FORWARD = 7,
     NILWV_BROWSER_POLL = 8,
-    NILWV_BROWSER_URI = 9
+    NILWV_BROWSER_URI = 9,
+    NILWV_BROWSER_ENABLE_LINKS = 10,
+    NILWV_BROWSER_POLL_LINK = 11
 };
 
 enum nilwv_browser_event_v1 {
@@ -37,6 +39,9 @@ enum nilwv_browser_event_v1 {
  * main view URI. POLL removes one event and returns its kind plus the main
  * view URI at notification time, or number=0 and empty text when drained.
  * These URIs are display state and never establish the sender of a message.
+ * ENABLE_LINKS separately opts a browser into user-activated link requests.
+ * POLL_LINK consumes one proposed HTTP(S) address, returning number=0 and
+ * empty text when drained. No native window or navigation is authorized.
  * All text and handles follow the base ABI's ownership and lifetime rules. */
 typedef void (NILWV_CALL *nilwv_browser_v1_fn)(
     nilwv_context_v1 *, int64_t window, int64_t command, nilwv_result_v1 *);

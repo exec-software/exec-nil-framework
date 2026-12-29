@@ -361,6 +361,23 @@ to `"1"`, history queries to `"0"` or `"1"`, and a URI query to the address
 the first ASCII digit identifies the event kind and the remainder is its URI.
 The book decodes this as a typed event. See [NIL-0044](../design/NIL-0044-mounted-browser-navigation.md).
 
+### New-window links on Linux
+
+Read the external book `nilwebview.links` and call `enable-links` after
+`enable-browser` on the mounted view. Continue pumping the ordinary events.
+Call `poll-link` to consume a proposed HTTP(S) address. Empty text means
+there is no pending link. A provider without this feature returns a checked
+error. Enabling links on one view leaves every other view unchanged.
+
+The provider admits user-activated GET links and cancels the native
+window. The application decides whether to open a panel. The runtime never
+visits the address. Treat it as untrusted input.
+
+The underlying browser command 10 returns `"1"` on success. Command 11
+returns the URL directly, without a browser event digit. These commands
+leave the current address, history and event queues alone. See
+[NIL-0252](../design/NIL-0252-mounted-browser-links.md).
+
 ### Approved downloads on Linux
 
 The optional `webview.v1.download(handle: i64, command: i64, transfer: i64, path: text)`

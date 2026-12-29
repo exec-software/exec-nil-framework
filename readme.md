@@ -162,6 +162,7 @@ for portable project labels such as `app/src/main.ny`.
 | Build a command-line tool | [Read keys on a terminal](docs/standard-library/terminal.md) or [list, read and conditionally save Linux workspace files](docs/standard-library/rooted-workspace.md) from the VM and hosted native builds. |
 | Run a child process | [Capture output or inherit the terminal](docs/standard-library/process.md) in Ny and Matrix on hosted VM and native builds. |
 | Create an interface | Use [desktop widgets](docs/standard-library/ui.md) for forms and controls, [overlapping panels](docs/standard-library/ui.md#overlapping-panels-on-linux) for a Linux workspace, or [the canvas API](docs/standard-library/game.md) for custom drawing and input. |
+| Handle new-window links | [Receive a proposed address](docs/standard-library/ui.md#new-window-links-on-linux) and decide whether to open a panel in your Linux application. |
 | Handle browser downloads | [Approve or cancel a proposed download](docs/standard-library/ui.md#approved-downloads-on-linux) with a compatible Linux WebView provider. |
 | Investigate allocations | [Aperture](https://github.com/exec-software/exec-nilf-aperture/blob/5b9b6a0dd35704ce965ddbc590f594328ad92f00/README.md) records allocation sites, retained storage and peak memory use. |
 
