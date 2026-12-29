@@ -253,6 +253,13 @@ Matrix initializers after the first executable statement run whenever
 execution reaches them, so `answer` is recomputed. Freezing a live
 buffer saves the accepted source. Running it in a new VM starts at `40`.
 
+On a POSIX live host, pass `stdout_limit=256` to `LiveBuffer` to read
+the printed result directly from `frame = live.wait()`. Check
+`frame["stdout_truncated"]` before decoding `frame["stdout"]`.
+`frame["stdout_bytes"]` is the full byte count for that interval.
+A rerun returns a new frame with its own output. See
+[live output capture](../design/NIL-0242-live-stdout.md).
+
 ## Module globals
 
 Globals belong to their declared module. Same-spelled globals in different

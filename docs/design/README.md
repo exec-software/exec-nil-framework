@@ -129,6 +129,7 @@ not assigned architecture identifiers.
 | NIL-0229 | [Inspect a retained run and its preceding frames](NIL-0229-hivemind-frame-endpoints.md) | Hivemind live and offline profiling |
 | NIL-0239 | [A monotonic clock for hosted native programs](https://github.com/exec-software/exec-nilf-compiler/blob/13441a5850b25da34a17d2f2048d9dc9e918336b/docs/design/NIL-0239-native-monotonic-clock.md) | nilcompiler component |
 | NIL-0240 | [Run a scratchpad in any frontend](NIL-0240-scratchpad-entries.md) | Ny, Matrix, Hivemind and the live SDK |
+| NIL-0242 | [Read bounded output at a live boundary](NIL-0242-live-stdout.md) | SDK host and Djinn live sessions |
 
 ## Retained Ny feature references
 
