@@ -32,6 +32,7 @@ HIVE_SOURCES = {
     "hive/session.py": "hive/session.py",
     "hive/_rerun.py": "hive/_rerun.py",
     "hive/ui.py": "hive/ui.py",
+    "hive/visits.py": "hive/visits.py",
     "hive/stream.py": "hive/stream.py",
     "hive/writer.py": "hive/writer.py",
 }
@@ -79,7 +80,8 @@ def validate_hive_zip(path: Path, *, profiler: bool = True) -> None:
     if not profiler:
         # The pre-profiler archive predates structured writes and frame windows.
         expected.difference_update(("hive/profile.py", "hive/frames.py", "hive/writer.py",
-                                    "hive/origins.py", "hive/regress.py", "hive/regression.py"))
+                                    "hive/origins.py", "hive/regress.py", "hive/regression.py",
+                                    "hive/visits.py"))
     if path.stat().st_size > _MAX_SIZE:
         raise ValueError("hive.zip exceeds the 4 MiB safety limit")
     data = path.read_bytes()

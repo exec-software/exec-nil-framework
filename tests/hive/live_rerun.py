@@ -129,12 +129,14 @@ end fn
             LiveSession("main.ny", probe_hits=bad, **options)
     # The ordinary single-hit protocol remains compatible even with a stray
     # inherited setting. A multi-hit request explicitly replaces it.
-    with patch.dict(os.environ, NIL_HIVE_PROBE_HITS_LIMIT="bogus"):
+    with patch.dict(os.environ, NIL_HIVE_PROBE_HITS_LIMIT="bogus", NIL_HIVE_PROBE_STREAM="bogus"):
         with LiveBuffer("main.ny", files, **options) as live:
             vm = live.vm
             assert "probe_count" not in live.wait(timeout=30)
             assert vm.probe_hits == 1 and vm.probes == (vm.probe,)
             assert "hit" not in vm.probe and vm.probe["values"]["5"] == 2
+            with raises(RuntimeError), vm.consume_probes(print):
+                pass
         with LiveBuffer("main.ny", files, probe_hits=3, **options) as live:
             vm = live.vm
             assert vm.wait("ready", timeout=30)["probe_hits"] == vm.probe_hits == 3
@@ -176,22 +178,86 @@ end fn
         assert live.vm.probes[-1]["values"]["5"] == 256
         assert live.vm.profile["status"] == "completed"
 
+    streamed(files, options)
+
     # Emulate an older watcher that ignores the new setting. The pending
     # single-hit event must not mask the missing receipt during shutdown.
     launch = subprocess.Popen
 
     def legacy(*args, env, **kwargs):
-        env.pop("NIL_HIVE_PROBE_HITS_LIMIT")
+        env.pop("NIL_HIVE_PROBE_HITS_LIMIT", None)
+        env.pop("NIL_HIVE_PROBE_STREAM", None)
         return launch(*args, env=env, **kwargs)
 
     with patch.object(subprocess, "Popen", legacy):
-        try:
-            with LiveBuffer("main.ny", files, probe_hits=2, **options) as live:
-                live.wait(timeout=30)
-        except LiveError as error:
-            assert "probe_hits" in str(error), error
-        else:
-            raise AssertionError("unconfirmed multi-hit request accepted")
+        for option, value in (("probe_hits", 2), ("probe_stream", True)):
+            try:
+                with LiveBuffer("main.ny", files, **{option: value}, **options) as live:
+                    live.wait(timeout=30)
+            except LiveError as error:
+                assert option in str(error), error
+            else:
+                raise AssertionError(f"unconfirmed {option} request accepted")
+
+
+def streamed(files, options):
+    for bad in (dict(probe_stream=1), dict(probe_stream="1"), dict(probe_stream=True, probe_hits=2)):
+        with raises(ValueError):
+            LiveSession("main.ny", **bad, **options)
+
+    # The private watcher must reject a persistent log before it creates the file.
+    sdk = options["sdk"]
+    log = sdk / "events.jsonl"
+    parent, child = socket.socketpair()
+    with parent, child:
+        command = [sys.executable, "-B", "-S", "-m", "hive.live", "main.ny", "--events", log,
+                   "--events-fd", str(child.fileno())]
+        env = dict(os.environ, PYTHONPATH=str(sdk / "hive.zip"), NIL_SDK=str(sdk), NIL_HIVE_PROBE_STREAM="1")
+        result = subprocess.run(command, cwd=sdk, env=env, pass_fds=(child.fileno(),),
+                                capture_output=True, timeout=10)
+        assert result.returncode == 2 and b"probe_stream" in result.stderr and not log.exists()
+
+    with LiveBuffer("main.ny", files, probe_stream=True, **options) as live:
+        vm = live.vm
+        ready = vm.wait("ready", timeout=30)
+        assert ready["probe_stream"] is vm.probe_stream is True and vm.probe_hits == 0
+        first = vm.wait("probe", timeout=30)
+        assert first["hit"] == 1 and vm.last is ready
+        # Malformed visits fail even when no consumer is installed.
+        waiting = {k: first[k] for k in ("pid", "generation", "run")}
+        waiting["event"] = "waiting"
+        for bad in (first, dict(first, hit=3), dict(first, hit=2, pc=first["pc"] + 1),
+                    dict(first, hit=2, line=False), dict(first, hit=2, values=None),
+                    dict(first, hit=2, generation=None), waiting, dict(waiting, probe_count=True),
+                    dict(waiting, probe_count=2), dict(waiting, probe_count=65537)):
+            with raises(LiveError):
+                vm._record(bad)
+        assert live.wait(timeout=30)["probe_count"] == 130
+        assert vm.probe is None and vm.probes == ()
+        mark = vm.checkpoint("total")
+        seen = []
+        with raises(TypeError), vm.consume_probes(None):
+            pass
+        with vm.consume_probes(lambda event: seen.append((event["hit"], event["values"]["5"]))):
+            with raises(RuntimeError), vm.consume_probes(print):
+                pass
+            assert vm.rerun()["probe_count"] == 130
+        assert seen == [(n, 260 + 2 * n) for n in range(1, 131)]
+        assert vm.probe is None and vm.probes == ()
+
+        def fail(event):
+            raise ValueError("stop consuming")
+
+        with raises(ValueError), vm.consume_probes(fail):
+            vm.rerun()
+        # Drain the interrupted frame, then install a fresh consumer for a line.
+        assert vm.wait()["probe_count"] == 130
+        seen.clear()
+        with vm.consume_probes(lambda event: seen.append(event["locals"]["i"])):
+            assert vm.replay(mark, source="main.ny", line=6)["probe_count"] == 130
+        assert seen == list(range(130))
+        assert vm.rerun(probe=None)["probe_count"] == 0
+        assert vm.probe is None and vm.probes == ()
 
 
 def extend(root, sdk):

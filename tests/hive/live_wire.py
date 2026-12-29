@@ -150,6 +150,68 @@ def ordinary(args, root):
         event("rejected")
 
 
+def probe_stream(args, root):
+    stream = "--live-probe-stream"
+    hits = "--live-probe-hits"
+    for flags in ((stream,), (stream, stream), (stream, hits, "1"), (hits, "128", stream),
+                  (hits, "65536"), (hits, "2", hits, "3")):
+        result = subprocess.run([args.interpreter, *flags], cwd=root, capture_output=True, timeout=10)
+        assert result.returncode == 1 and b"--live-probe" in result.stderr, (flags, result)
+        assert (b"requires --live-fd" in result.stderr) == (flags == (stream,)), result
+
+    source = root / "stream.ny"
+    program = """fn main() -> i32
+    let mut i: i32 = 0
+    while i < 65539
+        i = i + 1
+    end while
+    return 0
+end fn
+"""
+    image = compile_image(args, source, program)
+    path = os.fsencode(source)
+    startup = struct.pack("!III", 0, len(path), 4) + path
+    with session(args, image, b"", startup, flags=(stream,)) as (send, event):
+        ready = event("ready")
+        assert ready["probe_stream"] is True and "probe_hits" not in ready
+
+        def check(generation, count, run=1):
+            pc = None
+            for number in range(1, min(count, 65536) + 1):
+                hit = event("probe", run, generation)
+                if number == 1:
+                    pc = hit["pc"]
+                assert (hit["hit"], hit["pc"], hit["line"], hit["locals"]["i"]) == (
+                    number, pc, 4, number - 1), hit
+            assert event("waiting", run, generation)["probe_count"] == count
+
+        # The host must be able to detect a partial stream even on overflow.
+        check(1, 65539)
+        send(rerun())
+        event("rerun", 2)
+        assert event("waiting", 2)["probe_count"] == 0
+        data = compile_image(args, source, program.replace("65539", "130")).read_bytes()
+        send(struct.pack("!III", len(data), len(path), 4) + path + data)
+        event("applied", 1, 2)
+        check(2, 130)
+        send(rerun(path=path, line=4))
+        event("rerun", 2, 2)
+        check(2, 130, run=2)
+
+    # Explicit sample mode and legacy launches retain their original wire formats.
+    for flags in ((), (hits, "1"), (hits, "2")):
+        with session(args, image, b"", startup, flags=flags) as (_, event):
+            ready = event("ready")
+            assert "probe_stream" not in ready
+            if flags == (hits, "2"):
+                assert ready["probe_hits"] == 2
+                assert [event("probe")["hit"] for _ in range(2)] == [1, 2]
+                assert event("waiting")["probe_count"] == 130
+            else:
+                assert "probe_hits" not in ready and "hit" not in event("probe")
+                assert "probe_count" not in event("waiting")
+
+
 def state_wire(args, root):
     image = compile_image(args, root / "state.ny", """import nil.std.system.*
 let mut count: i32 = 4
@@ -363,6 +425,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="live wire ") as folder:
         root = Path(folder).resolve()
         ordinary(args, root)
+        probe_stream(args, root)
         state_wire(args, root)
         cooperative(args, root)
         polling(args, root)

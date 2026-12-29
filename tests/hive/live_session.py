@@ -6,15 +6,61 @@ import hashlib
 import os
 from pathlib import Path
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 from hive import LiveError, LiveSession, Source
+import hive.live as watcher
 from hive_sdk import write_hive_zip
+
+
+def interrupted_channel(entry, sdk):
+    # Simulate a full socket without waiting for the watcher's real timeout.
+    attempts = []
+    sendall = socket.socket.sendall
+
+    def partial(peer, data):
+        attempts.append(data)
+        sendall(peer, data[:12])
+        raise TimeoutError("blocked peer")
+
+    def emit_profile(project, emit, *args):
+        try:
+            emit({"event": "profile_rows", "sites": ["private"]})
+        finally:
+            emit({"event": "stopped", "status": 1})
+
+    parent, child = socket.socketpair()
+    with parent, child, patch.dict(os.environ, NIL_SDK=str(sdk)), \
+            patch.object(watcher, "_watch", emit_profile), patch.object(socket.socket, "sendall", partial):
+        parent.settimeout(5)
+        assert watcher.main([str(entry), "--events-fd", str(child.detach())]) == 1
+        assert len(attempts) == 1
+        prefix = parent.recv(1024)
+        assert prefix == attempts[0][:12] and parent.recv(1024) == b""
+
+    # A truncated final record and an older watcher's concatenated records
+    # both fail cleanly. No guest bytes appear in the SDK diagnostic.
+    for packet, diagnostic in ((prefix, "closed mid-event"),
+                               (prefix + b'{"event":"error","message":"private"}\n', "malformed JSON"),
+                               (b'\xff\n', "malformed JSON"), (b'[]\n', "malformed JSON")):
+        def launch(*args, pass_fds, **kwargs):
+            os.write(pass_fds[0], packet)
+            return Mock()
+
+        with patch.object(subprocess, "Popen", launch), LiveSession(entry, sdk=sdk) as vm:
+            try:
+                vm.wait(timeout=5)
+            except LiveError as error:
+                assert diagnostic in str(error) and "private" not in str(error), error
+            else:
+                raise AssertionError("accepted a malformed live event")
 
 
 def run(root, tools):
@@ -27,6 +73,7 @@ def run(root, tools):
     shutil.copytree(ROOT / "hive/samples/host", app)
     (app / "hive.py").write_text("raise RuntimeError('unexpected application import')")
     entry, dep = app / "main.ny", app / "accumulator.hvb"
+    interrupted_channel(entry, sdk)
     code = entry.read_text()
     original = dep.read_bytes()
 
