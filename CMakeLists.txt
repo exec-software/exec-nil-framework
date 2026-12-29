@@ -1308,6 +1308,10 @@ if(BUILD_TESTING)
             LABELS "tools;project;matrix;ny;typecheck" TIMEOUT "${NIL_PROJECT_CONTRACT_TIMEOUT}")
         set_tests_properties(nilbuild.project-contract PROPERTIES
             LABELS "tools;project;analysis;rc" TIMEOUT "${NIL_PROJECT_CONTRACT_TIMEOUT}")
+        if(APPLE)
+            # Only this contract grants the cold VM build a longer deadline.
+            set_tests_properties(nilbuild.project-contract PROPERTIES TIMEOUT 1080)
+        endif()
         if(UNIX)
             # exec identity, POSIX controlling terminals and FIFOs do not
             # exist on Windows. The common contract tests Windows' resident

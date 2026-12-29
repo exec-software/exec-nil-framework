@@ -84,6 +84,7 @@ not assigned architecture identifiers.
 | NIL-0054 | [Local functions and private globals in another module](NIL-0054-local-functions-and-private-globals.md) | Implemented |
 | NIL-0053 | [Reading an existing SQLite database](NIL-0053-read-only-sqlite.md) | Implemented on the tested Linux interpreter |
 | NIL-0093 | [Executable context is artifact self-description](NIL-0093-executable-context.md) | Implemented within the documented inspection profile |
+| NIL-0179 | [Allow for the first macOS project build](NIL-0179-darwin-project-build.md) | Hosted macOS project verification |
 | NIL-0180 | [Unsigned scalar widths are first-class](NIL-0180-unsigned-scalar-widths.md) | Implemented for u8, u16, u32 and u64; u64 text above 2^63 is a recorded limit |
 | NIL-0183 | [Default the experimental HTTP server to loopback](NIL-0183-default-the-experimental-http-server-to-loopback.md) | Implemented in the experimental Ny and native HTTP server |
 | NIL-0185 | [Name the Goblin lexer's escape byte explicitly](NIL-0185-lexer-escape-byte.md) | Implemented in the Goblin lexer |
