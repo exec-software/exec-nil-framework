@@ -131,6 +131,7 @@ not assigned architecture identifiers.
 | NIL-0247 | [Bound the longer array route checks separately](NIL-0247-array-route-deadlines.md) | Route harness |
 | NIL-0248 | [Share explicit scalar text conversions across hosted runtimes](https://github.com/exec-software/exec-nilf-compiler/blob/dbd600c5f341ab866e776e63b2d5745ad1751e26/docs/design/NIL-0248-hosted-text-casts.md) | Compiler and hosted runtime |
 | NIL-0249 | [Exercise explicit scalar casts on every hosted application route](NIL-0249-portable-scalar-casts.md) | SDK and platform checks |
+| NIL-0250 | [Coordinate the first publication in snapshot tests](NIL-0250-snapshot-test-startup.md) | Cross-platform file fixtures |
 
 ## Retained Ny feature references
 

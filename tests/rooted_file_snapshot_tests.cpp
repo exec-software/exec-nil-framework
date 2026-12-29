@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstring>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -184,6 +185,23 @@ void contracts(const fs::path &base) {
 #endif
 }
 
+// A fast reader can exhaust its entire loop before the writer runs. Hold
+// the first replacement for a known observation, then let both sides race.
+// Both waits are bounded, including when the other side exits with an error.
+class FirstPublication {
+  std::promise<void> published, observed;
+public:
+  bool publish() {
+    published.set_value();
+    return observed.get_future().wait_for(std::chrono::seconds(5)) == std::future_status::ready;
+  }
+  void wait() {
+    if (published.get_future().wait_for(std::chrono::seconds(5)) != std::future_status::ready)
+      throw std::runtime_error("timed out waiting for first snapshot publication");
+  }
+  void resume() { observed.set_value(); }
+};
+
 void namespace_race(const fs::path &base) {
   const auto root = base / "race-root";
   const auto outside = base / "race-outside";
@@ -193,6 +211,7 @@ void namespace_race(const fs::path &base) {
   write(outside / "asset", "outside-owned-marker");
   directory_link(root / "link-spare", outside);
   std::atomic<bool> stop{false};
+  FirstPublication publication;
   std::atomic<int> swaps{0};
   std::atomic<bool> mutator_failed{false};
   std::thread mutator([&] {
@@ -213,7 +232,7 @@ void namespace_race(const fs::path &base) {
       fs::rename(root / "live", root / "safe-spare", error);
       if (error) { std::this_thread::yield(); continue; }
       if (!finish_rename(root / "link-spare", root / "live")) { mutator_failed = true; break; }
-      ++swaps;
+      if (++swaps == 1 && !publication.publish()) mutator_failed = true;
       std::this_thread::yield();
       if (!finish_rename(root / "live", root / "link-spare") ||
           !finish_rename(root / "safe-spare", root / "live")) { mutator_failed = true; break; }
@@ -221,8 +240,12 @@ void namespace_race(const fs::path &base) {
   });
   bool escaped = false;
   int reads = 0;
-  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
   try {
+    publication.wait();
+    const auto replacement = read(root, "live/asset");
+    publication.resume();
+    refused(replacement, "first directory replacement was observed", base);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
     while (reads < 500 && std::chrono::steady_clock::now() < deadline) {
       const auto result = read(root, "live/asset");
       ++reads;
@@ -249,6 +272,7 @@ void coupled_snapshot_race(const fs::path &base) {
   timestamp(root / "live", 1700000000123LL);
   timestamp(root / "spare", 1700000001567LL);
   std::atomic<bool> stop{false};
+  FirstPublication publication;
   std::atomic<int> swaps{0};
   std::atomic<bool> failed{false};
   std::thread publisher([&] {
@@ -270,20 +294,30 @@ void coupled_snapshot_race(const fs::path &base) {
         failed = true;
         break;
       }
-      ++swaps;
+      if (++swaps == 1 && !publication.publish()) { failed = true; break; }
     }
   });
   bool mixed = false;
   int succeeded = 0;
   try {
+    publication.wait();
+    const auto replacement = read(root, "live");
+    publication.resume();
+    check(replacement.ok && body(replacement) == second && replacement.modified_ms == 1700000001567LL,
+          "first replacement has the expected contents and timestamp");
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-    for (int index = 0; index < 500 && std::chrono::steady_clock::now() < deadline; ++index) {
+    // Require a successful unsynchronized read even if the writer was
+    // descheduled in the middle of a rename during all 500 attempts.
+    for (int index = 0; (index < 500 || succeeded == 0) &&
+                        std::chrono::steady_clock::now() < deadline; ++index) {
       const auto result = read(root, "live");
       if (result.ok) {
         ++succeeded;
         const auto bytes = body(result);
         if (!((bytes == first && result.modified_ms == 1700000000123LL) ||
               (bytes == second && result.modified_ms == 1700000001567LL))) mixed = true;
+      } else if (succeeded == 0) {
+        std::this_thread::yield();
       }
     }
   } catch (...) {
