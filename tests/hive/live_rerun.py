@@ -19,7 +19,8 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 from hive import Graph, LiveBuffer, LiveError, LiveSession, Source, fn, module, reload_run, show, unit
 from hive import _rerun
-from hive.live import _resolve_callers, _take_numbers
+from hive.live import _resolve_callers, _take_numbers, _vm_lines
+from hive.session import _confirmed_option
 from hive_sdk import write_hive_zip
 from live import cooperative
 
@@ -34,6 +35,15 @@ def raises(error):
 
 
 def framing():
+    # A large probe and part of its successor can arrive together.
+    with patch("hive.live._VM_EVENT_LIMIT", 8):
+        buf = bytearray(b"12345678")
+        assert not list(_vm_lines(buf))
+        buf.extend(b"\nnext\npart")
+        assert list(_vm_lines(buf)) == [b"12345678", b"next"] and buf == b"part"
+        for suffix in (b"", b"\n"):
+            with raises(RuntimeError):
+                list(_vm_lines(bytearray(b"123456789" + suffix)))
     raw = _rerun.encode(2, 7, [b"\xff", "", "λ\n"], "a b.hvb", ("abc", 5), None)
     parent, child = socket.socketpair()
     with parent, child:
@@ -133,13 +143,14 @@ end fn
     # inherited setting. A multi-hit request explicitly replaces it.
     with patch.dict(os.environ, NIL_HIVE_PROBE_HITS_LIMIT="bogus", NIL_HIVE_PROBE_STREAM="bogus",
                     NIL_HIVE_PROBE_CALLER="bogus", NIL_HIVE_CALLER_DEPTH_LIMIT="bogus",
-                    NIL_HIVE_PROBE_ARITHMETIC="bogus"):
+                    NIL_HIVE_PROBE_ARITHMETIC="bogus", NIL_HIVE_PROBE_RETURNS="bogus"):
         with LiveBuffer("main.ny", files, **options) as live:
             vm = live.vm
             assert "probe_count" not in live.wait(timeout=30)
             assert vm.probe_hits == 1 and vm.probes == (vm.probe,)
             assert not vm.probe_caller and "caller" not in vm.probe
             assert not vm.probe_arithmetic and "_arithmetic" not in vm.probe
+            assert not vm.probe_returns and "_returns" not in vm.probe
             assert "hit" not in vm.probe and vm.probe["values"]["5"] == 2
             with raises(RuntimeError), vm.consume_probes(print):
                 pass
@@ -192,7 +203,8 @@ end fn
     launch = subprocess.Popen
 
     def legacy(*args, env, **kwargs):
-        for name in ("PROBE_ARITHMETIC", "CALLER_DEPTH_LIMIT", "PROBE_CALLER", "PROBE_STREAM", "PROBE_HITS_LIMIT"):
+        for name in ("PROBE_RETURNS", "PROBE_ARITHMETIC", "CALLER_DEPTH_LIMIT", "PROBE_CALLER",
+                     "PROBE_STREAM", "PROBE_HITS_LIMIT"):
             if env.pop("NIL_HIVE_" + name, None):
                 break
         return launch(*args, env=env, **kwargs)
@@ -204,7 +216,9 @@ end fn
                                  ("caller_depth", dict(probe_caller=True, probe_stream=True,
                                                        profile="counts", caller_depth=2)),
                                  ("probe_arithmetic", dict(probe_caller=True, probe_stream=True,
-                                                           profile="counts", caller_depth=2, probe_arithmetic=True))):
+                                                           profile="counts", caller_depth=2, probe_arithmetic=True)),
+                                 ("probe_returns", dict(probe_caller=True, probe_stream=True, profile="counts",
+                                                        caller_depth=2, probe_arithmetic=True, probe_returns=True))):
             try:
                 with LiveBuffer("main.ny", files, **settings, **options) as live:
                     live.wait(timeout=30)
@@ -220,6 +234,10 @@ def callers(files, options):
                 dict(probe_arithmetic=True, probe_caller=True, probe_stream=True, profile=True),
                 dict(probe_arithmetic=1, caller_depth=2, probe_caller=True, probe_stream=True, profile=True),
                 dict(probe_arithmetic=0),
+                dict(probe_returns=True, caller_depth=2, probe_caller=True, probe_stream=True, profile=True),
+                dict(probe_returns=1, probe_arithmetic=True, caller_depth=2, probe_caller=True,
+                     probe_stream=True, profile=True),
+                dict(probe_returns=0),
                 dict(probe_caller=True, profile="counts"), dict(probe_caller=True, probe_stream=True)):
         with raises(ValueError):
             LiveSession("main.ny", **bad, **options)
@@ -347,8 +365,14 @@ def arithmetic(sdk):
                     profile="counts", probe_stream=True, probe_caller=True, caller_depth=2,
                     probe_arithmetic=True) as live:
         vm = live.vm
-        assert vm.wait("ready", timeout=30)["probe_arithmetic"] is vm.probe_arithmetic is True
+        ready = vm.wait("ready", timeout=30)
+        assert ready["probe_arithmetic"] is vm.probe_arithmetic is True
+        assert "probe_returns" not in ready and vm.probe_returns is False
         first = vm.wait("probe", timeout=30)
+        assert "_returns" not in first and "caller_returns" not in first
+        for field in ("_returns", "caller_returns"):
+            with raises(LiveError):
+                vm._record(dict(first, hit=2, **{field: [[]]}))
         missing = dict(first, hit=2)
         del missing["_arithmetic"]
         for bad in (missing, dict(first, hit=2, caller_numbers=numbers), dict(missing, _arithmetic=[]),
@@ -366,6 +390,59 @@ def arithmetic(sdk):
             assert hashes[operand.id] == hashlib.sha256(str(2 * value).encode()).hexdigest()
             assert 2 not in hashes and "other" not in json.dumps(records)
         assert live.wait(timeout=30)["probe_count"] == 2
+
+
+def completed_calls(sdk):
+    for flag in (True, False, 1, "true", None):
+        receipt = {"probe_returns": flag}
+        assert _confirmed_option(receipt, "probe_returns", True) is (flag is True)
+        assert not _confirmed_option(receipt, "probe_returns", False)
+
+    leaf = Graph("leaf", ["n"])
+    total = leaf.args[0] + 1
+    leaf.ret(total)
+    helper = Graph("helper", ["original", "unused"])
+    doubled = helper.args[0] * 2
+    helper.ret(doubled)
+    relay = Graph("relay", ["raw"])
+    operand = relay.call("helper", relay.args[0], 912345)
+    relay.ret(relay.call("leaf", operand))
+    main = Graph()
+    for value in (7, 13):
+        main.call("relay", value)
+    main.ret(0)
+    files = {"demo.hvb": module("demo") + b"".join(map(bytes, (leaf, helper, relay, main)))}
+    with LiveBuffer("demo.hvb", files, sdk=sdk, source="demo.hvb", probe=("leaf", total.id),
+                    profile="counts", probe_stream=True, probe_caller=True, caller_depth=2,
+                    probe_arithmetic=True, probe_returns=True) as live:
+        vm = live.vm
+        ready = vm.wait("ready", timeout=30)
+        assert ready["probe_returns"] is vm.probe_returns is True
+        first = vm.wait("probe", timeout=30)
+        missing = dict(first, hit=2)
+        del missing["_returns"]
+        for bad in (missing, dict(first, hit=2, caller_returns=[[]]), dict(missing, _returns=[]),
+                    dict(missing, _returns=[[None]]), dict(missing, _returns=[[], []])):
+            with raises(LiveError):
+                vm._record(bad)
+        second = vm.wait("probe", timeout=30)
+        for event, value in zip((first, second), (7, 13)):
+            assert "caller_returns" not in event and "caller_numbers" not in event
+            rows, = event["_returns"]
+            match, = rows
+            assert match["call"] == operand.id and match["root"] == doubled.id
+            assert match["site"] == dict(file="demo.hvb", function="helper", id=doubled.id + 1)
+            hashes = {node[0]: node[-1] for node in match["nodes"]}
+            assert hashes[doubled.id] == hashlib.sha256(str(value * 2).encode()).hexdigest()
+            assert hashes[1] == hashlib.sha256(str(value).encode()).hexdigest()
+            assert 2 not in hashes
+            encoded = json.dumps(rows)
+            assert "unused" not in encoded and "original" not in encoded and "912345" not in encoded
+        assert live.wait(timeout=30)["probe_count"] == 2
+        repeated = []
+        with vm.consume_probes(lambda event: repeated.append(event["_returns"])):
+            assert vm.rerun()["probe_count"] == 2
+        assert repeated == [first["_returns"], second["_returns"]]
 
 
 def streamed(files, options):
@@ -394,6 +471,14 @@ def streamed(files, options):
             result = subprocess.run(command, cwd=sdk, pass_fds=(child.fileno(),), capture_output=True,
                                     env=invalid, timeout=10)
             assert result.returncode == 2 and b"probe_arithmetic" in result.stderr
+        for flag in ("1", "0", "true"):
+            invalid = dict(env, NIL_HIVE_PROBE_RETURNS=flag, NIL_HIVE_CALLER_DEPTH_LIMIT="2",
+                           NIL_HIVE_PROBE_CALLER="1", NIL_HIVE_PROFILE="counts")
+            if flag != "1":
+                invalid["NIL_HIVE_PROBE_ARITHMETIC"] = "1"
+            result = subprocess.run(command, cwd=sdk, pass_fds=(child.fileno(),), capture_output=True,
+                                    env=invalid, timeout=10)
+            assert result.returncode == 2 and b"probe_returns" in result.stderr
 
     with LiveBuffer("main.ny", files, probe_stream=True, **options) as live:
         vm = live.vm
@@ -512,7 +597,7 @@ def languages(root, sdk):
 
     with LiveSession("main.hvb", cwd=app, sdk=sdk, stdout=subprocess.DEVNULL,
                      profile="counts", probe_stream=True, probe_caller=True, caller_depth=8,
-                     probe_arithmetic=True) as vm:
+                     probe_arithmetic=True, probe_returns=True) as vm:
         vm.wait()
         seen = []
         # Both relay chains start in a tree-form function without graph IDs.
@@ -532,6 +617,7 @@ def languages(root, sdk):
             assert event["caller"] == {"file": "ny_second.ny", "line": 6}
             assert event["ancestors"] == [{"file": "mx_second.matrix", "line": 6}]
             assert event["_arithmetic"] == [[]] and "caller_numbers" not in event
+            assert event["_returns"] == [[]] and "caller_returns" not in event
             assert "_ancestor_inputs" not in event
 
     @fn
@@ -598,6 +684,7 @@ def main():
         repeated(sdk)
         nested_callers(sdk)
         arithmetic(sdk)
+        completed_calls(sdk)
         extend(root, sdk)
         languages(root, sdk)
         arguments(root, sdk)

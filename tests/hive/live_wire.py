@@ -394,9 +394,11 @@ def probe_arithmetic(args, root):
     for limit in (2, 3):
         mode = (*flags, depth, str(limit), arithmetic)
         with session(args, image, b"7000000008\n7000000016\n" * 2, start, flags=mode) as (send, event):
-            assert event("ready")["probe_arithmetic"] is True
+            ready = event("ready")
+            assert ready["probe_arithmetic"] is True and "probe_returns" not in ready
             for value in (1, 9):
                 hit = event("probe")
+                assert "caller_returns" not in hit
                 numbers = hit["caller_numbers"]
                 assert len(numbers) == len(hit["ancestors"]) == limit - 1
                 assert numbers[0] == {"x": value + 2, "y": 7000000000, "ratio": 2.0,
@@ -426,6 +428,133 @@ def probe_arithmetic(args, root):
         assert event("ready")["probe_arithmetic"] is True
         numbers, = event("probe")["caller_numbers"]
         assert len(numbers) == 64
+        assert event("waiting")["probe_count"] == 1
+
+
+def probe_returns(args, root):
+    option = "--live-probe-returns"
+    flags = ("--live-probe-stream", "--live-probe-caller", "--live-caller-depth", "3")
+    mode = (*flags, "--live-probe-arithmetic", option)
+    for bad in ((option,), (*flags, option), (*mode, option)):
+        proc = subprocess.run([args.interpreter, *bad], cwd=root, capture_output=True, timeout=10)
+        assert proc.returncode == 1 and option.encode() in proc.stderr, (bad, proc)
+
+    # The same static call returns repeatedly within one activation. Probe a
+    # different call first in each activation so stale results cannot hide.
+    leaf = Graph("leaf", ["n"])
+    total = leaf.args[0] + 1
+    leaf.ret(total)
+    helper = Graph("helper", ["x", ("label", "text")])
+    shifted = helper.args[0] + 2
+    helper.ret(shifted)
+    middle = Graph("middle", ["y"])
+    first_leaf = middle.call("leaf", middle.args[0])
+    cursor = middle.cell(0)
+    repeated = []
+
+    def step():
+        i = cursor.read()
+        middle.break_if(i >= 2)
+        value = middle.call("helper", middle.args[0] + i, "private")
+        repeated.append(value.id)
+        middle.call("leaf", value)
+        cursor.store(i + 1)
+
+    middle.loop(step)
+    middle.ret(0)
+    outer = Graph("outer", ["start"])
+    initial = outer.call("helper", outer.args[0], "private")
+    outer.ret(outer.call("middle", initial))
+    main = Graph()
+    main.call("outer", 1)
+    main.call("outer", 11)
+    main.ret(0)
+    graph = root / "returns.hvb"
+    image = compile_image(args, graph, module("returns") + b"".join(map(bytes, (leaf, helper, middle, outer, main))))
+    assembler = Path(args.assembler).resolve() if args.assembler else args.compiler.with_name("nilassembler")
+    source = Source(graph, assembler=assembler)
+    path = os.fsencode(graph)
+    line = source.node("leaf", total.id)["offset"] + 1
+    start = struct.pack("!III", 0, len(path), line) + path
+
+    def record(function, call_id, x):
+        return dict(line=source.node(function, call_id)["offset"] + 1, file=str(graph),
+                    return_line=source.nodes("helper")[-1]["offset"] + 1, value=x + 2,
+                    numbers={"x": x, "__hvb_3": 2, f"__hvb_{shifted.id}": x + 2})
+
+    with session(args, image, b"", start, flags=mode) as (send, event):
+        assert event("ready")["probe_returns"] is True
+        for run, generation in ((1, 1), (2, 1), (1, 2)):
+            if run == 2:
+                send(rerun(path=path, line=line))
+                event("rerun", run, generation)
+            elif generation == 2:
+                data = image.read_bytes()
+                send(struct.pack("!III", len(data), len(path), line) + path + data)
+                event("applied", run, generation)
+            for x in (1, 11):
+                parent = record("outer", initial.id, x)
+                fresh = event("probe", run, generation)
+                assert fresh["caller_returns"] == [[], [parent]], fresh
+                prior = dict(line=source.node("middle", first_leaf.id)["offset"] + 1, file=str(graph),
+                             return_line=source.nodes("leaf")[-1]["offset"] + 1, value=x + 3,
+                             numbers={"n": x + 2, "__hvb_2": 1, "__hvb_3": x + 3})
+                for i in (0, 1):
+                    hit = event("probe", run, generation)
+                    row = record("middle", repeated[0], x + 2 + i)
+                    assert hit["caller_returns"] == [[row, prior], [parent]], hit
+                    assert hit["locals"]["n"] == row["value"]
+            assert event("waiting", run, generation)["probe_count"] == 6
+
+    # Each frame keeps the eight newest observable calls. A returned bool
+    # has integer storage but is not arithmetic evidence. A whole-valued
+    # double must keep its type. A large helper exposes at most 32 locals.
+    wide = Graph("wide", [("d", "f64")], result="f64")
+    for i in range(36):
+        wide(i)
+    wide.ret(wide.args[0])
+    flag = Graph("flag", result="bool")
+    flag.ret(True)
+    relay = Graph("relay")
+    calls = [relay.call("wide", float(i)) for i in range(10)]
+    relay.call("flag")
+    relay.ret(relay.call("leaf", 3))
+    main = Graph()
+    main.call("relay")
+    main.ret(0)
+    image = compile_image(args, graph, module("returns") + b"".join(map(bytes, (leaf, wide, flag, relay, main))))
+    source = Source(graph, assembler=assembler)
+    with session(args, image, b"", start, flags=mode) as (_, event):
+        event("ready")
+        row, = event("probe")["caller_returns"]
+        assert [r["line"] for r in row] == [source.node("relay", c.id)["offset"] + 1 for c in calls[:1:-1]]
+        for r, value in zip(row, range(9, 1, -1)):
+            assert len(r["numbers"]) == 32 and type(r["value"]) is float
+            assert r["value"] == value
+        assert event("waiting")["probe_count"] == 1
+
+
+    # Seven intermediate activations could supply 56 large records. Keep
+    # each row aligned even if the shared serialized budget runs out.
+    large = Graph("large", [f"arg{i}_" + "z" * 112 for i in range(32)])
+    large.ret(large.args[0])
+    wrappers = []
+    for i in range(7):
+        frame = Graph(f"layer{i}")
+        for n in range(8):
+            frame.call("large", *([frame(n)] * 32))
+        frame.ret(frame.call(f"layer{i - 1}") if i else frame.call("leaf", 2))
+        wrappers.append(frame)
+    main = Graph()
+    main.call("layer6")
+    main.ret(0)
+    image = compile_image(args, graph, module("returns") + b"".join(map(bytes, (leaf, large, *wrappers, main))))
+    deep = (*flags[:-1], "8", "--live-probe-arithmetic", option)
+    with session(args, image, b"", start, flags=deep) as (_, event):
+        event("ready")
+        rows = event("probe")["caller_returns"]
+        assert len(rows) == 7 and len(rows[0]) == 8 and not rows[-1]
+        assert len(json.dumps(rows, separators=(",", ":"), ensure_ascii=False).encode()) <= 128 * 1024
         assert event("waiting")["probe_count"] == 1
 
 
@@ -645,6 +774,7 @@ def main():
         probe_stream(args, root)
         probe_caller(args, root)
         probe_arithmetic(args, root)
+        probe_returns(args, root)
         state_wire(args, root)
         cooperative(args, root)
         polling(args, root)
