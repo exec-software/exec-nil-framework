@@ -175,6 +175,24 @@ void check_scalar_formatting(bool &ok) {
                     "9223372036854775808", "unsigned high bit formatting failed");
   ok &= expect_text(nyrt_text_bool(0), "false", "false formatting failed");
   ok &= expect_text(nyrt_text_bool(1), "true", "true formatting failed");
+  ok &= expect(nyrt_cast_integer_text("-9223372036854775808") ==
+                   std::numeric_limits<std::int64_t>::min() &&
+                   nyrt_cast_integer_text("+9223372036854775807") ==
+                   std::numeric_limits<std::int64_t>::max(),
+               "decimal cast lost a signed endpoint");
+  ok &= expect(nyrt_cast_float_text("16777217", 1) == 16777216.0 &&
+                   nyrt_cast_float_text("16777217", 0) == 16777217.0,
+               "text cast chose the wrong floating width");
+  ok &= expect_text(nyrt_cast_text_f64(nyrt_cast_float_text("-0", 1)), "-0.000000",
+                    "explicit cast lost negative zero");
+  ok &= expect_text(nyrt_cast_text_f64(1.2345678901234567), "1.234568",
+                    "explicit cast did not round to six decimal places");
+  ok &= expect_text(nyrt_cast_text_f64(nyrt_cast_float_text("1e39", 1)), "inf",
+                    "binary32 overflow lost its spelling");
+  const std::string largest = nyrt_cast_text_f64(-std::numeric_limits<double>::max());
+  ok &= expect(largest.size() == std::numeric_limits<double>::max_exponent10 + 9 &&
+                   largest.front() == '-' && largest.substr(largest.size() - 7) == ".000000",
+               "fixed decimal output truncated the largest negative double");
   ok &= expect_text(nyrt_text_f64(-0.0), "-0", "formatting lost negative zero");
   ok &= expect_text(nyrt_text_f64(1.2345678901234567), "1.2345678901234567",
                     "floating formatting lost round-trip precision");

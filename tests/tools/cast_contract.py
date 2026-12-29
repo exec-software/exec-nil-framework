@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check cast boundaries, integer formatting, Boolean parsing, and interpreted text conversions."""
+"""Check scalar and text conversion semantics across Ny and Matrix execution routes."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import argparse
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 
@@ -42,22 +43,27 @@ def main() -> None:
                     diagnostic in result.stderr), (
                 result.args, result.returncode, result.stdout, result.stderr, diagnostic)
 
-        def source(name, body, declarations=""):
-            path = root / (name + ".ny")
-            path.write_text(declarations + "\nfn main() -> i32\n" + body +
-                            "\nreturn 0\nend fn\n", encoding="utf-8", newline='\n')
+        def fixture(filename, content):
+            path = root / filename
+            path.write_bytes(content.encode("utf-8"))
             return path
 
+        def source(name, body, declarations=""):
+            return fixture(name + ".ny", declarations + "\nfn main() -> i32\n" +
+                           body + "\nreturn 0\nend fn\n")
+
+        exe = ".exe" if os.name == "nt" else ""
         native = args.llvm == "ON"
         if native:
             control = source("control", "")
-            result = run([*base, "--native", "--output", root / "control", control])
+            binary = root / ("control" + exe)
+            result = run([*base, "--native", "--output", binary, control])
             if result.returncode and any(text in result.stderr.lower() for text in (
                     "no llvm backend", "llvm backend not available", "llvm backend is not available")):
                 native = False
             else:
                 success(result)
-                success(run([root / "control"]))
+                success(run([binary]))
 
         record = "struct Record\nvalue: i32\nend struct\n"
         other = "struct Other\nvalue: i32\nend struct\n"
@@ -83,16 +89,19 @@ def main() -> None:
             "any_recovery": ("let value: any = 1\nlet scalar = value as i32", ""),
             "any_identity": ("let value: any = 1\nlet erased = value as any", ""),
         }
-        for name, (body, declarations) in invalid_source.items():
-            path = source(name, body, declarations)
-            modes = [["--no-bundle"], ["--no-bundle", "--emit-binary-nil"]]
-            if native:
-                modes.append(["--native"])
+        modes = [["--no-bundle"], ["--no-bundle", "--emit-binary-nil"]]
+        if native:
+            modes.append(["--native"])
+
+        def reject_source(path, diagnostic):
             for flags in modes:
-                output = root / "protected-output"
+                output = root / ("protected-output" + (exe if "--native" in flags else ".nil"))
                 output.write_bytes(sentinel)
-                rejection(run([*base, *flags, "--output", output, path]), "Cannot cast '")
-                assert output.read_bytes() == sentinel, name
+                rejection(run([*base, *flags, "--output", output, path]), diagnostic)
+                assert output.read_bytes() == sentinel, (path, flags)
+
+        for name, (body, declarations) in invalid_source.items():
+            reject_source(source(name, body, declarations), "Cannot cast '")
 
         function = "fn number() -> i64\nreturn 7\nend fn\n"
         static_function = (record + "impl Record\npub fn number() -> i64\n"
@@ -113,24 +122,17 @@ def main() -> None:
                            "Logical 'not' requires a boolean operand"),
         }
         for name, (body, declarations, diagnostic) in invalid_values.items():
-            path = source(name, body, declarations)
-            for flags in modes:
-                output = root / "protected-output"
-                output.write_bytes(sentinel)
-                rejection(run([*base, *flags, "--output", output, path]), diagnostic)
-                assert output.read_bytes() == sentinel, name
+            reject_source(source(name, body, declarations), diagnostic)
 
         # A receiver's concrete generic arguments must reach the method return
         # and then the matched payload. A bare Maybe<T> return would make both
         # valid casts below fail, or could conceal the array-type mismatch.
-        provider = root / "generic_member_provider.ny"
-        provider.write_text(
+        provider = fixture("generic_member_provider.ny",
             "module cast_members\npub enum Maybe<T>\nSome(T)\nNone\nend enum\n"
             "pub struct Box<T>\npub value: T\nend struct\n"
             "impl<T> Box<T>\npub fn get(self) -> Maybe<T>\n"
-            "return Maybe.Some(self.value)\nend fn\nend impl\n", encoding="utf-8", newline='\n')
-        consumer = root / "generic_member_consumer.ny"
-        consumer.write_text(
+            "return Maybe.Some(self.value)\nend fn\nend impl\n")
+        consumer = fixture("generic_member_consumer.ny",
             "module cast_member_client\nimport cast_members.{Box, Maybe}\n"
             "fn byte_value(value: Box<u8>) -> i32\nmatch value.get()\n"
             "Maybe.Some(item) -> return item as i32\n"
@@ -141,14 +143,13 @@ def main() -> None:
             "fn main() -> i32\n"
             "println(byte_value(Box<u8> { value: 251 as u8 }))\n"
             'println(text_value(Box<text> { value: "concrete" }))\n'
-            "return 0\nend fn\n", encoding="utf-8", newline='\n')
-        rejected_consumer = root / "generic_member_retype.ny"
-        rejected_consumer.write_text(
+            "return 0\nend fn\n")
+        rejected_consumer = fixture("generic_member_retype.ny",
             "module cast_member_retype\nimport cast_members.{Box, Maybe}\n"
             "fn retype(value: Box<array<u8>>) -> array<i32>\n"
             "match value.get()\nMaybe.Some(item) -> return item as array<i32>\n"
             "Maybe.None -> return []\nend match\nend fn\n"
-            "fn main() -> i32\nreturn 0\nend fn\n", encoding="utf-8", newline='\n')
+            "fn main() -> i32\nreturn 0\nend fn\n")
         for binary in (False, True):
             flags = ["--emit-binary-nil"] if binary else []
             output = root / "generic_member.nil"
@@ -161,28 +162,8 @@ def main() -> None:
                       "Cannot cast 'array<u8>' to 'array<i32>'")
             assert output.read_bytes() == sentinel
 
-        valid = source("valid_text", '\n'.join([
-            'println("+42" as i64)',
-            'println("-9223372036854775808" as i64)',
-            'println("4294967297" as i32)',
-            'println("-1" as u8)',
-            'println(("1.25e2" as f64) == 125.0)',
-            'println("TRUE" as bool)',
-            'println("yes" as bool)',
-            'println("on" as bool)',
-            'println("1" as bool)',
-            'println("FALSE" as bool)',
-            'println("no" as bool)',
-            'println("off" as bool)',
-            'println("0" as bool)',
-            'println(42 as text)',
-            'println((-42) as text)',
-            'println(2.5 as text)',
-            'println(true as text)',
-        ]))
-        expected = "42\n-9223372036854775808\n1\n255\n1\n1\n1\n1\n1\n0\n0\n0\n0\n42\n-42\n2.500000\n1\n"
-
-        def interpreted(path, expected="", diagnostic=None, unchecked=False):
+        def programs(path, *, unchecked=False):
+            """Build each artifact once, including for parameterized invalid inputs."""
             for binary in (False, True):
                 flags = ["--emit-binary-nil"] if binary else []
                 if unchecked:
@@ -190,22 +171,87 @@ def main() -> None:
                 nil = root / "conversion.nil"
                 success(run([*base, *flags, "--no-bundle", "--output", nil, path]),
                         allow_diagnostics=unchecked)
-                result = run([interpreter, "--no-ai", nil])
-                if diagnostic:
-                    rejection(result, diagnostic)
-                else:
-                    success(result, expected)
-                if os.name != "nt":
-                    bundle = root / "conversion.bundle"
-                    success(run([*base, *flags, "--output", bundle, path]),
-                            allow_diagnostics=unchecked)
-                    result = run([bundle])
-                    if diagnostic:
-                        rejection(result, diagnostic)
-                    else:
-                        success(result, expected)
+                yield False, [interpreter, "--no-ai", nil, "--"]
+                yield False, [interpreter, "--no-ai", "--strict-bounds", nil, "--"]
+                bundle = root / ("conversion-bundle" + exe)
+                success(run([*base, *flags, "--interpreter", interpreter, "--output", bundle, path]),
+                        allow_diagnostics=unchecked)
+                yield False, [bundle, "--no-ai", "--"]
+            if native and not unchecked:
+                output = root / ("conversion-native" + exe)
+                success(run([*base, "--native", "--output", output, path]))
+                yield True, [output]
+                yield True, [*base, "--native", "--jit", "--output", root / "jit", path, "--"]
 
-        interpreted(valid, expected)
+        def across_routes(path, expected):
+            for _, command in programs(path):
+                success(run(command), expected)
+
+        # Text first converts to a signed i64, even for unsigned targets.
+        # Narrowing keeps low bits. Floating text converts to finite f64 and
+        # f32 rounds that result, including signed zero and overflow.
+        valid = source("valid_text", """
+println("+42" as i64)
+println("-9223372036854775808" as i64)
+println("9223372036854775807" as i64)
+println("-2147483648" as i32)
+println("2147483647" as i32)
+println("4294967297" as i32)
+println("-2147483649" as i32)
+println("-1" as u8)
+println("-1" as u16)
+println("-1" as u32)
+println("-1" as u64)
+println(("1.25e2" as f64) == 125.0)
+println(("16777217" as f32) as text)
+println(("16777217" as f64) as text)
+println(("-0" as f32) as text)
+println(("-0" as f64) as text)
+println(("1.2345678" as f32) as text)
+println(("+1.25e-2" as f64) as text)
+println(("1e39" as f32) as text)
+println(("-1e39" as f32) as text)
+println(("-1.7976931348623157e308" as f64) as text)
+println("bool=" + (true as text) + (false as text))
+println("float=" + (2.5 as text))
+""")
+        matrix = fixture("valid_text.matrix", """book tests.scalar-text
+
+main returns override integer begin paragraph
+    say "+42" becomes number
+    say "-9223372036854775808" becomes number
+    say "9223372036854775807" becomes number
+    say "-2147483648" becomes override integer
+    say "2147483647" becomes override integer
+    say "4294967297" becomes override integer
+    say "-2147483649" becomes override integer
+    say "-1" becomes override byte
+    say "-1" becomes override unsigned short
+    say "-1" becomes override unsigned integer
+    say "-1" becomes override unsigned long
+    say ("1.25e2" becomes floating) equals 125.0
+    say ("16777217" becomes override single) becomes text
+    say ("16777217" becomes floating) becomes text
+    say ("-0" becomes override single) becomes text
+    say ("-0" becomes floating) becomes text
+    say ("1.2345678" becomes override single) becomes text
+    say ("+1.25e-2" becomes floating) becomes text
+    say ("1e39" becomes override single) becomes text
+    say ("-1e39" becomes override single) becomes text
+    say ("-1.7976931348623157e308" becomes floating) becomes text
+    say "bool=" plus (yes becomes text) plus (no becomes text)
+    say "float=" plus (2.5 becomes text)
+    give 0
+end paragraph
+""")
+        expected = ("42\n-9223372036854775808\n9223372036854775807\n"
+                    "-2147483648\n2147483647\n1\n2147483647\n"
+                    "255\n65535\n4294967295\n18446744073709551615\n1\n"
+                    "16777216.000000\n16777217.000000\n-0.000000\n-0.000000\n"
+                    f"1.234568\n0.012500\ninf\n-inf\n{-sys.float_info.max:.6f}\n"
+                    "bool=10\nfloat=2.500000\n")
+        for path in (valid, matrix):
+            across_routes(path, expected)
 
         # Concatenation requires actual text, even when the decimal output
         # would look the same if a cast were silently dropped before println.
@@ -218,8 +264,7 @@ println("i32=" + (small_min as text) + "," + (small_max as text))
 println("i64=" + (wide_min as text) + "," + (wide_max as text))
 println("literal=" + (12 as text))
 """)
-        signed_matrix = root / "signed_matrix.matrix"
-        signed_matrix.write_text("""book nil.tests.signed_text_casts
+        signed_matrix = fixture("signed_matrix.matrix", """book nil.tests.signed_text_casts
 
 main returns override integer begin paragraph
     value small-min as override integer is minus 2147483647 minus 1
@@ -231,44 +276,53 @@ main returns override integer begin paragraph
     say "literal=" plus (12 becomes text)
     give 0
 end paragraph
-""", encoding="utf-8", newline='\n')
+""")
         expected_signed = ("i32=-2147483648,2147483647\n"
                            "i64=-9223372036854775808,9223372036854775807\nliteral=12\n")
         for path in (signed_ny, signed_matrix):
-            interpreted(path, expected_signed)
-            if native:
-                executable = root / (path.stem + "_native")
-                success(run([*base, "--native", "--output", executable, path]))
-                success(run([executable]), expected_signed)
-                success(run([*base, "--native", "--jit", "--output", root / "signed-jit", path]), expected_signed)
+            across_routes(path, expected_signed)
 
-        invalid_text = []
-        for text in ('""', '"12tail"', '" 12"', '"12 "', '"0x10"',
-                     '"9223372036854775808"', '"-9223372036854775809"', '"+"'):
-            invalid_text.append((text + " as i64", "CAST: text is not a complete decimal i64 value"))
-        for text in ('""', '"1.2tail"', '" 1.2"', '"1.2 "', '"NaN"',
-                     '"inf"', '"1e999"'):
-            invalid_text.append((text + " as f64", "CAST: text is not a complete finite f64 value"))
-        for text in ('""', '"truthy"', '"2"', '" true"', '"false "'):
-            invalid_text.append((text + " as bool", "CAST: text is not a recognized bool value"))
-        for index, (expression, diagnostic) in enumerate(invalid_text):
-            invalid = source(f"invalid_text_{index}", "println(" + expression + ")")
-            interpreted(invalid, diagnostic=diagnostic)
-            if native and expression.endswith(" as bool"):
-                executable = root / f"invalid_text_native_{index}"
-                success(run([*base, "--native", "--output", executable, invalid]))
-                rejection(run([executable]), "text is not a recognized bool value")
+        # Supply input at runtime. Every rejection must occur at the cast
+        # itself, with no bogus value printed before the diagnostic.
+        integer_error = "text is not a complete decimal i64 value"
+        invalid_text = [("i64", value, integer_error) for value in (
+            "", "12tail", " 12", "12 ", "0x10", "9223372036854775808",
+            "-9223372036854775809", "+", "1_000")]
+        for target in ("i32", "u8", "u16", "u32", "u64"):
+            invalid_text.append((target, "9223372036854775808", integer_error))
+        for target in ("f32", "f64"):
+            for value in ("", "1.2tail", " 1.2", "1.2 ", "NaN", "inf", "1e999"):
+                invalid_text.append((target, value, f"text is not a complete finite {target} value"))
+        for value in ("", "truthy", "2", " true", "false "):
+            invalid_text.append(("bool", value, "text is not a recognized bool value"))
+
+        targets = sorted({target for target, _, _ in invalid_text})
+        invalid = source("invalid_text", "let kind = arg(0)\nlet value = arg(1)\n" + "\n".join(
+            f'if kind == "{target}" then println(value as {target}) end if' for target in targets),
+            '@interop("std_sys")\nfn arg(index: i64) -> text\nend fn\n')
+        for is_native, command in programs(invalid):
+            success(run([*command, "i64", "+123"]), "123\n")
+            for target, value, diagnostic in invalid_text:
+                prefix = "" if is_native and target == "bool" else "CAST: "
+                rejection(run([*command, target, value]), prefix + diagnostic)
+
+        # A literal must still fail at run time, without Matrix folding the
+        # numeric prefix or moving the failure into type checking.
+        invalid_matrix = fixture("invalid_text.matrix", """book tests.invalid-text
+
+main returns override integer begin paragraph
+    say "1.25tail" becomes override single
+    give 0
+end paragraph
+""")
+        for _, command in programs(invalid_matrix):
+            rejection(run(command), "CAST: text is not a complete finite f32 value")
 
         boolean_spellings = ("true", "TRUE", "Yes", "1", "on",
                              "false", "FALSE", "No", "0", "off")
         boolean_text = source("valid_boolean_text", "\n".join(
             f'println("{text}" as bool)' for text in boolean_spellings))
-        boolean_expected = "1\n" * 5 + "0\n" * 5
-        interpreted(boolean_text, boolean_expected)
-        if native:
-            executable = root / "valid_boolean_text_native"
-            success(run([*base, "--native", "--output", executable, boolean_text]))
-            success(run([executable]), boolean_expected)
+        across_routes(boolean_text, "1\n" * 5 + "0\n" * 5)
 
         # Bypass source checking deliberately to exercise the VM's independent
         # fail-closed behavior in textual, binary, and bundled executable NIL.
@@ -282,35 +336,38 @@ end paragraph
             runtime_rejections.append(("let value = Record { value: 7 } as " + target,
                                        record, "CAST: value cannot be converted to '"))
         for index, (body, declarations, diagnostic) in enumerate(runtime_rejections):
-            interpreted(source(f"unchecked_{index}", body, declarations),
-                        diagnostic=diagnostic, unchecked=True)
+            unchecked = source(f"unchecked_{index}", body, declarations)
+            for _, command in programs(unchecked, unchecked=True):
+                rejection(run(command), diagnostic)
 
         for name, instruction, diagnostic in (
                 ("missing", "CAST", "expects 1 operand(s)"),
                 ("extra", "CAST i32 i64", "expects 1 operand(s)"),
                 ("empty", 'CAST ""', "CAST: exactly one nonempty target type is required")):
-            nil = root / ("raw_" + name + ".nil")
-            nil.write_text("function main() -> i32:\nPUSH_CONST 1\n" + instruction +
-                           "\nRET\nend function\n", encoding="utf-8", newline='\n')
+            nil = fixture("raw_" + name + ".nil",
+                          "function main() -> i32:\nPUSH_CONST 1\n" + instruction +
+                          "\nRET\nend function\n")
             rejection(run([interpreter, "--no-ai", nil]), diagnostic)
 
         if native:
-            for name, expression in (("text_to_scalar", '"12" as i64'),
-                                     ("boolean_to_text", "true as text"),
-                                     ("float_to_text", "2.5 as text")):
-                path = source(name, "println(" + expression + ")")
-                output = root / "protected-native"
+            # The new text conversions must not accept arbitrary handles.
+            for name, expression, declarations in (
+                    ("record_to_text", "Record { value: 7 } as text", record),
+                    ("array_to_text", "[1, 2] as text", ""),
+                    ("array_to_scalar", "[1, 2] as i64", "")):
+                path = source(name, "println(" + expression + ")", declarations)
+                output = root / ("protected-native" + exe)
                 output.write_bytes(sentinel)
-                rejection(run([*base, "--native", "--output", output, path]),
+                rejection(run([*base, "--no-typecheck", "--native", "--output", output, path]),
                           "ordinary CAST cannot convert")
                 assert output.read_bytes() == sentinel
 
     print(f"cast contracts passed: {len(invalid_source)} source rejections, "
           f"{len(invalid_values)} function/boolean source rejections, "
-          f"{len(invalid_text)} malformed text conversions, "
+          f"{len(invalid_text) + 1} malformed text conversions, "
           f"{len(runtime_rejections)} unchecked runtime rejections, "
           "3 raw NIL operand rejections, concrete generic member controls, "
-          "Ny and Matrix signed integer formatting, Boolean parsing, and interpreted numeric text controls" +
+          "Ny and Matrix integer, floating-point and Boolean text controls" +
           ("; native boundaries tested" if native else "; native routes unavailable"))
 
 

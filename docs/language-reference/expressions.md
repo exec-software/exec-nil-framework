@@ -359,6 +359,8 @@ shorthand lambdas, and native indirect calls are not supported by this example.
 let n: f64 = 42 as f64
 let offset: i64 = -42
 let label = "offset=" + (offset as text)
+let scale = "1.25e2" as f64
+let formatted = scale as text  # "125.000000"
 ```
 
 The interpreter and native code both produce `offset=-42`. Matrix uses

@@ -233,6 +233,9 @@ The hosted evaluator accepts pure expressions and local bindings.
   the documented schema limits. Class elements preserve virtual dispatch.
   Shared references preserve object identity. Uninitialized reads of these
   elements fail.
+- [Explicit text conversions](docs/language-reference/types.md#arithmetic-and-conversions)
+  parse numeric fields and format scalars in Ny and Matrix across the
+  interpreter, bundles, hosted native applications and JIT.
 - [Binary32 arithmetic](docs/language-reference/types.md#arithmetic-and-conversions)
   rounds `f32` values at typed boundaries and after each operation. Native
   arrays store four bytes per `f32` element.

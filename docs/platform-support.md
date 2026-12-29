@@ -110,6 +110,12 @@ native operations. Their passing tests do not establish native execution.
 
 ## Native code and tools
 
+The [hosted application checks](design/NIL-0249-portable-scalar-casts.md)
+exercise scalar casts, release source labels and hosted I/O with LLVM.
+The macOS application workflow runs them for Intel and Apple Silicon.
+Dispatch the Web runtime workflow manually for Windows x64 native coverage.
+Select `windows_native_only` to repeat only the MSVC job.
+
 Both Mac architectures pass native incremental reuse and invalidation. Compiler
 identity hashes actual loaded files and exact shared-cache backing files;
 native linker probes collect 8,321 inputs. Unmodeled dependency profiles rebuild

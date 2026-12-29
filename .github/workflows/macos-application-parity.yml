@@ -5,6 +5,10 @@ name: macOS application platform checks
     paths:
       - '.github/workflows/macos-application-parity.yml'
       - 'CMakeLists.txt'
+      - 'scripts/ci/native-application-contracts.py'
+      - 'tests/tools/cast_contract.py'
+      - 'tests/tools/hosted_io_abi.py'
+      - 'tests/tools/release_paths.py'
       - 'nilcompiler'
       - 'nilcompiler/**'
       - 'nilruntime-freestanding'
@@ -208,6 +212,11 @@ jobs:
             nil_darwin_toolchain_inputs_tests nil_freestanding_hook_default nil_freestanding_hook_override \
             nildebugger_core_tests nildebugger_source_metadata_tests nildebugger_dap_owner_tests \
             2>&1 | tee build/application-evidence/build.log
+      - name: Verify native casts, source labels and hosted I/O
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        timeout-minutes: 23
+        run: |
+          python3 -I -B scripts/ci/native-application-contracts.py build/application build/application-evidence/native-applications.xml
       - name: Verify text, aliases, checked conversions, class and global contracts
         if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
         timeout-minutes: 8

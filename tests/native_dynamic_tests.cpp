@@ -172,6 +172,12 @@ void invalid_values() {
   fails("whitespace text boolean", [] { nyrt_bool_text(" true"); }, "recognized bool");
   fails("numeric text boolean", [] { nyrt_bool_text("2"); }, "recognized bool");
   fails("absent text boolean", [] { nyrt_bool_text(nullptr); }, "recognized bool");
+  fails("absent decimal", [] { nyrt_cast_integer_text(nullptr); }, "complete decimal i64");
+  fails("decimal overflow", [] { nyrt_cast_integer_text("9223372036854775808"); }, "complete decimal i64");
+  fails("absent float", [] { nyrt_cast_float_text(nullptr, 0); }, "complete finite f64");
+  fails("invalid float width", [] { nyrt_cast_float_text("1", 2); }, "invalid floating-point target");
+  fails("incomplete exponent", [] { nyrt_cast_float_text("1e+", 1); }, "complete finite f32");
+  fails("nonfinite float", [] { nyrt_cast_float_text("NaN", 0); }, "complete finite f64");
   fails("formatted boolean", [] { nyrt_text_bool(2); }, "0 or 1");
   fails("boxed boolean", [] { box("bool", 2); }, "0 or 1");
   fails("boxed byte range", [] { box("u8", 256); }, "declared type");

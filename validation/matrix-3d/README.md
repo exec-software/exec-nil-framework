@@ -78,8 +78,9 @@ checks the pixel values, and the route comparison checks the exact bytes.
 
 Older native compilers rejected the conversion. Recompile from Matrix source
 with a compiler that includes [NIL-0246](../../docs/design/NIL-0246-signed-text-routes.md).
-Direct floating-point casts to text still have a different formatting
-contract and remain interpreter-only.
+Direct floating-point casts to text use six fractional digits on interpreted
+and hosted native routes from [NIL-0249](../../docs/design/NIL-0249-portable-scalar-casts.md)
+onward. The renderer uses integer channels for PPM output.
 
 ## Layout
 

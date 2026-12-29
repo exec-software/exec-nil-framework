@@ -102,7 +102,8 @@ routes, including generic calls, dynamic boxes and signed-zero preservation.
 See the executable `scalar-arithmetic-contract.ny` and
 `scalar-cast-contract.ny` fixtures in `tests/language/` for boundary examples.
 
-The interpreted routes also support explicit text conversions:
+The interpreter, bundled programs, hosted native builds and JIT share
+these explicit text conversions in Ny and Matrix.
 
 - Text to integer requires a complete signed decimal `i64`, then applies the
   same narrowing rules for `i32` and unsigned targets.
@@ -115,15 +116,16 @@ The interpreted routes also support explicit text conversions:
 - Scalar to text retains decimal integer formatting, `0`/`1` for booleans,
   and six fractional digits for `f32` and `f64`.
 
-Native code accepts the same text-to-boolean spellings and rejects
-unrecognized text. Both execution engines format `i32`, `i64` and all four
-unsigned widths as decimal text. In Matrix, use `becomes text` with
-`override integer` or `number` for signed 32-bit or 64-bit values. Recompile
-older NIL from source to use signed integer formatting in native code.
+For example, Ny `"2.5" as f64` and Matrix `"2.5" becomes floating` both
+produce the number 2.5. Casting it back to text gives `2.500000`. Formatted
+strings use shortest round-trip spelling, so interpolation gives `2.5`.
+Likewise, an explicit Boolean cast gives `0` or `1`, while interpolation
+gives `false` or `true`.
 
-Native code still rejects explicit text-to-number casts and explicit casts
-from booleans or floating-point values to text. Formatted strings use
-`true` or `false` and shortest round-trip floating-point spelling.
+An invalid explicit cast stops execution. Use checked conversions when
+input may be malformed. Recompile older NIL from source for signed integer
+and Boolean output, and link with the matching hosted runtime for numeric
+parsing and floating-point formatting.
 
 Exact, statically checked identity casts preserve values such as
 `ptr<i32>` or a concrete struct without reinterpreting storage. Changing a

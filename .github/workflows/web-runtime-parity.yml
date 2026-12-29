@@ -26,6 +26,7 @@ name: Web runtime platform checks
       - 'tests/tools/webview_intrinsic_contract.py'
       - 'tests/language/rooted-file-snapshot.ny'
       - 'tests/language/text-from-bytes*.ny'
+      - 'tests/tools/cast_contract.py'
       - 'tests/tools/formatted_text_contract.py'
       - 'tests/tools/markup_contract.py'
       - 'tests/tools/module_alias_contract.py'
@@ -54,6 +55,11 @@ name: Web runtime platform checks
       - 'tests/matrix_submission_contract.py'
       - 'tests/tools/windows_compiler_stack.py'
   workflow_dispatch:
+    inputs:
+      windows_native_only:
+        description: Run just the Windows LLVM application contracts
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -62,10 +68,11 @@ concurrency:
   group: web-runtime-parity-${{ github.ref }}
   cancel-in-progress: true
 
-# These are real host/interpreter checks for the new web-runtime APIs. LLVM is
-# disabled; success does not qualify native socket support or an installed SDK.
+# The runtime matrix disables LLVM. Manual runs also exercise a separate
+# Windows LLVM toolchain. Neither qualifies native sockets or an installed SDK.
 jobs:
   runtime:
+    if: ${{ !inputs.windows_native_only }}
     name: ${{ matrix.host.name }} interpreter runtime
     runs-on: ${{ matrix.host.runner }}
     timeout-minutes: 60
@@ -146,7 +153,7 @@ jobs:
           "$NIL_CI_PYTHON" - <<'PY'
           import json, os, re, subprocess
           from pathlib import Path
-          pattern = r'^(net[.](support-contract|lifecycle-contract|socket-contract)|nil[.](file-time-support|file-modified-at-contract|rooted-file-snapshot|rooted-file-snapshot-contract|webview-runtime|webview-intrinsic-contract|formatted-text-contract|markup-contract|module-alias|checked-conversion-intrinsic-contract|console-input-state|durable-file-io|class-contract)|ny[.]global-contract|matrix[.]execution)$'
+          pattern = r'^(net[.](support-contract|lifecycle-contract|socket-contract)|nil[.](file-time-support|file-modified-at-contract|rooted-file-snapshot|rooted-file-snapshot-contract|webview-runtime|webview-intrinsic-contract|formatted-text-contract|markup-contract|module-alias|checked-conversion-intrinsic-contract|console-input-state|durable-file-io|class-contract)|ny[.](global-contract|cast-contract)|matrix[.]execution)$'
           base = ['ctest', '--test-dir', 'build/web-parity', '-C', 'Release', '-R', pattern]
           root = Path('build/web-parity-evidence').resolve()
           inventory = subprocess.check_output(base+['--show-only=json-v1'], timeout=30)
@@ -158,7 +165,7 @@ jobs:
                       'nil.formatted-text-contract', 'nil.markup-contract',
                       'nil.module-alias', 'nil.checked-conversion-intrinsic-contract',
                       'nil.console-input-state', 'nil.durable-file-io',
-                      'nil.class-contract', 'ny.global-contract'}
+                      'nil.class-contract', 'ny.global-contract', 'ny.cast-contract'}
           assert {test['name'] for test in json.loads(inventory)['tests']} == expected
           with (root/'ctest.log').open('wb') as output:
               result = subprocess.run(base+['--no-tests=error', '--output-on-failure',
@@ -475,4 +482,84 @@ jobs:
           name: web-runtime-${{ matrix.host.runner }}-${{ github.sha }}-${{ github.run_attempt }}
           path: build/web-parity-evidence/
           if-no-files-found: error
+          retention-days: 14
+
+  windows-native:
+    name: Windows x64 native casts, source labels and hosted I/O
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: windows-2022
+    timeout-minutes: 65
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTHONUTF8: '1'
+      VSCMD_SKIP_SENDTELEMETRY: '1'
+      LLVM_DIST: clang+llvm-18.1.8-x86_64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - name: Verify and extract the LLVM 18.1.8 MSVC development archive
+        timeout-minutes: 15
+        working-directory: ${{ runner.temp }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          Get-Command curl.exe, 7z.exe -CommandType Application
+          # SHA-256 of the upstream llvmorg-18.1.8 release asset 175624214.
+          $url = 'https://github.com/llvm/llvm-project/releases/download/llvmorg-18.1.8/clang%2Bllvm-18.1.8-x86_64-pc-windows-msvc.tar.xz'
+          curl.exe --fail --location --silent --show-error --retry 3 --output llvm.tar.xz $url
+          if ((Get-Item llvm.tar.xz).Length -ne 981666720 -or
+              (Get-FileHash llvm.tar.xz -Algorithm SHA256).Hash -ne '22c5907db053026cc2a8ff96d21c0f642a90d24d66c23c6d28ee7b1d572b82e8') {
+            throw 'Unexpected LLVM archive'
+          }
+          # Stream the tar through a binary pipe without a second multi-GB scratch file.
+          cmd.exe /d /c '7z.exe x -so llvm.tar.xz | 7z.exe x -si -ttar -y -bso0'
+          Get-Item "$env:LLVM_DIST/lib/cmake/llvm/LLVMConfig.cmake"
+          Remove-Item -LiteralPath llvm.tar.xz
+      - name: Build with the MSVC x64 developer shell and run all four native contracts
+        timeout-minutes: 50
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -version '[17.0,18.0)' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw 'Visual Studio 2022 x64 C++ tools required' }
+          Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=amd64 -host_arch=amd64'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:VSCMD_ARG_TGT_ARCH -notin 'x64', 'amd64') { throw 'Expected x64 developer shell' }
+          foreach ($tool in 'cl.exe', 'link.exe') {
+            $path = (Get-Command $tool -CommandType Application).Source
+            if (!$path.StartsWith("$vs\VC\Tools\MSVC\", [StringComparison]::OrdinalIgnoreCase)) { throw "Unexpected tool $path" }
+            Write-Host $path
+          }
+          Get-Command ninja.exe, cmake.exe, ctest.exe -CommandType Application
+          $python = (Get-Command python.exe -CommandType Application).Source
+          $dia = (Get-Item "$vs\DIA SDK\lib\amd64\diaguids.lib").FullName
+          $build = Join-Path $env:GITHUB_WORKSPACE 'build/windows-native'
+          $options = @(
+            '-DCMAKE_BUILD_TYPE=Release', '-DBUILD_TESTING=ON', '-DNIL_BUILD_EXPERIMENTAL_TOOLS=ON',
+            '-DCMAKE_INSTALL_BINDIR=.', '-DNIL_ENABLE_LLVM=ON', '-DCMAKE_REQUIRE_FIND_PACKAGE_LLVM=ON',
+            "-DLLVM_DIR:PATH=$env:RUNNER_TEMP/$env:LLVM_DIST/lib/cmake/llvm", "-DNIL_LLVM_DIA_LIBRARY:FILEPATH=$dia",
+            "-DPython3_EXECUTABLE:FILEPATH=$python", '-DNIL_ENABLE_PROOFS=OFF',
+            '-DNILCOMPILER_SQLITE_INCLUDE_DIR=OFF', '-DNILCOMPILER_POSTGRESQL_INCLUDE_DIR=OFF'
+          )
+          cmake -S . -B $build -G Ninja @options | Tee-Object -Variable configure
+          if (!($configure -match 'Found LLVM 18[.]1[.]8$') -or
+              !(Select-String -Path "$build/build.ninja" -SimpleMatch 'NY_HAS_LLVM=1' -Quiet)) {
+            throw 'Expected the LLVM 18.1.8 native backend'
+          }
+          cmake --build $build --parallel 2 --target nilcompiler nilinterpreter nilassembler nillinker nilruntime nilbuild
+
+          & $python -I -B scripts/ci/native-application-contracts.py $build "$build/results.xml"
+      - name: Upload Windows native test evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-native-${{ github.sha }}-${{ github.run_attempt }}
+          path: build/windows-native/results.xml
+          if-no-files-found: warn
           retention-days: 14

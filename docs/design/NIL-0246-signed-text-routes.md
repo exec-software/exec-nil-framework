@@ -2,6 +2,8 @@
 
 **Status:** Implemented for interpreted and native applications.
 
+[NIL-0249](NIL-0249-portable-scalar-casts.md) supersedes the native text-to-number rejection below.
+
 ## Problem
 
 The native cast test required `12 as text` to fail. That expectation also
