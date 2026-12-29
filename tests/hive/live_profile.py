@@ -217,6 +217,11 @@ def normal(sdk):
         assert focus == latest(frames=1, end_run=1, sort="allocated", paired=True)
         assert focus["last_run"] == focus["previous"]["last_run"] == 1
         assert focus["paired"]["metrics"]["allocated_bytes"]["max"] == 992
+        assert focus["previous"]["total"] == original["totals"]["allocated_bytes"]
+        assert focus["total"] == edited["totals"]["allocated_bytes"]
+        for window in (focus, focus["previous"]):
+            assert (sum(row["total"] for row in window["hotspots"]) + window["remainder"]
+                    + window["unattributed"] == window["total"])
         assert vm.profile is latest
         assert vm.run == 2 and vm.generation == 2
 

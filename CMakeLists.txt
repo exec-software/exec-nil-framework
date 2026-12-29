@@ -112,7 +112,7 @@ find_package(Python3 3.8 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
     set(HIVE_SDK_SOURCES hive/__init__.py hive/__main__.py hive/author.py
         hive/debug.py hive/profile.py hive/editor.py hive/graph.py hive/hvb.py hive/live.py hive/session.py
-        hive/writer.py hive/frames.py hive/origins.py
+        hive/writer.py hive/frames.py hive/origins.py hive/regression.py hive/regress.py
         hive/_rerun.py hive/ui.py hive/stream.py hive/journal.py hive/recover.py hive/README.md
         nilcompiler/src/hive_opcodes.def scripts/hive_sdk.py)
     add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/hive.zip"
@@ -1322,6 +1322,10 @@ if(BUILD_TESTING)
             LABELS "tools;project;matrix;ny;typecheck" TIMEOUT "${NIL_PROJECT_CONTRACT_TIMEOUT}")
         set_tests_properties(nilbuild.project-contract PROPERTIES
             LABELS "tools;project;analysis;rc" TIMEOUT "${NIL_PROJECT_CONTRACT_TIMEOUT}")
+        if(APPLE)
+            # Only this contract grants the cold VM build a longer deadline.
+            set_tests_properties(nilbuild.project-contract PROPERTIES TIMEOUT 1080)
+        endif()
         if(UNIX)
             # exec identity, POSIX controlling terminals and FIFOs do not
             # exist on Windows. The common contract tests Windows' resident
@@ -1617,6 +1621,8 @@ if(BUILD_TESTING)
         set(HIVE_TOOLS ${HIVE_ROUTES} --assembler $<TARGET_FILE:nilassembler>)
         add_hive_test(diff diff ${HIVE_TOOLS})
         add_hive_test(writer writer_integration ${HIVE_TOOLS})
+        add_hive_test(scratchpad scratchpad --assembler $<TARGET_FILE:nilassembler>)
+        add_hive_test(scratchpad-execution scratchpad_execution ${HIVE_TOOLS})
         add_hive_test(shared-literals shared_literals ${HIVE_TOOLS})
         add_hive_test(hoisted-literals hoisted_literals ${HIVE_TOOLS})
         add_hive_test(deferred deferred ${HIVE_TOOLS})
@@ -1634,9 +1640,13 @@ if(BUILD_TESTING)
         add_hive_test(inline inline ${HIVE_ROUTES})
         if(UNIX)
             add_hive_test(live live ${HIVE_TOOLS})
+            add_hive_test(live-output live_output ${HIVE_TOOLS})
             add_hive_test(live-profile live_profile ${HIVE_TOOLS})
             add_hive_test(live-state live_state ${HIVE_TOOLS})
             add_hive_test(live-tune live_tune ${HIVE_TOOLS})
+            add_hive_test(live-checkpoint live_checkpoint ${HIVE_TOOLS})
+            add_hive_test(probe-regression probe_regression ${HIVE_TOOLS} --profiler $<TARGET_FILE:nilprofile>)
+            add_hive_test(probe-trace probe_trace ${HIVE_TOOLS} --profiler $<TARGET_FILE:nilprofile>)
             add_hive_test(live-buffer live_buffer ${HIVE_TOOLS})
             add_hive_test(live-journal live_journal ${HIVE_TOOLS})
             add_hive_test(recover-cli recover_cli ${HIVE_TOOLS})
@@ -1957,6 +1967,14 @@ if(BUILD_TESTING)
                     --llvm "${NIL_ENABLE_LLVM}"
         )
         set_tests_properties(ny.cast-contract PROPERTIES LABELS "routes;rc" TIMEOUT 240)
+        add_test(
+            NAME ny.scalar-boundaries
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/scalar_boundaries.py"
+                    --compiler $<TARGET_FILE:nilcompiler>
+                    --interpreter $<TARGET_FILE:nilinterpreter>
+                    --llvm "${NIL_ENABLE_LLVM}"
+        )
+        set_tests_properties(ny.scalar-boundaries PROPERTIES LABELS "routes;rc" TIMEOUT 120)
         add_test(NAME nil.class-result
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/class_result.py"
                 --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>

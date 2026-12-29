@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -124,7 +125,11 @@ def profile_options(root, args):
     for flag, order in (("--profile", "time"), ("--counts-only", "instructions")):
         source = root / (order + ".hvb")
         source.write_bytes(cooperative())
-        with running(root, args, source, flag, "--limit", "1") as (wait, _):
+        # A standalone CLI uses its own bound for both the probe and ranking.
+        with patch.dict(os.environ, NIL_HIVE_PROBE_LIMIT="128"), running(
+                root, args, source, flag, "--limit", "1", "--probe", "add", "4") as (wait, _):
+            probe = wait("probe", 1)
+            assert len(probe["nodes"]) == 1 and probe["truncated"]
             report = wait("waiting", 1)["profile"]
             assert report["sort"] == order and len(report["sites"]) == 1
             timed = order == "time"
