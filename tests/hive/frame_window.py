@@ -194,6 +194,32 @@ class MeasuredNodes(unittest.TestCase):
 
 
 class Windows(unittest.TestCase):
+    def test_both_rankings_reconcile_independently(self):
+        history = FrameWindow()
+        for generation, size in ((1, (1 << 53) + 1), (2, 1)):
+            for run in (1, 2):
+                history.record(frame(run, generation, size=size, timed=False))
+        result = history(group="file", limit=1, budget_ms=1, paired=True)
+        for view, size in ((result["previous"], (1 << 53) + 1), (result, 1)):
+            # Scene includes two functions. Sky and the Ny file are below
+            # the limit and the single VM instruction has no source.
+            self.assertEqual(view["total"], 2 * (size + 15))
+            self.assertEqual(view["hotspots"][0]["total"], 2 * (size + 7))
+            self.assertEqual((view["remainder"], view["unattributed"]), (14, 2))
+            self.assertTrue(view["truncated"])
+            self.assertEqual(view["missed_total"], size + 15)
+            self.assertEqual(view["missed_hotspots"][0]["total"], size + 7)
+            self.assertEqual((view["missed_remainder"], view["missed_unattributed"]), (7, 1))
+        for group in ("file", "function", "target"):
+            full = history(group=group, budget_ms=3)
+            for view in (full, full["previous"]):
+                self.assertFalse(view["truncated"])
+                self.assertEqual(view["remainder"], 0)
+                self.assertEqual(view["missed_remainder"], 0)
+                self.assertEqual(view["missed_total"], 0)
+                self.assertEqual(view["total"], view["unattributed"] +
+                                 sum(row["total"] for row in view["hotspots"]))
+
     def test_window_and_budget(self):
         history = FrameWindow()
         first = history.record(frame())
