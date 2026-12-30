@@ -170,6 +170,7 @@ not assigned architecture identifiers.
 | NIL-0273 | [Recover the owner of a generated integer graph](https://github.com/exec-software/exec-nilf-std/blob/a0005d3014edc85b0bfe80cb832b05c84c37d808/docs/design/NIL-0273-graph-ownership.md) | Standard library |
 | NIL-0274 | [Compose integer kernels in one graph](https://github.com/exec-software/exec-nilf-compiler/blob/f9133753a7e6e824e788863cf444283a33509cb0/docs/design/NIL-0274-composed-kernels.md) | Compiler and all three frontends |
 | NIL-0275 | [Check and replace a generated graph in a running program](NIL-0275-graph-replacement.md) | Djinn SDK and Hivemind editor |
+| NIL-0276 | [Check graph batches and restore selected bodies](NIL-0276-live-graph-batches.md) | Hivemind editor and live SDK |
 
 ## Retained Ny feature references
 
