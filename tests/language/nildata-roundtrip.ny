@@ -30,8 +30,24 @@ fn main() -> i32
     require(numeric_text(array_get(array_get(items, 4).unwrap().unwrap(), 0).unwrap().unwrap()).unwrap() == "2.50e+3", "nested arrays")
     require(array_get(items, 5).unwrap().is_none(), "missing item")
     require(array_get(items, -1).is_error(), "negative item index")
+    let prefix = array_items(items, 2).unwrap()
+    require(prefix.length() == 2 and numeric_text(prefix.get(0).unwrap()).unwrap() == "1" and text_value(prefix.get(1).unwrap()).unwrap() == "1", "bulk array order and types")
+    require(prefix.total_length == 5 and array_items(items, 99).unwrap().length() == 5, "bulk array total length")
+    require(prefix.get(-1).is_none() and prefix.get(2).is_none(), "bulk item positions are bounded by the prefix")
+    require(array_items(items, 0).unwrap().length() == 0, "empty bulk array reply")
+    require(array_items(document, 0).is_error() and array_items(items, -1).is_error(), "bulk validates inputs")
     require(object_get(document, "absent").unwrap().is_none(), "missing member")
     require(not object_has(document, "absent").unwrap(), "missing member predicate")
+    let text_rows = from_json("[null,{\"role\":\"owner\",\"turn\":1},{\"role\":\"other\",\"turn\":\"1\"},{\"role\":\"owner\",\"turn\":\"1\",\"mark\":2},{\"role\":\"owner\",\"turn\":\"1\",\"mark\":3}]").unwrap()
+    let filters = from_json("{\"turn\":\"1\",\"role\":\"owner\"}").unwrap()
+    let found = array_find_object_by_text_fields_bounded(text_rows, filters, 5, 256).unwrap().unwrap()
+    require(as_i64(object_get(found, "mark").unwrap().unwrap()).unwrap() == 2, "bounded text selectors find the first matching object")
+    require(array_find_object_by_text_fields_bounded(text_rows, from_json("{\"role\":\"Owner\"}").unwrap(), 5, 256).unwrap().is_none(), "bounded text selectors match case exactly")
+    require(array_find_object_by_text_fields_bounded(text_rows, filters, 4, 256).is_error(), "bounded text lookup rejects a longer array")
+    require(array_find_object_by_text_fields_bounded(text_rows, filters, 5, 22).is_error(), "bounded text lookup rejects oversized source")
+    require(array_find_object_by_text_fields_bounded(text_rows, new_object().unwrap(), 5, 256).is_error(), "bounded text lookup rejects empty selectors")
+    let malformed_tail = Value { encoded: "[{\"role\":\"owner\",\"turn\":\"1\"},]" }
+    require(array_find_object_by_text_fields_bounded(malformed_tail, filters, 5, 256).is_error(), "bounded text lookup validates after an early match")
     println("NILData typed round trips passed")
 
     let zero = integer_value("-0").unwrap()
@@ -78,6 +94,7 @@ fn main() -> i32
         count = count + 1
     end while
     require(to_json(document).unwrap() == original, "document survives collection")
+    require(text_value(prefix.get(1).unwrap()).unwrap() == "1", "bulk item survives collection")
     require(numeric_text(array_get(array_get(items, 4).unwrap().unwrap(), 0).unwrap().unwrap()).unwrap() == "2.50e+3", "extracted child survives collection")
     println("NILData functional construction passed")
 

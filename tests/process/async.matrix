@@ -1,0 +1,309 @@
+book process-contract
+
+read nil.std.core.option
+read nil.std.core.result
+read nil.std.io.file
+read nil.std.process.process
+read ProcessResult from nil.std.process
+read nil.std.system.std_sys
+read nil.std.text
+read nil.std.threading
+
+show-result receives completed as ProcessResult begin paragraph
+    say completed.stdout
+    say completed.stderr
+    say completed.exit_code
+    say completed.signal
+    say completed.timed_out
+    say completed.cancelled
+    say completed.output_limited
+end paragraph
+
+wait-result receives job as number returns override integer begin paragraph
+    repeat while yes
+        value polled is nil.std.process::poll with job being job
+        consider polled
+            when Result.Error holding complaint then
+                say complaint
+                give 1
+            when Result.Ok holding completion then
+                consider completion
+                    when Option.None then evaluate sleep-ms with 5
+                    when Option.Some holding completed then
+                        evaluate show-result with completed
+                        value repeated is nil.std.process::poll with job being job
+                        consider repeated
+                            when Result.Error holding absent then give 0
+                            when Result.Ok holding unexpected then give 2
+                        end consider
+                end consider
+        end consider
+    end repeat
+    give 2
+end paragraph
+
+stream-result receives job as number returns override integer begin paragraph
+    variable stdout-offset as number is 0
+    variable stderr-offset as number is 0
+    repeat forever
+        value sampled is nil.std.process::read_output with job, stdout-offset, stderr-offset, 4
+        when sampled.is-error with nothing then
+            say sampled.unwrap-error with nothing
+            give 1
+        end when
+        value chunk is sampled.unwrap with nothing
+        set stdout-offset to chunk.stdout-next
+        set stderr-offset to chunk.stderr-next
+        when chunk.stdout does not equal "" then say "out:" plus chunk.stdout end when
+        when chunk.stderr does not equal "" then say "err:" plus chunk.stderr end when
+        when chunk.drained then
+            when chunk.finished then give wait-result with job end when
+            give 2
+        end when
+        evaluate sleep-ms with 5
+    end repeat
+    give 2
+end paragraph
+
+terminal-result receives root as text, identity as text, executable as text, line as text returns override integer begin paragraph
+    value arguments as array of text is []
+    value started is nil.std.process::start_terminal_verified with root, identity, executable, arguments, 100, 35, 5000, 2048
+    when started.is-error with nothing then
+        say started.unwrap-error with nothing
+        give 1
+    end when
+    value job is started.unwrap with nothing
+    repeat forever
+        value sampled is nil.std.process::read_output with job, 0, 0, 4096
+        when sampled.is-error with nothing then give 2 end when
+        value chunk is sampled.unwrap with nothing
+        when chunk.finished or chunk.stderr does not equal "" then give 3 end when
+        when nil.std.text::contains with chunk.stdout, "ready 35 100" then stop repeating end when
+        evaluate sleep-ms with 5
+    end repeat
+    value resized is nil.std.process::resize_terminal with job, 140, 48
+    when resized.is-error with nothing or (resized.unwrap with nothing) does not equal 1 then give 4 end when
+    value input is line plus (nil.std.text::from_byte with 13)
+    value accepted is nil.std.process::write_terminal with job, input
+    when accepted.is-error with nothing or (accepted.unwrap with nothing) does not equal (the length of input) then give 5 end when
+    give wait-result with job
+end paragraph
+
+streaming-environment-result receives root as text, identity as text, executable as text,
+    line as text, mode as text returns override integer begin paragraph
+    value timeout is when mode equals "expire" give 350 otherwise give 5000 end when
+    value started is nil.std.process::start_streaming_terminal_environment_verified with root, identity,
+        executable, [mode], ["NIL_WIRE_VALUE=literal = value"], 100, 35, timeout, 4096
+    when started.is-error with nothing then
+        say started.unwrap-error with nothing
+        give 1
+    end when
+    value job is started.unwrap with nothing
+    when mode equals "expire" then give wait-result with job end when
+    !!! PTY reads can split the final CRLF. Wait for the complete line
+    !!! before advancing the cursor or sending input to the child.
+    value ready-line is "live stderr" plus (nil.std.text::from_byte with 13) plus (nil.std.text::from_byte with 10)
+    variable cursor as number is 0
+    repeat forever
+        value observed is nil.std.process::read_streaming_terminal with job, 0, 4096
+        when observed.is-error with nothing then give 2 end when
+        value sample is observed.unwrap with nothing
+        when sample.finished then give 3 end when
+        when nil.std.text::contains with sample.data, ready-line then
+            say sample.data
+            set cursor to sample.next
+            stop repeating
+        end when
+        evaluate sleep-ms with 5
+    end repeat
+    when mode equals "force-close" then
+        value requested is nil.std.process::force_close_streaming_terminal with job
+        when (requested.unwrap-or with 0) does not equal 1 then give 8 end when
+        value repeated is nil.std.process::force_close_streaming_terminal with job
+        when (repeated.unwrap-or with minus 1) does not equal 0 then give 9 end when
+        give wait-result with job
+    end when
+    value resize is nil.std.process::resize_terminal with job, 140, 48
+    when resize.is-error with nothing then give 4 end when
+    value input is nil.std.process::write_terminal with job, (line plus (nil.std.text::from_byte with 13))
+    when input.is-error with nothing then give 5 end when
+    repeat forever
+        value observed is nil.std.process::read_streaming_terminal with job, cursor, 4096
+        when observed.is-error with nothing then give 6 end when
+        value sample is observed.unwrap with nothing
+        when sample.finished and sample.drained then
+            say sample.data
+            give wait-result with job
+        end when
+        evaluate sleep-ms with 5
+    end repeat
+    give 7
+end paragraph
+
+duplex-result receives root as text, identity as text, executable as text, line as text returns override integer begin paragraph
+    value arguments as array of text is []
+    value started is nil.std.process::start_duplex_verified with root, identity, executable, arguments, 5000, 4096
+    when started.is-error with nothing then
+        say started.unwrap-error with nothing
+        give 1
+    end when
+    value job is started.unwrap with nothing
+    repeat forever
+        value sampled is nil.std.process::read_output with job, 0, 0, 4096
+        when sampled.is-error with nothing then give 2 end when
+        value chunk is sampled.unwrap with nothing
+        when chunk.finished then give 3 end when
+        when nil.std.text::contains with chunk.stdout, "ready" then stop repeating end when
+        evaluate sleep-ms with 5
+    end repeat
+    value input is line plus (nil.std.text::from_byte with 10)
+    value accepted is nil.std.process::write_input with job, input
+    when accepted.is-error with nothing or (accepted.unwrap with nothing) does not equal (the length of input) then give 4 end when
+    value closed is nil.std.process::close_input with job
+    when closed.is-error with nothing or (closed.unwrap with nothing) does not equal 1 then give 5 end when
+    value late is nil.std.process::write_input with job, "late"
+    when late.is-ok with nothing then give 6 end when
+    give wait-result with job
+end paragraph
+
+detached-result receives root as text, identity as text, executable as text, payload as text, mode as text returns override integer begin paragraph
+    value arguments as array of text is [payload]
+    value omissions as array of text is [mode, "NIL_CHILD_PREFIX_*"]
+    value started is nil.std.process::start_detached_verified with root, identity, executable, arguments, omissions, 400
+    when started.is-error with nothing then
+        say started.unwrap-error with nothing
+        give 1
+    end when
+    value job is started.unwrap with nothing
+    variable pending as boolean is no
+    repeat forever
+        value observation is nil.std.process::poll_detached with job
+        when observation.is-error with nothing then
+            say observation.unwrap-error with nothing
+            give 2
+        end when
+        value finished is observation.unwrap with nothing
+        when finished.is-some with nothing then
+            when pending then say "pending" end when
+            value repeated is nil.std.process::poll_detached with job
+            when repeated.is-ok with nothing then give 3 end when
+            when finished.unwrap with nothing then
+                say "accepted"
+            otherwise
+                say "failed"
+            end when
+            give 0
+        end when
+        set pending to yes
+        evaluate sleep-ms with 5
+    end repeat
+    give 4
+end paragraph
+
+owned-listener-result receives root as text, identity as text, executable as text, port-text as text,
+    other-text as text, terminal as boolean returns override integer begin paragraph
+    value args as array of text is [port-text]
+    variable started as Result of number, text is Result.Error holding "Process did not start."
+    when terminal then
+        set started to nil.std.process::start_streaming_terminal_verified with root, identity, executable, args, 120, 30, 4096
+    otherwise
+        value background is nil.std.process::start_background_verified with root, identity, executable, args, 4096
+        when background.is-error with nothing then
+            set started to Result.Error holding (background.unwrap-error with nothing)
+        otherwise
+            value process-state is background.unwrap with nothing
+            say process-state.pid
+            set started to Result.Ok holding process-state.job
+        end when
+    end when
+    when started.is-error with nothing then
+        say started.unwrap-error with nothing
+        give 1
+    end when
+    value job is started.unwrap with nothing
+    value port is port-text becomes number
+    value other is other-text becomes number
+    repeat forever
+        value belongs is nil.std.process::owns_ipv4_loopback_listener with job, port
+        when belongs.is-error with nothing then
+            say belongs.unwrap-error with nothing
+            give 2
+        end when
+        variable data as text is ""
+        variable start as number is 0
+        when terminal then
+            value output is nil.std.process::read_streaming_terminal with job, 0, 4096
+            when output.is-error with nothing or (output.unwrap with nothing).finished then give 3 end when
+            set data to (output.unwrap with nothing).data
+            set start to (output.unwrap with nothing).start
+        otherwise
+            value output is nil.std.process::read_background with job, 0, 4096
+            when output.is-error with nothing or (output.unwrap with nothing).finished then give 3 end when
+            set data to (output.unwrap with nothing).data
+            set start to (output.unwrap with nothing).start
+        end when
+        when (belongs.unwrap with nothing) and (nil.std.text::contains with data, "last from stderr") then
+            value foreign is nil.std.process::owns_ipv4_loopback_listener with job, other
+            when foreign.is-error with nothing or (foreign.unwrap with nothing) then give 4 end when
+            when start is at most 0 or (nil.std.text::contains with data, "trim this") then give 5 end when
+            stop repeating
+        end when
+        evaluate sleep-ms with 5
+    end repeat
+    evaluate nil.std.process::cancel with job
+    give wait-result with job
+end paragraph
+
+main returns override integer begin paragraph
+    value root is nil.std.system::arg with 0
+    value identity is nil.std.system::arg with 1
+    value executable is nil.std.system::arg with 2
+    value input-text is nil.std.system::arg with 3
+    value first is nil.std.system::arg with 4
+    value second is nil.std.system::arg with 5
+    when first equals "--owned-listener" then
+        value observed is nil.std.process::inspect_owned_ipv4_loopback_listener with (input-text becomes number), (second becomes number)
+        when observed.is-error with nothing then give 1 end when
+        value process-state is observed.unwrap with nothing
+        when process-state.generation equals "" or process-state.executable-identity equals "" or process-state.listener equals "" then give 2 end when
+        when not (nil.std.text::contains with process-state.arguments, "local-ownership-fixture") then give 3 end when
+        say process-state.executable
+        give 0
+    end when
+    when first equals "--owned-file" then
+        value snapshot is nil.std.io::read_owned_rooted_snapshot with root, identity, input-text, 256
+        when snapshot.is-error with nothing then give 1 end when
+        say (snapshot.unwrap with nothing).sha256
+        give 0
+    end when
+    when first equals "--is-executable" then
+        value path is when second equals "nul" give (executable plus (nil.std.text::from_byte with 0) plus "tail") otherwise give executable end when
+        when nil.std.io::is_executable with path then give 0 end when
+        give 1
+    end when
+    when first equals "--auxiliary" then
+        value inherited as array of text is []
+        value started is nil.std.process::start_with_directory_verified with root, identity, input-text, second, executable, inherited, "", 5000, 2048
+        when started.is-error with nothing then
+            say started.unwrap-error with nothing
+            give 1
+        end when
+        give wait-result with (started.unwrap with nothing)
+    end when
+    when first equals "--terminal" then give terminal-result with root, identity, executable, input-text end when
+    when first equals "--streaming-environment" then give streaming-environment-result with root, identity, executable, input-text, second end when
+    when first equals "--duplex" then give duplex-result with root, identity, executable, input-text end when
+    when first equals "--detached" then give detached-result with root, identity, executable, input-text, second end when
+    when first equals "--background" or first equals "--terminal-listener" then
+        give owned-listener-result with root, identity, executable, input-text, second, (first equals "--terminal-listener")
+    end when
+    value arguments as array of text is [first, second]
+    value started is nil.std.process::start_verified with root being root, root_identity being identity, executable being executable, arguments being arguments, input being input-text, timeout_ms being 5000, capture_bytes being 2048
+    when started.is-error with nothing then
+        say started.unwrap-error with nothing
+        give 1
+    end when
+    value job is started.unwrap with nothing
+    when first equals "--stream" then give stream-result with job end when
+    give wait-result with job
+end paragraph

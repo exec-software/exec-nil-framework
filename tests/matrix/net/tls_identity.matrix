@@ -1,0 +1,25 @@
+book nil.tests.tls_identity
+
+read everything from nil.std.core
+read nil.std.net.tls_identity
+
+main returns number begin paragraph
+    value created is nil.std.net::make_self_signed_server_identity with "NIL Test Server", 2
+    when created.is-error with nothing then give 1 end when
+    value identity is created.unwrap with nothing
+    value other is (nil.std.net::make_self_signed_server_identity with "NIL Other Server", 2).unwrap with nothing
+    when identity.certificate_pin equals other.certificate_pin then give 2 end when
+    value pinned is nil.std.net::tls_certificate_pin with identity.certificate_pem
+    when (pinned.unwrap-or with "") does not equal identity.certificate_pin then give 3 end when
+    value matched is nil.std.net::validated_tls_server_pin with identity.certificate_pem, identity.private_key_pem
+    when (matched.unwrap-or with "") does not equal identity.certificate_pin then give 4 end when
+    when (nil.std.net::validated_tls_server_pin with identity.certificate_pem, other.private_key_pem).is-ok with nothing then give 5 end when
+    when (nil.std.net::validated_tls_server_pin with identity.certificate_pem, "not a private key").is-ok with nothing then give 6 end when
+    when (nil.std.net::tls_certificate_pin with "not a certificate").is-ok with nothing then give 7 end when
+    when (nil.std.net::make_self_signed_server_identity with "", 2).is-ok with nothing then give 8 end when
+    when (nil.std.net::make_self_signed_server_identity with "NIL Test Server", 0).is-ok with nothing then give 9 end when
+    when (nil.std.net::make_self_signed_server_identity with "NIL Test Server", 3661).is-ok with nothing then give 10 end when
+    say identity.certificate_pin
+    say identity.certificate_pem
+    give 0
+end paragraph

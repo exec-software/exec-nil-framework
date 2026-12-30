@@ -1,0 +1,22 @@
+book nil.tests.security_mac
+
+read everything from nil.std.core
+read nil.std.security.mac
+read nil.std.text
+
+main returns number begin paragraph
+    value zero is nil.std.text::from-byte with 0
+    value octet is nil.std.text::from-byte with 255
+    value key is "fixture" plus zero plus "key"
+    value message is "pairing" plus zero plus "binary" plus octet
+    value known is "39b28e5017e41f527d711d4308d79ed9decc5cecf7a37c1b42e318d4eca9cb2c"
+    value signed is nil.std.security::hmac_sha256_hex with key, message
+    when (signed.unwrap-or with "") does not equal known then give 1 end when
+    when not ((nil.std.security::matches_hmac_sha256_hex with key, message, known).unwrap-or with no) then give 2 end when
+    when (nil.std.security::matches_hmac_sha256_hex with key, (message plus "1"), known).unwrap-or with yes then give 3 end when
+    when (nil.std.security::matches_hmac_sha256_hex with key, message, "").unwrap-or with yes then give 4 end when
+    value empty is nil.std.security::hmac_sha256_hex with "", ""
+    when (empty.unwrap-or with "") does not equal "b613679a0814d9ec772f95d778c35fc5ff1697c493715653c6c712144292c5ad" then give 5 end when
+    when not ((nil.std.security::hmac_sha256_hex with (nil.std.text::repeat with "x", 1025), "").is-error with nothing) then give 6 end when
+    give 0
+end paragraph

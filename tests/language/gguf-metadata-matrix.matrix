@@ -1,0 +1,48 @@
+book tests.gguf-metadata-matrix
+
+read everything from nil.std.model.gguf
+read everything from nil.std.core
+read everything from nil.std.text
+
+main returns override integer begin paragraph
+    value pending is inspect-metadata with (to-bytes with "GGUF")
+    when pending.is-error with nothing then give 1 end when
+    value metadata is pending.unwrap with nothing
+    say metadata.required-bytes
+    say metadata.version
+    say metadata.architecture.is-none with nothing
+    value invalid is inspect-metadata with (to-bytes with "bad!")
+    say invalid.is-error with nothing
+    value wire is "474755460000000300000000000000070000000000000004" plus
+        "000000000000001467656e6572616c2e6172636869746563747572650000000800000000000000056c6c616d61" plus
+        "000000000000000c67656e6572616c2e6e616d6500000008000000000000000746697874757265" plus
+        "00000000000000146c6c616d612e636f6e746578745f6c656e6774680000000400001000" plus
+        "000000000000001167656e6572616c2e66696c655f74797065000000040000000f"
+    value decoded is Convert.try-hex-to-bytes with wire
+    when decoded.is-error with nothing then give 2 end when
+    value inspected is inspect-metadata with (decoded.unwrap with nothing)
+    when inspected.is-error with nothing then give 3 end when
+    value selected is inspected.unwrap with nothing
+    say selected.required-bytes
+    say selected.version
+    say selected.big-endian
+    say selected.tensor-count
+    say selected.architecture.unwrap with nothing
+    say selected.name.unwrap with nothing
+    say selected.context-length.unwrap with nothing
+    say selected.file-type.unwrap with nothing
+    value split-wire is (replace with wire, "0000000000000004", "0000000000000006") plus
+        "000000000000000873706c69742e6e6f000000020001" plus
+        "000000000000000b73706c69742e636f756e74000000020002"
+    value split-bytes is (Convert.try-hex-to-bytes with split-wire).unwrap with nothing
+    value split is inspect-weight-metadata with split-bytes
+    when split.is-error with nothing then give 4 end when
+    value shards is split.unwrap with nothing
+    when shards.required-bytes does not equal 0 or (shards.split-index.unwrap with nothing) does not equal 1
+        or (shards.split-count.unwrap with nothing) does not equal 2 then give 5 end when
+    value invalid-split is (replace with split-wire, "74000000020002", "74000000020001")
+    when (inspect-weight-metadata with ((Convert.try-hex-to-bytes with invalid-split).unwrap with nothing)).is-ok with nothing then give 6 end when
+    value solo is (inspect-weight-metadata with (decoded.unwrap with nothing)).unwrap with nothing
+    when solo.required-bytes does not equal 0 or solo.split-count.is-some with nothing then give 7 end when
+    give 0
+end paragraph

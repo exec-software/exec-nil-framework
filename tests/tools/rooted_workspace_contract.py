@@ -70,6 +70,12 @@ def run_case(interpreter, artifact, directory):
     invoke("list", root, identity, "../outside", 8, successful=False, reason="relative path")
     invoke("list", root, "0:0", "", 8, successful=False, reason="root identity changed")
     assert invoke("read", root, identity, "src-λ/code.txt", 64) == [sha(INITIAL), str(len(INITIAL))]
+    assert invoke("permissions", root, identity, "src-λ/code.txt", 64) == [sha(INITIAL), str(len(INITIAL)), str(0o751)]
+    edited.chmod(0o640)
+    assert invoke("permissions", root, identity, "src-λ/code.txt", 64) == [sha(INITIAL), str(len(INITIAL)), str(0o640)]
+    edited.chmod(0o751)
+    invoke("permissions", root, "0:0", "src-λ/code.txt", 64, successful=False, reason="root identity changed")
+    invoke("permissions", root, identity, "src-λ/file-symlink", 64, successful=False, reason="regular file")
     invoke("read", root, identity, "src-λ/file-symlink", 64, successful=False, reason="regular file")
     invoke("read", root, identity, "src-λ/fifo", 64, successful=False, reason="regular file")
     invoke("read", root, identity, "src-λ/hard-link", 64, successful=False, reason="singly linked")

@@ -89,6 +89,59 @@ def returns():
     return unit(record("Fault", code="i32"), answer, positive, fail, resolve, silent, once, main)
 
 
+def literal_queries(path, tools, env):
+    @fn
+    def constants():
+        for value in (True, 1, 1.0, -0.0, 0.0, b"\0\xff", b"\0\xfe"):
+            show(value)
+        branch(False, lambda: show(1))
+
+    @fn
+    def main():
+        for _ in range(34):
+            show(-7)
+        return 0
+
+    data = unit(constants, main)
+    path.write_bytes(data)
+    src = Source(path, **tools)
+    # Host equality collapses True, 1 and 1.0 as well as the two signed zeros.
+    # The second integer lives inside a branch, and both texts have the same length.
+    for value, ids in ((True, (1,)), (1, (3, 16)), (1.0, (5,)), (-0.0, (7,)), (0.0, (9,)),
+                       (b"\0\xff", (11,)), (b"\0\xfe", (13,)), (-7, ())):
+        assert src.literal_ids("constants", value) == ids
+    for old in (1, -7):
+        fails(ValueError, lambda: src.edit_literal("constants", old, 8))
+    edited = src.edit_literal("constants", b"\0\xff", b"longer\0text")
+    assert edited.literal_ids("constants", b"longer\0text") == (11,)
+    assert edited.literal_ids("constants", b"\0\xfe") == (13,)
+    assert bytes(src) == data
+
+    def cli(*args, status=0):
+        result = subprocess.run([sys.executable, "-B", "-m", "hive", path, *args],
+                                cwd=path.parent, env=env, capture_output=True, timeout=30)
+        assert result.returncode == status, (args, result.stdout, result.stderr)
+        if not status:
+            return json.loads(result.stdout)
+
+    query = ("main", "--find-int", "-7")
+    assert cli(*query) == {"function": "main", "ids": list(range(1, 64, 2)),
+                           "total": 34, "truncated": True}
+    assert cli(*query, "--skip", "32", "--limit", "2") == {
+        "function": "main", "ids": [65, 67], "total": 34, "truncated": False}
+    assert cli(*query, "--limit", "0") == {
+        "function": "main", "ids": [], "total": 34, "truncated": True}
+    assert cli("main", "--find-int", "0")["ids"] == [69]
+    assert cli("main", "--find-int", "1") == {
+        "function": "main", "ids": [], "total": 0, "truncated": False}
+    for option in ("--limit", "--skip"):
+        cli(*query, option, "-1", status=1)
+    for args in (("--find-int", "1"), ("main", "1", "--find-int", "-7"),
+                 (*query, "--int", "8", "--apply"), (*query, "--apply")):
+        cli(*args, status=2)
+    assert path.read_bytes() == data
+
+
 def main():
     parser = argparse.ArgumentParser()
     for tool in ("compiler", "assembler", "interpreter"):
@@ -140,6 +193,7 @@ def main():
         assert src.users("main", 2) == (3,)
         assert src.node("main", 3)["operator"] == "*"
         assert src.node("main", 6)["effect"] == 4
+        fails(Rejected, lambda: src.edit_literal("main", 7, b"wrong"))
         bad = fails(Rejected, lambda: src.edit("main", {2: b"wrong"}))
         assert any(d.get("node") == 3 and d["function"] == "main" and d["code"] == "NIL0002"
                    for d in bad.diagnostics), bad.diagnostics
@@ -148,6 +202,7 @@ def main():
         fails(TypeError, lambda: src.edit("main", {4: 1}))
         fails(ValueError, lambda: src.edit("main", {3: Binary("+", 1, 999)}))
         candidate = src.edit("main", {2: 9})
+        assert bytes(src.edit_literal("main", 7, 9)) == bytes(candidate)
         assert bytes(src) != bytes(candidate)
         other = candidate.save(root / "other.hvb")
         execute(other, b"54\n")
@@ -199,6 +254,7 @@ def main():
             assert json.loads(response)["target"] == ("add" if flags else "subtract")
             assert (path.read_bytes() != before) == ("--apply" in flags)
         execute(path, b"11\n")
+        literal_queries(root / "literals.hvb", tools, env)
 
 
 if __name__ == "__main__":

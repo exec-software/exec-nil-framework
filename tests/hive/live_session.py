@@ -36,6 +36,17 @@ def run(root, tools):
     def session(**options):
         return LiveSession(entry.name, sdk=sdk, cwd=app, **options)
 
+    driver = root / "unavailable driver"
+    driver.write_text("#!/bin/sh\nexit 1\n")
+    driver.chmod(0o700)
+    with LiveSession(project=app, djinn=driver, sdk=sdk) as vm:
+        try:
+            vm.wait(timeout=15)
+        except LiveError as error:
+            assert "djinn audit" in str(error), error
+        else:
+            raise AssertionError("expected a Djinn startup diagnostic")
+
     entry.write_text(code.replace("println(total)", "println(undefinedValue)"))
     with session(wait_for_fix=False, stdout=subprocess.DEVNULL) as vm:
         try:

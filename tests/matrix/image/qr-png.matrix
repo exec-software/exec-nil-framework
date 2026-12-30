@@ -1,0 +1,25 @@
+book qr-png
+
+read everything from nil.std.core
+read nil.std.image.qr
+read nil.std.io
+read nil.std.system
+
+main returns number begin paragraph
+    value target is nil.std.system::arg with 0
+    value payload is nil.std.system::arg with 1
+    value width is (Convert.try_to_i64 with (nil.std.system::arg with 2)).unwrap with nothing
+    value enabled is nil.std.image::qr_png_available with nothing
+    when not enabled then
+        say "QR encoder unavailable."
+        give 2
+    end when
+    value encoded is nil.std.image::encode_qr_png with payload, width, 2, 17, 255
+    when encoded.is-error with nothing then
+        say encoded.unwrap-error with nothing
+        give 1
+    end when
+    value saved is nil.std.io::write_bytes with target, (encoded.unwrap with nothing)
+    when saved.is-error with nothing then give 3 end when
+    give 0
+end paragraph

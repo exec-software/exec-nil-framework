@@ -1,0 +1,32 @@
+book validation.semantic_versions
+
+read everything from nil.std.core
+read compare-semver from nil.std.version
+
+require-order receives left as text, right as text, expected as number returns nothing begin paragraph
+    value compared is compare-semver with left, right
+    evaluate assert-true with condition being ((compared.unwrap-or with 9) equals expected), message being (left plus " compared with " plus right)
+end paragraph
+
+main returns override integer begin paragraph
+    evaluate require-order with "1.0.0-alpha", "1.0.0-alpha.1", -1
+    evaluate require-order with "1.0.0-alpha.1", "1.0.0-alpha.beta", -1
+    evaluate require-order with "1.0.0-alpha.beta", "1.0.0-beta", -1
+    evaluate require-order with "1.0.0-beta", "1.0.0-beta.2", -1
+    evaluate require-order with "1.0.0-beta.2", "1.0.0-beta.11", -1
+    evaluate require-order with "1.0.0-beta.11", "1.0.0-rc.1", -1
+    evaluate require-order with "1.0.0-rc.1", "1.0.0", -1
+    evaluate require-order with "1.0.0", "1.0.0-rc.1", 1
+    evaluate require-order with " v1.2.3+build.009 ", "1.2.3+new", 0
+    evaluate require-order with "1.2.30", "1.10.0", -1
+    evaluate require-order with "9999999999999999999999.0.0", "10000000000000000000000.0.0", -1
+    evaluate require-order with "1.0.0-9999999999999999999999", "1.0.0-10000000000000000000000", -1
+    evaluate require-order with "1.0.0-A", "1.0.0-a", -1
+    repeat for each malformed in ["", "1.2", "1.2.3.4", "01.2.3", "1.2.3-", "1.2.3+", "1.2.3-01", "1.2.3-alpha.",
+                                  "1.2.3-alpha..beta", "1.2.3+meta+extra", "1.2.3-z_1", "1.2.3-λ", "1.2.3+meta."]
+        value rejected is compare-semver with "1.2.3", malformed
+        evaluate assert-true with condition being (rejected.is-error with nothing), message being ("Invalid version accepted " plus malformed)
+    end repeat
+    say "Semantic version precedence passed."
+    give 0
+end paragraph

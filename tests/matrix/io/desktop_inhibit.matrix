@@ -1,0 +1,54 @@
+book nil.tests.desktop_inhibit
+
+read everything from nil.std.core
+read nil.std.io.console
+read nil.std.system.std_sys
+read nil.std.system.power
+read nil.std.threading
+read nil.std.datetime.std_time
+
+poll-ticket receives ticket as number returns text begin paragraph
+    give (nil.std.system.power::sleep_inhibit_status with ticket).unwrap-or with "error"
+end paragraph
+
+wait-status receives ticket as number, expected as text returns boolean begin paragraph
+    value deadline is (nil.std.datetime::monotonic_milliseconds with nothing) plus 6000
+    repeat while (nil.std.datetime::monotonic_milliseconds with nothing) is less than deadline
+        value observed is poll-ticket with ticket
+        when observed equals expected then give yes end when
+        when observed equals "error" then give no end when
+        evaluate sleep-ms with 10
+    end repeat
+    give no
+end paragraph
+
+main returns number begin paragraph
+    value mode is nil.std.system::arg with 0
+    when (nil.std.system.power::sleep_inhibit_begin with "", "Bad label").is-ok with nothing then give 11 end when
+    value request is nil.std.system.power::sleep_inhibit_begin with "NIL Fixture", "Private fixture suspension"
+    when mode equals "unsupported" then
+        when request.is-error with nothing then give 0 end when
+        give 12
+    end when
+    when request.is-error with nothing then give 13 end when
+    value ticket is request.unwrap with nothing
+    when mode equals "unavailable" then
+        when not (wait-status with ticket, "unavailable") then give 14 end when
+        give 0
+    end when
+    when mode does not equal "cancel" and not (wait-status with ticket, "active") then give 15 end when
+    value initial is when mode equals "cancel" give "pending" otherwise give "active" end when
+    say initial
+    evaluate nil.std.io::read_line with nothing
+    when mode equals "lost" then
+        when not (wait-status with ticket, "unavailable") then give 16 end when
+        give 0
+    end when
+    when mode equals "exit" then give 0 end when
+    when not ((nil.std.system.power::sleep_inhibit_release with ticket).unwrap-or with no) then give 17 end when
+    when (nil.std.system.power::sleep_inhibit_release with ticket).unwrap-or with no then give 18 end when
+    when (poll-ticket with ticket) does not equal "error" then give 19 end when
+    say "released"
+    evaluate nil.std.io::read_line with nothing
+    give 0
+end paragraph

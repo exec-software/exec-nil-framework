@@ -48,12 +48,11 @@ def compile_image(args, source, program):
 
 
 @contextmanager
-def session(args, image, expected, startup=STOP, *, stop=STOP, profile=False):
+def session(args, image, expected, startup=STOP, *, stop=STOP, flags=()):
     parent, child = socket.socketpair()
     with parent, child, parent.makefile("rb") as events:
         parent.settimeout(15)
-        mode = ["--live-profile"] if profile else []
-        with subprocess.Popen([args.interpreter, *mode, "--live-fd", str(child.fileno()),
+        with subprocess.Popen([args.interpreter, *flags, "--live-fd", str(child.fileno()),
                                image, "--", "original"], cwd=image.parent,
                               pass_fds=(child.fileno(),), stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE) as vm:
@@ -63,8 +62,8 @@ def session(args, image, expected, startup=STOP, *, stop=STOP, profile=False):
                 line = events.readline()
                 assert line, (name, run, generation, vm.poll())
                 e = json.loads(line)
-                assert (e["event"], e["run"], e["generation"], e["pid"]) == (
-                    name, run, generation, vm.pid), e
+                assert e["event"] in ((name,) if isinstance(name, str) else name), e
+                assert (e["run"], e["generation"], e["pid"]) == (run, generation, vm.pid), e
                 return e
 
             try:
@@ -290,7 +289,7 @@ def profile_wire(args, root):
                       "".join(f"    PUSH_CONST   0  ; line {i}\n    STORE_LOCAL  tmp  ; line {i}\n"
                               for i in range(1, 16501)) +
                       "    PUSH_CONST   0  ; line 1\n    RET  ; line 1\nend function\n")
-    with session(args, source, b"", profile=True) as (_, event):
+    with session(args, source, b"", flags=("--live-profile",)) as (_, event):
         assert event("ready")["live_profile"] is True
         seen = set()
         retained_calls = 0
@@ -306,7 +305,52 @@ def profile_wire(args, root):
         assert len(seen) == 16384
         end = event("profile_end")
         assert end["truncated"] is True and end["calls"] == retained_calls
+        # The site cap has no bearing on whole-VM observations.
+        assert end["elapsed_ns"] > 0
+        assert (end["live_bytes"], end["live_objects"], end["collections"]) == (0, 0, 0)
         event("waiting")
+
+
+def collection_wire(args, root):
+    # Explicit collections avoid relying on an allocator threshold. A rerun
+    # and an accepted image both need fresh baselines in this same process.
+    image = compile_image(args, root / "collections.ny", """import nil.std.runtime.*
+let mut tick: i32 = 0
+fn main() -> i32
+    tick = 1 - tick
+    if tick == 1 then
+        collect(0)
+        collect(2)
+    end if
+    return 0
+end fn
+""")
+    flags = ("--live-profile-counts", "--memory-mode=safe")
+    with session(args, image, b"", flags=flags) as (send, event):
+        assert event("ready")["live_timing"] is False
+
+        def completed(run, generation, collections):
+            instructions = 0
+            while True:
+                part = event(("profile_chunk", "profile_end"), run, generation)
+                if part["event"] == "profile_end":
+                    break
+                for row in part["rows"]:
+                    assert len(row) == 7 and row[1] == 0
+                    instructions += row[2]
+            assert part["timing"] is False and not part["truncated"]
+            assert part["untimed_instructions"] == instructions > 0
+            assert part["elapsed_ns"] > 0 and part["collections"] == collections
+            event("waiting", run, generation)
+
+        completed(1, 1, 2)
+        send(rerun())
+        event("rerun", 2)
+        completed(2, 1, 0)
+        data = image.read_bytes()
+        send(struct.pack("!III", len(data), 0, 0) + data)
+        event("applied", 1, 2)
+        completed(1, 2, 2)
 
 
 def main():
@@ -323,6 +367,7 @@ def main():
         cooperative(args, root)
         polling(args, root)
         profile_wire(args, root)
+        collection_wire(args, root)
 
 
 if __name__ == "__main__":

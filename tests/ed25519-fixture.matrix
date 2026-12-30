@@ -1,0 +1,23 @@
+book checks.ed25519_fixture
+
+read everything from nil.std.core
+read nil.std.text
+read decode-base64-bytes, verify-ed25519 from nil.std.security
+
+require receives actual as boolean, detail as text returns nothing begin paragraph
+    when not actual then evaluate panic with detail end when
+end paragraph
+
+main returns number begin paragraph
+    !!! RFC 8032 section 7.1, test 1. The published test message is empty.
+    value key is (decode-base64-bytes with "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=").unwrap with nothing
+    value signature is (decode-base64-bytes with "5VZDAMNgrHKQhuLMgG6CioSHfx645dl02HPgZSJJAVVfuIIVkKM7rMYeOXAc+bRr0lv18FlbviRlUUFDjnoQCw==").unwrap with nothing
+    value message is nil.std.text::to-bytes with ""
+    evaluate require with ((verify-ed25519 with key, message, signature).unwrap-or with no), "RFC 8032 Ed25519 signature did not verify."
+    evaluate require with (not ((verify-ed25519 with key, (nil.std.text::to-bytes with "modified"), signature).unwrap with nothing)),
+        "Ed25519 accepted a modified message."
+    evaluate require with ((verify-ed25519 with message, message, signature).is-error with nothing), "Ed25519 accepted a truncated key."
+    evaluate require with ((verify-ed25519 with key, message, message).is-error with nothing), "Ed25519 accepted a truncated signature."
+    say "RFC 8032 Ed25519 verification and malformed input bounds verified."
+    give 0
+end paragraph

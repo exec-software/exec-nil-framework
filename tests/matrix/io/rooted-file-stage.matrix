@@ -1,0 +1,334 @@
+book nil.tests.rooted_file_stage
+
+read everything from nil.std.core
+read nil.std.io.file
+read nil.std.io.path
+read nil.std.system.std_sys
+read nil.std.text
+
+argument receives index as number returns text begin paragraph
+    give nil.std.system::arg with index
+end paragraph
+
+number-result receives result as Result of number, text returns number begin paragraph
+    when result.is-error with nothing then
+        say result.unwrap-error with nothing
+        give 1
+    end when
+    say (result.unwrap with nothing) becomes text
+    give 0
+end paragraph
+
+bool-result receives result as Result of boolean, text returns number begin paragraph
+    when result.is-error with nothing then
+        say result.unwrap-error with nothing
+        give 1
+    end when
+    say "ok"
+    give 0
+end paragraph
+
+owned-digest-action receives action as text, maximum as number returns number begin paragraph
+    value opened is nil.std.io::open-rooted-owned-file-digest with (argument with 1), (argument with 2), (argument with 3), maximum
+    when opened.is-error with nothing then give number-result with opened end when
+    value token is opened.unwrap with nothing
+    value prior is (nil.std.io::rooted-owned-file-witness with token).unwrap with nothing
+    when prior.size-bytes does not equal maximum or prior.sha256 does not equal "" then give 67 end when
+    when (nil.std.io::verify-rooted-file-stage with token, 1).is-error with nothing then give 68 end when
+    when ((nil.std.io::rooted-owned-file-witness with token).unwrap with nothing).sha256 does not equal "" then give 69 end when
+    value verified is nil.std.io::verify-rooted-file-stage with token, 1048576
+    when verified.is-error with nothing then give number-result with verified end when
+    value witness is (nil.std.io::rooted-owned-file-witness with token).unwrap with nothing
+    when witness.revision does not equal prior.revision or witness.sha256 does not equal (argument with 6) then give 70 end when
+    when action equals "owned-digest-no-alias" then
+        give bool-result with (nil.std.io::publish-rooted-file-link with token, (argument with 4))
+    end when
+    give bool-result with (nil.std.io::finish-rooted-file-check with token)
+end paragraph
+
+artifact-file-action receives action as text, expected-size as number returns number begin paragraph
+    value root is argument with 1
+    value relative is argument with 3
+    value digest is argument with 6
+    value opened is nil.std.io::open-rooted-artifact-check with root, (argument with 2), relative, expected-size, digest
+    when opened.is-error with nothing then give number-result with opened end when
+    value token is opened.unwrap with nothing
+    when action equals "artifact-replaced" then
+        value original is root plus "/" plus relative
+        value saved is nil.std.io::move with original, (original plus ".old")
+        when saved.is-error with nothing then give bool-result with saved end when
+        value replaced is nil.std.io::move with (original plus ".replacement"), original
+        when replaced.is-error with nothing then give bool-result with replaced end when
+        give number-result with (nil.std.io::verify-rooted-file-stage with token, 3)
+    end when
+    when action equals "artifact-copy" then
+        value stage is nil.std.io::open-rooted-anonymous-file-stage with (argument with 7), (argument with 8),
+            (argument with 4), expected-size, digest
+        when stage.is-error with nothing then give number-result with stage end when
+        value destination is stage.unwrap with nothing
+        value first is nil.std.io::copy-rooted-file-check with token, destination, 0, 3
+        when first.is-error with nothing or (first.unwrap with nothing) does not equal 3 then give 57 end when
+        value last is nil.std.io::copy-rooted-file-check with token, destination, 3, 1048576
+        when last.is-error with nothing or (last.unwrap with nothing) does not equal expected-size then give 58 end when
+        value closed is nil.std.io::close-rooted-file-stage with token, no
+        when closed.is-error with nothing then give bool-result with closed end when
+        give bool-result with (nil.std.io::publish-rooted-file-stage with destination)
+    end when
+    value measured is nil.std.io::rooted-file-stage-size with token
+    when measured.is-error with nothing or (measured.unwrap with nothing) does not equal expected-size then give 59 end when
+    value verified is nil.std.io::verify-rooted-file-stage with token, 1048576
+    when verified.is-error with nothing then give number-result with verified end when
+    when action equals "artifact-no-alias" then
+        give bool-result with (nil.std.io::publish-rooted-file-link with token, (argument with 4))
+    end when
+    when action equals "artifact-no-mutation" then
+        value bytes as array of override byte is []
+        when (nil.std.io::append-rooted-file-stage with token, 0, bytes).is-ok with nothing
+            or (nil.std.io::reset-rooted-file-stage with token).is-ok with nothing
+            or (nil.std.io::publish-rooted-file-stage with token).is-ok with nothing then give 60 end when
+        give bool-result with (nil.std.io::close-rooted-file-stage with token, yes)
+    end when
+    give bool-result with (nil.std.io::finish-rooted-file-check with token)
+end paragraph
+
+linked-file-action receives action as text, expected-size as number returns number begin paragraph
+    value root is argument with 1
+    value identity is argument with 2
+    value link is argument with 3
+    value target is argument with 4
+    value digest is argument with 6
+    value opened is nil.std.io::open-rooted-linked-file-check with root, identity, link, target, expected-size, digest
+    when opened.is-error with nothing then give number-result with opened end when
+    value source is opened.unwrap with nothing
+    when action equals "linked-race" then
+        value moved is nil.std.io::move with root plus "/" plus link, root plus "/" plus link plus ".old"
+        when moved.is-error with nothing then give bool-result with moved end when
+        value stale is nil.std.io::verify-rooted-file-stage with source, 3
+        give number-result with stale
+    end when
+    when action equals "linked-copy" then
+        value offered is nil.std.io::open-rooted-file-stage with root, identity, "cache/copied.incomplete", "cache/copied.bin",
+            expected-size, digest
+        when offered.is-error with nothing then give number-result with offered end when
+        value destination is offered.unwrap with nothing
+        value first is nil.std.io::copy-rooted-file-check with source, destination, 0, 3
+        when first.is-error with nothing or (first.unwrap with nothing) does not equal 3 then give 50 end when
+        value last is nil.std.io::copy-rooted-file-check with source, destination, 3, 1048576
+        when last.is-error with nothing or (last.unwrap with nothing) does not equal expected-size then give 51 end when
+        value closed is nil.std.io::close-rooted-file-stage with source, no
+        when closed.is-error with nothing then give bool-result with closed end when
+        give bool-result with (nil.std.io::publish-rooted-file-stage with destination)
+    end when
+    value verified is nil.std.io::verify-rooted-file-stage with source, 1048576
+    when verified.is-error with nothing then give number-result with verified end when
+    give bool-result with (nil.std.io::finish-rooted-file-check with source)
+end paragraph
+
+anonymous-file-action receives action as text, expected-size as number returns number begin paragraph
+    value root is argument with 1
+    value identity is argument with 2
+    value path is argument with 3
+    value link is argument with 4
+    value digest is argument with 6
+    when action equals "anonymous-existing" then
+        value opened is nil.std.io::open-rooted-linked-file-check with root, identity, "", path, expected-size, digest
+        when opened.is-error with nothing then give number-result with opened end when
+        value token is opened.unwrap with nothing
+        value readout is nil.std.io::verify-rooted-file-stage with token, 1048576
+        when readout.is-error with nothing then give number-result with readout end when
+        give bool-result with (nil.std.io::publish-rooted-file-link with token, link)
+    end when
+    value opened is nil.std.io::open-rooted-anonymous-file-stage with root, identity, path, expected-size, digest
+    when opened.is-error with nothing then give number-result with opened end when
+    value token is opened.unwrap with nothing
+    value bytes is nil.std.text::to_bytes with ((nil.std.text::from_byte with 0) plus (nil.std.text::from_byte with 128)
+        plus (nil.std.text::from_byte with 255) plus "tail" plus (nil.std.text::from_byte with 195) plus (nil.std.text::from_byte with 0))
+    value written is nil.std.io::append-rooted-file-stage with token, 0, bytes
+    when written.is-error with nothing then give number-result with written end when
+    when action equals "anonymous-cancel" then
+        value parent is nil.std.io::dirname with path
+        value visible is nil.std.io::list-verified-rooted-directory with root, identity, parent, 8
+        when visible.is-error with nothing or (the length of (visible.unwrap with nothing)) does not equal 0 then give 52 end when
+        give bool-result with (nil.std.io::close-rooted-file-stage with token, yes)
+    end when
+    when action equals "anonymous-only" then
+        give bool-result with (nil.std.io::publish-rooted-file-stage with token)
+    end when
+    give bool-result with (nil.std.io::publish-rooted-file-link with token, link)
+end paragraph
+
+reader-file-action receives maximum as number returns number begin paragraph
+    value opened is nil.std.io::open_rooted_file_reader with (argument with 1), (argument with 2), (argument with 3), maximum
+    when opened.is-error with nothing then give number-result with opened end when
+    value token is opened.unwrap with nothing
+    value length is (nil.std.io::rooted_file_stage_size with token).unwrap-or with -1
+    value slice is nil.std.io::read_rooted_file_check with token, 1, 2
+    when length does not equal 9 or slice.is-error with nothing then give 46 end when
+    value bytes is slice.unwrap with nothing
+    when (the length of bytes) does not equal 2 or (bytes at 0) does not equal (128 becomes override byte)
+        or (bytes at 1) does not equal (255 becomes override byte) then give 47 end when
+    value raw is nil.std.io::read_rooted_file_text with token, 0, 3
+    value expected is (nil.std.text::from_byte with 0) plus (nil.std.text::from_byte with 128) plus (nil.std.text::from_byte with 255)
+    when raw.is-error with nothing or (raw.unwrap with nothing) does not equal expected then give 48 end when
+    value eof is nil.std.io::read_rooted_file_text with token, length, 1
+    when eof.is-error with nothing or (eof.unwrap with nothing) does not equal "" then give 49 end when
+    give bool-result with (nil.std.io::close_rooted_file_stage with token, no)
+end paragraph
+
+stream-file-action receives action as text, maximum-bytes as number returns number begin paragraph
+    value root is argument with 1
+    value identity is argument with 2
+    value name is argument with 3
+    value opened is nil.std.io::open-rooted-stream-stage with root, identity, name, maximum-bytes
+    when opened.is-error with nothing then give number-result with opened end when
+    value token is opened.unwrap with nothing
+    when action equals "stream-unsealed" then give bool-result with (nil.std.io::publish-rooted-file-stage with token) end when
+    when action does not equal "stream-empty" then
+        value prefix as array of override byte is [(0 becomes override byte), (128 becomes override byte), (255 becomes override byte)]
+        value first is nil.std.io::append-rooted-file-stage with token, 0, prefix
+        when first.is-error with nothing then give number-result with first end when
+        value suffix is "tail" plus (nil.std.text::from_byte with 195) plus (nil.std.text::from_byte with 0)
+        value last is nil.std.io::append-rooted-file-stage-text with token, (first.unwrap with nothing), suffix
+        when last.is-error with nothing then give number-result with last end when
+    end when
+    value sealed is nil.std.io::seal-rooted-stream-stage with token
+    when sealed.is-error with nothing then
+        say sealed.unwrap-error with nothing
+        give 1
+    end when
+    value receipt is sealed.unwrap with nothing
+    when ((nil.std.io::rooted-file-stage-size with token).unwrap-or with -1) does not equal receipt.size-bytes then give 53 end when
+    value bytes as array of override byte is []
+    when (nil.std.io::append-rooted-file-stage with token, receipt.size-bytes, bytes).is-ok with nothing then give 54 end when
+    when action equals "stream-discard" or action equals "stream-exit" then
+        value parent is nil.std.io::probe-verified-rooted-path with root, identity, (nil.std.io::dirname with name)
+        when parent.is-error with nothing or (parent.unwrap with nothing) does not equal "missing" then give 55 end when
+        when action equals "stream-discard" then
+            value discarded is nil.std.io::close-rooted-file-stage with token, yes
+            when discarded.is-error with nothing then give bool-result with discarded end when
+            when (nil.std.io::rooted-file-stage-size with token).is-ok with nothing then give 56 end when
+        end when
+    otherwise
+        value published is nil.std.io::publish-rooted-file-stage with token
+        when published.is-error with nothing then give bool-result with published end when
+    end when
+    say (receipt.size-bytes becomes text) plus " " plus receipt.sha256
+    give 0
+end paragraph
+
+main returns number begin paragraph
+    value action is argument with 0
+    when action equals "same-file" then
+        value root is argument with 1
+        value left is root plus "/" plus (argument with 3)
+        value right is root plus "/" plus (argument with 4)
+        say when nil.std.io::same_regular_file with left, right give "same" otherwise give "different" end when
+        give 0
+    end when
+    value expected-size is (Convert.try_to_i64 with (argument with 5)).unwrap-or with -1
+    when action equals "reader" then give reader-file-action with expected-size end when
+    when action equals "unlink" then
+        value opened is nil.std.io::open_rooted_file_removal with (argument with 1), (argument with 2), (argument with 3), expected-size
+        when opened.is-error with nothing then give number-result with opened end when
+        give bool-result with (nil.std.io::unlink_rooted_file with (opened.unwrap with nothing))
+    end when
+    when nil.std.text::starts-with with action, "owned-digest" then give owned-digest-action with action, expected-size end when
+    when nil.std.text::starts-with with action, "artifact-" then give artifact-file-action with action, expected-size end when
+    when nil.std.text::starts-with with action, "linked-" then give linked-file-action with action, expected-size end when
+    when nil.std.text::starts-with with action, "anonymous-" then give anonymous-file-action with action, expected-size end when
+    when nil.std.text::starts-with with action, "stream-" then give stream-file-action with action, expected-size end when
+    value opened is when nil.std.text::starts-with with action, "check-"
+        give (nil.std.io::open_rooted_file_check with (argument with 1), (argument with 2), (argument with 3), expected-size, (argument with 6))
+        otherwise give (nil.std.io::open_rooted_file_stage with (argument with 1), (argument with 2),
+            (argument with 3), (argument with 4), expected-size, (argument with 6)) end when
+    when opened.is-error with nothing then give number-result with opened end when
+    value token is opened.unwrap with nothing
+    value prefix as array of override byte is [(0 becomes override byte), (128 becomes override byte), (255 becomes override byte)]
+    value suffix is nil.std.text::to_bytes with ("tail" plus (nil.std.text::from_byte with 195) plus (nil.std.text::from_byte with 0))
+    consider action
+        when "size" then give number-result with (nil.std.io::rooted_file_stage_size with token)
+        when "stage" then give number-result with (nil.std.io::append_rooted_file_stage with token, 0, prefix)
+        when "pause" then begin block
+            value appended is nil.std.io::append_rooted_file_stage with token, 0, prefix
+            when appended.is-error with nothing then give number-result with appended end when
+            give bool-result with (nil.std.io::close_rooted_file_stage with token, no)
+        end block
+        when "discard" then give bool-result with (nil.std.io::close_rooted_file_stage with token, yes)
+        when "unaligned" then give number-result with (nil.std.io::append_rooted_file_stage with token, 3, suffix)
+        when "window" then give number-result with (nil.std.io::verify_rooted_file_stage with token, 1048577)
+        when "verify-one" then give number-result with (nil.std.io::verify_rooted_file_stage with token, 1)
+        when "check-early" then give bool-result with (nil.std.io::finish_rooted_file_check with token)
+        when "check-append" then give number-result with (nil.std.io::append_rooted_file_stage with token, 0, prefix)
+        when "check-read" then begin block
+            value first is nil.std.io::read_rooted_file_check with token, 0, 3
+            value last is nil.std.io::read_rooted_file_check with token, 3, 1048576
+            value eof is nil.std.io::read_rooted_file_check with token, expected-size, 1
+            when (first.is-error with nothing) or (last.is-error with nothing) or (eof.is-error with nothing) then give 40 end when
+            when (nil.std.text::from_bytes with (first.unwrap with nothing)) does not equal (nil.std.text::from_bytes with prefix)
+                or (nil.std.text::from_bytes with (last.unwrap with nothing)) does not equal (nil.std.text::from_bytes with suffix)
+                or (the length of (eof.unwrap with nothing)) does not equal 0 then give 41 end when
+            when (nil.std.io::finish_rooted_file_check with token).is-ok with nothing then give 42 end when
+            value verified is nil.std.io::verify_rooted_file_stage with token, 1048576
+            when (verified.unwrap-or with 0) does not equal expected-size then give 43 end when
+            give bool-result with (nil.std.io::finish_rooted_file_check with token)
+        end block
+        when "check-read-outside" then begin block
+            value out-of-range is nil.std.io::read_rooted_file_check with token, expected-size plus 1, 1
+            value over-limit is nil.std.io::read_rooted_file_check with token, 0, 1048577
+            value negative-offset is nil.std.io::read_rooted_file_check with token, -1, 1
+            when (out-of-range.is-ok with nothing) or (over-limit.is-ok with nothing) or (negative-offset.is-ok with nothing) then give 44 end when
+            give bool-result with (nil.std.io::close_rooted_file_stage with token, no)
+        end block
+        when "read-staged" then begin block
+            value opened-window is nil.std.io::read_rooted_file_check with token, 0, 1
+            when opened-window.is-ok with nothing then give 45 end when
+            give bool-result with (nil.std.io::close_rooted_file_stage with token, yes)
+        end block
+        when "check-discard" then give bool-result with (nil.std.io::close_rooted_file_stage with token, yes)
+        when "check-witness" then begin block
+            value filled is nil.std.io::verify_rooted_file_stage with token, 1024
+            when filled.is-error with nothing then give number-result with filled end when
+            value witness is nil.std.io::check_rooted_file_witness with token
+            when witness.is-error with nothing then give bool-result with witness end when
+            value repeated is nil.std.io::check_rooted_file_witness with token
+            when repeated.is-error with nothing then give bool-result with repeated end when
+            give bool-result with (nil.std.io::finish_rooted_file_check with token)
+        end block
+        when "check-finish" then begin block
+            value checked is nil.std.io::verify_rooted_file_stage with token, 1024
+            when checked.is-error with nothing then give number-result with checked end when
+            value finished is nil.std.io::finish_rooted_file_check with token
+            when finished.is-error with nothing then give bool-result with finished end when
+            when (nil.std.io::rooted_file_stage_size with token).is-ok with nothing then give 24 end when
+            give bool-result with finished
+        end block
+        when "publish" then begin block
+            value one is nil.std.io::verify_rooted_file_stage with token, 1
+            when one.is-error with nothing then give number-result with one end when
+            value remaining is nil.std.io::verify_rooted_file_stage with token, 1024
+            when remaining.is-error with nothing then give number-result with remaining end when
+            give bool-result with (nil.std.io::publish_rooted_file_stage with token)
+        end block
+        when "resume" then begin block
+            value one is nil.std.io::verify_rooted_file_stage with token, 1
+            when one.is-error with nothing then give number-result with one end when
+            when (one.unwrap with nothing) does not equal 1 then give 20 end when
+            value remaining is nil.std.io::verify_rooted_file_stage with token, 2
+            when remaining.is-error with nothing then give number-result with remaining end when
+            when (remaining.unwrap with nothing) does not equal 3 then give 21 end when
+            value appended is nil.std.io::append_rooted_file_stage with token, 3, suffix
+            when appended.is-error with nothing then give number-result with appended end when
+            when (appended.unwrap with nothing) does not equal expected-size then give 22 end when
+            value published is nil.std.io::publish_rooted_file_stage with token
+            when published.is-error with nothing then give bool-result with published end when
+            when (nil.std.io::rooted_file_stage_size with token).is-ok with nothing then give 23 end when
+            give bool-result with published
+        end block
+        when "reset" then begin block
+            value reset-result is nil.std.io::reset_rooted_file_stage with token
+            when reset-result.is-error with nothing then give bool-result with reset-result end when
+            give number-result with (nil.std.io::rooted_file_stage_size with token)
+        end block
+        otherwise give 99
+    end consider
+end paragraph

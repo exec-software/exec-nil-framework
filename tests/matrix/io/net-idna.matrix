@@ -1,0 +1,21 @@
+book checks.net_idna
+
+read everything from nil.std.core
+read nil.std.net
+read nil.std.text
+
+main returns number begin paragraph
+    value estonian is nil.std.net::idna-to-ascii with "jõgeva.ee"
+    when estonian.is-error with nothing or (estonian.unwrap with nothing) does not equal "xn--jgeva-dua.ee" then give 1 end when
+    value german is nil.std.net::idna-to-ascii with "Faß。EXAMPLE"
+    when german.is-error with nothing or (german.unwrap with nothing) does not equal "xn--fa-hia.example" then give 2 end when
+    value unicode is nil.std.net::idna-to-unicode with "XN--R8JZ45G.xn--zckzah"
+    when unicode.is-error with nothing or (unicode.unwrap with nothing) does not equal "例え.テスト" then give 3 end when
+    repeat for each invalid in ["https://jõgeva.ee", "reader@jõgeva.ee", "foo‍.example", "jõgeva..ee", "xn--.example",
+        ("jõgeva" plus (nil.std.text::from-byte with 0) plus ".ee"), ((nil.std.text::repeat with "x", 64) plus ".example")]
+        when (nil.std.net::idna-to-ascii with invalid).is-ok with nothing or (nil.std.net::idna-to-unicode with invalid).is-ok with nothing then give 4 end when
+    end repeat
+    when (nil.std.net::idna-to-ascii with (nil.std.text::repeat with "a", 1025)).is-ok with nothing then give 5 end when
+    say "Bounded UTS #46 ASCII and Unicode domain conversion passed without DNS."
+    give 0
+end paragraph

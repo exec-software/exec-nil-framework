@@ -513,6 +513,31 @@ class RuntimeLayoutTests(unittest.TestCase):
         self.freestanding = self.root / "libnilruntime_freestanding.a"
         self.freestanding.write_bytes(sysv_archive())
 
+    def test_installed_notices_share_one_sdk_license(self):
+        notices = ROOT / "nilcompiler" / "third_party"
+        mit = (ROOT / "LICENSE").read_text(encoding="utf-8")
+        unicode = (notices / "unicode/LICENSE").read_text(encoding="utf-8")
+        qr = (notices / "qrcodegen/LICENSE").read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory(prefix="nil-sdk-notices-") as temporary:
+            project = Path(temporary)
+            (project / "CMakeLists.txt").write_text(
+                'cmake_minimum_required(VERSION 3.20)\nproject(SdkNotices NONE)\n'
+                'include("${NIL_SOURCE_ROOT}/cmake/NilSdkLicense.cmake")\n'
+                'nil_install_sdk_license()\n', encoding="utf-8")
+            build = project / "build"
+            for enabled in ("OFF", "ON"):
+                with self.subTest(qr=enabled):
+                    (self.root / "LICENSE").unlink()
+                    subprocess.run(["cmake", "-S", project, "-B", build, f"-DNIL_SOURCE_ROOT={ROOT.as_posix()}",
+                                    f"-DNIL_ENABLE_QR_PNG={enabled}"], check=True, capture_output=True, timeout=10)
+                    subprocess.run(["cmake", "--install", build, "--prefix", self.root],
+                                   check=True, capture_output=True, timeout=10)
+                    license_text = (self.root / "LICENSE").read_text(encoding="utf-8")
+                    self.assertTrue(license_text.startswith(mit))
+                    self.assertEqual(license_text.count(unicode), 1)
+                    self.assertEqual(license_text.count(qr), int(enabled == "ON"))
+                    self.package.validate_stage_input(self.root)
+
     def test_both_runtime_forms_required_and_returned(self):
         self.assertEqual(self.package.validate_stage_input(self.root),
                          (self.static, self.shared, self.freestanding))

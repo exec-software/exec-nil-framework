@@ -84,6 +84,7 @@ not assigned architecture identifiers.
 | NIL-0054 | [Local functions and private globals in another module](NIL-0054-local-functions-and-private-globals.md) | Implemented |
 | NIL-0053 | [Reading an existing SQLite database](NIL-0053-read-only-sqlite.md) | Implemented on the tested Linux interpreter |
 | NIL-0093 | [Executable context is artifact self-description](NIL-0093-executable-context.md) | Implemented within the documented inspection profile |
+| NIL-0179 | [Allow for the first macOS project build](NIL-0179-darwin-project-build.md) | Hosted macOS project verification |
 | NIL-0180 | [Unsigned scalar widths are first-class](NIL-0180-unsigned-scalar-widths.md) | Implemented for u8, u16, u32 and u64; u64 text above 2^63 is a recorded limit |
 | NIL-0183 | [Default the experimental HTTP server to loopback](NIL-0183-default-the-experimental-http-server-to-loopback.md) | Implemented in the experimental Ny and native HTTP server |
 | NIL-0185 | [Name the Goblin lexer's escape byte explicitly](NIL-0185-lexer-escape-byte.md) | Implemented in the Goblin lexer |
@@ -108,10 +109,41 @@ not assigned architecture identifiers.
 | NIL-0208 | [Ship the Hivemind project test in the niltest archive](https://github.com/exec-software/exec-nilf-test/blob/35fb565233ccfe05afd99a5e1d9d1ea823a7e89c/docs/design/NIL-0208-package-hivemind-project-test.md) | Test runner source package |
 | NIL-0209 | [Keep VSIX contents consistent in Djinn source packages](https://github.com/exec-software/exec-nilf-vscode/blob/13c4e7c0be2c3767bcd75f51d4de0cd166ca59fe/docs/design/NIL-0209-vsix-source-packaging.md) | Editor source package and VSIX contents |
 | NIL-0210 | [Verify Djinn archives against the pinned source](NIL-0210-source-archive-coverage.md) | Per-unit packaging and first-run CI |
+| NIL-0211 | [Query regenerated Hivemind graphs](NIL-0211-regenerated-graphs.md) | SDK editor and function profiling |
+| NIL-0212 | [Author and measure live Hivemind frames](NIL-0212-live-hivemind-frames.md) | SDK authoring and passive frame windows |
+| NIL-0213 | [Measure the live VM heap](https://github.com/exec-software/exec-nilf-compiler/blob/c0ad613ec58f245fb6f0c9ba8501db958963803c/docs/design/NIL-0213-live-frame-heap.md) | VM heap and collection counters |
+| NIL-0214 | [Report live frame measurements](https://github.com/exec-software/exec-nilf-interpreter/blob/db79fe4dd962682fd71dacc1771de1693c9bb617/docs/design/NIL-0214-live-frame-metrics.md) | Interpreter profiling protocol |
+| NIL-0215 | [Review eager choices and measure live calls](NIL-0215-hivemind-choice-costs.md) | Graph editor, authoring and frame profiling |
+| NIL-0216 | [Trace generated graph operations to their builders](NIL-0216-hivemind-generator-origins.md) | Hivemind SDK, debugger queries and live profiling |
+| NIL-0217 | [Rank measured graph nodes and share repeated literal operands](NIL-0217-hivemind-measured-nodes.md) | Hivemind authoring and live profiling |
+| NIL-0218 | [Compare matching runs and move scalar literals out of hot loops](NIL-0218-hivemind-paired-frames.md) | Hivemind authoring and live profiling |
+| NIL-0220 | [Preserve typed values across desktop runtime calls](https://github.com/exec-software/exec-nilf-compiler/blob/c0ad613ec58f245fb6f0c9ba8501db958963803c/docs/design/NIL-0220-desktop-runtime.md) | nilcompiler component |
+| NIL-0221 | [Inspect workspace modules without running them](https://github.com/exec-software/exec-nilf-interpreter/blob/db79fe4dd962682fd71dacc1771de1693c9bb617/docs/design/NIL-0221-inspect-workspace-modules.md) | nilinterpreter component |
+| NIL-0222 | [Link the configured YAML library into native programs](https://github.com/exec-software/exec-nilf-linker/blob/e70f3e68d63590109767b5bfd450add106d94682/docs/design/NIL-0222-link-native-yaml-dependency.md) | nillinker component |
+| NIL-0223 | [Honor strict array bounds on DAP launch](https://github.com/exec-software/exec-nilf-debugger/blob/047ff7900c16b2e749cf8030ac7ce88e53d78d0b/docs/design/NIL-0223-honor-strict-bounds-on-dap-launch.md) | nildebugger component |
+| NIL-0224 | [Bounded desktop operations in the standard library](https://github.com/exec-software/exec-nilf-std/blob/1c8151bed149cf11e7ac56447f5af26d345a5f48/docs/design/NIL-0224-desktop-library.md) | nilstd component |
+| NIL-0225 | [Guarded project and standalone builds](https://github.com/exec-software/exec-nilf-build/blob/d8f274bc2f6486a8286fe09cc3091187e85eb774/docs/design/NIL-0225-guarded-project-builds.md) | nilbuild component |
+| NIL-0226 | [Build a consistent Linux desktop SDK](NIL-0226-desktop-sdk.md) | Runtime, source packages and application verification |
+| NIL-0227 | [Group measured operations and short-circuit record validation](NIL-0227-hivemind-operation-costs.md) | Hivemind profiling and checked array writes |
+| NIL-0228 | [Track added and saved work for matching runs](NIL-0228-hivemind-paired-groups.md) | Hivemind profiling across live reloads |
+| NIL-0229 | [Inspect a retained run and its preceding frames](NIL-0229-hivemind-frame-endpoints.md) | Hivemind live and offline profiling |
 | NIL-0230 | [Compile C and C++ companions with Clang](NIL-0230-clang-companion-driver.md) | SDK driver and x86-64 ELF profile |
 | NIL-0231 | [Emit independently linkable freestanding functions](NIL-0231-freestanding-function-sections.md) | Library size and GNU assembly compatibility |
 | NIL-0232 | [Emit Make dependencies for freestanding objects](NIL-0232-freestanding-dependencies.md) | Incremental C and C++ builds |
 | NIL-0233 | [Emit freestanding C and C++ debug information](NIL-0233-freestanding-debug-info.md) | DWARF and source path remapping |
+| NIL-0239 | [A monotonic clock for hosted native programs](https://github.com/exec-software/exec-nilf-compiler/blob/c0ad613ec58f245fb6f0c9ba8501db958963803c/docs/design/NIL-0239-native-monotonic-clock.md) | nilcompiler component |
+| NIL-0240 | [Run a scratchpad in any frontend](NIL-0240-scratchpad-entries.md) | Ny, Matrix, Hivemind and the live SDK |
+| NIL-0241 | [Verify freestanding Boolean expressions in the framework](NIL-0241-freestanding-boolean-integration.md) | Native Linux x86-64 check for [runtime decision NIL-0240](https://github.com/exec-software/exec-nilf-runtime-freestanding/blob/de33c5e198693c82d6b684343426cbbe8dd77529/docs/design/NIL-0240-freestanding-integer-booleans.md) |
+| NIL-0242 | [Read bounded output at a live boundary](NIL-0242-live-stdout.md) | SDK host and Djinn live sessions |
+| NIL-0243 | [Preserve finite f64 values in live snapshots](https://github.com/exec-software/exec-nilf-interpreter/blob/db79fe4dd962682fd71dacc1771de1693c9bb617/docs/design/NIL-0243-live-f64-snapshots.md) | Interpreter state inspection |
+| NIL-0244 | [Replay named inputs across live edits](NIL-0244-live-checkpoints.md) | Hivemind SDK and Djinn live sessions |
+| NIL-0245 | [Elide redundant integer conversions](https://github.com/exec-software/exec-nilf-compiler/blob/c0ad613ec58f245fb6f0c9ba8501db958963803c/docs/design/NIL-0245-integer-boundaries.md) | Shared compiler emitter |
+| NIL-0246 | [Account for both sides of a live profile](NIL-0246-window-totals.md) | SDK profiler and compiler verification |
+| NIL-0247 | [Set a graph probe limit for a live session](NIL-0247-live-probe-limit.md) | Hivemind SDK, Djinn projects and replay |
+| NIL-0248 | [Replay executed Hivemind sites across SDK builds](NIL-0248-probe-regression.md) | nilprofile, Hivemind SDK and Djinn projects |
+| NIL-0249 | [Compare Ny and Matrix source lines and checkpoint state](NIL-0249-line-regression.md) | nilprofile, live debugger and Djinn projects |
+| NIL-0250 | [Sample repeated visits to a live probe](https://github.com/exec-software/exec-nilf-interpreter/blob/db79fe4dd962682fd71dacc1771de1693c9bb617/docs/design/NIL-0250-repeated-probes.md) | Interpreter live protocol |
+| NIL-0251 | [Compare ordered debugger observations across live frames](NIL-0251-frame-traces.md) | nilprofile, Hivemind SDK and Djinn projects |
 
 ## Retained Ny feature references
 

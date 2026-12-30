@@ -1,0 +1,30 @@
+book nil.tests.versioned_rooted_file_lock
+
+read everything from nil.std.core
+read acquire_versioned_rooted_file_lock, capture_owned_rooted_missing_revision, create_versioned_owned_rooted_file,
+    file_lock_is_held, inspect_rooted_directory, read_versioned_rooted_snapshot, release_file_lock from nil.std.io
+read arg from nil.std.system
+
+main returns number begin paragraph
+    value root-path is arg with 0
+    value root is (inspect_rooted_directory with root-path).unwrap with nothing
+    value relative is "worker.lock"
+    value missing is (capture_owned_rooted_missing_revision with root.path, root.identity, relative).unwrap with nothing
+    value created is create_versioned_owned_rooted_file with root.path, root.identity, relative, missing, [], 32
+    when created.is-error with nothing then give 1 end when
+    value revision is created.unwrap with nothing
+    value acquired is acquire_versioned_rooted_file_lock with root.path, root.identity, relative, revision
+    when acquired.is-error with nothing then give 2 end when
+    value token is acquired.unwrap with nothing
+    when not ((file_lock_is_held with token).unwrap with nothing) then give 3 end when
+    when (acquire_versioned_rooted_file_lock with root.path, root.identity, relative, revision).is-ok with nothing then give 4 end when
+    when not ((release_file_lock with token).unwrap with nothing) then give 5 end when
+    value file is (read_versioned_rooted_snapshot with root.path, root.identity, relative, 32).unwrap with nothing
+    when file.revision does not equal revision or (the length of file.content) does not equal 0 then give 6 end when
+    when (acquire_versioned_rooted_file_lock with root.path, root.identity, "missing.lock", revision).is-ok with nothing then give 7 end when
+    value reopened is (acquire_versioned_rooted_file_lock with root.path, root.identity, relative, revision).unwrap with nothing
+    when reopened equals token or (file_lock_is_held with token).unwrap with nothing then give 8 end when
+    when not ((release_file_lock with reopened).unwrap with nothing) then give 9 end when
+    say "versioned-rooted-file-lock-ok"
+    give 0
+end paragraph

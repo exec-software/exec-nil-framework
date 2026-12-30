@@ -43,6 +43,8 @@ def nested_text(start):
     source = start(bytes(g))
     for replacement in (b"indigo", b"marsh\0\xff" + b"reed" * 48):
         candidate = source.edit("main", {3: replacement})
+        assert source.same_except(candidate, "main")
+        assert not source.same_except(candidate)
         report = source.diff(candidate)
         before, after = single(report, "main", 3)
         for node, data in ((before, old), (after, replacement)):
@@ -151,16 +153,31 @@ def declarations(start):
         return module(header) + helper("west", "x", 5) + helper("east", parameter, amount)
 
     source = start(document())
+    assert source.same_except(start(document()))
+    east = start(document(amount=19000))
+    assert source.same_except(east, "east")
+    assert not source.same_except(east, "west")
+    both = start(module("coast") + helper("west", "x", 700) + helper("east", "p", 999))
+    assert source.same_except(both, "east", "west")
+    assert not source.same_except(both, "east")
+    assert not source.same_except(both, "west")
+    reordered = start(module("coast") + helper("east", "p", 7) + helper("west", "x", 5))
+    assert not source.same_except(reordered, "west", "east")
+    fails(KeyError, lambda: source.same_except(east, "missing"))
+    fails(TypeError, lambda: source.same_except(bytes(east), "east"))
     same = source.diff(start(document()))
     assert not same["changed"] and not same["outside_graph"] and not same["truncated"]
     assert same["total"] == 0 and same["changes"] == []
     before, after = single(source.diff(start(document(amount=19))), "east", 2)
     assert (before["value"], after["value"]) == (7, 19)
     for data in (document(header="new_coast"), document(parameter="distance")):
+        assert not source.same_except(start(data), "east", "west")
         result = source.diff(start(data))
         assert result["changed"] and result["outside_graph"]
         assert result["total"] == 0 and result["changes"] == []
     ambiguous = start(document() + helper("east", "z", 1))
+    fails(KeyError, lambda: source.same_except(ambiguous, "east"))
+    fails(KeyError, lambda: ambiguous.same_except(source, "east"))
     fails((KeyError, ValueError), lambda: source.diff(ambiguous))
     fails((KeyError, ValueError), lambda: ambiguous.diff(source))
 

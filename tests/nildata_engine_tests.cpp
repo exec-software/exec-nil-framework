@@ -45,6 +45,203 @@ std::string wide(std::size_t values) {
   return result + ']';
 }
 
+void bounded_json_values() {
+  const std::string large = "[\"" + std::string(nil::data::max_bytes + 17, 'x') + "\"]";
+  const std::string config = "bounded_json:2097152:";
+  expect(succeeds(config + "from_json", large) == large, "explicit JSON Value budget accepts a large input");
+  fails("from_json", large);
+  fails("bounded_json:1048576:from_json", large);
+  expect(succeeds("bounded_json:67108864:from_json", "[]") == "[]", "opt-in parse accepts 64 MiB byte budgets");
+  fails("bounded_json:0:from_json", "[]");
+  fails("bounded_json:-1:from_json", "[]");
+  fails("bounded_json:2097152:dump", "[]");
+  const auto object = succeeds(config + "set", "{}", "[\"payload\"," + large + "]");
+  expect(succeeds(config + "get", object, "payload") == large, "bounded JSON member keeps exact value");
+  expect(succeeds(config + "optional_get", object, "payload") == large &&
+         succeeds(config + "optional_get", object, "absent").empty(), "bounded optional member preserves presence");
+  const auto batch = succeeds(config + "set_fields", object, R"({"nullable":null,"revision":2})");
+  expect(succeeds(config + "optional_get", batch, "nullable") == "null" &&
+         succeeds(config + "optional_get", batch, "revision") == "2" &&
+         succeeds(config + "optional_get", batch, "payload") == large,
+         "bounded field updates preserve unrelated data and keep explicit null");
+  expect(succeeds(config + "set_fields", batch, R"({"payload":[],"revision":3})") ==
+         R"({"nullable":null,"payload":[],"revision":3})", "bounded updates replace fields together");
+  fails(config + "set_fields", object, "[]");
+  fails(config + "set_fields", object, R"({"dup":1,"dup":2})");
+  fails(config + "set_fields", object, std::string("{\"second\":") + large + "}");
+  const auto items = nil::data::request(config + "array_items", large, "", 1);
+  expect(items == std::vector<std::string>{"", "1", large.substr(1, large.size() - 2)}, "bounded array returns its exact prefix");
+  expect(succeeds(config + "to_json", object) == object, "bounded serialization preserves the object");
+  expect(succeeds(config + "has", object, "payload") == "true", "bounded membership can inspect a large object");
+  expect(succeeds(config + "size", object) == "1", "bounded size operates on a large object");
+  expect(succeeds(config + "erase_key", object, "payload") == "{}" &&
+         succeeds(config + "erase_key", object, "missing") == object, "bounded erase only removes the requested field");
+  const auto decoded = large.substr(2, large.size() - 4);
+  const auto encoded = succeeds(config + "string", "", decoded);
+  expect(succeeds(config + "text", encoded) == decoded, "bounded text round trips a large Unicode-safe value");
+  expect(succeeds(config + "optional_at", large, "", 0) == encoded, "bounded array access preserves a large item");
+  expect(succeeds(config + "replace", large, "5", 0) == "[5]", "bounded array replacement preserves its index");
+  fails(config + "string", "", std::string(nil::data::max_bytes, '\t'));
+  expect(succeeds(config + "optional_at", large, "", 1).empty(), "bounded array access reports an absent item");
+  fails(config + "optional_at", large, "", -1);
+  const std::string encoded_controls = R"({"a":[null,true,false,9007199254740993,"\u0000\u000a","é"],"b\"":{}})";
+  expect(succeeds("bounded_json:" + std::to_string(encoded_controls.size()) + ":to_json",
+                  encoded_controls) == encoded_controls, "exact reservation counts values, UTF-8, escaping and punctuation");
+  fails("bounded_json:" + std::to_string(encoded_controls.size() - 1) + ":from_json",
+        R"({"a":[null,true,false,9007199254740993,"\u0000\n","é"],"b\"":{}})");
+  fails(config + "replace", large, "5", 1);
+  fails("size", object);
+  fails("text", encoded);
+  fails(config + "append", large, large);
+  const std::size_t previous_byte_ceiling = 32 * nil::data::max_bytes;
+  const std::string larger_input = "[" + std::string(previous_byte_ceiling - 1, ' ') + "0]";
+  expect(succeeds("bounded_json:67108864:from_json", larger_input) == "[0]",
+         "expanded JSON budgets accept valid input over 32 MiB");
+  fails("bounded_json:33554432:from_json", larger_input);
+}
+
+void bounded_array_object_find() {
+  const std::string action = ":array_find_object_by_text_fields";
+  const std::string budget = "bounded_json:1024" + action;
+  const std::string source = R"([null,{"id":42,"group":"blue"},{"id":"42"},{"id":"42","group":"Blue"},{"id":"42","group":"blue","order":1.02e+3},{"id":"42","group":"blue","order":2}])";
+  const std::string selectors = R"({"group":"blue","id":"42"})";
+  expect(succeeds(budget, source, selectors, 6) == R"({"group":"blue","id":"42","order":1.02e+3})",
+         "text lookup skips invalid candidates, requires all selectors and preserves the first matched object");
+  expect(succeeds(budget, source, R"({"id":"4242"})", 6).empty(), "substring does not match");
+  expect(succeeds(budget, "[]", selectors, 0).empty(), "zero items permits an empty array");
+  expect(succeeds(budget, R"([{"":"", "h\u0000":"\u00e9\u0000"}])",
+                  R"({"h\u0000":"é\u0000","":""})", 1) == R"({"":"","h\u0000":"é\u0000"})",
+         "text selectors compare decoded UTF-8 and preserve escaped NUL in keys and values");
+  fails(budget, source, selectors, -1);
+  fails(budget, source, selectors, 5);
+  fails(budget, R"([{"id":"42","group":"blue"},null])", selectors, 1);
+  fails(budget, R"([{"id":"42","group":"blue"}, {"a":0,"a":1}])", selectors, 2);
+  fails(budget, R"([{"id":"42","group":"blue"},])", selectors, 2);
+  fails(budget, R"({"id":"42","group":"blue"})", selectors, 1);
+  for (const char *invalid : {"{}", "[]", R"({"id":42})", R"({"id":null})", R"({"id":"42","id":"43"})", R"({"id":)"})
+    fails(budget, source, invalid, 6);
+
+  const std::string compact = R"([{"key":"x"}])";
+  const auto exact = "bounded_json:" + std::to_string(compact.size()) + action;
+  expect(succeeds(exact, compact, R"({"key":"x"})", 1) == R"({"key":"x"})",
+         "byte limit includes the entire source and accepts equality");
+  fails(exact, compact + " ", R"({"key":"x"})", 1);
+  fails(exact, "[]", R"({"key":"oversized"})", 0);
+  fails("bounded_json:0" + action, "[]", R"({"key":"x"})", 0);
+  fails("bounded_json:100663297" + action, "[]", R"({"key":"x"})", 0);
+  const std::string escapes = R"([{"key":"x","value":"\t\t\t"}])";
+  fails("bounded_json:" + std::to_string(escapes.size()) + action, escapes, R"({"key":"x"})", 1);
+}
+
+void bounded_json_96_mib() {
+  const std::string budget = "bounded_json:100663296:";
+  fails("bounded_json:100663297:from_json", "[]");
+  fails(budget + "dump", "[]");
+  {
+    const auto maximum = 96 * nil::data::max_bytes;
+    std::string source(maximum + 1, ' ');
+    source.front() = '[';
+    source[maximum - 2] = '0';
+    source[maximum - 1] = ']';
+    fails(budget + "from_json", source);
+    source.pop_back();
+    expect(succeeds(budget + "from_json", source) == "[0]", "opt-in parse accepts exactly 96 MiB");
+    fails("bounded_json:67108864:from_json", source);
+  }
+  {
+    const auto tabs = 12 * nil::data::max_bytes;
+    std::string source = "[\"";
+    source.reserve(2 * tabs + 4);
+    for (std::size_t i = 0; i < tabs; ++i) source += "\\t";
+    source += "\"]";
+    const auto result = nil::data::request(budget + "from_json", source, "", 0);
+    expect(result.size() == 2 && result[0].empty() && result[1].size() == 6 * tabs + 4 &&
+           result[1].compare(0, 8, "[\"\\u0009") == 0, "canonical JSON output can exceed 64 MiB");
+    fails("bounded_json:67108864:from_json", source);
+    fails("bounded_json:67108864:array_items", source, "", 1);
+    const auto items = nil::data::request(budget + "array_items", source, "", 1);
+    expect(items.size() == 3 && items[0].empty() && items[1] == "1" &&
+           items[2].size() == 6 * tabs + 2 && items[2].compare(0, 7, "\"\\u0009") == 0,
+           "array items preserve their encoding above 64 MiB");
+  }
+  expect(succeeds(budget + "from_json", nested(32)) == nested(32), "96 MiB budget accepts 32 nesting levels");
+  fails(budget + "from_json", nested(33));
+  const auto node_ceiling = 32 * nil::data::max_nodes;
+  expect(succeeds(budget + "size", wide(node_ceiling - 1)) == std::to_string(node_ceiling - 1),
+         "96 MiB budget retains the 2097152-value ceiling");
+  fails(budget + "from_json", wide(node_ceiling));
+}
+
+void object_fields() {
+  const auto extract = [](const std::string &source, const std::string &limit, std::int64_t count) {
+    return nil::data::request("json_object_fields", source, limit, count);
+  };
+  const std::vector<std::string> expected{"", "z", "string", "a\nb", "a", "number", "1.020e+5",
+      "nested", "object", R"({ "k" : [true, null] })", "", "string", ""};
+  expect(extract(R"({"z":"a\nb","a":1.020e+5,"nested":{ "k" : [true, null] },"":""})", "65536", 4)
+         == expected, "JSON fields retain source order, exact JSON spelling and decoded strings");
+  expect(extract("{}", "2", 0) == std::vector<std::string>{""}, "An empty JSON object meets its exact limits");
+  const auto text = std::string(nil::data::max_bytes + 7, 'x');
+  const auto big = "{\"payload\":\"" + text + "\"}";
+  expect(extract(big, std::to_string(big.size()), 1) == std::vector<std::string>{"", "payload", "string", text},
+         "Explicit bounded extraction can read a field larger than a standard NILData Value");
+  fails("from_json", big);
+  fails("json_object_fields", big, std::to_string(big.size() - 1), 1);
+  fails("json_object_fields", "{\"a\":1}", "100", 0);
+  expect(extract("{}", "201326592", 0) == std::vector<std::string>{""},
+         "bounded object fields accept an explicit 192 MiB ceiling");
+  fails("json_object_fields", "{}", "201326593", 0);
+  fails("json_object_fields", "{}", "010X", 0);
+  fails("json_object_fields", "{}", "80", 4097);
+  std::string many_fields = "{";
+  for (int i = 0; i < 4096; ++i) {
+    if (i != 0) many_fields += ',';
+    many_fields += "\"field-" + std::to_string(i) + "\":{\"value\":" + std::to_string(i) + "}";
+  }
+  many_fields += '}';
+  const auto all_fields = extract(many_fields, std::to_string(many_fields.size()), 4096);
+  expect(all_fields.size() == 1 + 4096 * 3 && all_fields[1] == "field-0" &&
+         all_fields[1 + 2047 * 3] == "field-2047" &&
+         all_fields[1 + 4095 * 3] == "field-4095" && all_fields.back() == R"({"value":4095})",
+         "bounded extraction enumerates a wide object with field data in source order");
+  fails("json_object_fields", many_fields, std::to_string(many_fields.size()), 4095);
+  fails("json_object_fields", "{}", "80", -1);
+  fails("json_object_fields", "{\"p\":\"\\u0000\"}", "80", 1);
+  fails("json_object_fields", "{\"p\":\"\xff\"}", "80", 1);
+  fails("json_object_fields", "{\"a\":" + nested(33) + "}", "65536", 1);
+  fails("json_object_fields", "{\"a\":" + wide(nil::data::max_nodes) + "}", "1048576", 1);
+  const auto malformed = extract(R"({"private":"secret", "private":5})", "200", 2);
+  expect(malformed.size() == 2 && malformed[0] == "invalid JSON object" && malformed[1].empty(),
+         "Malformed JSON exposes no fields and does not echo their names or contents");
+}
+
+void yaml() {
+#ifdef NIL_ENABLE_LIBYAML
+  const std::string source = "---\n"
+      "config:\n  states: [Todo, 'In Progress', Done]\n  verified: TRUE\n  missing: ~\n"
+      "  threshold: +.25\n  weights: [0x10, 0o20, -0, 005, 1.e+2, !!float 2, !!str 42]\n"
+      "  literal: |\n    first\n    second\n  folded: >-\n    one\n    two\n"
+      "  names: [., -.e2, '+-1', 2026-12-03, café]\n";
+  const auto decoded = succeeds("from_yaml", source);
+  expect(decoded == R"({"config":{"folded":"one two","literal":"first\u000asecond\u000a","missing":null,"names":[".","-.e2","+-1","2026-12-03","café"],"states":["Todo","In Progress","Done"],"threshold":0.25,"verified":true,"weights":[16,16,-0,5,1.0e+2,2.0,"42"]}})",
+         "nested YAML data and portable scalar conversions: " + decoded);
+  expect(succeeds("from_yaml", "# comment only\n") == "null", "empty YAML document");
+  expect(succeeds("from_yaml", "a: Ｎ\r\nfalse: true\r\n") == R"({"a":"Ｎ","false":true})", "UTF-8 text and string keys");
+  expect(succeeds("from_yaml", nested(32)) == nested(32), "YAML depth boundary");
+  for (const auto &bad : {std::string("x: 1\n\"x\": 2\n"), std::string("? [foo, bar]\n: value\n"),
+       std::string("one: &anchor [1]\ntwo: *anchor\n"), std::string("value: !custom private\n"),
+       std::string("---\none\n---\ntwo\n"), std::string("\xff"), nested(33), wide(nil::data::max_nodes),
+       std::string(nil::data::max_bytes + 1, ' '), std::string("a: ')\n")}) fails("from_yaml", bad);
+  const auto malformed = nil::data::request("from_yaml", "marker-private: [unterminated\n", "", 0);
+  expect(malformed[0].find("YAML line") != std::string::npos && malformed[0].find("marker-private") == std::string::npos,
+         "YAML errors give position and omit source text");
+#else
+  const auto unavailable = nil::data::request("from_yaml", "a: true", "", 0);
+  expect(unavailable.size() == 2 && unavailable[0].find("unavailable") != std::string::npos && unavailable[1].empty(),
+         "YAML reports unavailable without libyaml");
+#endif
+}
+
 void conversions() {
   const std::string document =
       "# A data document, not executable Matrix.\n"
@@ -173,6 +370,33 @@ void values() {
   expect(succeeds("erase_key", "{}", "missing") == "{}", "absent object removal");
 }
 
+void bulk_arrays() {
+  const std::string source = R"([-0.000e+2,{"z":3,"a":2},null,"a\u0000b"])";
+  expect(nil::data::request("array_items", source, "", 2) ==
+             std::vector<std::string>{"", "4", "-0.000e+2", R"({"a":2,"z":3})"},
+         "bulk prefix preserves order, exact numbers and canonical JSON");
+  expect(nil::data::request("array_items", source, "", 1000) ==
+             std::vector<std::string>{"", "4", "-0.000e+2", R"({"a":2,"z":3})", "null", R"("a\u0000b")"},
+         "bulk iteration stops at the end and preserves encoded NUL");
+  expect(nil::data::request("array_items", source, "", 0) == std::vector<std::string>{"", "4"},
+         "zero item limit returns an empty successful reply");
+  expect(nil::data::request("array_items", "[]", "", 1) == std::vector<std::string>{"", "0"},
+         "empty array returns an empty successful reply");
+  fails("array_items", "{}", "", 0);
+  fails("array_items", "[1]", "", -1);
+  fails("array_items", "[1,]", "", 1);
+  fails("array_items", wide(nil::data::max_nodes), "", 1);
+  fails("array_items", "[" + nested(nil::data::max_depth) + "]", "", 0);
+  fails("array_items", std::string(nil::data::max_bytes + 1, ' '), "", 1);
+  std::string escaped_item = "\"";
+  for (std::size_t i = 0; i < nil::data::max_bytes / 8; ++i) escaped_item += "\\t";
+  escaped_item += '"';
+  const auto escaped = "[" + escaped_item + "," + escaped_item + "]";
+  const auto bounded_prefix = nil::data::request("array_items", escaped, "", 1);
+  expect(bounded_prefix.size() == 3 && bounded_prefix[0].empty(), "one escaped item fits the output budget");
+  fails("array_items", escaped, "", 2);
+}
+
 void legacy() {
   const std::string source = "object root\nfield truth\ntrue\nend truth\nlist names\nitem\nhello\nend item\nend names\nend root\n";
   expect(nil::data::to_json(nil::data::import_legacy(source)) == "{\"names\":[\"hello\"],\"truth\":\"true\"}",
@@ -230,7 +454,10 @@ void limits() {
 } // namespace
 
 int main() {
-  try { conversions(); malformed(); values(); legacy(); limits(); }
+  try {
+    conversions(); malformed(); values(); bulk_arrays(); legacy(); limits(); yaml(); object_fields();
+    bounded_json_values(); bounded_array_object_find(); bounded_json_96_mib();
+  }
   catch (const std::exception &error) { expect(false, std::string("unexpected exception: ") + error.what()); }
   if (failures) std::cerr << failures << " of " << checks << " checks failed\n";
   else std::cout << checks << " NILData engine checks passed\n";
