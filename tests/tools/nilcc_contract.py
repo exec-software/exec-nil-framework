@@ -29,6 +29,7 @@ def main() -> None:
 
         usage = invoke("--help").stdout
         assert usage.startswith("Usage: nilcc ") and "--static-lifetimes" in usage
+        assert "--x87-sse2" in usage and "-include FILE" in usage
         assert invoke("--version").stdout.startswith("nilcc ")
         assert invoke("rust", success=False).returncode == 2
         c = "checked; echo unexpected.c"
@@ -71,6 +72,37 @@ int main() {
             assert standard in defines and "#define __STDC_HOSTED__ 0" in defines
             for macro in ("__linux__", "__SSE__", "__MMX__", "__PIC__", "__cpp_exceptions", "__cpp_rtti"):
                 assert f"#define {macro} " not in defines, macro
+        # Keep the baseline ABI unchanged. An explicit target mode allows
+        # scalar results and passes an injected target header to both frontends.
+        forced = root / "target header.h"
+        forced.write_text("#define TARGET_FLOAT 1\n", encoding="ascii")
+        arithmetic = """
+#ifndef TARGET_FLOAT
+#error missing target header
+#endif
+double quotient(double a, double b) { return a / b; }
+float product(float a, float b) { return a * b; }
+long double sum(long double a, long double b) { return a + b; }
+"""
+        fp = "--x87-sse2"
+        for lang in ("cc", "c++"):
+            defines = target(lang, fp, "-E", "-dM", "-").stdout
+            for macro in ("__SSE__", "__SSE2__"):
+                assert f"#define {macro} 1" in defines
+            for macro in ("__AVX__", "__MMX__", "__SSE3__", "__cpp_exceptions", "__cpp_rtti"):
+                assert f"#define {macro} " not in defines
+            opts = [fp, "-include", forced.name]
+            asm = target(lang, *opts, "-S", "-", "-o", "-", stdin=arithmetic).stdout
+            assert "divsd" in asm and "mulss" in asm and "fadd" in asm
+            ir = target(lang, *opts, "-S", "-emit-llvm", "-", "-o", "-", stdin=arithmetic).stdout
+            assert "noredzone" in ir and "x86_fp80" in ir and "fdiv double" in ir
+            target(lang, *opts, "-c", "-", "-o", "fp.o", stdin=arithmetic)
+            assert (root / "fp.o").read_bytes()[:4] == b"\x7fELF"
+            for switches in ((fp, fp), ("-include", "@response"), ("-include", "-mavx"), ("-mavx",)):
+                assert target(lang, *switches, "-fsyntax-only", "-", success=False).returncode == 2
+            assert target(lang, *opts, "-c", "-", "-o", forced, stdin=arithmetic,
+                          success=False).returncode == 2
+        assert forced.read_text() == "#define TARGET_FLOAT 1\n"
         target("cc", "-std=c11", "-fsyntax-only", "-", stdin='_Static_assert(__STDC_VERSION__ == 201112L, "C11");')
         target("c++", "-std=c++20", "-fsyntax-only", "-", stdin="static_assert(__cplusplus == 202002L);")
         source = 'extern "C" int checked(int); extern "C" int answer() { return checked(41); }'
@@ -178,6 +210,8 @@ object &get() { static object local; return local; }
             error = target(mode, *options, "-fsyntax-only", "-", stdin="int a;", success=False)
             assert error.returncode == 2 and option in error.stderr
         ir = target("c++", option, "-S", "-emit-llvm", "-", "-o", "-", stdin=lifetimes).stdout
+        combined = target("c++", fp, option, "-S", "-emit-llvm", "-", "-o", "-", stdin=lifetimes)
+        assert "@llvm.global_ctors" in combined.stdout and "@__cxa_atexit" in combined.stdout
         for name in ("llvm.global_ctors", "__cxa_guard_acquire", "__cxa_guard_release",
                      "__cxa_atexit", "__dso_handle"):
             assert "@" + name in ir, name
