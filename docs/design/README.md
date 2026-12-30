@@ -171,6 +171,8 @@ not assigned architecture identifiers.
 | NIL-0274 | [Compose integer kernels in one graph](https://github.com/exec-software/exec-nilf-compiler/blob/f9133753a7e6e824e788863cf444283a33509cb0/docs/design/NIL-0274-composed-kernels.md) | Compiler and all three frontends |
 | NIL-0275 | [Check and replace a generated graph in a running program](NIL-0275-graph-replacement.md) | Djinn SDK and Hivemind editor |
 | NIL-0276 | [Check graph batches and restore selected bodies](NIL-0276-live-graph-batches.md) | Hivemind editor and live SDK |
+| NIL-0277 | [Report disk inputs from a checked binary build](https://github.com/exec-software/exec-nilf-compiler/blob/7fdd1e67c27c9b969f70777da6017cfc1719b3bd/docs/design/NIL-0277-dependency-report.md) | Compiler and all three frontends |
+| NIL-0278 | [Use the checked build for live dependency tracking](NIL-0278-production-reload.md) | Djinn SDK and Hivemind watcher |
 
 ## Retained Ny feature references
 

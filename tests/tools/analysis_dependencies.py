@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Analysis certifies exact consumed disk inputs for incremental project builds."""
+"""Analysis and production compilation certify the exact disk inputs they consumed."""
 from __future__ import annotations
 
 import argparse
@@ -67,15 +67,35 @@ def main():
             assert actual == {str(path.resolve()): hashlib.sha256(path.read_bytes()).hexdigest()
                               for path in expected}, actual
 
+        image = root / 'live image.nil'
+        production = ['--no-stdlib', '--no-bundle', '--emit-binary-nil', '--debug-info',
+                      '-I', root, '-o', image]
+
+        def compile_report(path, *, extra=()):
+            arguments = [*production, *extra, path]
+            run(arguments)
+            expected = image.read_bytes()
+            image.unlink()
+            result = run(['--dependency-report', *arguments])
+            receipt = json.loads(result.stdout)
+            assert receipt['schema'] == 'nil.dependencies.v1', receipt
+            assert receipt['dependenciesComplete'] is True, receipt
+            assert expected and image.read_bytes() == expected, path
+            image.unlink()
+            return receipt
+
         report = analyze()
         assert report['dependenciesComplete'] and report['success'], report
         consumed(report, [source, provider, header, nested])
+        assert compile_report(source)['dependencies'] == report['dependencies']
         assert report['sources'] == [], 'build dependencies must not masquerade as diagnostic snapshots'
         # Reading via source aliases emits one canonical entry, not duplicate identities.
         alias = root / 'source-alias.ny'
         alias.symlink_to(source.name)
         consumed(analyze(alias), [source, provider, header, nested])
-        consumed(analyze(matrix), [matrix, header, nested])
+        matrix_report = analyze(matrix)
+        consumed(matrix_report, [matrix, header, nested])
+        assert compile_report(matrix)['dependencies'] == matrix_report['dependencies']
         for name in ('nativeRuntime', 'nativeLinker'):
             assert report[name] is None or Path(report[name]).is_absolute(), report
         compiler_files = report['compilerFiles']
@@ -87,6 +107,21 @@ def main():
             assert report['compilerFilesComplete'], report
         if sys.platform == 'darwin':
             assert any('dyld_shared_cache' in path for path in compiler_files), compiler_files
+
+        # A production receipt must preserve normal pruning even when analyzing tests would fail.
+        pruned = root / 'pruned.ny'
+        pruned.write_text('fn main() -> i32\n return 0\nend fn\n'
+                          'test "ill-typed local"\n let n: i32 = "wrong"\nend test\n',
+                          encoding='utf8', newline='\n')
+        assert not analyze(pruned, status=1)['success']
+        consumed(compile_report(pruned), [pruned])
+
+        for invalid in ([*production, '--no-typecheck'],
+                        [arg for arg in production if arg != '--emit-binary-nil'],
+                        [arg for arg in production if arg != '--no-bundle']):
+            error = run(['--dependency-report', *invalid, source], status=1)
+            assert '--dependency-report' in error.stderr and not error.stdout.strip(), error
+            assert not image.exists()
 
         # Preserving the timestamp cannot conceal an edit; the digest describes bytes.
         previous = nested.stat()
@@ -107,6 +142,8 @@ def main():
         binary = analyze(extra=['-I', libraries])
         assert binary['dependenciesComplete'], binary
         consumed(binary, [source, library, header, nested])
+        receipt = compile_report(source, extra=['-I', libraries])
+        assert receipt['dependencies'] == binary['dependencies'], receipt
         provider.write_bytes(saved_provider)
         shadowed = analyze(extra=['-I', libraries])
         consumed(shadowed, [source, provider, header, nested])
@@ -121,10 +158,12 @@ def main():
         provider.write_text('module provider\npub fn answer() -> i32\n return "wrong"\nend fn\n', newline='\n')
         failed = analyze(status=1)
         assert not failed['dependenciesComplete'] and not failed['success'], failed
+        error = run(['--dependency-report', *production, source], status=1)
+        assert error.stderr and not error.stdout.strip() and not image.exists(), error
         provider.unlink()
         missing = analyze(status=1)
         assert not missing['dependenciesComplete'] and not missing['success'], missing
-    print(f'analysis dependencies: {checks} consumed-file, digest, import, include, overlay and failure checks passed')
+    print(f'analysis dependencies: {checks} analysis, compilation, digest, import, include, overlay and failure checks passed')
 
 
 if __name__ == '__main__':
