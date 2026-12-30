@@ -1,6 +1,4 @@
 # Secure hex draws on every execution route, paired with the Matrix fixture.
-# random_bytes is deliberately absent: it yields arbitrary bytes, which can
-# include NUL, so it has no native provider and stays interpreter-only.
 import nil.std.core
 import nil.std.io
 import nil.std.security
@@ -29,6 +27,16 @@ fn draw(count: i64) -> text
 end fn
 
 fn main() -> i32
+    for count in [1, 1024]
+        match nil::std::security::random_bytes(count)
+            Result.Error(_) -> return 9
+            Result.Ok(bytes) ->
+                if bytes.len() != count then return 10 end if
+        end match
+    end for
+    require(nil::std::security::random_bytes(0).is_error(), "zero bytes")
+    require(nil::std::security::random_bytes(-1).is_error(), "negative count")
+    require(nil::std::security::random_bytes(1025).is_error(), "oversized count")
     let identifier = draw(16)
     require(identifier.len() == 32, "16 bytes is 32 hex characters")
     require(hex_only(identifier), "draws are lower-case hex")

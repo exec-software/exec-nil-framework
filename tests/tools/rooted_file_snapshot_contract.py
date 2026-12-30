@@ -23,9 +23,9 @@ from native_output_staging import native_output_path
 
 SNAPSHOT_OUTPUT = b'snapshot-content-ok\nsnapshot-errors-ok\nsnapshot-links-ok\n'
 CONVERSION_OUTPUT = b'from-bytes-ok\n'
-NATIVE_REJECTION = b'text.from_bytes: native text cannot contain NUL'
+EMBEDDED_PAYLOAD = b'A\0B\0C\0'
 SNAPSHOT_REJECTION = b'file.read_rooted_snapshot requires (text,text,i64) -> Result<FileSnapshot,text>'
-SOURCES = ('rooted-file-snapshot.ny', 'text-from-bytes.ny', 'text-from-bytes-native-reject.ny',
+SOURCES = ('rooted-file-snapshot.ny', 'text-from-bytes.ny', 'text-from-bytes-embedded-nul.ny',
            'rooted-file-snapshot-invalid-schema.ny', 'rooted-file-snapshot-invalid-signature.ny')
 
 
@@ -82,7 +82,7 @@ def main() -> int:
               'unbox_rejections': [],
               'llvm_enabled': args.llvm == 'ON', 'whole_seconds': 300,
               'scope': ('FileSnapshot content is a byte array on every route. Byte conversions round-trip '
-                        'all nonzero bytes. Only interpreter text supports embedded NUL.'),
+                        'all 256 byte values, including zero in file content and console output.'),
               'link_cases': 'required; POSIX file/directory symlinks, Windows directory junctions (no symlink privilege required)',
               'work_directory_retained': True}
 
@@ -190,45 +190,40 @@ def main() -> int:
             report['unbox_rejections'].append({'route': route, 'status': 'PASS',
                                               'reason': expected.decode()})
 
-        conversion_routes = []
-        for encoding in ('text', 'binary'):
-            flags = [] if encoding == 'text' else ['--emit-binary-nil']
-            nil = work / ('conversion-' + encoding + '.nil')
-            run('compile-conversion-' + encoding, [*base, '--no-bundle', *flags, '-o', nil,
-                                                  sources['text-from-bytes.ny']])
-            if nil.read_bytes().startswith(b'NIL\0') != (encoding == 'binary'):
-                raise AssertionError('compiled conversion encoding differs')
-            conversion_routes.append((encoding + '-interpreter', [interpreter, '--no-ai', nil, '--']))
-        if args.llvm == 'ON':
-            native = work / 'conversion-native'
-            run('compile-conversion-native', [*base, '--native', '-o', native, sources['text-from-bytes.ny']])
-            conversion_routes.append(('llvm-aot', [native_output_path(native)]))
-            conversion_routes.append(('llvm-jit', [*base, '--native', '--jit', '-o', work / 'conversion-jit',
-                                                    sources['text-from-bytes.ny'], '--']))
+        def conversion_commands(stem, source):
+            commands = {}
+            for encoding in ('text', 'binary'):
+                flags = [] if encoding == 'text' else ['--emit-binary-nil']
+                nil = work / (stem + '-' + encoding + '.nil')
+                run('compile-' + stem + '-' + encoding,
+                    [*base, '--no-bundle', *flags, '-o', nil, source])
+                if nil.read_bytes().startswith(b'NIL\0') != (encoding == 'binary'):
+                    raise AssertionError('compiled conversion encoding differs')
+                commands[encoding + '-interpreter'] = [interpreter, '--no-ai', '--strict-bounds', nil, '--']
+            if args.llvm == 'ON':
+                native = work / (stem + '-native')
+                run('compile-' + stem + '-native', [*base, '--native', '-o', native, source])
+                commands['llvm-aot'] = [native_output_path(native)]
+                commands['llvm-jit'] = [*base, '--native', '--jit', '-o', work / (stem + '-jit'), source, '--']
+            return commands
 
-        for route, command in conversion_routes:
+        conversion_routes = conversion_commands('conversion', sources['text-from-bytes.ny'])
+        embedded_routes = conversion_commands('conversion-nul', sources['text-from-bytes-embedded-nul.ny'])
+        for route, command in conversion_routes.items():
             row = run('conversion-' + route, command, CONVERSION_OUTPUT)
-            entry = {'route': route, 'status': 'PASS', 'all_256_byte_values': False,
-                     'nonzero_bytes_round_trip': True, 'copy_independent_of_source_mutation': True,
-                     'empty_and_1MiB_payloads': True, 'elapsed_seconds': row['elapsed_seconds']}
-            if route.endswith('-interpreter'):
-                row = run('all-bytes-' + route, [*command, 'all-bytes'], b'all-bytes-ok\n')
-                entry['all_256_byte_values'] = True
-                entry['elapsed_seconds'] += row['elapsed_seconds']
-            report['conversion_routes'].append(entry)
+            full = run('all-bytes-' + route, [*command, 'all-bytes'], b'all-bytes-ok\n')
+            text_file = work / ('embedded-' + route + '.txt')
+            embedded = run('conversion-nul-' + route, [*embedded_routes[route], text_file],
+                           EMBEDDED_PAYLOAD + b'\n')
+            if text_file.read_bytes() != EMBEDDED_PAYLOAD:
+                raise AssertionError(route + ': incorrect text write or append across embedded NUL')
+            report['conversion_routes'].append({
+                'route': route, 'status': 'PASS', 'all_256_byte_values': True,
+                'nonzero_bytes_round_trip': True, 'copy_independent_of_source_mutation': True,
+                'empty_and_1MiB_payloads': True, 'embedded_nul_file_and_console': True,
+                'elapsed_seconds': sum(item['elapsed_seconds'] for item in (row, full, embedded))})
 
         if args.llvm == 'ON':
-            # Native conversion must compile, then fail at runtime without printing a truncated prefix.
-            source = sources['text-from-bytes-native-reject.ny']
-            target = work / 'conversion-nul-native'
-            run('compile-conversion-nul-native', [*base, '--native', '-o', target, source])
-            for route, command in (('llvm-aot', [native_output_path(target)]),
-                                   ('llvm-jit', [*base, '--native', '--jit', '-o', work / 'conversion-nul-jit', source])):
-                row = run('conversion-nul-' + route, command, rejection=NATIVE_REJECTION)
-                if (logs / row['stderr']).read_bytes().rstrip(b'\r\n') != NATIVE_REJECTION:
-                    raise AssertionError(route + ': unexpected native text conversion diagnostic')
-                report['native_rejections'].append({'route': route, 'status': 'PASS',
-                    'case': 'text.from_bytes-embedded-nul', 'reason': NATIVE_REJECTION.decode()})
             # Both wrong signatures are still pointers at the LLVM boundary.
             # Check the concrete type before publishing or executing native code.
             for operation, argument, result, expression in (
@@ -264,8 +259,10 @@ def main() -> int:
         if len(report['unbox_rejections']) != (4 if args.llvm == 'ON' else 2):
             raise AssertionError('wrong-element extraction route inventory incomplete')
         if (len(report['conversion_routes']) != (4 if args.llvm == 'ON' else 2)
-                or sum(row['all_256_byte_values'] for row in report['conversion_routes']) != 2
-                or len(report['native_rejections']) != (10 if args.llvm == 'ON' else 0)):
+                or {row['route'] for row in report['conversion_routes']} != {name for name, _ in routes}
+                or not all(row['all_256_byte_values'] and row['embedded_nul_file_and_console']
+                           for row in report['conversion_routes'])
+                or len(report['native_rejections']) != (8 if args.llvm == 'ON' else 0)):
             raise AssertionError('conversion route inventory incomplete')
         for item in inputs.values():
             if support.file_record(Path(item['path'])) != {key: item[key] for key in ('bytes', 'sha256')}:

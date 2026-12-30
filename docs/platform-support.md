@@ -170,9 +170,10 @@ live sessions are outside this implementation.
 ## Web-runtime APIs and deployment boundaries
 
 Sockets, secure randomness and text-byte APIs pass the same six interpreter
-contracts on Linux, Windows and both Macs without skips. These additions require
-the interpreter on every host because the native text ABI does not yet preserve
-arbitrary embedded NUL bytes. File timestamps use native filesystem metadata
+contracts on Linux, Windows and both Macs without skips. Sockets still require
+the interpreter. Hosted native code supports random bytes and byte-preserving
+text, including U+0000. Foreign C strings, OS paths and freestanding text
+retain their NUL restrictions. File timestamps use native filesystem metadata
 across interpreter and native routes; text/binary NIL, JIT and AOT checks pass
 on all four hosts. PostgreSQL acceptance uses an isolated owned server and an
 external client runtime; it does not bundle or qualify every provider version.

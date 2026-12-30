@@ -1183,14 +1183,25 @@ void check_conversion_contract(bool &ok) {
                    retained_error == std::string("convert.try_to_i64: value contains a digit outside the requested base"),
                "later conversion invalidated an earlier owned error or retained a stale error");
 
-  // VM text retains its byte length; the native C-string ABI accepts only
-  // NUL-free text, which the compiler checks before calling the runtime.
-  // Exercise the shared span parser rather than pretending a C string can
-  // distinguish a terminator from an embedded byte with an unseen suffix.
-  for (const auto input : {std::string_view("12\0x", 4), std::string_view("\0", 1)}) {
-    const auto parsed = ny::detail::parse_signed_integer(input, 10, false);
-    ok &= expect(!parsed.ok && parsed.value == 0 && parsed.error != nullptr &&
-                     parsed.error == std::string("value contains a digit outside the requested base"),
+  // An unregistered C string retains the C ABI. A registered literal or
+  // managed value is parsed over the entire payload, including its suffix.
+  static const char embedded[] = "12\0x";
+  ok &= expect(nyrt_str_length(embedded) == 2, "foreign C-string length changed");
+  auto *literal = nyrt_text_literal(embedded, sizeof(embedded) - 1);
+  auto *zero = nyrt_convert_i32_to_char(0);
+  ok &= expect(nyrt_str_length(zero) == 1 && nyrt_convert_char_to_i32(zero) == 0 &&
+                   nyrt_str_compare(zero, "") > 0, "U+0000 became empty text");
+  auto *joined = nyrt_text_concat(nyrt_text_concat("12", zero), "x");
+  ok &= expect(literal == embedded && nyrt_str_length(literal) == 4 &&
+                   nyrt_str_compare(joined, literal) == 0 && nyrt_str_compare(joined, "12") > 0 &&
+                   nyrt_str_length(nyrt_text_substr(joined, 1, 3)) == 3 &&
+                   nyrt_str_compare(nyrt_text_substr(joined, 3, 1), "x") == 0,
+               "counted text lost its suffix");
+  for (const auto *input : {literal, joined, zero}) {
+    std::int32_t narrow = 7;
+    ok &= expect(nyrt_try_i64(input, &wide_value, &wide_error) == 0 &&
+                     wide_value == 0 && wide_error && nyrt_try_i32(input, &narrow, &wide_error) == 0 &&
+                     narrow == 0 && wide_error,
                  "length-aware integer conversion accepted an embedded NUL");
   }
 }
@@ -1336,8 +1347,10 @@ void check_ordinary_io_contract(bool &ok) {
                      static_cast<unsigned char>(*reinterpret_cast<const char *>(value)) == 195 &&
                      call("text.from_byte", 256) == 1 && *reinterpret_cast<const char *>(value) == '\0',
                  "native byte construction changed byte or range semantics");
-    ok &= expect(call("text.from_byte", 0) == 0 && value == 0 && error,
-                 "native byte construction silently truncated a NUL byte");
+    ok &= expect(call("text.from_byte", 0) == 1 && !error &&
+                     nyrt_str_length(reinterpret_cast<const char *>(value)) == 1 &&
+                     nyrt_convert_char_to_i32(reinterpret_cast<const char *>(value)) == 0,
+                 "native zero byte is missing or not exactly one scalar");
     {
       void *source = make_bytes({65, 128, 255});
       ok &= expect(call("text.from_bytes", word(source)) == 1 && !error,
@@ -1346,8 +1359,10 @@ void check_ordinary_io_contract(bool &ok) {
       ok &= expect(nyrt_array_set(source, NYRT_ARRAY_U8, 1, 0) == 1 &&
                        expect_text(copy, "A\x80\xff", "native text aliased the byte array"),
                    "native text changed after source mutation");
-      ok &= expect(call("text.from_bytes", word(source)) == 0 && value == 0 &&
-                       error && std::string(error) == "text.from_bytes: native text cannot contain NUL",
+      ok &= expect(call("text.from_bytes", word(source)) == 1 && !error &&
+                       nyrt_str_length(reinterpret_cast<const char *>(value)) == 3 &&
+                       call("text.to_bytes", value) == 1 &&
+                       expect_bytes(reinterpret_cast<void *>(value), {65, 0, 255}, "zero byte lost"),
                    "native text silently truncated embedded NUL");
       ok &= expect(call("text.to_bytes", word(copy)) == 1 && !error &&
                        expect_bytes(reinterpret_cast<void *>(value), {65, 128, 255},
@@ -1395,9 +1410,20 @@ void check_ordinary_io_contract(bool &ok) {
     ok &= expect(call("file.read_bytes", word(path.c_str())) == 1 &&
                      expect_bytes(reinterpret_cast<void *>(value), {0, 10, 13, 128, 255}, "ordinary bytes changed"),
                  "ordinary byte read failed");
-    ok &= expect(call("file.read_text", word(path.c_str())) == 0 && value == 0 && error &&
-                     std::string(error).find("embedded NUL") != std::string::npos,
+    ok &= expect(call("file.read_text", word(path.c_str())) == 1 && !error &&
+                     nyrt_str_length(reinterpret_cast<const char *>(value)) == 5,
                  "ordinary text read silently truncated embedded NUL");
+    const auto payload = value;
+    const auto *bad_path = nyrt_text_concat(path.c_str(), nyrt_convert_i32_to_char(0));
+    ok &= expect(call("file.write_text", word(bad_path), word("prefix")) == 0 && error &&
+                     call("file.exists", word(bad_path)) == 1 && !value &&
+                     call("file.read_bytes", word(path.c_str())) == 1 &&
+                     expect_bytes(reinterpret_cast<void *>(value), {0, 10, 13, 128, 255}, "changed prefix file"),
+                 "a path containing NUL resolved to the prefix file");
+    ok &= expect(call("file.write_text", word(path.c_str()), payload) == 1 &&
+                     call("file.read_bytes", word(path.c_str())) == 1 &&
+                     expect_bytes(reinterpret_cast<void *>(value), {0, 10, 13, 128, 255}, "write lost bytes"),
+                 "ordinary text write silently truncated embedded NUL");
     const auto before_size = std::filesystem::file_size(std::filesystem::u8path(path));
     auto *wrong = nyrt_array_new(NYRT_ARRAY_I32, 1);
     ok &= expect(call("file.write_bytes", word(path.c_str()), word(wrong)) == 0 &&

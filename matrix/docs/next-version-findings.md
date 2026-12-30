@@ -611,11 +611,13 @@ O(n log n) key comparisons and O(n) temporary array storage; each text
 comparison also depends on string length. Explicit insertion sort, reverse,
 search, sortedness, and consecutive-duplicate removal retain their contracts.
 
-Native `<`, `<=`, `>`, and `>=` now compare text contents using the sign of
-`strcmp`, matching the VM's unsigned-byte lexicographic order on NUL-free
-text. There is no locale collation or Unicode normalization. Only two typed
-text values enter this path; existing typed-pointer and scalar predicates
-remain separate. Embedded NUL remains outside the native text contract.
+On the VM and hosted LLVM routes, `<`, `<=`, `>` and `>=` compare text
+lexicographically by unsigned byte, including bytes after an embedded NUL.
+There is no locale collation or Unicode normalization. Only two typed text
+values enter this path. Typed pointers and scalars retain their own predicates.
+The [Ny](../../tests/language/counted-native-text.ny) and
+[Matrix](../../tests/language/counted-native-text-matrix.matrix) fixtures
+check prefixes and differences after a zero byte.
 
 **Verification:** The [comparison consumer](../../tests/language/text-comparison-runtime.ny)
 passes all six routes, covering literal/parameter/returned/indexed values,
@@ -1706,8 +1708,8 @@ quoted arguments cannot shift definitions, signature regions or rename edits.
 The checker and runtime use a typed scalar/text conversion shared by native and
 interpreted execution. Each expression is evaluated once, from left to right.
 Legacy implicit Ny floating interpolation consequently changes from fixed six
-fractional digits to the same shortest round-trip representation. Native text
-retains its NUL-free restriction, including formatted literal segments.
+fractional digits to the same shortest round-trip representation. On hosted
+routes, formatting preserves embedded NUL in literal segments and values.
 Generic interpolation records a scalar/text requirement on its declaration.
 Resolved call substitutions propagate that requirement through generic wrappers
 and receiver methods, so editor analysis can reject unsupported concrete
@@ -1852,8 +1854,8 @@ VM values whose handle representation alone cannot prove their source type.
 Native line input and flushing now have runtime, wrapper, direct NIL, and JIT
 implementations. Line input strips LF, preserves an empty line or a final
 nonempty unterminated line, and faults on EOF or input errors. On POSIX, CR is
-retained. UTF-8 bytes are preserved. Native text's existing NUL-terminated ABI
-requires explicit rejection of embedded NUL, while the VM retains that byte.
+retained. Both hosted routes preserve zero bytes and the bytes that follow
+them, including UTF-8 sequences.
 Reading publishes a preceding console prompt before blocking. Returned native
 text is managed storage that survives collection when rooted and appears in
 Aperture allocation sites. Console contracts exercise Ny and Matrix, both
@@ -1915,8 +1917,9 @@ progress after empty matches. The compiler checks declaration sources, capture
 labels and exact contextual delimiters; a quoted/escaped label cannot inject
 regex syntax. Compiled programs are immutable and cached within fixed limits.
 
-**Follow-up:** Native text remains NUL-free and byte-oriented. Unicode properties,
-word/grapheme boundaries, alternate dialect parsers, reusable named fragments and
+**Follow-up:** The byte-pattern API requires NUL-free sources, inputs and
+replacements on both routes. Unicode properties, word/grapheme boundaries,
+alternate dialect parsers, reusable named fragments and
 replacement templates need explicit contracts. Collection, splitting and literal
 replacement are now implemented with explicit bounds (F59). Named
 prose declarations currently produce immutable text sources; they do not infer a
@@ -2326,10 +2329,9 @@ legacy import is explicit and preserves ambiguous fields as text. The retired
 **Remaining friction:** The initial `Value` API reparses and copies its encoded
 document for each operation. Recursive native value layouts, streaming readers,
 comment-preserving edits, schemas, structured diagnostic paths and constant-time
-access remain future work. Encoded U+0000 round-trips, but extracting embedded
-NUL into runtime text is explicitly rejected on both routes. This fixes format
-ambiguity without claiming native text is length-aware or arbitrary record
-arrays are implemented.
+access remain future work. Encoded U+0000 round-trips. NILData enforces its
+own NUL-free text contract when extracting strings or enumerating keys on
+both routes.
 
 The quarantined `nilaix` crash-report experiment also labels its INI-like
 `.nycrash` payloads as NyData. Its format is distinct from both legacy block
@@ -3000,8 +3002,9 @@ operand, because the host profile admitted only `i64`, `f64` and `text`:
                 where 'i64, f64 or text' was required in function 'main'
 ```
 
-`text` is not a substitute: it is NUL-terminated and so cannot carry a zero
-byte, and there is no idiomatic way to build arbitrary bytes as one.
+The freestanding host receives a C string for a `text` argument. A C string
+ends at the first NUL. Use `ptr<u8>` with an explicit length for arbitrary
+bytes, even when the originating hosted text preserves embedded NUL.
 
 Widening the profile exposed the second limit, which is only visible once the
 object is linked. `allocate<T>` lowered to `calloc` and `deallocate` to

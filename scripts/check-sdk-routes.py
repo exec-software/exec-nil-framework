@@ -64,6 +64,7 @@ FIXTURES = ("scalar-array-parity", "stl-array-primitives", "native-nested-refere
             "checked-text-spans", "checked-text-spans-matrix",
             "checked-i64-conversion", "checked-i64-conversion-matrix",
             "unicode-scalar-roundtrip", "unicode-scalar-roundtrip-matrix",
+            "counted-native-text", "counted-native-text-matrix",
             "average-f64", "average-f64-matrix",
             "random-generators", "random-generators-matrix",
             "secure-hex", "secure-hex-matrix", "math-runtime")

@@ -60,7 +60,8 @@ def run(*cmd, reject=None):
     else:
         assert result.returncode and reject in result.stderr + result.stdout, (
             cmd, result.stdout, result.stderr)
-    return result.stdout
+    # Windows text streams may expand console newlines even in a pipe.
+    return result.stdout.replace(b"\r\n", b"\n") if os.name == "nt" else result.stdout
 
 
 def execute(args, root):
@@ -75,15 +76,16 @@ def execute(args, root):
         assert copy.read_bytes() == data
         expected = (b"5000000000\n5000000007\n-9223372036854775808\n1\n247\n200\n100\n13\n"
                     + label + b"\ndone\n")
-        run(args.compiler, "-q", "--no-stdlib", "--no-bundle", "--emit-binary-nil",
-            copy, "-o", image)
-        assert run(args.interpreter, image) == expected
+        build = [args.compiler, "-q", "--no-stdlib", copy]
+        for flags in ([], ["--emit-binary-nil"]):
+            run(*build, "--no-bundle", *flags, "-o", image)
+            assert run(args.interpreter, "--no-ai", "--strict-bounds", image) == expected
         if args.llvm == "ON":
-            # The existing native text ABI is NUL-terminated.
-            run(args.compiler, "-q", "--no-stdlib", "--native", copy, "-o", app,
-                reject=b"embedded NUL" if b"\0" in label else None)
-            if b"\0" not in label:
-                assert run(app) == expected
+            # Include every possible byte in a text global. Both the old
+            # value and its replacement must survive the store intact.
+            run(*build, "--native", "-o", app)
+            assert run(app) == expected
+            assert run(*build, "--native", "--jit", "-o", root / "jit") == expected
 
     graph = Source(source, compiler=args.compiler, assembler=args.assembler)
     assert graph.check()["success"]

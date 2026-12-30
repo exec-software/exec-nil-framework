@@ -125,8 +125,7 @@ def check_terminal(command, route, scenario):
         lines.extend(["bytes: 3 27 91 65", "raw: given back", "second return: 1",
                       "read in line mode: refused"])
     elif scenario == "nul":
-        lines.append("terminal.read_available: native text cannot contain NUL"
-                     if route in ("native", "JIT") else "bytes: 0")
+        lines.append("bytes: 0")
     if scenario == "fault":
         if child.returncode <= 0 or FAULT not in diagnostic:
             raise AssertionError((route, scenario, child.returncode, diagnostic, output))

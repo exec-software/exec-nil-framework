@@ -73,11 +73,10 @@ wrapper containing only that assertion (for example `(?:(?=a))*`).
 Backreferences, lookbehind, flags, word boundaries, Unicode properties, atomic
 groups and possessive quantifiers are unsupported. They fail validation instead
 of silently acquiring another meaning. UTF-8 text is preserved as bytes; a match
-or capture can split a multibyte character. Embedded NUL is outside the shared
-native/VM text profile. The VM rejects NUL-bearing pattern/input text; native
-source constants and supported text ingress reject NUL before reaching the
-engine. The C ABI accepts NUL-terminated strings and cannot inspect hidden bytes
-after the terminator.
+or capture can split a multibyte character. The pattern API requires
+NUL-free pattern sources, input and replacement text. Both VM and native
+routes check the complete text and report an error if it contains a zero
+byte, including in a replacement that would never be applied.
 
 ## Results and captures
 
@@ -148,7 +147,7 @@ return `Error`, never a partial successful result. Use first/next matching for
 incremental processing beyond this collection limit.
 
 Replacement text and the complete replacement output are each limited to
-**1 MiB** and the shared NUL-free text profile. Replacement text is validated
+**1 MiB**. Both must be NUL-free. Replacement text is validated
 even when no match exists. The complete output size is checked before allocating
 replacement pieces; balanced concatenation avoids repeatedly copying a growing
 prefix. These checks bound returned data, not exact host memory usage. Runtime

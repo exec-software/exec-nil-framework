@@ -64,7 +64,7 @@ main returns number begin paragraph
 end paragraph
 ```
 
-## Four things to know before using it
+## Reading and restoring a terminal
 
 **Ask about output, not input.** `is_output_terminal` is the one to check
 before drawing: output is where the drawing goes. A program whose input is a
@@ -84,9 +84,9 @@ the person reading the strange output can find it.
 **Read bytes.** A call returns up to 4,096 bytes. A multibyte character or
 an escape sequence can span reads. Accumulate the bytes before decoding.
 A timeout from 0 to 60,000 milliseconds returns empty text when no input
-arrives. A closed terminal returns an error. The interpreter preserves a
-NUL byte. Native text cannot represent it, so a native read consumes the
-chunk and reports a checked error.
+arrives. A closed terminal returns an error. Both VM and native reads
+preserve every byte in the chunk. A single NUL has length 1, so callers
+can distinguish it from a timeout.
 
 **Release raw mode.** Call `end_raw()` when finished. Each acquisition saves
 the current terminal settings. Only the owning invocation may read or

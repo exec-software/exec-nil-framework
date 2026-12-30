@@ -117,12 +117,11 @@ substring starts and counts clamp to zero; a start past the end gives an empty
 substring, and an oversized count clips to the remaining bytes without signed
 overflow. These operations do not validate or normalize Unicode text.
 
-The current native text ABI is NUL-free. Native compilation rejects embedded
-NUL literals before execution; it is not valid to treat native `text` as an
-arbitrary byte container. Use `array<u8>` for binary data, including zero
-bytes. The separate [embedded-NUL fixture](../../tests/language/checked-hex-nul-runtime.ny)
-exercises the decoder's rejection through interpreter routes, where such text
-is representable. It is not evidence of native embedded-NUL text support.
+A zero byte can occur in language text on both VM and native routes.
+It is never a hexadecimal digit. The
+[embedded-NUL fixture](../../tests/language/checked-hex-nul-runtime.ny)
+checks that `Convert.try_hex_to_bytes` rejects the entire input even when
+a valid pair of hexadecimal digits precedes the zero byte.
 
 ## Evidence and remaining limits
 

@@ -68,6 +68,7 @@ int main(int count, char **arguments) {
   std::ofstream(text_path, std::ios::binary) << "this is text";
 
   Context game;
+  fails(game.open(std::string("Test\0extra", 10), 320, 180), "window title cannot contain NUL");
   if (!ny::game::available()) { std::cout << "no game provider here\n"; return failures ? 1 : 77; }
   fails(game.open("", 320, 180), "needs a title");
   fails(game.open("Test", 4, 180), "canvas must be");
@@ -79,6 +80,7 @@ int main(int count, char **arguments) {
   fails(game.load(window, "image", text_path), "not a PNG or JPEG");
   fails(game.load(window, "sound", text_path), "not a WAV or Ogg");
   fails(game.load(window, "font", text_path), "not a TrueType");
+  fails(game.load(window, "sound", sound_path + '\0' + ".extra"), "asset path cannot contain NUL");
   const auto tone = game.load(window, "sound", sound_path);
   good(tone, "load a sound");
   check(std::fabs(game.read(tone.number, "length", 0).real - 1) < 0.001, "a sound knows its length");

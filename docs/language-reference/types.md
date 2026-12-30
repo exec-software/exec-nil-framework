@@ -17,7 +17,7 @@ scalar contract; the release profile remains a separate qualification decision.
 | `f64` | Double-precision floating point |
 | `bool` / `boolean` / `flag` | `true` / `yes` or `false` / `no`; not an arithmetic operand |
 | `anything` | Initialized dynamic value with a checked concrete type |
-| `text` / `String` | Text value; not an integer or pointer |
+| `text` / `String` | Byte-indexed text that can include zero bytes on hosted routes |
 | `void` | No result from a function |
 
 The VM and the LLVM backend both support explicit numeric casts to `u16`,
@@ -201,7 +201,7 @@ array, tuple, and native-call layouts have narrower contracts than a general
 C-compatible ABI. Standard-library collections are separate APIs, not an
 implied built-in map literal or interchangeable `vec<T>` syntax.
 
-Native array elements include `i32`, `i64`, `u8`, `bool`, `f32`, `f64`, NUL-free text,
+Native array elements include `i32`, `i64`, `u8`, `bool`, `f32`, `f64`, `text`,
 `anything`, supported structural tuples, concrete non-class records, enum values
 and finite nested arrays, classes and exact `ref<Record>` / `ref<Class>`
 handles. Element types remain exact and invariant, including nominal generic

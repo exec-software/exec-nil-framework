@@ -36,6 +36,13 @@ fn main() -> i32
     end match
     if not nil::std::io::write_text(target + ".text", "café日本語🦊\r\n").is_ok() then return 14 end if
     if not nil::std::io::append_text(target + ".text", "tail\n").is_ok() then return 15 end if
+    # A lexical suffix survives NUL, but no host operation may use the prefix.
+    let invalid_path = target + ".text\0.extra"
+    if not nil::std::io::ends_with(invalid_path, ".extra") then return 66 end if
+    if nil::std::io::exists(invalid_path) then return 67 end if
+    if nil::std::io::read_text(invalid_path).is_ok() then return 68 end if
+    if nil::std::io::write_text(invalid_path, "wrong file").is_ok() then return 69 end if
+    if nil::std::io::copy(seed, invalid_path).is_ok() then return 70 end if
     match nil::std::io::read_text(target + ".text")
         Result.Error(_) -> return 16
         Result.Ok(value) -> if value != "café日本語🦊\r\ntail\n" then return 17 end if

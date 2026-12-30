@@ -11,6 +11,7 @@ from roundtrip import block, field, name, node, number, statement, text
 STDLIB = Path(__file__).resolve().parents[2] / "nilstd/src"
 EXPECTED = (
     "digits=1234, chosen=ok\n"
+    "before\0middle=1\0after\n"
     "outer=1\n"
     "2 rows: 40:30:10\n"
     '<ul data-label="A&amp;B&quot;"><li>&lt;first&gt;</li><li><em>second</em></li>'
@@ -96,6 +97,7 @@ def fixture():
     return program(
         node(0x1C, node(0x91, b"\x01", field("digits="), digits, field(", chosen="), pick)),
         let("row", number(1)), let("ordered", query), let("plain", plain),
+        node(0x1C, node(0x91, b"\x01", field("before\0middle="), row, field("\0after"))),
         node(0x1C, node(0x91, b"\x00", field("outer="), row)),
         node(0x1C, node(0x91, b"\x01", count, field(" rows: "), at("ordered", 0),
                         field(":"), at("ordered", 1), field(":"), at("plain", 0))),

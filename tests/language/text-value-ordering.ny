@@ -1,5 +1,4 @@
 # Literal lexical snapshots plus independent multiset/permutation checks.
-# Strings deliberately exclude embedded NUL, whose cross-route contract is open.
 import ny.lang.core
 import ny.lang.collections
 import ny.lang.text.string_utils

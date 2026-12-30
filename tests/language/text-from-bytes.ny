@@ -5,8 +5,7 @@ import nil.std.collections.array
 import nil.std.system.std_sys
 
 fn main() -> i32
-    # Native text is NUL-free. Exercise every other byte on all routes,
-    # and the full range (including embedded NUL) in the interpreter.
+    # Exercise both the nonzero range and the complete byte range on every route.
     let mut first: i64 = 1
     if nil::std::system::arg_count() == 1 then
         if nil::std::system::arg(0) != "all-bytes" then return 60 end if

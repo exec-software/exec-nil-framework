@@ -164,6 +164,19 @@ say "one" plus newline plus "two"
 say "name" plus tab plus "value"
 ```
 
+`"\0"` in Matrix contains a backslash and a digit. To construct a single
+zero byte, add `read everything from nil.std.text` and use `from-byte with 0`.
+This example prints 3 on the interpreter and hosted LLVM routes.
+
+```text
+value zero is from-byte with 0
+value payload is "A" plus zero plus "B"
+say the length of payload
+```
+
+See [byte values](../../docs/standard-library/text-spans.md#byte-values)
+for conversions and the optional NUL-free check.
+
 **Anything awkward or multi-line uses a raw block.**
 
 ```text
@@ -207,8 +220,8 @@ Named calls and nested quoted arguments use their normal syntax, for example
 Scalar values and text have a shared native/interpreter conversion; other types
 require an explicit formatting method or function. There is no precision or
 format-specifier mini-language in the braces.
-Native text keeps its existing NUL-free storage contract; interpolation does
-not make embedded NUL bytes representable by the native text ABI.
+Interpolation preserves zero bytes and the text that follows them. For the
+`payload` above, `formatted "[{payload}]"` contains five bytes.
 
 Backslashes remain ordinary characters. `{{` and `}}` represent literal braces
 only in this explicitly formatted form. Empty holes, extra tokens, unmatched

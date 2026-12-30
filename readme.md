@@ -262,11 +262,14 @@ while formatting every RGB triple.
 
 The [platform matrix](docs/platform-support.md) distinguishes Linux, Windows
 and macOS development coverage from the [release profile](docs/release/v1-profile.md).
-Sockets and arbitrary random bytes require the interpreter. Native code
+Sockets require the interpreter. Hosted native code
 supports [byte conversions](docs/standard-library/text-spans.md#byte-values)
 and [Unicode scalars](docs/standard-library/text-spans.md#unicode-scalars).
 For example, `Convert.i32_to_char(128640)` produces 🚀 in Ny and Matrix.
-Native text cannot contain a zero byte. Keep binary data in `array<u8>`.
+The VM, JIT and linked programs preserve zero bytes in text. `"A\0B"` has
+length three, and [raw random bytes](docs/standard-library/random.md) can
+include zero. File paths and foreign C string arguments reject embedded NUL.
+Rebuild native applications with the matching runtime to use counted text.
 Native aggregate globals remain unsupported.
 
 [Durable writes and advisory locks](docs/standard-library/durable-files.md)

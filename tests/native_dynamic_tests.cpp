@@ -172,7 +172,10 @@ void invalid_values() {
   fails("whitespace text boolean", [] { nyrt_bool_text(" true"); }, "recognized bool");
   fails("numeric text boolean", [] { nyrt_bool_text("2"); }, "recognized bool");
   fails("absent text boolean", [] { nyrt_bool_text(nullptr); }, "recognized bool");
-  fails("native scalar zero", [] { nyrt_convert_i32_to_char(0); }, "native text cannot contain NUL");
+  fails("C string with NUL", [] { nyrt_text_c_str(nyrt_text_literal("a\0b", 3)); }, "cannot contain NUL");
+  fails("counted bool suffix", [] { nyrt_bool_text(nyrt_text_literal("true\0x", 6)); }, "recognized bool");
+  fails("counted integer suffix", [] { nyrt_cast_integer_text(nyrt_text_literal("1\0x", 3)); }, "complete decimal");
+  fails("counted float suffix", [] { nyrt_cast_float_text(nyrt_text_literal("1\0x", 3), 0); }, "complete finite");
   fails("surrogate code", [] { nyrt_convert_i32_to_char(0xd800); }, "not a Unicode scalar");
   fails("above Unicode", [] { nyrt_convert_i32_to_char(0x110000); }, "not a Unicode scalar");
   fails("absent scalar", [] { nyrt_convert_char_to_i32(nullptr); }, "one valid Unicode scalar");

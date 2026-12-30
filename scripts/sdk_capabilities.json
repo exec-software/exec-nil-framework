@@ -116,7 +116,7 @@
       "id": "checked-byte-encoding",
       "observed": "Ny-written strict hexadecimal decoding and bounded little/big-endian byte-array reads/writes agree on valid bytes, malformed-input results, signed limits and failed-write nonmutation across six routes.",
       "tests": ["ny.routes.checked-hex-runtime", "ny.routes.checked-binary-runtime"],
-      "limitations": ["Unsigned 16/32-bit wire values use i32/i64 carriers; no unsigned 64-bit scalar or streaming cursor API is established by this fixed-width/hex proof.", "Native text is NUL-free and byte-indexed; embedded-NUL rejection is separately tested only on interpreter routes. This is not a general Unicode, concurrent-mutation or allocation-failure guarantee."]
+      "limitations": ["Unsigned 16/32-bit wire values use i32/i64 carriers; no unsigned 64-bit scalar or streaming cursor API is established by this fixed-width/hex proof.", "Hosted text preserves zero bytes. The hexadecimal decoder rejects NUL as an invalid digit, covered separately by ny.routes.checked-hex-nul-runtime. These fixtures provide no general Unicode, concurrent-mutation or allocation-failure guarantee."]
     },
     {
       "id": "canonical-varints-and-crc32",
@@ -140,7 +140,7 @@
       "id": "nildata-values",
       "observed": "Ny and Matrix consumers share versioned NILData loading, exact numeric tokens, one nested array kind, checked typed access, functional updates, JSON interchange and explicit legacy import on VM and native routes.",
       "tests": ["ny.routes.nildata-roundtrip", "ny.routes.nildata-roundtrip-matrix"],
-      "limitations": ["Values are bounded to 1 MiB per input/output, 65536 tree values and depth 32; operations parse and copy documents rather than providing streaming or constant-time access.", "Encoded U+0000 round-trips but extraction to runtime text fails explicitly. Legacy import preserves ambiguous fields as text and numbered objects as objects; lost historical type information cannot be recovered."]
+      "limitations": ["Values are bounded to 1 MiB per input/output, 65536 tree values and depth 32; operations parse and copy documents rather than providing streaming or constant-time access.", "Encoded U+0000 round-trips. NILData requires NUL-free text when extracting strings or enumerating keys on both routes. Legacy import preserves ambiguous fields as text and numbered objects as objects; lost historical type information cannot be recovered."]
     },
     {
       "id": "sleep",

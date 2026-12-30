@@ -158,23 +158,20 @@ The active tree includes these deliberately scoped families:
 - Base64/hex encoding under `nil.std.security`
 - timed suspension on interpreted and native routes under `nil.std.threading`
 
-Console output, `nil.std.io.read_line`, and `flush` support the interpreter,
-native executables, and LLVM JIT. Line input preserves bytes except for the
-trailing LF; an empty line and a final nonempty line without LF are valid.
-EOF and input errors fault explicitly.
-`read_line_option` reads the same way but answers `None` at end of input, so a
-reader whose caller closes the stream can stop cleanly; an input error still
-faults, because something that must fail closed cannot be handed "no more
-input" when the truth is "cannot read". See
-[NIL-0030](../design/NIL-0030-end-of-input.md). On POSIX, CR is preserved. Native text
-uses a NUL-terminated ABI and rejects embedded NUL input; the interpreter can
-retain that byte. Input publishes pending console output before reading, and
-`flush` publishes standard output explicitly. Native input text is managed by
-the runtime and included in Aperture's text allocation measurements.
+Console input and output preserve zero bytes and the bytes that follow
+them in the interpreter, hosted native executables and LLVM JIT. Line input
+removes the trailing LF and preserves CR on POSIX. Empty lines and final
+lines without LF are valid. At end of input, `nil.std.io.read_line` faults
+and `read_line_option` returns `None`. Both fault on input errors. See
+[NIL-0030](../design/NIL-0030-end-of-input.md). Reading publishes pending
+console output. Use `flush` to publish standard output explicitly. Aperture
+counts native input text in the runtime's text allocation measurements.
 
 On POSIX, [terminal I/O](terminal.md) supports window measurements,
-raw input and bounded reads in the VM and hosted LLVM builds. Windows
-detection returns zero and raw operations return a checked error.
+raw input and bounded reads in the VM and hosted LLVM builds. A single
+NUL has length 1 and a timeout returns empty text. On Windows, detection
+returns zero and raw operations return a checked error. See
+[NIL-0038](../design/NIL-0038-the-terminal-below-the-console.md).
 
 Above the sockets, [`nil.std.net.http_client`](http-client.md) is the HTTP/1.1
 provider `nil.std.net.http` said it was waiting for: a request and its answer,
@@ -243,9 +240,11 @@ byte streams, and scalar environment get/set/unset, working-directory and host
 identity operations. These use exact compiler-checked intrinsic signatures and
 context-owned stream tokens; they do not expose host file descriptors. Ordinary
 file operations retain their follow-link/overwrite semantics and are **not**
-substitutes for the stricter secure byte APIs. Native text is NUL-free:
-`read_text` rejects NUL-bearing content and directs callers to `read_bytes`.
-Native paths require valid UTF-8. `environment.list` remains outside this focused
+substitutes for the stricter secure byte APIs. `read_text`, `write_text` and
+`append_text` preserve file content including embedded and trailing NUL.
+Native paths must be valid UTF-8 and NUL-free. Environment names and
+values must also be NUL-free.
+`environment.list` remains outside this focused
 native qualification; record-array storage and scalar environment operations
 alone do not establish enumeration-provider support. New source-tree verification
 is recorded in the Windows-port notebook; an older installed SDK does not acquire
@@ -286,8 +285,8 @@ mechanisms. The `checked-hex-runtime` and `checked-binary-runtime` source
 fixtures pass textual/binary NIL, both bundle routes, LLVM JIT, and AOT using
 the build-tree tools, and from installed `nilstd`/`nillib` with both standalone
 assembler/linker pipelines. This is not a claim that general
-`Option<userstruct>` native lowering works. Native text remains
-byte-indexed and NUL-free. The
+`Option<userstruct>` native lowering works. Hosted text is byte-indexed and
+preserves zero bytes. The
 [checked binary and hexadecimal API reference](binary.md) defines the exact
 contracts and remaining limits.
 
@@ -308,16 +307,17 @@ experimental. Agent messaging remains outside the active system library.
 
 [Process capture](process.md) is available through `nil.std.system.process`
 on the hosted VM and LLVM routes. Ny and Matrix can use `run` with a
-deadline or `run_wait` without one. Use `run_foreground` on either route
-when the child needs the caller’s terminal or redirected streams.
+deadline or `run_wait` without one. Captured output preserves NUL in both
+streams. Use `run_foreground` when the child needs the caller’s terminal
+or redirected streams. All three calls pass arguments directly to the
+program and reject NUL in the program name or arguments.
 
 TCP stream sockets are active as of `nil.std.net.socket`, and secure random
 values as of `nil.std.security.random`; their contracts are checked by
-dedicated fixtures. Sockets are interpreter-backed. Of the secure-random
-surface only `random_hex` has a native provider, because an application that
-draws an identifier per recovery has to be buildable natively; `random_bytes`
-returns arbitrary bytes, which can include NUL, and native text is a
-NUL-terminated ABI, so it stays interpreter-only. See the
+dedicated fixtures. Sockets are interpreter-backed. `random_hex` and
+`random_bytes` work in the interpreter and on hosted LLVM routes. The
+latter returns the requested raw bytes, including any zero bytes.
+`random_below` remains interpreter-only. See the
 [socket reference](sockets.md) and the secure-random section of the
 [random reference](random.md). `http.send` and the higher-level transports —
 HTTP client and server, WebSocket, IMAP, SMTP — remain quarantined, now for
@@ -393,8 +393,8 @@ native objects with the runtime from the same SDK. See the
 [Ny](../../tests/language/unsigned-arrays.ny) and
 [Matrix](../../tests/language/unsigned-arrays-matrix.matrix) examples.
 
-The checked range tests cover `i32`, `i64`, `u8`, `bool`, `f64`, and NUL-free
-`text`. The [tuple-array contract](../../tests/tools/tuple_array_contract.py)
+The checked range tests cover `i32`, `i64`, `u8`, `bool`, `f64`, and `text`.
+The [tuple-array contract](../../tests/tools/tuple_array_contract.py)
 adds generic construction, indexed/intrinsic access and overlapping checked
 copies with exact tuple schemas. Copies preserve tuple values and contained
 reference identities. Native arrays also support exact declared non-class records,
@@ -519,7 +519,7 @@ boundaries and run-width growth use the remaining length to avoid signed
 index overflow. The output is a fresh permutation; empty input yields an
 empty array. Numeric comparisons take constant time; text comparisons also
 depend on the compared byte lengths. Native support in this slice covers
-integer, floating, and NUL-free text keys, without arbitrary comparator callbacks.
+integer, floating, and text keys, without arbitrary comparator callbacks.
 
 Apply the resulting indices to parallel attributes with `try_gather`:
 
@@ -596,8 +596,8 @@ value. At the first differing byte, the smaller byte sorts first; a proper
 prefix sorts before the longer string. Empty text therefore sorts first in
 ascending order. Case, accents, and Unicode normalization are not folded:
 `"A" < "a"`, and distinct UTF-8 byte sequences remain distinct keys. There is
-no locale-dependent collation. The native backend uses this same ordering for
-its existing NUL-free text domain; embedded NUL remains unsupported natively.
+no locale-dependent collation. Both the interpreter and native executables
+compare bytes after a NUL, so `"A\0B" < "A\0C"` and `"A" < "A\0"`.
 
 `sort_text` and `sort_text_desc` now use the Matrix stable merge implementation
 and return the original array after updating its contents. All aliases observe

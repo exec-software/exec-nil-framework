@@ -158,12 +158,15 @@ fn main() -> i32
     let input = read_text("nul-input.txt").unwrap()
     let dot = compile_pattern(".").unwrap()
     let absent = compile_pattern("z").unwrap()
-    println(input.len() == 3)
-    println(find_all_matches(dot, input).is_error())
-    println(split_matches(dot, input).is_error())
-    println(replace_matches(dot, input, "").is_error())
-    println(replace_matches(absent, "ab", input).is_error())
-    println(replace_matches(dot, "a", input).is_error())
+    let input_error = "pattern matching failed: input must be NUL-free and within the supported limits"
+    let replacement_error = "pattern replacement must be NUL-free and at most 1048576 bytes"
+    println(input.len() == 3 and byte_at(input, 1) == 0 and byte_at(input, 2) == 98)
+    println(compile_pattern(input).is_error())
+    println(find_all_matches(dot, input).unwrap_error() == input_error)
+    println(split_matches(dot, input).unwrap_error() == input_error)
+    println(replace_matches(dot, input, "").unwrap_error() == input_error)
+    println(replace_matches(absent, "ab", input).unwrap_error() == replacement_error)
+    println(replace_matches(dot, "a", input).unwrap_error() == replacement_error)
     return 0
 end fn
 '''
@@ -238,9 +241,10 @@ def main() -> int:
                      *(['--unmanaged'] if mode == 'unsafe' else []),
                      '-o', root / (mode + '.jit'), source], expected=expected)
 
-        # VM file ingress preserves embedded NUL, unlike native text ingress.
-        # Exercise real runtime text, not an already rejected source literal.
+        # File ingress must preserve embedded NUL. The pattern API still rejects
+        # it in the pattern, the input and any replacement, even if unused.
         (root / 'nul-input.txt').write_bytes(b'a\0b')
+        nul_expected = b'1\n' * 7
         nul_source = root / 'nul-operations.ny'
         nul_source.write_text(NUL_SOURCE, newline='\n')
         for encoding, flags in (('text', []), ('binary', ['--emit-binary-nil'])):
@@ -248,7 +252,14 @@ def main() -> int:
             run([*base, *flags, '-o', artifact, nul_source])
             for mode in ('safe', 'unsafe'):
                 run([tools['interpreter'], '--no-ai', '--memory-mode=' + mode, artifact],
-                    expected=b'1\n' * 6)
+                    expected=nul_expected)
+                if args.llvm == 'ON':
+                    run(native(artifact, 'nul-' + encoding + '-' + mode, mode), expected=nul_expected)
+        if args.llvm == 'ON':
+            for mode in ('safe', 'unsafe'):
+                run([*base, '--native', '--jit',
+                     *(['--unmanaged'] if mode == 'unsafe' else []),
+                     '-o', root / ('nul-' + mode + '.jit'), nul_source], expected=nul_expected)
     assertions = SOURCE.count('    check(')
     print(f'pattern operations contract: {checks} executions/checks across {routes} routes passed '
           f'({assertions} bounds/semantics/lifetime assertions per main route)')

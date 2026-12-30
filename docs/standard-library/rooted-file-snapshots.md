@@ -43,10 +43,9 @@ immutable or prevent privileged mount changes, hard links already placed in
 the root, or every concurrent write. The returned digest describes the bytes
 actually returned; it is not a separate path lookup or a metadata hash.
 
-The snapshot record uses the same byte-array representation for interpreter,
-LLVM JIT, and native executable routes. For a text snapshot, use
-[`nil.std.text.try_from_bytes`](text-spans.md#byte-values) on
-`snapshot.content`. It returns an error on any zero byte across all routes.
-The original `from_bytes` preserves embedded NUL on the interpreter and faults
-on native routes. Keep binary snapshots in the byte array for inspection,
-digest checks and writes.
+The interpreter, LLVM JIT and hosted native executables all return the
+same byte-array representation. Use `snapshot.content` directly for digest
+checks and writes. [`nil.std.text.from_bytes`](text-spans.md#byte-values)
+copies the complete payload into text, including any zero bytes.
+Use `try_from_bytes` for fields that must be NUL-free. It returns
+`Result.Error` for a zero byte on all routes.

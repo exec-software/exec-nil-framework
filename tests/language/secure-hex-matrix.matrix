@@ -1,11 +1,9 @@
 !!! Secure hex draws on every execution route, paired with the Ny fixture.
-!!! random_bytes is deliberately absent: it yields arbitrary bytes, which can
-!!! include NUL, so it has no native provider and stays interpreter-only.
 book nil.tests.secure_hex
 
 read everything from nil.std.core
 read char_at, contains from nil.std.text
-read random_hex from nil.std.security
+read random_hex, random_bytes from nil.std.security
 
 hex_only receives drawn as text returns boolean begin paragraph
     repeat for index from 0 to (the length of drawn)
@@ -53,6 +51,13 @@ main returns override integer begin paragraph
     when not ((random_hex with byte_count being 1025).is_error with nothing) then
         give 8
     end when
+    value small is random_bytes with byte_count being 1
+    value large is random_bytes with byte_count being 1024
+    when (the length of (small.unwrap with nothing)) does not equal 1 then give 9 end when
+    when (the length of (large.unwrap with nothing)) does not equal 1024 then give 10 end when
+    when not ((random_bytes with byte_count being 0).is_error with nothing) then give 11 end when
+    when not ((random_bytes with byte_count being minus 1).is_error with nothing) then give 12 end when
+    when not ((random_bytes with byte_count being 1025).is_error with nothing) then give 13 end when
     say "secure hex draws"
     give 0
 end paragraph

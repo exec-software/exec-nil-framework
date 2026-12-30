@@ -100,15 +100,11 @@ def main() -> int:
                 result = run(jit, status=1)
                 assert b'console.read_line: input is unavailable or reached EOF' in result.stderr, result
 
-                # The VM can hold embedded NUL. Native text currently cannot;
-                # its read must fail rather than return the innocent prefix.
-                binary = b'before\0private-after\n'
-                for command in (vm, binary_vm):
-                    result = run(command, data=binary)
-                    assert result.stdout == b'input> ' + binary and not result.stderr, result
-                result = run(native, data=binary, status=1)
-                assert result.stdout == b'input> ' and b'embedded NUL' in result.stderr, result
-                assert b'private-after' not in result.stderr, result
+                # All routes must retain the suffix through both input and output.
+                for binary in (b'before\0after\n', b'\0\0tail\0\n'):
+                    for command in (vm, binary_vm, native, jit):
+                        result = run(command, data=binary)
+                        assert result.stdout == b'input> ' + binary and not result.stderr, result
 
                 # Verify the explicit flush while the child is still blocked
                 # on stdin. Reading only after process exit would miss it.

@@ -25,6 +25,7 @@ def client(language):
 import nil.std.core
 import nil.std.system
 import nil.std.text
+import nil.std.io
 
 fn main() -> i32
     let mode = arg(0)
@@ -32,8 +33,12 @@ fn main() -> i32
         let zero = Convert.i32_to_char(0)
         println(zero)
         println(Convert.char_to_i32(zero))
+        writeln("A\\0B")
+        println($"[{zero}]")
         return 0
     end if
+    if mode == "suffix" then println(Convert.char_to_i32("A" + from_byte(0))) end if
+    if mode == "prefix" then println(Convert.char_to_i32(from_byte(0) + "A")) end if
     if mode == "partial" then println(Convert.char_to_i32(from_byte(195))) end if
 """
         for n in INVALID_CODES:
@@ -56,7 +61,15 @@ main returns override integer begin paragraph
         value zero-code is nil.std.core::Convert.i32_to_char with code being 0
         say zero-code
         say nil.std.core::Convert.char_to_i32 with c being zero-code
+        say "A" plus zero-code plus "B"
+        say formatted "[{zero-code}]"
         give 0
+    end when
+    when mode equals "suffix" then
+        say nil.std.core::Convert.char_to_i32 with c being ("A" plus (from_byte with 0))
+    end when
+    when mode equals "prefix" then
+        say nil.std.core::Convert.char_to_i32 with c being ((from_byte with 0) plus "A")
     end when
     when mode equals "partial" then
         say nil.std.core::Convert.char_to_i32 with c being (from_byte with 195)
@@ -103,15 +116,12 @@ def main():
                 raise AssertionError((result.args, result.returncode, result.stdout[:512],
                                       result.stderr[:1500], output, error))
 
-        def exercise(command, *, hosted_native=False):
+        def exercise(command):
             check([*command, "valid"], expected)
-            if hosted_native:
-                check([*command, "zero"], error="convert.i32_to_char: native text cannot contain NUL")
-            else:
-                check([*command, "zero"], b"\0\n0\n")
+            check([*command, "zero"], b"\0\n0\nA\0B\n[\0]\n")
             for n in INVALID_CODES:
                 check([*command, f"code{n}"], error=ENCODE_ERROR)
-            for name in (*INVALID_TEXT, "partial"):
+            for name in (*INVALID_TEXT, "partial", "prefix", "suffix"):
                 check([*command, name], error=DECODE_ERROR)
 
         for language in ("ny", "matrix"):
@@ -128,16 +138,15 @@ def main():
                     linked = root / (prefix + exe)
                     check([assembler, "-o", obj, module], output=None)
                     check([args.linker.resolve(), "--runtime", args.runtime.resolve(), "-o", linked, obj], output=None)
-                    exercise([linked], hosted_native=True)
+                    exercise([linked])
             bundle = root / (language + "-bundle" + exe)
             check([*base, "--interpreter", vm, "-o", bundle, source])
             exercise([bundle, "--no-ai", "--strict-bounds", "--"])
             if native:
                 binary = root / (language + "-native" + exe)
                 check([*base, "--native", "-o", binary, source])
-                exercise([binary], hosted_native=True)
-                exercise([*base, "--native", "--jit", "-o", root / "jit", source, "--"],
-                         hosted_native=True)
+                exercise([binary])
+                exercise([*base, "--native", "--jit", "-o", root / "jit", source, "--"])
             print(language, "Unicode scalar conversions passed on strict text/binary VM and bundle" +
                   (", native, linked text/binary and JIT" if native else ""))
 

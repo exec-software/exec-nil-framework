@@ -9,7 +9,8 @@ import xml.etree.ElementTree as ET
 
 
 EXPECTED = {"ny.cast-contract", "nil.unicode-scalar-contract", "nil.library-assertion-paths",
-            "nilbuild.release-source-paths", "nil.hosted-io-abi"}
+            "nilbuild.release-source-paths", "nil.hosted-io-abi",
+            "ny.routes.counted-native-text", "ny.routes.counted-native-text-matrix"}
 
 
 def main():

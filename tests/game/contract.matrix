@@ -4,6 +4,7 @@ book tests.game-contract
 
 read nil.std.core.result
 read nil.std.game
+read everything from nil.std.text
 
 needed of type T receives outcome as Result of T, text returns T begin paragraph
     consider outcome
@@ -22,6 +23,9 @@ end paragraph
 main returns override integer begin paragraph
     say games-available with nothing
     value game is needed of GameWindow with outcome being (open-game with "Contract", 320, 180)
+    !!! Measure the suffix as well as the prefix on both execution routes.
+    value counted-label is "A" plus (from-byte with 0) plus "WW"
+    when (text-width with game, counted-label, 20.0) is at most (text-width with game, "A", 20.0) then give 1 end when
     value picture is needed of GamePicture with outcome being (load-picture with game, "picture.png")
     value part is needed of GamePicture with outcome being (picture-part with picture, 1, 0, 2, 3)
     say formatted "{picture-width with picture} {picture-height with picture} {picture-width with part} {picture-height with part}"
@@ -40,7 +44,7 @@ main returns override integer begin paragraph
         evaluate draw-line with game, 0.0, 170.0, 320.0, 170.0, 4.0, 0xFFFFFFFF
         evaluate draw-picture with game, picture, 250.0, 60.0
         evaluate draw-picture-as with game, part, 250.0, 120.0, 32.0, 48.0, 0.5, 0xFF8080FF
-        evaluate draw-text with game, "left", 10.0, 120.0, 20.0, 0xFFFFFFFF
+        evaluate draw-text with game, counted-label, 10.0, 120.0, 20.0, 0xFFFFFFFF
         evaluate draw-text-centered with game, "middle", 160.0, 120.0, 20.0, 0xFFFFFFFF
         evaluate draw-text-right with game, "right", 310.0, 120.0, 20.0, 0xFFFFFFFF
         when is-key-down with game, "space" then say "unexpected key" end when

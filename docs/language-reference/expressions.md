@@ -54,7 +54,9 @@ string"
 ```
 
 Ny text literals decode `\"`, `\\`, `\n`, `\r`, `\t`, `\v` (vertical tab),
-`\f` (form feed), and `\0`. Native text does not support embedded NUL.
+`\f` (form feed), and `\0`. The last escape inserts one zero byte.
+On the interpreter and hosted LLVM routes, `"A\0B"` has length 3 and
+sorts before `"A\0C"`. See [byte values](../standard-library/text-spans.md#byte-values).
 Other escape spellings are unsupported; current diagnostic limitations are
 tracked in [F20](../../matrix/docs/next-version-findings.md#f20--ny-silently-consumes-unsupported-escapes-corrupting-whitespace-helpers).
 Matrix text uses [raw literals and named constants](../../matrix/docs/types-and-text.md#ordinary-text-has-no-escape-syntax)
@@ -202,8 +204,9 @@ from left to right. The result is `text`. A hole must produce `text`, `bool`,
 `i32`, `i64`, `u8` or `f64`; convert other values explicitly with an appropriate
 library function or method. Numeric text is independent of the current locale,
 and the same conversion is used by the interpreter and native compiler.
-Native text retains its existing NUL-free restriction; formatted text does not
-change the text storage ABI or permit embedded NUL constants natively.
+Formatted text preserves embedded zero bytes in both literal segments
+and interpolated values. For example, if `item` is `"A\0B"`, then
+`$"[{item}]"` contains five bytes.
 
 Ny's multiline form opens with `$"""` at the end of its source line, apart
 from spaces or tabs; content starts on the following line. It closes with the

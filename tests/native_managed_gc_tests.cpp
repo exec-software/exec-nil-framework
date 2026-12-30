@@ -119,6 +119,30 @@ void alias_nested_and_cyclic_graphs() {
   require_empty("unreachable cycle or its leaves were retained");
 }
 
+void counted_text_lifetime() {
+  static const char literal[] = "x\0tail";
+  {
+    context_scope context;
+    std::uint64_t root = 0;
+    root_frame frame{&root};
+    const auto *source = nyrt_text_literal(literal, sizeof(literal) - 1);
+    const auto *owned = nyrt_text_concat(source, "!");
+    root = address_bits(owned);
+    nyrt_collect();
+    require(nyrt_str_length(owned) == 7 && !std::memcmp(owned, "x\0tail!", 7),
+            "live counted text lost its length in collection");
+    root = 0;
+    nyrt_collect();
+    require_empty("counted text metadata retained a dead allocation");
+    require(nyrt_str_length(source) == 6, "collection removed a live literal");
+    auto *temporary = nyrt_convert_i32_to_char(0);
+    require(nyrt_free(const_cast<char *>(temporary)) == 1, "counted text could not be freed");
+    require_empty("explicit text release retained managed storage");
+  }
+  context_scope next;
+  require(nyrt_str_length(literal) == 1, "literal metadata escaped the invocation");
+}
+
 void text_arrays_trace_managed_elements() {
   context_scope context;
   std::uint64_t root = 0;
@@ -279,6 +303,7 @@ int main() {
   const test_case tests[] = {
       {"legacy invocation ownership", legacy_callers_retain_invocation_lifetime},
       {"aliases, nesting, and cycles", alias_nested_and_cyclic_graphs},
+      {"counted text lifetime", counted_text_lifetime},
       {"managed text array elements", text_arrays_trace_managed_elements},
       {"interior roots", interior_roots_preserve_the_owning_block},
       {"nested and empty frames", nested_frames_and_empty_instrumented_frames},

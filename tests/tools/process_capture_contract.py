@@ -73,7 +73,7 @@ def run(command, cwd, timeout=90):
     return result.stdout
 
 
-def exercise(command, cwd, *, vm=False, smoke=False):
+def exercise(command, cwd, *, smoke=False):
     helper = [sys.executable, "-I", "-S", "-B", Path(__file__).resolve(), "--child"]
 
     def check(mode, case, expected, *args):
@@ -88,10 +88,7 @@ def exercise(command, cwd, *, vm=False, smoke=False):
         return
     check("negative", "argv", "process.run: timeout must be nonnegative\n")
     for case, expected in (("nul-out", "0\na\0b\n\n"), ("nul-err", "0\n\na\0b\n")):
-        result = run([*command, "run", *helper, case], cwd, 30)
-        valid = result == expected if vm else result.startswith("process.run: native text cannot represent NUL")
-        if not valid:
-            raise AssertionError((command, case, result[:200]))
+        check("run", case, expected)
     late = "L" * 262144
     check("run", "1", "0\nearly\n" + late + "\n")
     check("run", "2", "0\n" + late + "\nearly\n")
@@ -133,10 +130,10 @@ def main():
             nil = root / (lang + ".nil")
             flags = ["--emit-binary-nil"] if lang == "matrix" else []
             run([*base, "--no-bundle", *flags, "-o", nil, source], root)
-            exercise([args.interpreter, "--strict-bounds", "--no-ai", nil, "--"], root, vm=True)
+            exercise([args.interpreter, "--strict-bounds", "--no-ai", nil, "--"], root)
             bundle = root / (lang + "-bundle")
             run([*base, "-o", bundle, source], root)
-            exercise([linked_executable_path(bundle)], root, vm=True, smoke=True)
+            exercise([linked_executable_path(bundle)], root, smoke=True)
             if args.llvm == "ON":
                 native = root / (lang + "-native")
                 run([*base, "--native", "-o", native, source], root)

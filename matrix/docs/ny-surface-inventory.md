@@ -93,7 +93,7 @@ semantic weight.
 | `f32` | `override single` | binary32 storage, casts and arithmetic on interpreter/native routes |
 | `f64` | `floating` / `override double` | executed |
 | `bool` | `boolean` | executed, not an arithmetic operand |
-| `text` / `String` | `text` | executed, byte-indexed and NUL-free on native |
+| `text` / `String` | `text` | executed, byte-indexed with embedded NUL on VM and hosted LLVM |
 | `void` | `nothing` | executed |
 | `u16`, `u32`, `u64` | `override unsigned short`, `override unsigned integer`, `override unsigned long` | scalar operations on VM and LLVM |
 | `i8`, `i16` | no spelling | **rejected** — no consistent cross-route scalar implementation |
@@ -126,7 +126,7 @@ about whether a value changed representation.
 
 | Ny | Matrix | Route state |
 | --- | --- | --- |
-| `array<i32>` | `array of override integer` | executed for supported scalars, NUL-free text and the aggregate element types below |
+| `array<i32>` | `array of override integer` | executed for supported scalars, text and the aggregate element types below |
 | `[1, 2, 3]` | `[1, 2, 3]` | executed |
 | `values[0]` | `values at 0` | executed |
 | `values[1] = 7` | `set values at 1 to 7` | executed |

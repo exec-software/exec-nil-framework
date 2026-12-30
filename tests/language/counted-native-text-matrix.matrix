@@ -1,0 +1,38 @@
+book validation.counted-native-text
+read everything from nil.std.core
+read everything from nil.std.text
+
+packet begin record
+    field payload as text
+end record
+
+main returns override integer begin paragraph
+    value zero is nil.std.core::Convert.i32_to_char with code being 0
+    evaluate assert-true with (zero equals (from-byte with 0) and zero does not equal ""), "scalar zero is one byte"
+    evaluate assert-true with (nil.std.core::Convert.char_to_i32 with c being zero) equals 0, "decode scalar zero"
+
+    variable octets as array of override byte is [0 becomes override byte, 65 becomes override byte, 0 becomes override byte, 255 becomes override byte, 0 becomes override byte]
+    value copied is from-bytes with octets
+    set octets at 1 to 90 becomes override byte
+    evaluate assert-true with ((the length of copied) equals 5 and (byte-at with copied, 1) equals 65), "independent text copy"
+    value restored is to-bytes with copied
+    evaluate assert-true with ((the length of restored) equals 5 and (restored at 3) equals (255 becomes override byte)), "full byte span"
+    evaluate assert-true with (from-bytes with restored) equals copied, "byte round trip"
+    evaluate assert-true with (substring with copied, 0, 3) equals (zero plus "A" plus zero), "slice across zeros"
+    evaluate assert-true with (substring with copied, 4, 1) equals zero, "trailing zero"
+    say "zero and byte spans passed"
+
+    value prefix is "A" plus zero
+    value earlier is prefix plus "B"
+    value later is prefix plus "C"
+    evaluate assert-true with (earlier equals ("A" plus (from-byte with 0) plus "B") and earlier does not equal later), "suffix equality"
+    evaluate assert-true with ("A" is less than prefix and prefix is less than earlier and earlier is less than later), "prefix and suffix order"
+    evaluate assert-true with (later is greater than earlier and (prefix plus (from-byte with 255)) is greater than later), "unsigned byte order"
+    value items as array of text is [earlier, copied]
+    value saved is build packet with payload being (items at 0)
+    value rendered is formatted "[{saved.payload}]"
+    evaluate assert-true with (rendered equals ("[A" plus zero plus "B]") and (the length of rendered) equals 5), "interpolated record"
+    evaluate assert-true with ((byte-at with (items at 1), 4) equals 0 and (byte-at with (items at 1), 5) equals minus 1), "last byte vs end"
+    say "comparison and stored text passed"
+    give 0
+end paragraph

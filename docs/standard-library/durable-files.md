@@ -120,12 +120,11 @@ owner, root, arbitrary same-process memory access, or nonparticipating writers.
 
 ## Evidence and platform limits
 
-The existing `nil.std.text.byte_at` and `from_byte` helpers also have native
-providers for byte-oriented checkpoint serialization. Byte lookup returns `-1`
-outside the string; out-of-range byte construction returns empty text. Native
-`from_byte(0)` faults explicitly because native text is NUL-free. Use byte arrays
-for arbitrary binary content. Joining nonzero byte fragments preserves their
-bytes, including UTF-8 sequences.
+For checkpoint serialization, `nil.std.text.byte_at` returns `-1` outside
+the string. `from_byte` returns empty text for codes outside `0..255`.
+`from_byte(0)` produces one zero byte. Joining byte fragments preserves
+every byte on both interpreted and native routes. Filenames must still
+be NUL-free.
 
 The source-runtime contracts cover Ny and Matrix through textual and binary VM,
 AOT, and JIT, with exact host byte/mode oracles, checked ABI failures, runtime

@@ -110,26 +110,16 @@ reveal the stream.
 | `random_bytes(byte_count: i64) -> Result<text, text>` | Random bytes as they are, carried as text. |
 | `random_below(bound: i64) -> Result<i64, text>` | A uniform whole number in `[0, bound)`. |
 
-`random_hex` has a native provider and reaches the interpreter, AOT and JIT
-routes, drawing from the same kernel source and hex encoding on each, so a
-draw does not depend on which route asked for it. An application that needs a
-fresh identifier per session or per recovery can therefore be built natively.
+`random_hex` and `random_bytes` draw from the operating system in the
+interpreter, hosted native executables and LLVM JIT. Use `random_hex`
+when the result needs a printable representation. Sixteen random bytes
+produce thirty-two hexadecimal characters.
 
-`random_bytes` and `random_below` remain interpreter-only. `random_bytes`
-returns arbitrary bytes, which can include NUL, and native text is a
-NUL-terminated ABI, so that form cannot cross it; use `random_hex` and decode
-if raw bytes are wanted on a native route.
+`random_bytes` returns exactly the requested number of bytes on success.
+They can include zero bytes and invalid UTF-8. Use
+[`byte_at` or `to_bytes`](text-spans.md#byte-values) to inspect them.
 
-`random_hex` is the one to reach for. A credential wants to be text anyway, and
-hex survives a cookie, a URL, a header and a log line with no further escaping;
-it is also the form Matrix can use, because a Matrix page cannot index an Ny
-byte array. Sixteen bytes — thirty-two characters — is a reasonable session
-identifier.
-
-`random_bytes` returns arbitrary bytes carried in a text value. It is not valid
-UTF-8 in general, so read it with `nil.std.text`'s `byte_at`, never with
-`substring` or a character count.
-
+`random_below` remains interpreter-only.
 `random_below` uses rejection sampling rather than a remainder. Taking a draw
 modulo the bound skews towards the low values whenever the bound does not
 divide the range evenly — a bias small enough never to be noticed and large

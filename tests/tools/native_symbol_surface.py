@@ -35,23 +35,11 @@ runtime_abi = {
     'nyrt_profile_site',
 }
 
-# Emitted only for the string-concatenation helper. Their presence in a
-# program that concatenates proves the helper is still generated; their
-# absence elsewhere proves it is generated on demand.
-concat_imports = {'strlen', 'memcpy', 'calloc'}
-
-# What the same helper calls on a target with no libc. The host owns the
-# memory and installs it; the runtime bumps through it. These are the only
-# names allocation is allowed to add, and no libc name may appear beside them.
+# Hosted concatenation must retain the resulting byte length, including
+# interior zeros. Freestanding objects keep the existing region hooks.
+concat_imports = {'nyrt_text_concat'}
 freestanding_concat_imports = {'nyrt_str_length', 'nyrt_mem_copy', 'nyrt_alloc'}
-
-# Comparing text orders bytes, which libc spells strcmp. A freestanding object
-# has no strcmp, so until the comparison was routed through the runtime it
-# emitted a call its own import surface forbids -- a program that compared text
-# simply could not be linked freestanding. These prove which name each target
-# reaches for.
-compare_import = 'strcmp'
-freestanding_compare_import = 'nyrt_str_compare'
+compare_import = 'nyrt_str_compare'
 
 
 def object_profile(path: Path) -> tuple[str, str]:
@@ -279,12 +267,8 @@ def main() -> int:
             f'unexpected: {sorted(concat - runtime_abi - concat_imports)}')
         checks += 1
 
-        # The same program with no libc to call. Allocation is the one place
-        # generated code needs memory, and on a freestanding target it asks
-        # the runtime rather than the C library: the helper's three
-        # dependencies become runtime hooks, and no libc name may survive --
-        # a freestanding consumer satisfying calloc at all is the reverse-
-        # engineered-shim problem this exists to remove.
+        # A freestanding object keeps the original region hooks. No hosted
+        # text or C library imports may appear alongside them.
         free_concat, _ = emit_case('free_concat', concatenating, freestanding=True)
         assert freestanding_concat_imports <= free_concat, (
             'a freestanding concatenating program must reach memory through the '
@@ -292,7 +276,7 @@ def main() -> int:
             f'{sorted(freestanding_concat_imports - free_concat)}')
         checks += 1
         assert not (free_concat & concat_imports), (
-            'a freestanding object must import no libc symbol at all; '
+            'a freestanding object must not import hosted text helpers; '
             f'present: {sorted(free_concat & concat_imports)}')
         checks += 1
         assert free_concat <= runtime_abi | freestanding_concat_imports, (
@@ -301,12 +285,8 @@ def main() -> int:
             f'{sorted(free_concat - runtime_abi - freestanding_concat_imports)}')
         checks += 1
 
-        # Comparing text. The hosted object orders bytes through libc; the
-        # freestanding one through the runtime, and no libc name may survive
-        # it. This is the same division as the concatenation helper above, and
-        # it is checked here because the comparison is emitted at more than
-        # one site and a missed site would be a libc import nobody notices
-        # until a vessel refuses to link.
+        # Both runtimes order text through the same hook. A host libc
+        # comparison would stop at the first embedded zero.
         comparing = ('fn main() -> i64 {\n    let a: text = "left";\n'
                      '    let b: text = "right";\n'
                      '    if a == b then\n        return 1;\n    end if\n'
@@ -314,7 +294,7 @@ def main() -> int:
         compare, _ = emit_case('compare', comparing)
         assert compare_import in compare, (
             'a hosted program that compares text must order bytes through '
-            f'libc; imports: {sorted(compare)}')
+            f'the runtime; imports: {sorted(compare)}')
         checks += 1
         assert compare <= runtime_abi | {compare_import}, (
             'comparison must not widen the hosted import surface further; '
@@ -322,19 +302,19 @@ def main() -> int:
         checks += 1
 
         free_compare, _ = emit_case('free_compare', comparing, freestanding=True)
-        assert freestanding_compare_import in free_compare, (
+        assert compare_import in free_compare, (
             'a freestanding program that compares text must order bytes '
             'through the runtime; imports: '
             f'{sorted(free_compare)}')
         checks += 1
-        assert compare_import not in free_compare, (
+        assert 'strcmp' not in free_compare, (
             'a freestanding object must import no libc symbol at all, and '
             f'strcmp is one; imports: {sorted(free_compare)}')
         checks += 1
-        assert free_compare <= runtime_abi | {freestanding_compare_import}, (
+        assert free_compare <= runtime_abi | {compare_import}, (
             'freestanding comparison must not widen the import surface '
             'further; unexpected: '
-            f'{sorted(free_compare - runtime_abi - {freestanding_compare_import})}')
+            f'{sorted(free_compare - runtime_abi - {compare_import})}')
         checks += 1
 
         # A hosted object is entered through the C runtime's main; a
@@ -387,8 +367,64 @@ def main() -> int:
             f'further; unexpected: {sorted(called - runtime_abi - {host_symbol})}')
         checks += 1
         assert not (called & concat_imports), (
-            'reaching a host symbol must not import a libc name; '
+            'a freestanding host call must not import hosted text helpers; '
             f'present: {sorted(called & concat_imports)}')
+        checks += 1
+
+        # A hosted text argument must be validated before crossing the
+        # consumer's C boundary, including when it originates in a literal.
+        hosted_call, _ = emit_case('host_counted',
+            declaration + 'fn main() -> i64 {\n'
+            '    let message: text = "A\\0B";\n'
+            f'    return {host_symbol}(message);\n'
+            '}\n')
+        expected = {host_symbol, 'nyrt_text_literal', 'nyrt_text_c_str'}
+        assert expected <= hosted_call <= runtime_abi | expected, sorted(hosted_call)
+        checks += 1
+
+        counted, _ = emit_case('counted',
+            'fn main() -> i64 {\n'
+            '    let message: text = "A\\0B";\n'
+            '    println(message);\n'
+            '    return message.len();\n'
+            '}\n')
+        expected = {'nyrt_text_literal', 'nyrt_write_stdout', 'nyrt_str_length'}
+        assert expected <= counted <= runtime_abi | expected, sorted(counted)
+        checks += 1
+
+        # Exercise a real host call, too. strlen is bound by the JIT and
+        # supplied by the system C library on every hosted profile tested
+        # here (all have a 64-bit size_t). The VM has no link-time host.
+        for name, message, status in (('plain', 'ab', 2), ('nul', r'ab\0tail', 1)):
+            source = root / f'c_str_{name}.ny'
+            source.write_text(
+                '@interop("host")\nfn strlen(message: text) -> i64\nend fn\n'
+                'fn main() -> i64\n'
+                f'    return strlen("{message}")\n'
+                'end fn\n', newline='\n')
+            app = root / ('c_str.exe' if sys.platform == 'win32' else 'c_str')
+            for flags in ([], ['--jit']):
+                command = [args.compiler, '--quiet', '--no-stdlib', '--native',
+                           *flags, '-o', app, source]
+                result = subprocess.run(command, capture_output=True, timeout=60)
+                if not flags:
+                    assert result.returncode == 0, result
+                    result = subprocess.run([app], capture_output=True, timeout=15)
+                assert result.returncode == status and not result.stdout, result
+                if name == 'nul':
+                    assert b'external C string cannot contain NUL' in result.stderr, result
+                else:
+                    assert not result.stderr, result
+                checks += 1
+
+        # The region ABI cannot retain the literal's byte count. Refuse it
+        # before writing a partial freestanding object.
+        refused = root / 'refused.o'
+        result = subprocess.run([args.assembler, '--unmanaged', '--freestanding',
+                                 '-o', refused, root / 'counted.nil'],
+                                stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
+        assert result.returncode == 1 and b'freestanding text ABI' in result.stderr, result
+        assert not refused.exists()
         checks += 1
 
         # Where the object may be linked. The default small model puts every

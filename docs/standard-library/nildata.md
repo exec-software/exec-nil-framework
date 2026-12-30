@@ -118,9 +118,10 @@ nonnegative indexes beyond the end yield `None` for lookup. Negative indexes,
 out-of-range update/removal indexes, wrong kinds and malformed values are errors. There is no mutable native handle
 to close or keep alive.
 
-Encoded U+0000 can round-trip through documents and JSON. Extracting it as
-language text or an enumerated key fails explicitly on both routes, because the
-native text ABI cannot represent embedded NUL. Raw NUL arguments are rejected.
+Encoded U+0000 can round-trip through documents and JSON. NILData requires
+NUL-free text at its API boundary on both VM and native routes. It rejects
+raw NUL arguments and reports an error when extracting a string or
+enumerating a key containing U+0000.
 
 ## Bounds and diagnostics
 

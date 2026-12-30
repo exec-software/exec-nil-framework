@@ -1,5 +1,4 @@
 !!! Literal lexical snapshots plus independent multiset/permutation checks.
-!!! Strings exclude embedded NUL, whose cross-route contract remains open.
 book validation.text-value-ordering
 read everything from ny.lang.core
 read everything from ny.lang.collections

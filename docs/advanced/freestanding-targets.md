@@ -123,10 +123,10 @@ One more, **only if the program compares text**:
 int32_t   nyrt_str_compare(const char *left, const char *right);
 ```
 
-This replaces `strcmp`. Only the sign of the result is defined: generated code
-compares it against zero and reads nothing else into it. The order is
-unsigned-byte lexicographic, which is what a text comparison in Ny means by
-it, and native text is NUL-free so the order matches the interpreter's.
+Only the sign of the result is defined. Both hosted and freestanding code
+use this hook for unsigned-byte lexicographic order. Freestanding text ends
+at the first zero. The assembler rejects literals containing embedded NUL
+for this target. Hosted text compares the complete byte spans.
 
 A null is not a text value. Rather than read through one, the shipped runtime
 orders a null before any non-null and calls two nulls equal, which keeps the
@@ -199,11 +199,10 @@ fn main() -> i64
 end fn
 ```
 
-The `text` representation is the one a Ny string already has natively; a host
-receives the bytes in place and must not assume it may write to them or that
-they outlive the call. A `text` is NUL-terminated and so cannot carry a zero
-byte — a host routine that must receive arbitrary bytes takes a `ptr<u8>` and
-a length.
+A host receives a borrowed, read-only C string for the duration of the call.
+Hosted code checks the full text before passing it to a C string parameter
+and rejects embedded NUL. Freestanding text already excludes that byte.
+To accept arbitrary bytes, take a `ptr<u8>` and an explicit length.
 
 The caller owns a passed buffer and decides its lifetime. A host must not
 retain the address past the call unless the program's own contract says so,
@@ -312,8 +311,8 @@ and the toolchain disagree.
   the ELF symbol table directly and pins the import surface: that a
   non-allocating object imports only the five hooks, that an allocating
   freestanding one adds exactly the three allocation hooks and no libc name,
-  that a comparing one adds exactly `nyrt_str_compare` where a hosted object
-  reaches `strcmp`, that a hosted object is entered through `main` and a
+  that comparisons use `nyrt_str_compare` on both targets, that counted
+  text helpers stay hosted, that a hosted object is entered through `main` and a
   freestanding one through `__ny_entry` with no `main`, and that `noredzone`
   reaches every generated definition when it is requested.
 - `nil.freestanding-runtime`

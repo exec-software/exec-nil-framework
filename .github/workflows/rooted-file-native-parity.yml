@@ -5,6 +5,8 @@ name: Historical rooted file native macOS replay
   # Replay the original fixed-source campaign only when explicitly dispatched.
   # Current-source PR qualification is in macos-application-parity.yml, which
   # includes the rooted-file and WebView contracts in its exact test inventory.
+  # Keep the historical byte-conversion rejection and fixture names below.
+  # The current contract checks all 256 byte values on VM and LLVM routes.
 
 permissions:
   contents: read

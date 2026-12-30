@@ -138,6 +138,9 @@ not assigned architecture identifiers.
 | NIL-0254 | [Verify Unicode scalars across installed and hosted routes](NIL-0254-unicode-scalar-routes.md) | SDK and platform checks |
 | NIL-0255 | [Start game audio on the first playback request](https://github.com/exec-software/exec-nilf-compiler/blob/510bb3cd502d4ecbfb108512d33d89b48a7c0f42/docs/design/NIL-0255-defer-game-audio.md) | Game runtime and Linux provider |
 | NIL-0256 | [Verify silent canvases and game audio independently](NIL-0256-canvas-audio-checks.md) | Game tests and SDK documentation |
+| NIL-0287 | [Preserve embedded zero bytes in hosted text](https://github.com/exec-software/exec-nilf-compiler/blob/3ecf890b0df4a1505e065fb97e6d739270315b10/docs/design/NIL-0287-counted-hosted-text.md) | Hosted runtime, LLVM, VM and host boundaries |
+| NIL-0288 | [Distinguish byte-preserving text from NUL-free fields](https://github.com/exec-software/exec-nilf-std/blob/d3415009eff11f5bcf87de9a1eecadeae3d2b0b5/docs/design/NIL-0288-counted-text-fields.md) | Library conversion contracts |
+| NIL-0289 | [Exercise counted text across the SDK](NIL-0289-hosted-text-parity.md) | SDK, Hivemind and platform checks |
 
 ## Retained Ny feature references
 

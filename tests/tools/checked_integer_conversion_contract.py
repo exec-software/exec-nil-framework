@@ -8,6 +8,38 @@ import subprocess
 import tempfile
 
 
+def counted_sources():
+    yield 'ny', r"""import nil.std.core
+fn main() -> i32
+    match Convert.try_to_i32("12\0x")
+        Result.Ok(_) -> return 1
+        Result.Error(reason) -> println(reason)
+    end match
+    match Convert.try_to_i64("12\0x")
+        Result.Ok(_) -> return 2
+        Result.Error(reason) -> println(reason)
+    end match
+    println($"visible\0hidden {1}")
+    return 0
+end fn
+"""
+    yield 'matrix', """book tests.checked-integer-nul
+read everything from nil.std.core
+main returns override integer begin paragraph
+    consider Convert.try-to-i32 with "12\0x"
+        when Result.Ok holding ignored then give 1
+        when Result.Error holding reason then say reason
+    end consider
+    consider Convert.try-to-i64 with "12\0x"
+        when Result.Ok holding ignored then give 2
+        when Result.Error holding reason then say reason
+    end consider
+    say formatted "visible\0hidden {1}"
+    give 0
+end paragraph
+"""
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--compiler', type=Path, required=True)
@@ -47,30 +79,6 @@ def main():
                             'return 0\nend fn\n', newline='\n')
             sources.append((path, f'convert.try_to_{width} requires the standard Result ABI '
                                   f'(text) -> nil::std::core::Result<{width},text>'))
-        # Native text has no byte-length argument at this ABI. Reachable NUL
-        # constants must be rejected before a C string could truncate them.
-        for language, source in (
-            ('ny', 'import nil.std.core\nfn main() -> i32\n'
-                   'let parsed = Convert.try_to_i64("12\0x")\nreturn 0\nend fn\n'),
-            ('matrix', 'book tests.checked-integer-nul\nread everything from nil.std.core\n'
-                       'main returns override integer begin paragraph\n'
-                       'value parsed is Convert.try-to-i64 with "12\0x"\n'
-                       'give 0\nend paragraph\n'),
-        ):
-            path = root / f'embedded-nul.{language}'
-            # Matrix quoted text is raw, so this is an actual NUL source byte.
-            path.write_text(source, newline='\n')
-            sources.append((path, 'contains an embedded NUL byte'))
-        # Explicit formatted text retains the same native text boundary after
-        # literal decoding and before concatenation; no truncated output runs.
-        for language, source in (
-            ('ny', 'fn main() -> i32\nprintln($"visible\\0hidden {1}")\nreturn 0\nend fn\n'),
-            ('matrix', 'book tests.formatted-nul\nmain returns override integer begin paragraph\n'
-                       'say formatted "visible\0hidden {1}"\ngive 0\nend paragraph\n'),
-        ):
-            path = root / f'formatted-embedded-nul.{language}'
-            path.write_text(source, newline='\n')
-            sources.append((path, 'contains an embedded NUL byte'))
         for path, message in sources:
             for flags in (('--native',), ('--native', '--jit')):
                 output = root / ('protected-output.exe' if os.name == 'nt' else 'protected-output')
@@ -83,7 +91,28 @@ def main():
                     command, result.returncode, result.stdout, result.stderr, message)
                 assert output.read_bytes() == b'previous artifact', command
                 checks += 1
-    print(f'{checks} checked integer ABI and embedded-NUL rejection checks passed')
+        # Both parsers must consume the full span. A C string view would
+        # incorrectly accept the prefix 12. Matrix literals use a raw zero.
+        expected = (b"convert.try_to_i32: value contains a digit outside the requested base\n"
+                    b"convert.try_to_i64: value contains a digit outside the requested base\n"
+                    b"visible\0hidden 1\n")
+        for language, source in counted_sources():
+            path = root / f'counted.{language}'
+            path.write_bytes(source.encode('utf-8'))
+            output = root / ('counted.exe' if os.name == 'nt' else 'counted')
+            for flags in (('--native',), ('--native', '--jit')):
+                command = [compiler, '--quiet', '--no-stdlib', '--sdk-path', stdlib,
+                           *flags, '--output', output, path]
+                result = subprocess.run(command, cwd=root, env=environment,
+                                        capture_output=True, timeout=60)
+                if '--jit' not in flags:
+                    assert result.returncode == 0 and not result.stdout and not result.stderr, result
+                    result = subprocess.run([output], cwd=root, env=environment,
+                                            capture_output=True, timeout=30)
+                stdout = result.stdout.replace(b'\r\n', b'\n') if os.name == 'nt' else result.stdout
+                assert result.returncode == 0 and stdout == expected and not result.stderr, result
+                checks += 1
+    print(f'{checks} checked integer ABI and counted text checks passed')
     return 0
 
 

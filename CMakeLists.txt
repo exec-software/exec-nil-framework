@@ -2634,15 +2634,12 @@ if(BUILD_TESTING)
                 --routes all
             )
         endforeach()
-        # Native text currently rejects embedded NUL at source compilation.
-        # This fixture tests strict decoding of that input on the four routes
-        # that can represent it; it is not a native text compatibility claim.
         add_ny_route_test(
             ny.routes.checked-hex-nul-runtime
             --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/checked-hex-nul-runtime.ny"
             --expected-stdout "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/checked-hex-nul-runtime.stdout"
             --expected-exit 0
-            --routes text-interpreter,binary-interpreter,bundle-text,bundle-binary
+            --routes all
             --compiler-arg=--sdk-path
             --compiler-arg=${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src
         )
@@ -3551,15 +3548,11 @@ if(BUILD_TESTING)
             --routes compile-reject
         )
         add_ny_route_test(
-            ny.routes.native-rejects-embedded-nul-text
-            --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/native-rejects-embedded-nul-text.ny"
-            --expected-stdout "${CMAKE_CURRENT_SOURCE_DIR}/tests/routes/empty.stdout"
+            ny.routes.embedded-nul-output
+            --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/embedded-nul-output.ny"
+            --expected-stdout "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/embedded-nul-output.stdout"
             --expected-exit 0
-            --routes llvm-jit,llvm-aot
-            --xfail "llvm-jit=the native text ABI requires NUL-free values"
-            --xfail "llvm-aot=the native text ABI requires NUL-free values"
-            --xfail-stderr-contains "llvm-jit=contains an embedded NUL byte"
-            --xfail-stderr-contains "llvm-aot=contains an embedded NUL byte"
+            --routes all
         )
         add_ny_route_test(
             ny.routes.native-dead-embedded-nul-text
@@ -3958,6 +3951,7 @@ if(BUILD_TESTING)
                                         split-limits split-limits-matrix
                                         checked-i64-conversion checked-i64-conversion-matrix
                                         unicode-scalar-roundtrip unicode-scalar-roundtrip-matrix
+                                        counted-native-text counted-native-text-matrix
                                         average-f64 average-f64-matrix)
             if(parity_fixture MATCHES "-matrix$")
                 set(parity_frontend matrix)

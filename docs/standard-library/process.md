@@ -4,6 +4,8 @@ Import `nil.std.system.process` in Ny or Matrix. Use `run` for a deadline
 in milliseconds or `run_wait` to wait indefinitely. The hosted VM and LLVM
 routes pass the program and each argument directly to the operating system.
 Spaces, quotes and wildcard characters in an argument stay literal.
+Captured and foreground calls reject a NUL in the program name or any
+argument before starting the child.
 
 ## Ny
 
@@ -64,7 +66,7 @@ explicit program path when your application selects a specific tool.
 | Program cannot start, timeout expires or timeout is negative | `Error(text)` |
 | Timeout is zero or omitted via `run_wait(program, args)` | Wait indefinitely for output and exit |
 | Either stream exceeds 16 MiB | Keep its first 16 MiB and continue draining the rest |
-| Retained output contains NUL | The VM preserves the bytes. Native capture returns `Error(text)` |
+| Retained output contains NUL | Both `stdout` and `stderr` preserve zero bytes and the bytes that follow them on all hosted routes |
 
 The record has no truncation flag. If completeness matters, arrange for
 larger output to go to a file. Both streams and the wait for termination

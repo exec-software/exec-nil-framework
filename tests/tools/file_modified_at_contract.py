@@ -24,12 +24,16 @@ def literal(value: str) -> str:
     return '"' + value.replace('\\', '\\\\').replace('"', '\\"') + '"'
 
 
-def source_for(paths: list[Path], nul_case: bool = False) -> str:
+def source_for(paths: list[Path]) -> str:
     calls = '\n'.join('    emit(' + literal(path.name) + ')' for path in paths)
-    if nul_case:
-        calls = '    emit(' + literal(paths[0].name)[:-1] + '\\0ignored")'
-    return '''import nil.std.core
+    # The prefix names an existing file. Truncating either text value at the
+    # embedded zero would expose its timestamp instead of reporting an error.
+    existing = literal(paths[0].name)
+    calls += '\n    emit(' + existing[:-1] + '\\0ignored")'
+    calls += '\n    emit(' + existing + ' + from_byte(0) + "ignored")'
+    return f'''import nil.std.core
 import nil.std.io.file
+import nil.std.text
 fn emit(path: text)
     match nil::std::io::modified_at(path)
         Result.Ok(value) -> println(value)
@@ -37,7 +41,10 @@ fn emit(path: text)
     end match
 end fn
 fn main() -> i32
-''' + ('' if nul_case else '    for index in range(100)\n        emit(' + literal(paths[0].name) + ')\n    end for\n') + calls + '''
+    for index in range(100)
+        emit({existing})
+    end for
+{calls}
     return 0
 end fn
 '''
@@ -62,7 +69,7 @@ def signature(paths: list[Path]) -> dict:
 def expected(paths: list[Path]) -> bytes:
     values = [str(path.stat().st_mtime_ns // 1_000_000) if path.exists() else ERROR
               for path in paths]
-    return ('\n'.join([values[0]] * 100 + values) + '\n').encode('utf-8')
+    return ('\n'.join([values[0]] * 100 + values + [ERROR, ERROR]) + '\n').encode('utf-8')
 
 
 def main() -> int:
@@ -96,7 +103,7 @@ def main() -> int:
     report = {'schema': 'nil.file-modified-at.v1', 'status': 'FAIL',
               'llvm_enabled': args.llvm == 'ON', 'commands': [], 'routes': [],
               'native_routes': 'enabled' if args.llvm == 'ON' else 'disabled by build configuration',
-              'native_text_scope': 'NUL-free; embedded NUL checked on interpreter routes',
+              'native_text_scope': 'embedded NUL rejected in literal and constructed paths on every route',
               'epoch_rule': 'floor native last-write timestamp to Unix milliseconds',
               'whole_seconds': 160}
     deadline = time.monotonic() + 160
@@ -154,17 +161,9 @@ def main() -> int:
             for name, command in commands:
                 run(stage + '-' + name, command, expected(paths), limit=60)
                 report['routes'].append({'stage': stage, 'route': name, 'status': 'PASS',
-                                         'stable_repetitions': 100})
+                                         'stable_repetitions': 100, 'nul_paths_rejected': 2})
             if signature(paths) != before:
                 raise AssertionError('timestamp reads changed the fixtures')
-        # NUL is a reserved DOS device name, even with a file extension.
-        nul = work / 'embedded-zero-path.ny'
-        nul.write_text(source_for(paths, nul_case=True), encoding='utf-8', newline='\n')
-        for encoding in ('text', 'binary'):
-            output_nil = work / ('nul-' + encoding + '.nil')
-            flags = [] if encoding == 'text' else ['--emit-binary-nil']
-            run('compile-nul-' + encoding, [*base, '--no-bundle', *flags, '-o', output_nil, nul])
-            run('nul-' + encoding, [interpreter, '--no-ai', output_nil], (ERROR + '\n').encode())
         report['after'] = signature(paths)
         report['status'] = 'PASS'
     except Exception as error:

@@ -39,10 +39,10 @@ runtime entry point follows the existing checked-i32 convention: success
 returns `1`, writes the value, and clears the error; failure returns `0`,
 zeros an available value output and supplies an error when requested.
 
-The native C entry point accepts NUL-terminated text. It has no length
-parameter and cannot represent embedded NUL bytes; native language text
-retains the framework's NUL-free contract. The interpreter's length-aware
-parser rejects an embedded NUL as an invalid digit.
+Both checked conversions examine the full language text on VM and native
+routes. For example, `Convert.try_to_i64("42\0x")` returns an invalid-digit
+error. A foreign C string passed directly to the runtime has no explicit
+length and ends at the first NUL.
 
 Direct ABI tests and paired Ny/Matrix fixtures cover boundaries, malformed
 input, exact errors, returned results and error-text lifetime. The fixtures
