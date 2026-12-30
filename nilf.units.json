@@ -17,7 +17,7 @@
   "hive": {
     "repository": "exec-nilf-hive",
     "version": "v1-rc.1",
-    "commit": "2d53f7e49637ecd62fb13bb82280a65cfc37a020"
+    "commit": "800a098971771d867ac923d8a472cdd07f1c9833"
   },
   "nilagent": {
     "repository": "exec-nilf-agent",
@@ -42,7 +42,7 @@
   "nilcompiler": {
     "repository": "exec-nilf-compiler",
     "version": "v1-rc.3",
-    "commit": "95c33cc15422a2d7b7ec3ebdd51b63dc87085e47"
+    "commit": "bbc58334f9ba23517c86b5d4f3b30af784eaf673"
   },
   "nildebugger": {
     "repository": "exec-nilf-debugger",
@@ -88,7 +88,7 @@
   "nilstd": {
     "repository": "exec-nilf-std",
     "version": "v1-rc.1",
-    "commit": "09fcfa9acaf13ec32958158882eadc0bae4f33ae"
+    "commit": "b2b475cd26f3e4e30fb69ce067f3cff52d610e3c"
   },
   "niltest": {
     "repository": "exec-nilf-test",
