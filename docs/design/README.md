@@ -140,6 +140,7 @@ not assigned architecture identifiers.
 | NIL-0249 | [Compare Ny and Matrix source lines and checkpoint state](NIL-0249-line-regression.md) | nilprofile, live debugger and Djinn projects |
 | NIL-0250 | [Sample repeated visits to a live probe](https://github.com/exec-software/exec-nilf-interpreter/blob/db79fe4dd962682fd71dacc1771de1693c9bb617/docs/design/NIL-0250-repeated-probes.md) | Interpreter live protocol |
 | NIL-0251 | [Compare ordered debugger observations across live frames](NIL-0251-frame-traces.md) | nilprofile, Hivemind SDK and Djinn projects |
+| NIL-0252 | [Which language, and why](NIL-0252-which-language-and-why.md) | Ny, Matrix, Hivemind and the compiler |
 
 ## Retained Ny feature references
 
