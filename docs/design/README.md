@@ -164,6 +164,9 @@ not assigned architecture identifiers.
 | NIL-0267 | [Define typed arithmetic on records](https://github.com/exec-software/exec-nilf-compiler/blob/5810b3a50841e66fa697ce1128a24bfe5358f3a6/docs/design/NIL-0267-record-operators.md) | Compiler and all three frontends |
 | NIL-0268 | [Check function hooks, signature accessors and lexical cleanup](https://github.com/exec-software/exec-nilf-compiler/blob/5810b3a50841e66fa697ce1128a24bfe5358f3a6/docs/design/NIL-0268-checked-authoring.md) | Compiler and all three frontends |
 | NIL-0269 | [Generate a graph on the VM or as native code](NIL-0269-graph-authoring.md) | Djinn SDK and integration tests |
+| NIL-0270 | [Typed predicates and literal lookup in integer kernels](https://github.com/exec-software/exec-nilf-std/blob/e421637f9dd3b4f009c79a7a06b2fb179ebf2ca8/docs/design/NIL-0270-integer-kernel-predicates.md) | Standard library |
+| NIL-0271 | [Derive an editable graph from a scalar function](https://github.com/exec-software/exec-nilf-compiler/blob/8b60851cd6ee284120dce9d49e4615470527b2b6/docs/design/NIL-0271-kernel-builders.md) | Compiler and all three frontends |
+| NIL-0272 | [Build and replay integer kernels in the SDK](NIL-0272-terrain-kernels.md) | Djinn SDK and integration tests |
 
 ## Retained Ny feature references
 
