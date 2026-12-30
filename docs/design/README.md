@@ -141,6 +141,7 @@ not assigned architecture identifiers.
 | NIL-0287 | [Preserve embedded zero bytes in hosted text](https://github.com/exec-software/exec-nilf-compiler/blob/3ecf890b0df4a1505e065fb97e6d739270315b10/docs/design/NIL-0287-counted-hosted-text.md) | Hosted runtime, LLVM, VM and host boundaries |
 | NIL-0288 | [Distinguish byte-preserving text from NUL-free fields](https://github.com/exec-software/exec-nilf-std/blob/d3415009eff11f5bcf87de9a1eecadeae3d2b0b5/docs/design/NIL-0288-counted-text-fields.md) | Library conversion contracts |
 | NIL-0289 | [Exercise counted text across the SDK](NIL-0289-hosted-text-parity.md) | SDK, Hivemind and platform checks |
+| NIL-0290 | [Index native array owners by descriptor address](https://github.com/exec-software/exec-nilf-compiler/blob/f0ecd067158ac5baaede5ce6501e80a2f84d2657/docs/design/NIL-0290-index-array-owners.md) | Hosted runtime and collection |
 
 ## Retained Ny feature references
 

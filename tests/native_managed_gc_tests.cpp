@@ -241,6 +241,34 @@ void stale_and_unowned_handles_fail_without_dereference() {
   require_empty("invalid low address was followed during tracing");
 }
 
+void array_owners_survive_growth_and_sweep() {
+  context_scope context;
+  std::uint64_t first = 0, last = 0;
+  root_frame frame{&first, &last};
+  std::vector<void *> handles;
+  for (std::uint64_t index = 0; index < 8192; ++index) {
+    auto *array = nyrt_array_new_with_value(NYRT_ARRAY_I64, 1, index + 1);
+    require(array != nullptr, "array owner allocation failed");
+    handles.push_back(array);
+  }
+  first = address_bits(handles.front());
+  last = address_bits(handles.back());
+  for (std::size_t i = 0; i < handles.size(); ++i)
+    require(nyrt_array_get(handles[i], NYRT_ARRAY_I64, 0) == i + 1,
+            "owner growth changed an array handle");
+  nyrt_collect();
+  require(nyrt_managed_objects() == 2 &&
+              nyrt_array_get(handles.front(), NYRT_ARRAY_I64, 0) == 1 &&
+              nyrt_array_get(handles.back(), NYRT_ARRAY_I64, 0) == handles.size(),
+          "array sweep changed either live handle");
+  for (std::size_t i = 1; i + 1 < handles.size(); ++i)
+    require(nyrt_array_length(handles[i], NYRT_ARRAY_I64) == -1,
+            "unrooted array survived sweep");
+  first = last = 0;
+  nyrt_collect();
+  require_empty("released array handles survived collection");
+}
+
 void transient_allocations_are_bounded_at_safepoints() {
   context_scope context;
   std::uint64_t current = 0;
@@ -308,6 +336,7 @@ int main() {
       {"interior roots", interior_roots_preserve_the_owning_block},
       {"nested and empty frames", nested_frames_and_empty_instrumented_frames},
       {"stale and unowned handles", stale_and_unowned_handles_fail_without_dereference},
+      {"array owner growth and sweep", array_owners_survive_growth_and_sweep},
       {"10000 transient allocations", transient_allocations_are_bounded_at_safepoints},
       {"array growth pressure", array_growth_counts_toward_safepoint_pressure},
   };
@@ -322,6 +351,6 @@ int main() {
     }
   }
   if (passed)
-    std::cout << "native managed GC: 8 contracts passed\n";
+    std::cout << "native managed GC: " << sizeof(tests) / sizeof(tests[0]) << " contracts passed\n";
   return passed ? 0 : 1;
 }

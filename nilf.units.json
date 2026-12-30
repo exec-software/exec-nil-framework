@@ -42,7 +42,7 @@
   "nilcompiler": {
     "repository": "exec-nilf-compiler",
     "version": "v1-rc.1",
-    "commit": "3ecf890b0df4a1505e065fb97e6d739270315b10"
+    "commit": "f0ecd067158ac5baaede5ce6501e80a2f84d2657"
   },
   "nildebugger": {
     "repository": "exec-nilf-debugger",
