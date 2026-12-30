@@ -13,7 +13,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from hive import Graph, Source, module
+from hive import Graph, Source, link, module
 
 RERUN = 0xffffffff
 INSPECT = 0xfffffffe
@@ -557,6 +557,141 @@ def probe_returns(args, root):
         assert len(json.dumps(rows, separators=(",", ":"), ensure_ascii=False).encode()) <= 128 * 1024
         assert event("waiting")["probe_count"] == 1
 
+    # A combined return tree from two suspended callers can exceed the
+    # shared 128 KiB limit. Keep the immediate sites from both callers.
+    branch = Graph("family", ["x"])
+    large_calls = [branch.call("large", *([branch.args[0]] * 32)) for _ in range(8)]
+    branch.ret(large_calls[0])
+    wrappers = []
+    for i in range(2):
+        frame = Graph(f"owner{i}")
+        for n in range(8):
+            frame.call("family", n)
+        frame.ret(frame.call("owner0") if i else frame.call("leaf", 2))
+        wrappers.append(frame)
+    main = Graph()
+    main.call("owner1")
+    main.ret(0)
+    image = compile_image(args, graph, module("returns") + b"".join(map(bytes, (leaf, large, branch, *wrappers, main))))
+    with session(args, image, b"", start, flags=(*mode, "--live-return-depth", "2")) as (_, event):
+        event("ready")
+        rows = event("probe")["caller_returns"]
+        assert [len(row) for row in rows] == [8, 8]
+        assert 0 < sum(len(r["children"]) for row in rows for r in row) < 48
+        assert len(json.dumps(rows, separators=(",", ":"), ensure_ascii=False).encode()) <= 128 * 1024
+        assert event("waiting")["probe_count"] == 1
+
+
+def probe_return_chains(args, root):
+    depth = "--live-return-depth"
+    mode = ("--live-probe-stream", "--live-probe-caller", "--live-caller-depth", "2",
+            "--live-probe-arithmetic", "--live-probe-returns")
+    for bad in ((*mode[:-1], depth, "2"), (*mode, depth), (*mode, depth, "1"),
+                (*mode, depth, "9"), (*mode, depth, "3x"), (*mode, depth, "2", depth, "3")):
+        proc = subprocess.run([args.interpreter, *bad], cwd=root, capture_output=True, timeout=10)
+        assert proc.returncode == 1 and depth.encode() in proc.stderr, (bad, proc)
+
+    # Two calls to the same function own different child records. The child
+    # CALL belongs to the parent's module even when its caller is elsewhere.
+    leaf = Graph("leaf", ["n"])
+    total = leaf.args[0] + 1
+    leaf.ret(total)
+    inner = Graph("inner", ["n"])
+    inner.ret(inner.args[0] + 1)
+    pair = Graph("pair", ["x"], public=True)
+    low = pair.call("inner", pair.args[0])
+    high = pair.call("inner", pair.args[0] + 100)
+    pair.ret(low + high)
+    helpers = root / "helpers.hvb"
+    helpers.write_bytes(module("helpers") + bytes(inner) + bytes(pair))
+    relay = Graph("relay", ["x"])
+    left = relay.call("helpers::pair", relay.args[0])
+    right = relay.call("helpers::pair", relay.args[0] + 5)
+    relay.ret(relay.call("leaf", left))
+    main = Graph()
+    main.call("relay", 7)
+    main.call("relay", 19)
+    main.ret(0)
+    graph = root / "chains.hvb"
+    image = compile_image(args, graph, module("chains") + link("helpers") + bytes(leaf) + bytes(relay) + bytes(main))
+    assembler = Path(args.assembler).resolve() if args.assembler else args.compiler.with_name("nilassembler")
+
+    def startup(snapshot):
+        path = os.fsencode(graph)
+        line = snapshot.node("leaf", total.id)["offset"] + 1
+        return struct.pack("!III", 0, len(path), line) + path
+
+    source, child = Source(graph, assembler=assembler), Source(helpers, assembler=assembler)
+    start = startup(source)
+    for limit in (1, 2, 8):
+        flags = mode if limit == 1 else (*mode, depth, str(limit))
+        with session(args, image, b"", start, flags=flags) as (_, event):
+            ready = event("ready")
+            if limit == 1:
+                assert "return_depth" not in ready
+            else:
+                assert ready["return_depth"] == limit and ready["caller_depth"] == 2
+            for x in (7, 19):
+                row, = event("probe")["caller_returns"]
+                assert len(row) == 2
+                for item, call, value in zip(row, (right, left), (x + 5, x)):
+                    assert item["line"] == source.node("relay", call.id)["offset"] + 1
+                    assert item["file"] == str(helpers) and item["value"] == 2 * value + 102
+                    assert item["return_line"] == child.nodes("pair")[-1]["offset"] + 1
+                    if limit == 1:
+                        assert "children" not in item
+                        continue
+                    recent, earlier = item["children"]
+                    for result, site, n in ((recent, high, value + 100), (earlier, low, value)):
+                        assert result["line"] == child.node("pair", site.id)["offset"] + 1
+                        assert result["file"] == str(helpers) and result["children"] == []
+                        assert result["return_line"] == child.nodes("inner")[-1]["offset"] + 1
+                        assert result["numbers"]["n"] == n and result["value"] == n + 1
+            assert event("waiting")["probe_count"] == 2
+
+    # The depth cap counts completed calls independently of the two live
+    # callers. Drop the tail of a longer chain, keeping its verified prefix.
+    layers = []
+    for i in range(9):
+        layer = Graph(f"layer{i}", ["n"])
+        n, = layer.args
+        layer.ret(layer.call(f"layer{i - 1}", n + 1) if i else n)
+        layers.append(layer)
+    relay = Graph("relay", ["x"])
+    relay.ret(relay.call("leaf", relay.call("layer8", relay.args[0])))
+    image = compile_image(args, graph, module("chains") + b"".join(map(bytes, (leaf, *layers, relay, main))))
+    start = startup(Source(graph, assembler=assembler))
+    for limit in (2, 8):
+        with session(args, image, b"", start, flags=(*mode, depth, str(limit))) as (_, event):
+            assert event("ready")["return_depth"] == limit
+            for x in (7, 19):
+                row, = event("probe")["caller_returns"]
+                for i in range(limit):
+                    item, = row
+                    assert item["numbers"]["n"] == x + i and item["value"] == x + 8
+                    row = item["children"]
+                assert row == []
+            assert event("waiting")["probe_count"] == 2
+
+    # Eight immediate observations and eight children each exceed 32
+    # records. All roots survive, followed by the newest three families.
+    wide = Graph("wide", ["x"])
+    nested = [wide.call("inner", wide.args[0] + i) for i in range(8)]
+    wide.ret(nested[0])
+    relay = Graph("relay", ["x"])
+    direct = [relay.call("wide", relay.args[0] + i * 10) for i in range(8)]
+    relay.ret(relay.call("leaf", direct[0]))
+    image = compile_image(args, graph, module("chains") + b"".join(map(bytes, (leaf, inner, wide, relay, main))))
+    with session(args, image, b"", start, flags=(*mode, depth, "8")) as (_, event):
+        event("ready")
+        for x in (7, 19):
+            row, = event("probe")["caller_returns"]
+            assert [r["value"] for r in row] == [x + 10 * i + 1 for i in reversed(range(8))]
+            assert [len(r["children"]) for r in row] == [8, 8, 8, 0, 0, 0, 0, 0]
+            for item in row[:3]:
+                assert [r["value"] for r in item["children"]] == [item["value"] + i for i in reversed(range(8))]
+        assert event("waiting")["probe_count"] == 2
+
 
 def state_wire(args, root):
     image = compile_image(args, root / "state.ny", """import nil.std.system.*
@@ -775,6 +910,7 @@ def main():
         probe_caller(args, root)
         probe_arithmetic(args, root)
         probe_returns(args, root)
+        probe_return_chains(args, root)
         state_wire(args, root)
         cooperative(args, root)
         polling(args, root)
