@@ -112,7 +112,7 @@ find_package(Python3 3.8 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
     set(HIVE_SDK_SOURCES hive/__init__.py hive/__main__.py hive/author.py
         hive/debug.py hive/profile.py hive/editor.py hive/graph.py hive/hvb.py hive/live.py hive/session.py
-        hive/writer.py hive/frames.py hive/origins.py hive/regression.py hive/regress.py
+        hive/writer.py hive/frames.py hive/origins.py hive/regression.py hive/regress.py hive/visits.py hive/causes.py hive/arithmetic.py hive/returns.py
         hive/_rerun.py hive/ui.py hive/stream.py hive/journal.py hive/recover.py hive/README.md
         nilcompiler/src/hive_opcodes.def scripts/hive_sdk.py)
     add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/hive.zip"
@@ -1241,6 +1241,12 @@ if(BUILD_TESTING)
         # Prove the freestanding boundary closes: object plus runtime, linked
         # with no C library and its own entry, actually runs.
         if(NIL_ENABLE_LLVM AND NOT MSVC)
+            add_test(NAME nil.freestanding-export
+                COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/freestanding_export_contract.py"
+                    --compiler $<TARGET_FILE:nilcompiler> --assembler $<TARGET_FILE:nilassembler>
+                    --cxx "${CMAKE_CXX_COMPILER}")
+            set_tests_properties(nil.freestanding-export PROPERTIES
+                LABELS "native;abi;rc" SKIP_RETURN_CODE 77 TIMEOUT 180)
             add_test(NAME nil.freestanding-runtime
                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/freestanding_runtime_contract.py"
                     --compiler $<TARGET_FILE:nilcompiler> --assembler $<TARGET_FILE:nilassembler>
@@ -1626,6 +1632,18 @@ if(BUILD_TESTING)
         add_hive_test(scratchpad-execution scratchpad_execution ${HIVE_TOOLS})
         add_hive_test(shared-literals shared_literals ${HIVE_TOOLS})
         add_hive_test(hoisted-literals hoisted_literals ${HIVE_TOOLS})
+        add_hive_test(spans spans ${HIVE_TOOLS})
+        add_hive_test(authoring authoring ${HIVE_ROUTES})
+        set(hive_writer_mode)
+        if(NIL_ENABLE_LLVM)
+            set(hive_writer_mode --native)
+        endif()
+        add_test(NAME nilstd.hive
+            COMMAND "${Python3_EXECUTABLE}" -I -B
+                "${CMAKE_CURRENT_SOURCE_DIR}/nilstd/tests/hive/run.py"
+                "$<TARGET_FILE_DIR:nilcompiler>" --hive-path "${CMAKE_CURRENT_SOURCE_DIR}"
+                ${hive_writer_mode})
+        set_tests_properties(nilstd.hive PROPERTIES LABELS "hive;routes;nilstd" TIMEOUT 240)
         add_hive_test(deferred deferred ${HIVE_TOOLS})
         add_hive_test(frame-window frame_window)
         add_hive_test(choices choices ${HIVE_TOOLS})
@@ -1648,6 +1666,12 @@ if(BUILD_TESTING)
             add_hive_test(live-checkpoint live_checkpoint ${HIVE_TOOLS})
             add_hive_test(probe-regression probe_regression ${HIVE_TOOLS} --profiler $<TARGET_FILE:nilprofile>)
             add_hive_test(probe-trace probe_trace ${HIVE_TOOLS} --profiler $<TARGET_FILE:nilprofile>)
+            add_hive_test(visit-diff visit_diff ${HIVE_TOOLS} --profiler $<TARGET_FILE:nilprofile>)
+            add_hive_test(visit-causes visit_causes ${HIVE_TOOLS} --profiler $<TARGET_FILE:nilprofile>)
+            add_hive_test(visit-paths visit_paths ${HIVE_TOOLS} --profiler $<TARGET_FILE:nilprofile>)
+            add_hive_test(visit-arithmetic visit_arithmetic ${HIVE_TOOLS} --profiler $<TARGET_FILE:nilprofile>)
+            add_hive_test(visit-returns visit_returns ${HIVE_TOOLS} --profiler $<TARGET_FILE:nilprofile>)
+            add_hive_test(visit-chains visit_chains ${HIVE_TOOLS} --profiler $<TARGET_FILE:nilprofile>)
             add_hive_test(live-buffer live_buffer ${HIVE_TOOLS})
             add_hive_test(live-journal live_journal ${HIVE_TOOLS})
             add_hive_test(recover-cli recover_cli ${HIVE_TOOLS})

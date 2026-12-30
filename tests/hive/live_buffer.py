@@ -2,6 +2,7 @@
 """The live buffer publishes only verified, complete source snapshots."""
 
 import argparse
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -130,6 +131,12 @@ def main():
         write_hive_zip(ROOT, sdk / "hive.zip")
         host(root, sdk, args.llvm == "ON")
         bounds(sdk)
+        # Run from the isolated archive. The host, loop and helper use
+        # three frontends and the bound changes without replacing the VM.
+        demo = ROOT / "hive/samples/host/counted.py"
+        output = subprocess.check_output([sys.executable, "-B", demo], cwd=root, timeout=60,
+                                         env=dict(os.environ, NIL_SDK=str(sdk), PYTHONPATH=str(sdk / "hive.zip")))
+        assert json.loads(output) == dict(bound=3, totals=[14, 30, 14], restored=True)
 
 
 if __name__ == "__main__":
