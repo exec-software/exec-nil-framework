@@ -112,7 +112,7 @@ find_package(Python3 3.8 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
     set(HIVE_SDK_SOURCES hive/__init__.py hive/__main__.py hive/author.py
         hive/debug.py hive/profile.py hive/editor.py hive/graph.py hive/hvb.py hive/live.py hive/session.py
-        hive/writer.py hive/frames.py hive/origins.py hive/regression.py hive/regress.py hive/visits.py hive/causes.py hive/arithmetic.py
+        hive/writer.py hive/frames.py hive/origins.py hive/regression.py hive/regress.py hive/visits.py hive/causes.py hive/arithmetic.py hive/returns.py
         hive/_rerun.py hive/ui.py hive/stream.py hive/journal.py hive/recover.py hive/README.md
         nilcompiler/src/hive_opcodes.def scripts/hive_sdk.py)
     add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/hive.zip"
@@ -1651,6 +1651,7 @@ if(BUILD_TESTING)
             add_hive_test(visit-causes visit_causes ${HIVE_TOOLS} --profiler $<TARGET_FILE:nilprofile>)
             add_hive_test(visit-paths visit_paths ${HIVE_TOOLS} --profiler $<TARGET_FILE:nilprofile>)
             add_hive_test(visit-arithmetic visit_arithmetic ${HIVE_TOOLS} --profiler $<TARGET_FILE:nilprofile>)
+            add_hive_test(visit-returns visit_returns ${HIVE_TOOLS} --profiler $<TARGET_FILE:nilprofile>)
             add_hive_test(live-buffer live_buffer ${HIVE_TOOLS})
             add_hive_test(live-journal live_journal ${HIVE_TOOLS})
             add_hive_test(recover-cli recover_cli ${HIVE_TOOLS})

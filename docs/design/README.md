@@ -112,13 +112,13 @@ not assigned architecture identifiers.
 | NIL-0211 | [Query regenerated Hivemind graphs](NIL-0211-regenerated-graphs.md) | SDK editor and function profiling |
 | NIL-0212 | [Author and measure live Hivemind frames](NIL-0212-live-hivemind-frames.md) | SDK authoring and passive frame windows |
 | NIL-0213 | [Measure the live VM heap](https://github.com/exec-software/exec-nilf-compiler/blob/c0ad613ec58f245fb6f0c9ba8501db958963803c/docs/design/NIL-0213-live-frame-heap.md) | VM heap and collection counters |
-| NIL-0214 | [Report live frame measurements](https://github.com/exec-software/exec-nilf-interpreter/blob/acdf4d1ebd35c87af838e9204b668d20932d78a1/docs/design/NIL-0214-live-frame-metrics.md) | Interpreter profiling protocol |
+| NIL-0214 | [Report live frame measurements](https://github.com/exec-software/exec-nilf-interpreter/blob/5e50f40079a208aa3165925648b858ab74fed9d7/docs/design/NIL-0214-live-frame-metrics.md) | Interpreter profiling protocol |
 | NIL-0215 | [Review eager choices and measure live calls](NIL-0215-hivemind-choice-costs.md) | Graph editor, authoring and frame profiling |
 | NIL-0216 | [Trace generated graph operations to their builders](NIL-0216-hivemind-generator-origins.md) | Hivemind SDK, debugger queries and live profiling |
 | NIL-0217 | [Rank measured graph nodes and share repeated literal operands](NIL-0217-hivemind-measured-nodes.md) | Hivemind authoring and live profiling |
 | NIL-0218 | [Compare matching runs and move scalar literals out of hot loops](NIL-0218-hivemind-paired-frames.md) | Hivemind authoring and live profiling |
 | NIL-0220 | [Preserve typed values across desktop runtime calls](https://github.com/exec-software/exec-nilf-compiler/blob/c0ad613ec58f245fb6f0c9ba8501db958963803c/docs/design/NIL-0220-desktop-runtime.md) | nilcompiler component |
-| NIL-0221 | [Inspect workspace modules without running them](https://github.com/exec-software/exec-nilf-interpreter/blob/acdf4d1ebd35c87af838e9204b668d20932d78a1/docs/design/NIL-0221-inspect-workspace-modules.md) | nilinterpreter component |
+| NIL-0221 | [Inspect workspace modules without running them](https://github.com/exec-software/exec-nilf-interpreter/blob/5e50f40079a208aa3165925648b858ab74fed9d7/docs/design/NIL-0221-inspect-workspace-modules.md) | nilinterpreter component |
 | NIL-0222 | [Link the configured YAML library into native programs](https://github.com/exec-software/exec-nilf-linker/blob/e70f3e68d63590109767b5bfd450add106d94682/docs/design/NIL-0222-link-native-yaml-dependency.md) | nillinker component |
 | NIL-0223 | [Honor strict array bounds on DAP launch](https://github.com/exec-software/exec-nilf-debugger/blob/047ff7900c16b2e749cf8030ac7ce88e53d78d0b/docs/design/NIL-0223-honor-strict-bounds-on-dap-launch.md) | nildebugger component |
 | NIL-0224 | [Bounded desktop operations in the standard library](https://github.com/exec-software/exec-nilf-std/blob/1c8151bed149cf11e7ac56447f5af26d345a5f48/docs/design/NIL-0224-desktop-library.md) | nilstd component |
@@ -131,23 +131,25 @@ not assigned architecture identifiers.
 | NIL-0240 | [Run a scratchpad in any frontend](NIL-0240-scratchpad-entries.md) | Ny, Matrix, Hivemind and the live SDK |
 | NIL-0241 | [Verify freestanding Boolean expressions in the framework](NIL-0241-freestanding-boolean-integration.md) | Native Linux x86-64 check for [runtime decision NIL-0240](https://github.com/exec-software/exec-nilf-runtime-freestanding/blob/de33c5e198693c82d6b684343426cbbe8dd77529/docs/design/NIL-0240-freestanding-integer-booleans.md) |
 | NIL-0242 | [Read bounded output at a live boundary](NIL-0242-live-stdout.md) | SDK host and Djinn live sessions |
-| NIL-0243 | [Preserve finite f64 values in live snapshots](https://github.com/exec-software/exec-nilf-interpreter/blob/acdf4d1ebd35c87af838e9204b668d20932d78a1/docs/design/NIL-0243-live-f64-snapshots.md) | Interpreter state inspection |
+| NIL-0243 | [Preserve finite f64 values in live snapshots](https://github.com/exec-software/exec-nilf-interpreter/blob/5e50f40079a208aa3165925648b858ab74fed9d7/docs/design/NIL-0243-live-f64-snapshots.md) | Interpreter state inspection |
 | NIL-0244 | [Replay named inputs across live edits](NIL-0244-live-checkpoints.md) | Hivemind SDK and Djinn live sessions |
 | NIL-0245 | [Elide redundant integer conversions](https://github.com/exec-software/exec-nilf-compiler/blob/c0ad613ec58f245fb6f0c9ba8501db958963803c/docs/design/NIL-0245-integer-boundaries.md) | Shared compiler emitter |
 | NIL-0246 | [Account for both sides of a live profile](NIL-0246-window-totals.md) | SDK profiler and compiler verification |
 | NIL-0247 | [Set a graph probe limit for a live session](NIL-0247-live-probe-limit.md) | Hivemind SDK, Djinn projects and replay |
 | NIL-0248 | [Replay executed Hivemind sites across SDK builds](NIL-0248-probe-regression.md) | nilprofile, Hivemind SDK and Djinn projects |
 | NIL-0249 | [Compare Ny and Matrix source lines and checkpoint state](NIL-0249-line-regression.md) | nilprofile, live debugger and Djinn projects |
-| NIL-0250 | [Sample repeated visits to a live probe](https://github.com/exec-software/exec-nilf-interpreter/blob/acdf4d1ebd35c87af838e9204b668d20932d78a1/docs/design/NIL-0250-repeated-probes.md) | Interpreter live protocol |
+| NIL-0250 | [Sample repeated visits to a live probe](https://github.com/exec-software/exec-nilf-interpreter/blob/5e50f40079a208aa3165925648b858ab74fed9d7/docs/design/NIL-0250-repeated-probes.md) | Interpreter live protocol |
 | NIL-0251 | [Compare ordered debugger observations across live frames](NIL-0251-frame-traces.md) | nilprofile, Hivemind SDK and Djinn projects |
-| NIL-0252 | [Stream visits to a live probe](https://github.com/exec-software/exec-nilf-interpreter/blob/acdf4d1ebd35c87af838e9204b668d20932d78a1/docs/design/NIL-0252-stream-probe-visits.md) | Interpreter live protocol |
+| NIL-0252 | [Stream visits to a live probe](https://github.com/exec-software/exec-nilf-interpreter/blob/5e50f40079a208aa3165925648b858ab74fed9d7/docs/design/NIL-0252-stream-probe-visits.md) | Interpreter live protocol |
 | NIL-0253 | [Compare every visit to one debugger location](NIL-0253-visit-diff.md) | nilprofile, Hivemind SDK and Djinn projects |
-| NIL-0254 | [Identify the immediate caller of a streamed probe](https://github.com/exec-software/exec-nilf-interpreter/blob/acdf4d1ebd35c87af838e9204b668d20932d78a1/docs/design/NIL-0254-live-probe-caller.md) | Interpreter live protocol |
+| NIL-0254 | [Identify the immediate caller of a streamed probe](https://github.com/exec-software/exec-nilf-interpreter/blob/5e50f40079a208aa3165925648b858ab74fed9d7/docs/design/NIL-0254-live-probe-caller.md) | Interpreter live protocol |
 | NIL-0255 | [Explain graph differences at the observed call site](NIL-0255-visit-causes.md) | nilprofile, Hivemind SDK and Djinn projects |
-| NIL-0256 | [Follow nested calls in one streamed probe](https://github.com/exec-software/exec-nilf-interpreter/blob/acdf4d1ebd35c87af838e9204b668d20932d78a1/docs/design/NIL-0256-nested-probe-callers.md) | Interpreter live protocol |
+| NIL-0256 | [Follow nested calls in one streamed probe](https://github.com/exec-software/exec-nilf-interpreter/blob/5e50f40079a208aa3165925648b858ab74fed9d7/docs/design/NIL-0256-nested-probe-callers.md) | Interpreter live protocol |
 | NIL-0257 | [Follow arguments through forwarding functions](NIL-0257-forwarded-arguments.md) | nilprofile, Hivemind SDK and Djinn projects |
-| NIL-0258 | [Observe numeric operands in a suspended graph caller](https://github.com/exec-software/exec-nilf-interpreter/blob/acdf4d1ebd35c87af838e9204b668d20932d78a1/docs/design/NIL-0258-caller-arithmetic.md) | Interpreter live protocol |
+| NIL-0258 | [Observe numeric operands in a suspended graph caller](https://github.com/exec-software/exec-nilf-interpreter/blob/5e50f40079a208aa3165925648b858ab74fed9d7/docs/design/NIL-0258-caller-arithmetic.md) | Interpreter live protocol |
 | NIL-0259 | [Trace observed inputs of arithmetic call arguments](NIL-0259-arithmetic-traces.md) | nilprofile, Hivemind SDK and Djinn projects |
+| NIL-0260 | [Observe a graph helper after it returns](https://github.com/exec-software/exec-nilf-interpreter/blob/5e50f40079a208aa3165925648b858ab74fed9d7/docs/design/NIL-0260-completed-probe-calls.md) | Interpreter live protocol |
+| NIL-0261 | [Explain values supplied by completed graph calls](NIL-0261-completed-call-traces.md) | nilprofile, Hivemind SDK and Djinn projects |
 
 ## Retained Ny feature references
 
