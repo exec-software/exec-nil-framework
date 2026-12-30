@@ -30,11 +30,19 @@ def fill_source_contract(compiler: str, interpreter: str | None, directory: Path
     # Call the public Matrix declaration from a graph. A scalar loop would
     # produce the same output, so also inspect the concrete NIL operations.
     graph = Graph()
+    expected_output = []
     for kind, initial, item in (("i32", 11, 25), ("text", "old", "ready")):
-        values = graph.array(initial, initial, kind=kind)
+        values = graph.array(initial, initial, initial, initial, kind=kind)
         graph.print(graph.apply("nil::std::collections::try_fill_range",
                                 values, 1, 1, item, types=kind))
         graph.print(values[1])
+        graph.print(graph.apply("nil::std::collections::try_fill_rows",
+                                values, 0, 1, 2, 3, item, types=kind))
+        graph.print(graph.apply("nil::std::collections::try_fill_rows",
+                                values, 0, 2, 2, 3, initial, types=kind))
+        for index in (0, 2, 3):
+            graph.print(values[index])
+        expected_output.extend(("1", str(item), "1", "0", str(item), str(initial), str(item)))
     graph.ret(0)
     source, output = directory / "fill.hvb", directory / "fill.nil"
     source.write_bytes(link("nil.std.collections") + bytes(graph))
@@ -47,12 +55,13 @@ def fill_source_contract(compiler: str, interpreter: str | None, directory: Path
             instructions = {tuple(line.partition(";")[0].split())
                             for line in output.read_text(encoding="utf-8").splitlines()}
             for kind in ("i32", "text"):
-                expected = ("INTEROP_CALL", "intrinsic", "array.try_fill_range", "4", "bool", kind)
-                if expected not in instructions:
-                    raise AssertionError(f"missing typed fill operation: {expected}")
+                for operation, arity in (("array.try_fill_range", "4"), ("array.try_fill_rows", "6")):
+                    expected = ("INTEROP_CALL", "intrinsic", operation, arity, "bool", kind)
+                    if expected not in instructions:
+                        raise AssertionError(f"missing typed fill operation: {expected}")
         if interpreter:
             result = run([interpreter, "--strict-bounds", str(output)])
-            if result.returncode or result.stdout != "1\n25\n1\nready\n" or result.stderr:
+            if result.returncode or result.stdout != "\n".join(expected_output) + "\n" or result.stderr:
                 raise AssertionError(f"graph fill VM control failed ({flags}): {result}")
 
 
@@ -126,6 +135,7 @@ def main() -> int:
     runtime = str(args.runtime.resolve(strict=True))
     interpreter = str(args.interpreter.resolve(strict=True)) if args.interpreter else None
     compiler = str(args.compiler.resolve(strict=True)) if args.compiler else None
+    row_operands = "NEW_ARRAY_LITERAL 0 i32\nPUSH_CONST 0\nPUSH_CONST 1\nPUSH_CONST 2\n"
     invalid = {
         "method-set-wrong-f64": (
             "NEW_ARRAY_LITERAL 0 f64\nPUSH_CONST 0\nPUSH_CONST 1\nCALL array__set 3",
@@ -253,6 +263,21 @@ def main() -> int:
             "NEW_ARRAY_LITERAL 0 i32\nPUSH_CONST 0\nPUSH_CONST 0.5\nPUSH_CONST 1\n"
             "INTEROP_CALL intrinsic array.try_fill_range 4 bool i32\nPOP",
             "array intrinsic requires an integer size/index"),
+        "direct-rows-result": (
+            row_operands + "PUSH_CONST 2\nPUSH_CONST 1\n"
+            "INTEROP_CALL intrinsic array.try_fill_rows 6 i32 i32\nPOP",
+            "array intrinsic arity/result metadata mismatch"),
+        "direct-rows-arity": (
+            row_operands + "PUSH_CONST 1\nINTEROP_CALL intrinsic array.try_fill_rows 5 bool i32\nPOP",
+            "array intrinsic arity/result metadata mismatch"),
+        "direct-rows-wrong-array": (
+            row_operands + "PUSH_CONST 2\nPUSH_CONST 1.5\n"
+            "INTEROP_CALL intrinsic array.try_fill_rows 6 bool f64\nPOP",
+            "array intrinsic requires a matching typed array handle"),
+        "direct-rows-wrong-stride": (
+            row_operands + "PUSH_CONST 1.5\nPUSH_CONST 1\n"
+            "INTEROP_CALL intrinsic array.try_fill_rows 6 bool i32\nPOP",
+            "requires an integer"),
     }
     declarations = '\n'.join((
         '@intrinsic("array.new_with_value")\n'
@@ -269,9 +294,25 @@ def main() -> int:
         'function set_text(values: array<text>, index: i32, value: text) -> void:\nend function',
         '@intrinsic("array.try_fill_range")\n'
         'function fill_window(values: array<f64>, offset: i32, count: i32, value: f64) -> bool:\nend function',
+        '@intrinsic("array.try_fill_rows")\n'
+        'function fill_rows(values: array<f64>, offset: i32, width: i32, rows: i32, '
+        'stride: i32, value: f64) -> bool:\nend function',
         '@intrinsic("array.length")\n'
         'function length_text(values: array<text>) -> i32:\nend function',
     ))
+
+    def row_probe(instruction: str) -> str:
+        # Both controls own two floats. A rejected second row must leave
+        # the first element from the successful call in place.
+        return (
+            '\nLOAD_LOCAL floats\nPUSH_CONST 0\nPUSH_CONST 1\nPUSH_CONST 2\nPUSH_CONST 1\n'
+            f'PUSH_CONST 3.75\n{instruction}\nCALL println 1\n'
+            'LOAD_LOCAL floats\nPUSH_CONST 0\nPUSH_CONST 1\nPUSH_CONST 2\nPUSH_CONST 2\n'
+            f'PUSH_CONST 4.25\n{instruction}\nCALL println 1\n'
+            'LOAD_LOCAL floats\nPUSH_CONST 0\nINTEROP_CALL intrinsic array.get 2 f64 f64\n'
+            'PUSH_CONST 3.75\nCMP_EQ\nCALL println 1')
+
+    row_expected = "1\n0\n1\n"
     control = module(
         'PUSH_CONST 2\nPUSH_CONST 1.25\nCALL fill_float 2\nSTORE_LOCAL floats\n'
         'LOAD_LOCAL floats\nPUSH_CONST 1\nCALL get_float 2\n'
@@ -289,7 +330,8 @@ def main() -> int:
         'LOAD_LOCAL texts\nPUSH_CONST 99\nCALL get_text 2\nCALL println 1\n'
         'LOAD_LOCAL floats\nPUSH_CONST 0\nPUSH_CONST 2\nPUSH_CONST 6.5\nCALL fill_window 4\nCALL println 1\n'
         'LOAD_LOCAL floats\nPUSH_CONST 1\nPUSH_CONST 2\nPUSH_CONST 1.0\nCALL fill_window 4\nCALL println 1\n'
-        'LOAD_LOCAL floats\nPUSH_CONST 1\nCALL get_float 2\nPUSH_CONST 6.5\nCMP_EQ\nCALL println 1',
+        'LOAD_LOCAL floats\nPUSH_CONST 1\nCALL get_float 2\nPUSH_CONST 6.5\nCMP_EQ\nCALL println 1'
+        + row_probe('CALL fill_rows 6'),
         declarations)
     direct_control = module(
         'PUSH_CONST 2\nPUSH_CONST 1.25\n'
@@ -313,8 +355,9 @@ def main() -> int:
         'LOAD_LOCAL floats\nPUSH_CONST 1\nPUSH_CONST 2\nPUSH_CONST 0.5\n'
         'INTEROP_CALL intrinsic array.try_fill_range 4 bool f64\nCALL println 1\n'
         'LOAD_LOCAL alias\nPUSH_CONST 1\nINTEROP_CALL intrinsic array.get 2 f64 f64\n'
-        'PUSH_CONST 7.75\nCMP_EQ\nCALL println 1')
-    direct_expected = "2\n1\n1\nowned text\n2\n1\n0\n1\n"
+        'PUSH_CONST 7.75\nCMP_EQ\nCALL println 1'
+        + row_probe('INTEROP_CALL intrinsic array.try_fill_rows 6 bool f64'))
+    direct_expected = "2\n1\n1\nowned text\n2\n1\n0\n1\n" + row_expected
     capacity_control = module(
         'PUSH_CONST 7\nNEW_ARRAY_LITERAL 1 i32\nSTORE_LOCAL values\n'
         'LOAD_LOCAL values\nSTORE_LOCAL alias\n'
@@ -355,6 +398,13 @@ def main() -> int:
             "INTEROP_CALL intrinsic array.try_fill_range 4 bool i32\nPOP",
             "array fill count is outside the i32 range"),
     }
+    for index, name in enumerate(("offset", "width", "rows", "stride")):
+        dimensions = [0, 1, 2, 2]
+        dimensions[index] = 2147483648 if index % 2 else -2147483649
+        runtime_errors[f"overwide-rows-{name}"] = (
+            "NEW_ARRAY_LITERAL 0 i32\n" + "".join(f"PUSH_CONST {value}\n" for value in dimensions)
+            + "PUSH_CONST 1\nINTEROP_CALL intrinsic array.try_fill_rows 6 bool i32\nPOP",
+            "outside the i32 range")
     with tempfile.TemporaryDirectory(prefix="ny-native-array-") as temporary:
         directory = Path(temporary)
         source_rejections = source_contract(compiler, interpreter, directory) if compiler else 0
@@ -431,7 +481,7 @@ def main() -> int:
         if result.returncode:
             raise AssertionError(f"intrinsic control link failed: {result.stderr}")
         result = run([str(executable)])
-        expected = "1\n1\n1\nowned text\nowned text\n2\n\n1\n0\n1\n"
+        expected = "1\n1\n1\nowned text\nowned text\n2\n\n1\n0\n1\n" + row_expected
         if result.returncode or result.stdout != expected or result.stderr:
             raise AssertionError(f"intrinsic control result mismatch: {result}")
         native_runtime_errors = {**runtime_errors, **{

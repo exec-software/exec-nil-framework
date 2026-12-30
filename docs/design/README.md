@@ -176,6 +176,9 @@ not assigned architecture identifiers.
 | NIL-0279 | [Fill a checked array window in one typed operation](https://github.com/exec-software/exec-nilf-compiler/blob/30f6a7a6c91b6616375bc139a89c9960b36079ca/docs/design/NIL-0279-checked-array-fill.md) | Matrix parser, VM and native runtime |
 | NIL-0280 | [Back the existing checked array fill with a typed intrinsic](https://github.com/exec-software/exec-nilf-std/blob/81d35897777f824356a5a156bb3e725f6122e86a/docs/design/NIL-0280-checked-array-fill.md) | Standard library collections |
 | NIL-0281 | [Ship a common checked array fill for all three frontends](NIL-0281-checked-fill-sdk.md) | Djinn SDK and array tests |
+| NIL-0282 | [Validate a complete array layout before filling its rows](https://github.com/exec-software/exec-nilf-compiler/blob/b355ac11328613a41a51f7023519079813a6f41e/docs/design/NIL-0282-checked-array-rows.md) | Compiler and runtime |
+| NIL-0283 | [Fill checked rows in a shared array](https://github.com/exec-software/exec-nilf-std/blob/32a2f0549fce9f97bb4163c0e304f99d54ce105e/docs/design/NIL-0283-checked-array-rows.md) | Standard library collections |
+| NIL-0284 | [Ship checked row fills for Ny, Matrix and Hivemind](NIL-0284-checked-rows-sdk.md) | Djinn SDK and array tests |
 
 ## Retained Ny feature references
 

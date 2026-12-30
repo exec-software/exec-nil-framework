@@ -93,12 +93,16 @@ handwritten NIL program calling a graph that calls back into NIL.
 
 Live profiling requires a POSIX host.
 
-### Run a scratchpad
+### Fill arrays
 
-To write a row of pixels or reset a region of an array, use
-[`try_fill_range`](docs/design/NIL-0281-checked-fill-sdk.md) from
-`nil.std.collections`. All three languages reach the same typed operation.
-An invalid offset or count returns false before any element changes.
+In Ny, Matrix and Hivemind, use
+[`try_fill_range`](docs/design/NIL-0281-checked-fill-sdk.md) for a contiguous
+span or [`try_fill_rows`](docs/design/NIL-0284-checked-rows-sdk.md) for a
+rectangle in a flat array. Both functions belong to `nil.std.collections`.
+A row fill checks the entire selection before writing. Unselected elements
+between rows stay untouched.
+
+### Run a scratchpad
 
 Keep `main` and named helpers for applications. For a quick calculation
 a complete Ny file can be `println(40 + 2)` and a complete Matrix file
