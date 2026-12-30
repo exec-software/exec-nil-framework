@@ -138,12 +138,16 @@ check-kind of type T receives first as T, second as T, third as T, label as text
     evaluate same-items of T with actual being target, expected being [second, first, second, third], label being "short source valid snapshot"
     evaluate require with passed being (try-fill-range of T with items being target, offset being 0, count being 4, item-value being second), label being "fill whole array"
     evaluate same-items of T with actual being target, expected being [second, second, second, second], label being "whole fill snapshot"
+    evaluate require with passed being (try-fill-rows of T with items being target, offset being 1, width being 1, rows being 2, stride being 2, item-value being first), label being "fill alternate elements"
+    evaluate require with passed being ((try-fill-rows of T with items being target, offset being 0, width being 2, rows being 2, stride being 3, item-value being third) equals false), label being "reject short last row"
+    evaluate same-items of T with actual being target, expected being [second, first, second, first], label being "row padding and no partial writes"
     value empty as array of T is []
     value empty-result is try-get of T with items being empty, index being 0
     evaluate require with passed being (empty-result.is-none with nothing), label being "empty get"
     evaluate require with passed being ((try-set of T with items being empty, index being 0, item-value being first) equals false), label being "empty set"
     evaluate require with passed being (try-fill-range of T with items being empty, offset being 0, count being 0, item-value being first), label being "empty fill"
     evaluate require with passed being ((try-fill-range of T with items being empty, offset being 0, count being 1, item-value being first) equals false), label being "empty fill rejects item"
+    evaluate require with passed being (try-fill-rows of T with items being empty, offset being 0, width being 0, rows being 2, stride being 4, item-value being first), label being "zero width on empty array"
     evaluate require with passed being (try-copy-range of T with source being empty, source-offset being 0, destination being empty, destination-offset being 0, count being 0), label being "empty copy"
     evaluate require with passed being (try-copy-range of T with source being empty, source-offset being 0, destination being data, destination-offset being 4, count being 0), label being "empty to endpoint"
     evaluate require with passed being (try-copy-range of T with source being data, source-offset being 4, destination being empty, destination-offset being 0, count being 0), label being "endpoint to empty"

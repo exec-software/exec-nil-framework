@@ -1,4 +1,4 @@
-# NIL-0279: Opt into freestanding C++ static lifetimes
+# NIL-0285: Opt into freestanding C++ static lifetimes
 
 **Status** Implemented for the development SDK. Extends
 [NIL-0230](NIL-0230-clang-companion-driver.md).

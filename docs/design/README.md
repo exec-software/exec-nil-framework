@@ -170,8 +170,17 @@ not assigned architecture identifiers.
 | NIL-0273 | [Recover the owner of a generated integer graph](https://github.com/exec-software/exec-nilf-std/blob/a0005d3014edc85b0bfe80cb832b05c84c37d808/docs/design/NIL-0273-graph-ownership.md) | Standard library |
 | NIL-0274 | [Compose integer kernels in one graph](https://github.com/exec-software/exec-nilf-compiler/blob/f9133753a7e6e824e788863cf444283a33509cb0/docs/design/NIL-0274-composed-kernels.md) | Compiler and all three frontends |
 | NIL-0275 | [Check and replace a generated graph in a running program](NIL-0275-graph-replacement.md) | Djinn SDK and Hivemind editor |
-| NIL-0279 | [Opt into freestanding C++ static lifetimes](NIL-0279-static-lifetimes.md) | Explicit target support for initialization, guards and teardown |
-| NIL-0280 | [Select freestanding x87 and SSE2](NIL-0280-x87-sse2.md) | Floating-point ABI and explicit target headers |
+| NIL-0276 | [Check graph batches and restore selected bodies](NIL-0276-live-graph-batches.md) | Hivemind editor and live SDK |
+| NIL-0277 | [Report disk inputs from a checked binary build](https://github.com/exec-software/exec-nilf-compiler/blob/7fdd1e67c27c9b969f70777da6017cfc1719b3bd/docs/design/NIL-0277-dependency-report.md) | Compiler and all three frontends |
+| NIL-0278 | [Use the checked build for live dependency tracking](NIL-0278-production-reload.md) | Djinn SDK and Hivemind watcher |
+| NIL-0279 | [Fill a checked array window in one typed operation](https://github.com/exec-software/exec-nilf-compiler/blob/30f6a7a6c91b6616375bc139a89c9960b36079ca/docs/design/NIL-0279-checked-array-fill.md) | Matrix parser, VM and native runtime |
+| NIL-0280 | [Back the existing checked array fill with a typed intrinsic](https://github.com/exec-software/exec-nilf-std/blob/81d35897777f824356a5a156bb3e725f6122e86a/docs/design/NIL-0280-checked-array-fill.md) | Standard library collections |
+| NIL-0281 | [Ship a common checked array fill for all three frontends](NIL-0281-checked-fill-sdk.md) | Djinn SDK and array tests |
+| NIL-0282 | [Validate a complete array layout before filling its rows](https://github.com/exec-software/exec-nilf-compiler/blob/b355ac11328613a41a51f7023519079813a6f41e/docs/design/NIL-0282-checked-array-rows.md) | Compiler and runtime |
+| NIL-0283 | [Fill checked rows in a shared array](https://github.com/exec-software/exec-nilf-std/blob/32a2f0549fce9f97bb4163c0e304f99d54ce105e/docs/design/NIL-0283-checked-array-rows.md) | Standard library collections |
+| NIL-0284 | [Ship checked row fills for Ny, Matrix and Hivemind](NIL-0284-checked-rows-sdk.md) | Djinn SDK and array tests |
+| NIL-0285 | [Opt into freestanding C++ static lifetimes](NIL-0285-static-lifetimes.md) | Explicit target support for initialization, guards and teardown |
+| NIL-0286 | [Select freestanding x87 and SSE2](NIL-0286-x87-sse2.md) | Floating-point ABI and explicit target headers |
 
 ## Retained Ny feature references
 

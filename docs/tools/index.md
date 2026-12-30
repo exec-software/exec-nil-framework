@@ -102,14 +102,14 @@ task switches, use `nilcc cc --freestanding --x87-sse2 -c sample.c -o sample.o`
 or the equivalent C++ command. This enables scalar floating-point
 arguments and returns. AVX stays disabled. Use `-include FILE` for a
 target header that must precede the source, such as an ABI marker.
-See [NIL-0280](../design/NIL-0280-x87-sse2.md).
+See [NIL-0286](../design/NIL-0286-x87-sse2.md).
 
 Use `nilcc c++ --freestanding --static-lifetimes -c example.cpp -o example.o`
 only when the target runs the initializer array and supplies C++ destructor
 registration and local static guards. This permits dynamic initialization,
 retains the compiler's guard calls and leaves the other ABI restrictions
 in place. The default rejects global constructors and exit-time destructors.
-See [NIL-0279](../design/NIL-0279-static-lifetimes.md).
+See [NIL-0285](../design/NIL-0285-static-lifetimes.md).
 
 Use `-g` for source locations and variable information, or
 `-gline-tables-only` for smaller location tables. Choose a DWARF version
