@@ -158,6 +158,7 @@ not assigned architecture identifiers.
 | NIL-0261 | [Explain values supplied by completed graph calls](NIL-0261-completed-call-traces.md) | nilprofile, Hivemind SDK and Djinn projects |
 | NIL-0262 | [Follow chains of completed graph calls](https://github.com/exec-software/exec-nilf-interpreter/blob/47b219d8af62fa7da3d1aeb5270a7d608aa526b7/docs/design/NIL-0262-completed-call-chains.md) | Interpreter live protocol |
 | NIL-0263 | [Trace nested and sibling graph results](NIL-0263-completed-call-chains.md) | nilprofile, Hivemind SDK and Djinn projects |
+| NIL-0264 | [Author counted loops once for live and native NIL](NIL-0264-graph-spans.md) | Hivemind SDK and Djinn projects |
 
 ## Retained Ny feature references
 
