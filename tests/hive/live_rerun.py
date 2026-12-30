@@ -7,11 +7,13 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import socket
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -20,7 +22,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from hive import Graph, LiveBuffer, LiveError, LiveSession, Source, fn, module, reload_run, show, unit
 from hive import _rerun
 from hive.live import _resolve_callers, _take_numbers, _vm_lines
-from hive.session import _confirmed_option
+from hive.session import _confirmed_depth, _confirmed_option
 from hive_sdk import write_hive_zip
 from live import cooperative
 
@@ -143,7 +145,8 @@ end fn
     # inherited setting. A multi-hit request explicitly replaces it.
     with patch.dict(os.environ, NIL_HIVE_PROBE_HITS_LIMIT="bogus", NIL_HIVE_PROBE_STREAM="bogus",
                     NIL_HIVE_PROBE_CALLER="bogus", NIL_HIVE_CALLER_DEPTH_LIMIT="bogus",
-                    NIL_HIVE_PROBE_ARITHMETIC="bogus", NIL_HIVE_PROBE_RETURNS="bogus"):
+                    NIL_HIVE_PROBE_ARITHMETIC="bogus", NIL_HIVE_PROBE_RETURNS="bogus",
+                    NIL_HIVE_RETURN_DEPTH_LIMIT="bogus"):
         with LiveBuffer("main.ny", files, **options) as live:
             vm = live.vm
             assert "probe_count" not in live.wait(timeout=30)
@@ -151,6 +154,7 @@ end fn
             assert not vm.probe_caller and "caller" not in vm.probe
             assert not vm.probe_arithmetic and "_arithmetic" not in vm.probe
             assert not vm.probe_returns and "_returns" not in vm.probe
+            assert vm.return_depth == 1
             assert "hit" not in vm.probe and vm.probe["values"]["5"] == 2
             with raises(RuntimeError), vm.consume_probes(print):
                 pass
@@ -203,7 +207,7 @@ end fn
     launch = subprocess.Popen
 
     def legacy(*args, env, **kwargs):
-        for name in ("PROBE_RETURNS", "PROBE_ARITHMETIC", "CALLER_DEPTH_LIMIT", "PROBE_CALLER",
+        for name in ("RETURN_DEPTH_LIMIT", "PROBE_RETURNS", "PROBE_ARITHMETIC", "CALLER_DEPTH_LIMIT", "PROBE_CALLER",
                      "PROBE_STREAM", "PROBE_HITS_LIMIT"):
             if env.pop("NIL_HIVE_" + name, None):
                 break
@@ -218,7 +222,10 @@ end fn
                                  ("probe_arithmetic", dict(probe_caller=True, probe_stream=True,
                                                            profile="counts", caller_depth=2, probe_arithmetic=True)),
                                  ("probe_returns", dict(probe_caller=True, probe_stream=True, profile="counts",
-                                                        caller_depth=2, probe_arithmetic=True, probe_returns=True))):
+                                                        caller_depth=2, probe_arithmetic=True, probe_returns=True)),
+                                 ("return_depth", dict(probe_caller=True, probe_stream=True, profile="counts",
+                                                       caller_depth=2, probe_arithmetic=True, probe_returns=True,
+                                                       return_depth=2))):
             try:
                 with LiveBuffer("main.ny", files, **settings, **options) as live:
                     live.wait(timeout=30)
@@ -238,6 +245,8 @@ def callers(files, options):
                 dict(probe_returns=1, probe_arithmetic=True, caller_depth=2, probe_caller=True,
                      probe_stream=True, profile=True),
                 dict(probe_returns=0),
+                dict(return_depth=2, probe_arithmetic=True, caller_depth=2, probe_caller=True,
+                     probe_stream=True, profile=True),
                 dict(probe_caller=True, profile="counts"), dict(probe_caller=True, probe_stream=True)):
         with raises(ValueError):
             LiveSession("main.ny", **bad, **options)
@@ -245,6 +254,9 @@ def callers(files, options):
         with raises(ValueError):
             LiveSession("main.ny", probe_stream=True, probe_caller=True, caller_depth=bad,
                         profile="counts", **options)
+        with raises(ValueError):
+            LiveSession("main.ny", probe_stream=True, probe_caller=True, caller_depth=2, profile="counts",
+                        probe_arithmetic=True, probe_returns=True, return_depth=bad, **options)
     with LiveBuffer("main.ny", files, probe_stream=True, probe_caller=True,
                     profile="counts", **options) as live:
         vm = live.vm
@@ -418,6 +430,7 @@ def completed_calls(sdk):
         vm = live.vm
         ready = vm.wait("ready", timeout=30)
         assert ready["probe_returns"] is vm.probe_returns is True
+        assert "return_depth" not in ready and vm.return_depth == 1
         first = vm.wait("probe", timeout=30)
         missing = dict(first, hit=2)
         del missing["_returns"]
@@ -430,6 +443,7 @@ def completed_calls(sdk):
             assert "caller_returns" not in event and "caller_numbers" not in event
             rows, = event["_returns"]
             match, = rows
+            assert "children" not in match
             assert match["call"] == operand.id and match["root"] == doubled.id
             assert match["site"] == dict(file="demo.hvb", function="helper", id=doubled.id + 1)
             hashes = {node[0]: node[-1] for node in match["nodes"]}
@@ -443,6 +457,128 @@ def completed_calls(sdk):
         with vm.consume_probes(lambda event: repeated.append(event["_returns"])):
             assert vm.rerun()["probe_count"] == 2
         assert repeated == [first["_returns"], second["_returns"]]
+
+
+def nested_returns(sdk):
+    assert _confirmed_depth({}, 1, "return_depth")
+    assert not _confirmed_depth({}, 2, "return_depth")
+    for value in (True, False, "2", 2.0, None, 1, 2, 3):
+        receipt = {"return_depth": value}
+        assert not _confirmed_depth(receipt, 1, "return_depth")
+        assert _confirmed_depth(receipt, 2, "return_depth") is (type(value) is int and value == 2)
+
+    # Even an unresolved caller must consume and validate all private VM data.
+    owner = dict(file="/missing.hvb", line=4)
+    child = dict(line=1, file="/inner.hvb", return_line=5, value=4, numbers={"private_value": 2}, children=[])
+    parent = dict(child, line=3, file="/outer.hvb", children=[child])
+    for item in (parent, dict(parent, children=[dict(child, value=True)]),
+                 dict(parent, children=[dict(child, children=[child])])):
+        hit = dict(caller=owner, ancestors=[owner], caller_numbers=[{}], caller_returns=[[item]])
+        if item is parent:
+            _resolve_callers(hit, SimpleNamespace(digests={}), 2, {}, {}, return_depth=2)
+            assert hit == dict(caller=None, ancestors=[], _arithmetic=[], _returns=[])
+        else:
+            with raises(ValueError):
+                _resolve_callers(hit, SimpleNamespace(digests={}), 2, {}, {}, return_depth=2)
+
+    leaf = Graph("leaf", ["n"])
+    total = leaf.args[0] + 1
+    leaf.ret(total)
+    inner = Graph("inner", ["private_unused", "private_source"])
+    doubled = inner.args[1] * 2
+    inner.ret(doubled)
+    outer = Graph("outer", ["private_value", "private_other"])
+    nested = outer.call("inner", outer.args[1], outer.args[0])
+    outer.ret(nested)
+    relay = Graph("relay", ["n"])
+    operand = relay.call("outer", relay.args[0], 912345)
+    relay.ret(relay.call("leaf", operand))
+    main = Graph()
+    values = (901237, 991853)
+    for value in values:
+        main.call("relay", value)
+    main.ret(0)
+    files = {"demo.hvb": module("demo") + b"".join(map(bytes, (leaf, inner, outer, relay, main)))}
+    with LiveBuffer("demo.hvb", files, sdk=sdk, source="demo.hvb", probe=("leaf", total.id),
+                    profile="counts", probe_stream=True, probe_caller=True, caller_depth=2,
+                    probe_arithmetic=True, probe_returns=True, return_depth=2) as live:
+        vm = live.vm
+        ready = vm.wait("ready", timeout=30)
+        assert ready["return_depth"] == vm.return_depth == 2
+        first = vm.wait("probe", timeout=30)
+        parent, = first["_returns"][0]
+        child, = parent["children"]
+        missing = dict(child)
+        del missing["children"]
+        mismatched = [child["nodes"][0][:-1] + ["0" * 64], *child["nodes"][1:]]
+        for bad in ([missing], [child, child], [dict(child, numbers={"private_source": values[0]})],
+                    [dict(child, nodes=mismatched)], [dict(child, children=[child])], [dict(child, call=99999)]):
+            with raises(LiveError):
+                vm._record(dict(first, hit=2, _returns=[[dict(parent, children=bad)]]))
+        second = vm.wait("probe", timeout=30)
+        for event, value in zip((first, second), values):
+            assert "caller_returns" not in event and "caller_numbers" not in event
+            group, = event["_returns"]
+            parent, = group
+            child, = parent["children"]
+            assert child["children"] == []
+            assert parent["call"] == operand.id and parent["root"] == nested.id
+            assert parent["site"] == dict(file="demo.hvb", function="outer", id=nested.id + 1)
+            assert child["call"] == nested.id and child["root"] == doubled.id
+            assert child["site"] == dict(file="demo.hvb", function="inner", id=doubled.id + 1)
+            hashes = {node[0]: node[-1] for node in child["nodes"]}
+            assert hashes[doubled.id] == hashlib.sha256(str(value * 2).encode()).hexdigest()
+            assert hashes[2] == hashlib.sha256(str(value).encode()).hexdigest()
+            assert 1 not in hashes
+            # The target probe still owns its public values. Only fingerprints
+            # of helper operands may travel in the extra observation columns.
+            encoded = json.dumps([group, event["_arithmetic"]])
+            assert "private_" not in encoded and "__hvb_" not in encoded
+            assert not re.search(rf"\b(912345|{value}|{value * 2})\b", encoded)
+        assert live.wait(timeout=30)["probe_count"] == 2
+        repeated = []
+        with vm.consume_probes(lambda event: repeated.append(event["_returns"])):
+            assert vm.rerun()["probe_count"] == 2
+        assert repeated == [first["_returns"], second["_returns"]]
+
+        # Editing only the deepest helper must refresh both the child and
+        # the forwarding parent's fingerprints in the same live VM.
+        edited = Graph("inner", ["private_unused", "private_source"])
+        edited.ret(edited.args[1] * 3)
+        revision = module("demo") + b"".join(map(bytes, (leaf, edited, outer, relay, main)))
+        updated = []
+        with vm.consume_probes(lambda event: updated.append(event["_returns"][0][0])):
+            frame = live.push("demo.hvb", revision, timeout=30)
+        assert frame["generation"] == 2 and frame["probe_count"] == len(updated) == 2
+        for item, value in zip(updated, values):
+            expected = hashlib.sha256(str(value * 3).encode()).hexdigest()
+            assert item["nodes"][0][-1] == item["children"][0]["nodes"][0][-1] == expected
+
+    # A two-site caller chain can still request eight levels of completed
+    # calls. The recursive helper reuses a single call ID at every level.
+    helper = Graph("helper", ["n"])
+    n, = helper.args
+    helper.branch(n > 0, lambda: helper.ret(helper.call("helper", n - 1)))
+    helper.ret(n + 1)
+    relay = Graph("relay", ["n"])
+    relay.ret(relay.call("leaf", relay.call("helper", relay.args[0])))
+    main = Graph()
+    main.call("relay", 9)
+    main.ret(0)
+    files = {"demo.hvb": module("demo") + b"".join(map(bytes, (leaf, helper, relay, main)))}
+    with LiveBuffer("demo.hvb", files, sdk=sdk, source="demo.hvb", probe=("leaf", total.id),
+                    profile="counts", probe_stream=True, probe_caller=True, caller_depth=2,
+                    probe_arithmetic=True, probe_returns=True, return_depth=8) as live:
+        vm = live.vm
+        ready = vm.wait("ready", timeout=30)
+        assert ready["return_depth"] == vm.return_depth == 8 and vm.caller_depth == 2
+        group, = vm.wait("probe", timeout=30)["_returns"]
+        for _ in range(8):
+            item, = group
+            assert item["site"]["function"] == "helper"
+            group = item["children"]
+        assert group == []
+        assert live.wait(timeout=30)["probe_count"] == 1
 
 
 def streamed(files, options):
@@ -479,6 +615,14 @@ def streamed(files, options):
             result = subprocess.run(command, cwd=sdk, pass_fds=(child.fileno(),), capture_output=True,
                                     env=invalid, timeout=10)
             assert result.returncode == 2 and b"probe_returns" in result.stderr
+        for depth in ("9", "02", "2", "NaN", "0"):
+            invalid = dict(env, NIL_HIVE_RETURN_DEPTH_LIMIT=depth, NIL_HIVE_CALLER_DEPTH_LIMIT="2",
+                           NIL_HIVE_PROBE_CALLER="1", NIL_HIVE_PROFILE="counts", NIL_HIVE_PROBE_ARITHMETIC="1")
+            if depth != "2":
+                invalid["NIL_HIVE_PROBE_RETURNS"] = "1"
+            result = subprocess.run(command, cwd=sdk, pass_fds=(child.fileno(),), capture_output=True,
+                                    env=invalid, timeout=10)
+            assert result.returncode == 2 and b"return_depth" in result.stderr
 
     with LiveBuffer("main.ny", files, probe_stream=True, **options) as live:
         vm = live.vm
@@ -685,6 +829,7 @@ def main():
         nested_callers(sdk)
         arithmetic(sdk)
         completed_calls(sdk)
+        nested_returns(sdk)
         extend(root, sdk)
         languages(root, sdk)
         arguments(root, sdk)
