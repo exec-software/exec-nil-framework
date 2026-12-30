@@ -3058,3 +3058,46 @@ Anomalous imported `nyrt_bool_i64`, which the freestanding archive lacked.
 The [framework regression](../../docs/design/NIL-0241-freestanding-boolean-integration.md)
 now links and runs a generated object with that archive at two addresses.
 It checks both logical operators and the strict 0 or 1 integer conversion.
+
+### F104 — A freestanding host could not call a Ny function directly
+
+**Status:** Fixed for x86-64 ELF. Verified on Linux with LLVM 18.1.3.
+
+**Evidence:** A Ny function taking two `i64` values and a `ptr<i32>`
+compiled to unbundled NIL with its qualified name intact. Adding a dummy
+`main` to satisfy the native program route produced `__ny_entry` and five
+runtime imports. The unused function disappeared. Calling it from `main`
+retained the body with internal linkage.
+
+Under [NIL-0236](../../docs/design/NIL-0236-freestanding-export.md) the
+[reproducer](../../docs/advanced/freestanding-targets.md#exporting-one-function)
+exports only `reply__result` and imports nothing. The
+[native caller](../../tests/tools/freestanding_export_contract.py) linked
+separate Ny and Matrix objects above 4 GiB without a runtime. It verified
+the full 64-bit return value, the unchanged slot on success and a write
+confined to the four-byte slot on failure.
+
+**Next step / acceptance:** Keep `nil.freestanding-export` alongside
+`nil.native-symbol-surface` and `nil.freestanding-runtime`. All three
+passed on the tested host.
+
+### F105 — A Darwin caller could not link a freestanding export
+
+**Status:** Fixed for x86-64 macOS object emission. The manual example
+passed on Linux with LLVM 18.1.3.
+
+**Evidence:** The assembler from F104 rejected
+`--target x86_64-apple-macos11 --export reply__result` with its ELF
+target diagnostic. The Darwin caller needs a Mach-O object defining
+`_reply__result`. The qualified name in textual NIL is `reply__result`.
+
+[NIL-0237](../../docs/design/NIL-0237-darwin-freestanding-export.md)
+keeps that name during selection and lets LLVM add the target prefix.
+The [manual check](../../docs/advanced/freestanding-targets.md#darwin-x86-64)
+produced a relocatable object with the single expected global, one
+`__text` section, no undefined symbols and no relocations. The assembler
+also accepted `x86_64-apple-darwin` and rejected an iOS target.
+
+**Next step / acceptance:** Keep the Mach-O object checks and the ELF
+caller together in `nil.freestanding-export`. A consumer that runs a
+linked Mach-O image must verify its own startup and calling convention.

@@ -507,6 +507,8 @@ provide separately compiled Ny modules or a frozen cross-target ABI.
 
 ```text
 nilassembler [-o <output.o>] [--unmanaged] [--embed-context] [--target <triple>] <input.nil>
+nilassembler --unmanaged --freestanding --no-red-zone --export <name>
+             [--target <triple>] [--code-model <small|large>] [-o <output.o>] <input.nil>
 nilassembler --version
 ```
 
@@ -523,6 +525,16 @@ that platform's toolchain and a `libnil` built for it; `nillinker` links only
 for the host. Safe/runtime-managed
 native memory is the default; `--unmanaged` deliberately selects the unchecked
 manual-memory lowering used by the compiler's native route.
+
+For a [freestanding program](../advanced/freestanding-targets.md),
+`--freestanding` emits a `__ny_entry` wrapper. For x86-64 ELF or macOS Mach-O, use
+[`--export <name>`](../advanced/freestanding-targets.md#exporting-one-function)
+with `--unmanaged --freestanding --no-red-zone` to emit one callable leaf
+instead. Pass the exact qualified name in a standalone textual executable
+NIL module. This mode excludes `--embed-context`. The input can omit
+`main` and the resulting object requires no runtime hooks. With
+[`--target x86_64-apple-macos11`](../advanced/freestanding-targets.md#darwin-x86-64),
+`--export reply__result` defines `_reply__result` in the Mach-O object.
 
 Current binary executable NIL v3 preserves struct/enum schemas and function
 annotations, flags and declaration lines. Class-bearing v4 adds explicit
