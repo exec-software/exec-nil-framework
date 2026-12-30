@@ -102,7 +102,7 @@ only when the target runs the initializer array and supplies C++ destructor
 registration and local static guards. This permits dynamic initialization,
 retains the compiler's guard calls and leaves the other ABI restrictions
 in place. The default rejects global constructors and exit-time destructors.
-See [NIL-0279](../design/NIL-0279-static-lifetimes.md).
+See [NIL-0285](../design/NIL-0285-static-lifetimes.md).
 
 Use `-g` for source locations and variable information, or
 `-gline-tables-only` for smaller location tables. Choose a DWARF version
