@@ -153,6 +153,11 @@ not assigned architecture identifiers.
 | NIL-0262 | [Follow chains of completed graph calls](https://github.com/exec-software/exec-nilf-interpreter/blob/47b219d8af62fa7da3d1aeb5270a7d608aa526b7/docs/design/NIL-0262-completed-call-chains.md) | Interpreter live protocol |
 | NIL-0263 | [Trace nested and sibling graph results](NIL-0263-completed-call-chains.md) | nilprofile, Hivemind SDK and Djinn projects |
 | NIL-0264 | [Author counted loops once for live and native NIL](NIL-0264-graph-spans.md) | Hivemind SDK and Djinn projects |
+| NIL-0265 | [Author Hivemind integer graphs in NIL](https://github.com/exec-software/exec-nilf-std/blob/09fcfa9acaf13ec32958158882eadc0bae4f33ae/docs/design/NIL-0265-hivemind-graph-writer.md) | Standard library |
+| NIL-0266 | [Capture local values for direct calls](https://github.com/exec-software/exec-nilf-compiler/blob/5810b3a50841e66fa697ce1128a24bfe5358f3a6/docs/design/NIL-0266-local-closures.md) | Compiler and all three frontends |
+| NIL-0267 | [Define typed arithmetic on records](https://github.com/exec-software/exec-nilf-compiler/blob/5810b3a50841e66fa697ce1128a24bfe5358f3a6/docs/design/NIL-0267-record-operators.md) | Compiler and all three frontends |
+| NIL-0268 | [Check function hooks, signature accessors and lexical cleanup](https://github.com/exec-software/exec-nilf-compiler/blob/5810b3a50841e66fa697ce1128a24bfe5358f3a6/docs/design/NIL-0268-checked-authoring.md) | Compiler and all three frontends |
+| NIL-0269 | [Generate a graph on the VM or as native code](NIL-0269-graph-authoring.md) | Djinn SDK and integration tests |
 
 ## Retained Ny feature references
 

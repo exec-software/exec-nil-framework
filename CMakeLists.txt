@@ -1626,6 +1626,14 @@ if(BUILD_TESTING)
         add_hive_test(shared-literals shared_literals ${HIVE_TOOLS})
         add_hive_test(hoisted-literals hoisted_literals ${HIVE_TOOLS})
         add_hive_test(spans spans ${HIVE_TOOLS})
+        add_hive_test(authoring authoring ${HIVE_ROUTES})
+        add_test(NAME nilstd.hive
+            COMMAND "${Python3_EXECUTABLE}" -I -B
+                "${CMAKE_CURRENT_SOURCE_DIR}/nilstd/tests/hive/run.py"
+                "$<TARGET_FILE_DIR:nilcompiler>" --hive-path "${CMAKE_CURRENT_SOURCE_DIR}"
+                $<$<BOOL:${NIL_ENABLE_LLVM}>:--native>
+            COMMAND_EXPAND_LISTS)
+        set_tests_properties(nilstd.hive PROPERTIES LABELS "hive;routes;nilstd" TIMEOUT 240)
         add_hive_test(deferred deferred ${HIVE_TOOLS})
         add_hive_test(frame-window frame_window)
         add_hive_test(choices choices ${HIVE_TOOLS})
