@@ -1,78 +1,87 @@
-# NIL-0253: Let a tool ask the framework to decode source
+# NIL-0253: Decoding source is a framework service a tool should ask for
 
-**Status** Proposed December 30, 2026. Hivemind already answers; Ny and Matrix
-do not.
+**Status** Proposed December 30, 2026. ⚠ **The framework already decodes Ny and
+Matrix and already exports symbols.** This record was first written proposing to
+build that; running it proved it exists. What follows is the corrected
+finding — the capability is there and is not being used, not missing.
 
-## Problem
+## What is already true, measured
 
-A tool that wants to know what is *in* a source file has no way to ask the
-framework. Djinn's code graph is the case that exposed it: it indexes Python,
-Rust, TypeScript, PHP and HTML, and reports **0 source files** for a tree of
-~100 Matrix files, because its extractor carries a hardcoded extension list and
-the NIL languages are not on it.
+`nilcompiler --analyze --semantic-index -I <root> <file.matrix>` succeeds today
+and emits, for one Matrix file in the Djinn tree:
 
-That is a symptom rather than the problem. The problem is that **the framework
-is the only thing that knows how to decode NIL source, and it does not offer
-that knowledge to anyone else.** So every tool either reimplements a parser or
-goes without. Djinn already carries three separate extension lists, in `format`,
-`refactor` and `graph`, and they disagree with each other.
+| payload | schema | count |
+| --- | --- | --- |
+| `semantic.symbols` | `nil.semantic.v1` | **2,957** |
+| `semantic.references` | `nil.semantic.v1` | **5,041** |
+| `reflection.declarations` | `nil.reflection.v1` | **2,358** |
+| `dependencies` (path + sha256) | `nil.analysis.v1` | 61, complete |
 
-A parser living in a tool is a second parser to keep in step with the compiler,
-and it will fall behind — quietly, because falling behind looks like a file with
-no symbols rather than an error.
-
-## Hivemind already does this
-
-`nilassembler --hvb-dump` emits what a consumer needs, as JSON:
+with `success: true` and zero diagnostics. The shapes are what a consumer needs:
 
 ```json
-{"offset":155,"end":421,"depth":0,"opcode":18,"name":"function_decl"}
-{"offset":215,"end":220,"depth":2,"opcode":71,"name":"g_binary",
- "id":6,"inputs":[1,5],"input_offsets":[218,219]}
+{"id":0,"kind":"function","name":"assert_true","path":".../assert.ny","start":62,"length":11}
+{"symbol_id":1496,"path":".../array_checked.matrix","start":487,"length":5}
+{"id":0,"kind":"global","name":"WAREHOUSE_SHARD_KEY_BYTES",
+ "qualified_name":"djinn::warehouse::WAREHOUSE_SHARD_KEY_BYTES","type_name":"i64","line":51}
 ```
 
-Declarations and the dataflow graph together, with stable operation ids,
-explicit `inputs` and byte offsets. A code graph can be written from that
-without a parser, because **Hivemind stores outright what a text language has to
-be parsed to recover.**
+Symbols with byte spans, references carrying `symbol_id` — the
+who-uses-this-value relation — and declarations with qualified names. No LSP
+handshake. Hivemind has the same thing by a different door,
+`nilassembler --hvb-dump`.
+
+## The problem, restated
+
+**A tool that ships with the compiler is not asking the compiler.** Djinn's code
+graph carries a hardcoded extension list and a hand-rolled extractor, and
+reports **0 source files** for a tree of ~100 Matrix files. Measured with a
+control: the same 80-file corpus indexes 80/80 as `.py` and 0/0 as `.matrix`.
+Djinn carries three disagreeing extension lists (`format`, `refactor`, `graph`),
+while the compiler beside it produces a richer graph than any of them.
+
+So the gap is not capability. It is three smaller things:
+
+1. **Discoverability.** Nothing states that the semantic index is *the* way a
+   tool decodes source. It is a flag on `--analyze`, documented as being "for
+   editor navigation", which reads as an LSP concern rather than a service any
+   tool may call. This record was itself written proposing to build what already
+   existed, which is the clearest evidence of the problem.
+
+2. **Two shapes for one question.** Ny and Matrix answer through
+   `--analyze --semantic-index` (`nil.semantic.v1`); Hivemind answers through
+   `--hvb-dump` (nodes, ids, inputs, offsets). A consumer writes two readers.
+   One shape, or a documented mapping between them, is the ask.
+
+3. ⚠ **Per-file cost, which is the part worth measuring.** One file takes
+   **0.62 s** and resolves **61 dependencies**. A batch indexer pays that per
+   file, re-resolving the same closure every time. For Djinn's ~100 Matrix files
+   that is about a minute; the cost is in the closure, not the file, so it grows
+   with the dependency graph rather than with what is being indexed.
 
 ## Decision
 
-**Expose the same thing for Ny and Matrix.** One flag on the toolchain, emitting
-the same JSON shape `--hvb-dump` already emits, so a consumer writes one reader
-rather than three.
+**Name the semantic index as the supported way for a tool to decode NIL source**,
+and give it a batch mode that resolves a dependency closure once and indexes
+many files against it.
 
-What it must report, because this is what a code graph is made of:
-
-| field | why |
-| --- | --- |
-| declarations — module, import, function, type, constant | the symbols a tool indexes and cross-references |
-| the name and the byte span of each | so a tool can point at the source it found |
-| references between them | the who-uses-this relation; the reason to hold a graph at all |
-| a revision for the extractor | so a consumer knows when to re-index |
-
-The framework already parses both languages — `nillsp` is a language server for
-Ny and Matrix, so `textDocument/documentSymbol` is computed today. What is
-missing is a way to get it **without speaking LSP**: a batch indexer should not
-have to run a language-server handshake per file.
-
-⚠ `matrix_lex_dump` is not this. It reports
-`tokens=630 keywords=329 names=196 errors=0` — a lexer summary with no symbols.
+Not a new parser, not a fourth extension list. A tool asks the framework what it
+can decode and gets symbols, references and declarations back.
 
 ## Consequences
 
-- A tool asks the framework *what it can decode* rather than carrying a list of
-  extensions. Adding a language stops being an edit in every tool.
-- Djinn's code graph can index the estate's own languages, which it cannot do
-  today.
-- The three disagreeing lists in Djinn collapse to one question with one answer.
-- **This is a measured argument for NIL-0252's Hivemind default**: Hivemind's
-  code graph is already computed and already exported, while a text language
-  needs a parser to recover the same thing. The default is not a style
-  preference.
+- Djinn's code graph can index the estate's own languages by calling the
+  compiler, deleting its extractor rather than extending it.
+- The three extension lists collapse to one question with one answer.
+- A batch mode is a measurable win with an obvious control: index the same tree
+  per-file and batched, compare wall time and assert the records are identical.
+  That is the Stillwater loop applied to the toolchain.
+- **NIL-0252's Hivemind default gains a measured support**: Hivemind's graph is
+  exported outright, with operation ids and explicit inputs, while a text
+  language reaches the same answer through a type-checked analysis pass.
 
 ## Nothing is retired
 
-The LSP path stays as it is; this is a second door onto the same knowledge, for
-callers that want one file at a time without a session. `--hvb-dump` is
-unchanged and is the shape the new flag copies.
+The LSP path, `--analyze` and `--hvb-dump` all stay exactly as they are. This
+adds a name, a documented contract and a batch entry point over work that is
+already done.
