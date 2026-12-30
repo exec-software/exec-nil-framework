@@ -69,7 +69,7 @@ class QualificationTests(unittest.TestCase):
 
     def test_new_tool_hashes_are_bound_and_historical_evidence_remains_valid(self):
         value = fixture()
-        for name in ("nilprofile", "niltest", "aperture"):
+        for name in ("nilcc", "nilprofile", "niltest", "aperture"):
             value["qualification"]["evidence"]["tools"][name] = "e" * 64
             self.rejection(value, "tool hashes differ")
             value["tools"] = [tool for tool in value["tools"] if tool["name"] != name]
@@ -587,8 +587,8 @@ class RuntimeLayoutTests(unittest.TestCase):
         from hive_sdk import HIVE_ARCHIVE, write_hive_zip
         archive = self.root / HIVE_ARCHIVE
         write_hive_zip(ROOT, archive)
-        inventories = (validator.REQUIRED_TOOLS, validator.NILTEST_TOOLS,
-                       validator.APERTURE_TOOLS, validator.LEGACY_TOOLS)
+        inventories = (validator.REQUIRED_TOOLS, validator.NILPROFILE_TOOLS,
+                       validator.NILTEST_TOOLS, validator.APERTURE_TOOLS, validator.LEGACY_TOOLS)
         previous = None
         for supported in inventories:
             with self.subTest(tools=supported):
@@ -616,7 +616,7 @@ class RuntimeLayoutTests(unittest.TestCase):
                 validator.validate_tools(current, files, errors)
                 self.assertTrue(any(last + " hash mismatch" in error for error in errors), errors)
                 tool.unlink()
-                if supported == validator.REQUIRED_TOOLS:
+                if supported == validator.NILPROFILE_TOOLS:
                     archive.unlink()
                 previous = current
         (self.root / "unexpected-tool").write_text("fixture", newline='\n')

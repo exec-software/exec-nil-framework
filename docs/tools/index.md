@@ -24,7 +24,7 @@ A complete SDK has the following top-level shape:
 nilcompiler  nilinterpreter  nilassembler  nillinker
 nillsp       nildebugger     nilschema     nilagent
 nilbuild     aperture        niltest       nilprofile
-hive.zip
+nilcc        hive.zip
 nillib/      nilstd/         docs/         manifest.json
 ```
 
@@ -45,9 +45,69 @@ step, so `nillib` is a source-independent distribution today, not yet a
 zero-recompilation module cache.
 
 Validation continues to accept earlier sealed `nil.sdk.v1` generations with
-nine, ten or eleven commands. New SDKs include twelve commands and a matching
+nine through twelve commands. New SDKs include thirteen commands and a matching
 `hive.zip`. Packaging checks tool identities and hashes. Aperture retains
 its own preview version.
+
+## `nilcc`
+
+Use Clang to compile C and C++ alongside native NIL code. Install Clang
+18 or later and the host development libraries. Set `NIL_CLANG` to a
+single executable path to select a different Clang. The SDK includes the
+driver, while Clang and the C and C++ libraries come from your toolchain.
+The default modes are C23 and C++23. Use `-std=` to select another mode
+supported by that installation. Check individual language and library
+features on the target you intend to ship.
+
+```sh
+nilcc cc -c sum.c -o sum.o
+nilcc c++ main.cpp sum.o -o demo
+nilcc cc --freestanding -c sum.c -o sum-vessel.o -MMD -MF sum-vessel.d
+nilcc c++ --freestanding -S -emit-llvm worker.cpp -o worker.ll
+```
+
+Hosted invocations pass arguments to the corresponding Clang driver and
+inherit its normal system headers and libraries. Use C linkage for symbols
+shared with Ny. A hosted C++ final link can also accept native NIL objects
+when you supply their runtime dependencies.
+
+Place `--freestanding` immediately after `cc` or `c++` for a single
+x86-64 ELF translation unit. Select `-c`, `-S`, `-E` or `-fsyntax-only`.
+For `-c` and `-S`, specify `-o FILE` or `-o -` for standard output.
+The driver rejects output symlinks and aliases of the source. It replaces
+an existing file only after a successful compile. Preprocessing defaults
+to standard output and syntax checking takes no output path.
+
+For Make or Ninja builds, use `-MD -MF FILE` to include every header or
+`-MMD -MF FILE` to omit system headers. Both require a named `-c` or
+`-S` output. The generated rule names that output with Make quoting.
+Use `-MT TARGET` for a literal target or `-MQ TARGET` for a quoted one.
+Add `-MP` for phony header targets. Compiler errors preserve both
+previous files. See [NIL-0232](../design/NIL-0232-freestanding-dependencies.md)
+for publication order and failure behavior.
+
+Combine `-emit-llvm` with `-c` for bitcode or `-S` for textual IR.
+The default is `-Os`. See `nilcc --help` for include, macro, optimization
+and warning options. Use `-I` or `-isystem` only with target-compatible
+headers. The profile keeps Clang resource headers and excludes ambient
+host headers, response files and driver configuration. It disables the
+red zone, vector and floating-point registers, PIE, unwind tables, C++
+exceptions, RTTI and thread-safe static initialization. It uses the large
+code model to match `nilassembler --freestanding --no-red-zone --code-model large`.
+Provide startup and a linker script on the target. Clang may still emit
+calls to memory routines or other helpers that the final link must resolve.
+
+Use `-g` for source locations and variable information, or
+`-gline-tables-only` for smaller location tables. Choose a DWARF version
+with `-gdwarf-4` or `-gdwarf-5`. Clang also accepts `-g0` through `-g3`.
+Use `-ffile-prefix-map=/build=/src` to remap a build root in debug paths
+and `__FILE__`. Target linkers must handle nonloaded debug sections.
+See [NIL-0233](../design/NIL-0233-freestanding-debug-info.md).
+
+Use `-ffunction-sections` and `-fdata-sections` when building freestanding
+libraries for a linker that can remove unused functions or data. The consumer chooses the
+linker's collection policy. Freestanding C++ omits Clang autolink metadata
+so GNU `as` can assemble the resulting `-S` output with fatal warnings.
 
 ## `nilprofile`
 
