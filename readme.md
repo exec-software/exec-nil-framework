@@ -6,10 +6,13 @@ all three share one type system and one semantic core, and can run on the NIL
 virtual machine or compile to native code through LLVM.
 
 [Build the SDK](#build-the-sdk) · [Ny reference](ny/README.md) ·
-[Matrix guide](matrix/MATRIX-GUIDE.md) · [Hivemind](https://github.com/exec-software/exec-nilf-hive/blob/eb31fde7cb0991bb8f7dd95777cfffc06d62ce76/README.md) ·
+[Matrix guide](matrix/MATRIX-GUIDE.md) · [Hivemind](https://github.com/exec-software/exec-nilf-hive/blob/31287b1b637ee8a29bfae1928de632ea32160107/README.md) ·
 [Standard library](docs/standard-library/index.md) ·
 [Developer tools](docs/tools/index.md) ·
 [Support Execute Software on Ko-fi](https://ko-fi.com/execsoftware)
+
+The SDK also ships [`nilcc`](docs/tools/index.md#nilcc) for C and C++ objects
+that link with native NIL programs. It needs an external Clang installation.
 
 ## One program, written three ways
 
@@ -57,7 +60,7 @@ directly, and Ny and Matrix can embed a graph with
 
 The SDK exposes graph functions and tests, checked edits to individual input
 edges, typed state that survives an edit, and live inspection by node ID,
-including a [node profiler](https://github.com/exec-software/exec-nilf-hive/blob/eb31fde7cb0991bb8f7dd95777cfffc06d62ce76/README.md#profile-graph-nodes) that ranks
+including a [node profiler](https://github.com/exec-software/exec-nilf-hive/blob/31287b1b637ee8a29bfae1928de632ea32160107/README.md#profile-graph-nodes) that ranks
 time, calls, logical allocations and faults. Use `nilprofile --by-function`
 to compare regenerated functions and `python3 -m hive FILE FUNCTION --find-int N`
 to find a constant's current IDs. Use `@fn(defer=True)` for forward helpers
@@ -84,8 +87,8 @@ regressions across matching runs. Check `paired.groups.added` and
 when their averages remain unchanged. Use
 `vm.profile(frames=1, end_run=n, paired=True)` to inspect the same
 retained tick in both generations without rerunning the guest. See the
-[Hivemind guide](https://github.com/exec-software/exec-nilf-hive/blob/eb31fde7cb0991bb8f7dd95777cfffc06d62ce76/README.md) and the
-[NIL binding example](https://github.com/exec-software/exec-nilf-hive/blob/eb31fde7cb0991bb8f7dd95777cfffc06d62ce76/samples/nil_interop/README.md), which shows a
+[Hivemind guide](https://github.com/exec-software/exec-nilf-hive/blob/31287b1b637ee8a29bfae1928de632ea32160107/README.md) and the
+[NIL binding example](https://github.com/exec-software/exec-nilf-hive/blob/31287b1b637ee8a29bfae1928de632ea32160107/samples/nil_interop/README.md), which shows a
 handwritten NIL program calling a graph that calls back into NIL.
 
 Live profiling requires a POSIX host.
@@ -128,7 +131,7 @@ nilprofile --regress main.ny --state total --against "$work/before.json"
 Use `--project DIR` in place of the entry for Djinn. The program must
 execute Hivemind nodes. Each selected site needs a separate run.
 Only named globals reset and external effects repeat. Keep detailed
-references private. See the [SDK guide](https://github.com/exec-software/exec-nilf-hive/blob/eb31fde7cb0991bb8f7dd95777cfffc06d62ce76/README.md#compare-graph-probes)
+references private. See the [SDK guide](https://github.com/exec-software/exec-nilf-hive/blob/31287b1b637ee8a29bfae1928de632ea32160107/README.md#compare-graph-probes)
 for function selection and the Python API.
 
 For a Ny or Matrix program, use [source-line regression](docs/design/NIL-0249-line-regression.md).
@@ -144,7 +147,7 @@ Use `--project DIR` instead of an entry to run through Djinn. For a
 focused check, replace `--lines` on both commands with `--line main.ny:5`.
 Line checks compare first-hit local previews, selected globals before
 and after execution, stdout and exit status. See the
-[Ny and Matrix examples](https://github.com/exec-software/exec-nilf-hive/blob/eb31fde7cb0991bb8f7dd95777cfffc06d62ce76/README.md#compare-ny-and-matrix-source-lines)
+[Ny and Matrix examples](https://github.com/exec-software/exec-nilf-hive/blob/31287b1b637ee8a29bfae1928de632ea32160107/README.md#compare-ny-and-matrix-source-lines)
 for path conventions, limits and the Python API.
 
 To [trace one location](docs/design/NIL-0251-frame-traces.md) through
@@ -158,8 +161,102 @@ nilprofile --regress loop.ny --state total --frames 3 --hits 3 --line loop.ny:9
 
 Both traces count all 15 visits and retain nine observations. A trace
 restores named globals at the start, then lets each frame advance.
-The [live SDK example](https://github.com/exec-software/exec-nilf-hive/blob/eb31fde7cb0991bb8f7dd95777cfffc06d62ce76/README.md#follow-a-loop-across-frames)
+The [live SDK example](https://github.com/exec-software/exec-nilf-hive/blob/31287b1b637ee8a29bfae1928de632ea32160107/README.md#follow-a-loop-across-frames)
 shows how to locate a changed input at frame two, hit three.
+
+### Compare every visit
+
+For a change beyond the sampled prefix, use the [streaming checker](docs/design/NIL-0253-visit-diff.md).
+From the same directory, record the visible inputs once and check a second run.
+
+```sh
+work="$(mktemp -d)"
+nilprofile --regress loop.ny --state total --frames 3 --all-visits --line loop.ny:9 --save "$work/visits.json"
+nilprofile --regress loop.ny --state total --frames 3 --all-visits --line loop.ny:9 --against "$work/visits.json"
+```
+
+The [SDK](https://github.com/exec-software/exec-nilf-hive/blob/31287b1b637ee8a29bfae1928de632ea32160107/README.md#compare-every-visit)
+checks up to 65,536 visits per frame and rejects incomplete streams.
+Keep the fingerprint file private. `--max-differences 1` reports the
+first change and still counts all differences. Add `--details` on
+comparison to see the changed current inputs.
+
+### Explain a changed input
+
+To [trace a changed value](docs/design/NIL-0255-visit-causes.md)
+to its direct caller, include `--explain` on both runs. In a disposable
+copy of `hive/samples/host`, record the original program, then change
+`then 7` to `then 9` in `loop.ny` before running the comparison.
+
+```sh
+work="$(mktemp -d)"
+nilprofile --regress loop.ny --state total --frames 3 --all-visits --explain \
+  --probe accumulator.hvb advance 6 --save "$work/calls.json"
+nilprofile --regress loop.ny --state total --frames 3 --all-visits --explain \
+  --probe accumulator.hvb advance 6 --against "$work/calls.json"
+```
+
+Expect the path `1 → 5 → 6` at frame 2, visit 3, called from
+`loop.ny:9`. With a positional Hivemind caller the
+[SDK](https://github.com/exec-software/exec-nilf-hive/blob/31287b1b637ee8a29bfae1928de632ea32160107/README.md#explain-a-changed-graph-input)
+also checks which node supplied the changed argument.
+
+### Follow a forwarded argument
+
+A helper can receive a different value even when its own call has
+the same inputs in the source. Use `--caller-depth 2` with `--explain`
+on both commands to trace one wrapper. Depth includes the direct
+caller and can range from 1 to 8. The default stays at one.
+
+From the framework checkout, run this example with the packaged SDK.
+
+```sh
+export NIL_SDK="$PWD/.execute/djinn-void/packages/nilf-v$(cat VERSION)"
+PYTHONPATH="$NIL_SDK/hive.zip" python3 hive/samples/host/forward.py
+```
+
+The wrapper forwards the first argument unchanged. On visit 3 of
+frame 2, the [nested comparison](docs/design/NIL-0257-forwarded-arguments.md)
+follows call 3 in `step` back to `loop.ny:9`. The reported totals stay
+the same. The example restores the Ny loop and matches all 15 visits
+in the same VM. See the [SDK reference](https://github.com/exec-software/exec-nilf-hive/blob/31287b1b637ee8a29bfae1928de632ea32160107/README.md#follow-a-forwarded-argument)
+for trace limits and stop reasons.
+
+### Trace arithmetic in a caller
+
+Use `--arithmetic` together with `--explain --caller-depth 2` when
+recording and replaying a graph probe. Start with a fresh reference.
+Run this variant of the example above to see a helper calculate
+its argument.
+
+```sh
+PYTHONPATH="$NIL_SDK/hive.zip" python3 hive/samples/host/forward.py --arithmetic
+```
+
+On visit 3 of frame 2 the addition in `step` still uses the same two
+inputs. Only its second input changed value. The `operands` entry
+follows that input through addition 4 and back to line 9 of the Ny
+loop. The [SDK guide](https://github.com/exec-software/exec-nilf-hive/blob/31287b1b637ee8a29bfae1928de632ea32160107/README.md#trace-arithmetic-in-a-caller)
+covers deeper helpers. The [decision](docs/design/NIL-0259-arithmetic-traces.md)
+explains how the SDK handles incomplete evidence and private data.
+
+### Trace a completed call
+
+Use `--returns` on both nested graph probe commands when the
+calculation runs in a helper that returns before the probe. The
+option enables arithmetic and needs a fresh private v5 reference.
+
+```sh
+PYTHONPATH="$NIL_SDK/hive.zip" python3 hive/samples/host/forward.py --returns
+```
+
+The wrapper calls `combine` twice. On frame 2, visit 3, the first
+result changes. Read `returned.site` to find the return instruction
+and `returned.operands` to follow the changed bias back to
+`loop.ny:9`. Restoring the loop matches all 15 visits without
+restarting the VM. See the [SDK guide](https://github.com/exec-software/exec-nilf-hive/blob/31287b1b637ee8a29bfae1928de632ea32160107/README.md#trace-a-completed-call)
+and [decision](docs/design/NIL-0261-completed-call-traces.md) for
+capture limits and incomplete traces.
 
 ## Build the toolchain
 

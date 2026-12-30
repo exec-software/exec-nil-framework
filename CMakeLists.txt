@@ -112,7 +112,7 @@ find_package(Python3 3.8 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
     set(HIVE_SDK_SOURCES hive/__init__.py hive/__main__.py hive/author.py
         hive/debug.py hive/profile.py hive/editor.py hive/graph.py hive/hvb.py hive/live.py hive/session.py
-        hive/writer.py hive/frames.py hive/origins.py hive/regression.py hive/regress.py
+        hive/writer.py hive/frames.py hive/origins.py hive/regression.py hive/regress.py hive/visits.py hive/causes.py hive/arithmetic.py hive/returns.py
         hive/_rerun.py hive/ui.py hive/stream.py hive/journal.py hive/recover.py hive/README.md
         nilcompiler/src/hive_opcodes.def scripts/hive_sdk.py)
     add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/hive.zip"
@@ -123,6 +123,7 @@ if(Python3_Interpreter_FOUND)
     install(FILES "${CMAKE_CURRENT_BINARY_DIR}/hive.zip" DESTINATION "." COMPONENT Hivemind)
 endif()
 add_subdirectory(nilprofile)
+add_subdirectory(framework/nilcc)
 
 
 if(BUILD_TESTING)
@@ -1275,7 +1276,7 @@ if(BUILD_TESTING)
                 "${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src/ui/models.matrix")
         set_tests_properties(nil.ui-models PROPERTIES LABELS "ui;routes" TIMEOUT 60)
         set(NY_IDENTITY_TEST_ARGUMENTS)
-        foreach(tool IN ITEMS nilcompiler nilinterpreter nilassembler nillinker nillsp nildebugger nilschema nilagent nilbuild niltest nilprofile)
+        foreach(tool IN ITEMS nilcompiler nilinterpreter nilassembler nillinker nillsp nildebugger nilschema nilagent nilbuild niltest nilprofile nilcc)
             if(TARGET ${tool})
                 list(APPEND NY_IDENTITY_TEST_ARGUMENTS --tool "${tool}=$<TARGET_FILE:${tool}>")
             endif()
@@ -1653,6 +1654,11 @@ if(BUILD_TESTING)
             add_hive_test(live-checkpoint live_checkpoint ${HIVE_TOOLS})
             add_hive_test(probe-regression probe_regression ${HIVE_TOOLS} --profiler $<TARGET_FILE:nilprofile>)
             add_hive_test(probe-trace probe_trace ${HIVE_TOOLS} --profiler $<TARGET_FILE:nilprofile>)
+            add_hive_test(visit-diff visit_diff ${HIVE_TOOLS} --profiler $<TARGET_FILE:nilprofile>)
+            add_hive_test(visit-causes visit_causes ${HIVE_TOOLS} --profiler $<TARGET_FILE:nilprofile>)
+            add_hive_test(visit-paths visit_paths ${HIVE_TOOLS} --profiler $<TARGET_FILE:nilprofile>)
+            add_hive_test(visit-arithmetic visit_arithmetic ${HIVE_TOOLS} --profiler $<TARGET_FILE:nilprofile>)
+            add_hive_test(visit-returns visit_returns ${HIVE_TOOLS} --profiler $<TARGET_FILE:nilprofile>)
             add_hive_test(live-buffer live_buffer ${HIVE_TOOLS})
             add_hive_test(live-journal live_journal ${HIVE_TOOLS})
             add_hive_test(recover-cli recover_cli ${HIVE_TOOLS})
