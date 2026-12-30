@@ -1,6 +1,7 @@
 # Exercise the Matrix-authored collection functions from Ny. Expected values
 # below are literal snapshots, independent of the implementation's loops.
 import ny.lang.collections
+import nil.std.text
 
 fn require(passed: bool, label: text)
     if not passed then panic(label) end if
@@ -142,7 +143,34 @@ fn check_kind<T>(first: T, second: T, third: T, label: text)
     println(label)
 end fn
 
+struct FillSample
+    value: i32
+end struct
+
+fn check_fill_storage()
+    # Text conversion uses compact byte storage in the VM.
+    let bytes = to_bytes("abcd")
+    require(try_fill_range<u8>(bytes, 1, 2, 255 as u8), "compact byte fill")
+    require(not try_fill_range<u8>(bytes, 3, 2, 0 as u8), "compact byte overflow")
+    same_items<u8>(bytes, [97 as u8, 255 as u8, 255 as u8, 100 as u8], "compact byte guards")
+
+    let original = FillSample { value: 4 }
+    let fresh = FillSample { value: 9 }
+    let samples: array<FillSample> = [original, original, original]
+    require(try_fill_range<FillSample>(samples, 1, 2, fresh), "record fill")
+    samples[1].value = 12
+    require(samples[0].value == 4 and samples[2].value == 12 and fresh.value == 12, "record identity")
+
+    let row: array<i32> = [10]
+    let replacement: array<i32> = [20]
+    let rows: array<array<i32>> = [row, row, row]
+    require(try_fill_range<array<i32>>(rows, 0, 2, replacement), "nested fill")
+    replacement[0] = 30
+    require(rows[0][0] == 30 and rows[1][0] == 30 and rows[2][0] == 10, "nested identity")
+end fn
+
 fn main() -> i32
+    check_fill_storage()
     check_kind<i32>(-7, 0, 2147483647, "checked i32")
     check_kind<i64>(-9000000000 as i64, 0 as i64, 9000000000 as i64, "checked i64")
     check_kind<u8>(0 as u8, 128 as u8, 255 as u8, "checked u8")
