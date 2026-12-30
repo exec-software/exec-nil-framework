@@ -95,6 +95,11 @@ Live profiling requires a POSIX host.
 
 ### Run a scratchpad
 
+To write a row of pixels or reset a region of an array, use
+[`try_fill_range`](docs/design/NIL-0281-checked-fill-sdk.md) from
+`nil.std.collections`. All three languages reach the same typed operation.
+An invalid offset or count returns false before any element changes.
+
 Keep `main` and named helpers for applications. For a quick calculation
 a complete Ny file can be `println(40 + 2)` and a complete Matrix file
 can be `say 40 plus 2`. In Hivemind, put `show(42)` inside
@@ -293,15 +298,15 @@ end fn
 ```
 
 The original function still returns 12. The second line reports the size
-of the edited source. See the [kernel guide](https://github.com/exec-software/exec-nilf-compiler/blob/7fdd1e67c27c9b969f70777da6017cfc1719b3bd/docs/design/NIL-0271-kernel-builders.md)
+of the edited source. See the [kernel guide](https://github.com/exec-software/exec-nilf-compiler/blob/30f6a7a6c91b6616375bc139a89c9960b36079ca/docs/design/NIL-0271-kernel-builders.md)
 for Matrix and Hivemind syntax, allowed operations and the [matched SDK tests](docs/design/NIL-0272-terrain-kernels.md).
 
-The [standard library writer](https://github.com/exec-software/exec-nilf-std/blob/a0005d3014edc85b0bfe80cb832b05c84c37d808/docs/standard-library/hive.md)
-runs inside NIL. Use [signature accessors, decorators and cleanup](https://github.com/exec-software/exec-nilf-compiler/blob/7fdd1e67c27c9b969f70777da6017cfc1719b3bd/docs/design/NIL-0268-checked-authoring.md)
-or [capture local values](https://github.com/exec-software/exec-nilf-compiler/blob/7fdd1e67c27c9b969f70777da6017cfc1719b3bd/docs/design/NIL-0266-local-closures.md)
+The [standard library writer](https://github.com/exec-software/exec-nilf-std/blob/81d35897777f824356a5a156bb3e725f6122e86a/docs/standard-library/hive.md)
+runs inside NIL. Use [signature accessors, decorators and cleanup](https://github.com/exec-software/exec-nilf-compiler/blob/30f6a7a6c91b6616375bc139a89c9960b36079ca/docs/design/NIL-0268-checked-authoring.md)
+or [capture local values](https://github.com/exec-software/exec-nilf-compiler/blob/30f6a7a6c91b6616375bc139a89c9960b36079ca/docs/design/NIL-0266-local-closures.md)
 in any of the three frontends. See the [SDK verification steps](docs/design/NIL-0269-graph-authoring.md).
 
-[Composed kernels](https://github.com/exec-software/exec-nilf-compiler/blob/7fdd1e67c27c9b969f70777da6017cfc1719b3bd/docs/design/NIL-0274-composed-kernels.md)
+[Composed kernels](https://github.com/exec-software/exec-nilf-compiler/blob/30f6a7a6c91b6616375bc139a89c9960b36079ca/docs/design/NIL-0274-composed-kernels.md)
 share each argument across all its uses in the helper. Use
 `hive_graph_of(graph)` to recover the owner and append operations.
 Write a private snapshot with `hive_inline`. The

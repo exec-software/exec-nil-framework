@@ -9,8 +9,9 @@ import sys
 import subprocess
 import tempfile
 
-# The toolchain appends .exe to extensionless executables on Windows.
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
+from hive import Graph, link
 from native_output_staging import linked_executable_path
 
 
@@ -23,6 +24,36 @@ def module(body: str, declarations: str = "") -> str:
     return ('module scalar_array_contract\nconst word = "owned text"\n'
             + declarations + '\nfunction main() -> i32:\n' + body
             + '\nPUSH_CONST 0\nRET\nend function\n')
+
+
+def fill_source_contract(compiler: str, interpreter: str | None, directory: Path) -> None:
+    # Call the public Matrix declaration from a graph. A scalar loop would
+    # produce the same output, so also inspect the concrete NIL operations.
+    graph = Graph()
+    for kind, initial, item in (("i32", 11, 25), ("text", "old", "ready")):
+        values = graph.array(initial, initial, kind=kind)
+        graph.print(graph.apply("nil::std::collections::try_fill_range",
+                                values, 1, 1, item, types=kind))
+        graph.print(values[1])
+    graph.ret(0)
+    source, output = directory / "fill.hvb", directory / "fill.nil"
+    source.write_bytes(link("nil.std.collections") + bytes(graph))
+    for flags in ([], ["--emit-binary-nil"]):
+        result = run([compiler, "--quiet", "--no-stdlib", "--no-bundle", "--sdk-path",
+                      str(ROOT / "nilstd/src"), *flags, "-o", str(output), str(source)])
+        if result.returncode or result.stderr:
+            raise AssertionError(f"graph fill compilation failed ({flags}): {result}")
+        if not flags:
+            instructions = {tuple(line.partition(";")[0].split())
+                            for line in output.read_text(encoding="utf-8").splitlines()}
+            for kind in ("i32", "text"):
+                expected = ("INTEROP_CALL", "intrinsic", "array.try_fill_range", "4", "bool", kind)
+                if expected not in instructions:
+                    raise AssertionError(f"missing typed fill operation: {expected}")
+        if interpreter:
+            result = run([interpreter, "--strict-bounds", str(output)])
+            if result.returncode or result.stdout != "1\n25\n1\nready\n" or result.stderr:
+                raise AssertionError(f"graph fill VM control failed ({flags}): {result}")
 
 
 def source_contract(compiler: str, interpreter: str | None, directory: Path) -> int:
@@ -206,6 +237,22 @@ def main() -> int:
             "PUSH_CONST 1\nCAST bool\nPUSH_CONST 1.25\n"
             "INTEROP_CALL intrinsic array.new_with_value 2 array<f64> f64\nPOP",
             "array intrinsic requires an integer size/index"),
+        "direct-fill-result": (
+            "NEW_ARRAY_LITERAL 0 i32\nPUSH_CONST 0\nPUSH_CONST 0\nPUSH_CONST 1\n"
+            "INTEROP_CALL intrinsic array.try_fill_range 4 i32 i32\nPOP",
+            "array intrinsic arity/result metadata mismatch"),
+        "direct-fill-arity": (
+            "NEW_ARRAY_LITERAL 0 i32\nPUSH_CONST 0\nPUSH_CONST 0\n"
+            "INTEROP_CALL intrinsic array.try_fill_range 3 bool i32\nPOP",
+            "array intrinsic arity/result metadata mismatch"),
+        "direct-fill-wrong-array": (
+            "NEW_ARRAY_LITERAL 0 f64\nPUSH_CONST 0\nPUSH_CONST 0\nPUSH_CONST 1\n"
+            "INTEROP_CALL intrinsic array.try_fill_range 4 bool i32\nPOP",
+            "array intrinsic requires a matching typed array handle"),
+        "direct-fill-wrong-count": (
+            "NEW_ARRAY_LITERAL 0 i32\nPUSH_CONST 0\nPUSH_CONST 0.5\nPUSH_CONST 1\n"
+            "INTEROP_CALL intrinsic array.try_fill_range 4 bool i32\nPOP",
+            "array intrinsic requires an integer size/index"),
     }
     declarations = '\n'.join((
         '@intrinsic("array.new_with_value")\n'
@@ -220,6 +267,8 @@ def main() -> int:
         'function get_text(values: array<text>, index: i32) -> text:\nend function',
         '@intrinsic("array.set")\n'
         'function set_text(values: array<text>, index: i32, value: text) -> void:\nend function',
+        '@intrinsic("array.try_fill_range")\n'
+        'function fill_window(values: array<f64>, offset: i32, count: i32, value: f64) -> bool:\nend function',
         '@intrinsic("array.length")\n'
         'function length_text(values: array<text>) -> i32:\nend function',
     ))
@@ -237,7 +286,10 @@ def main() -> int:
         'LOAD_LOCAL texts\nPUSH_CONST 0\nPUSH_CONST_STR word\nCALL set_text 3\n'
         'LOAD_LOCAL texts\nPUSH_CONST 0\nCALL get_text 2\nCALL println 1\n'
         'LOAD_LOCAL texts\nCALL length_text 1\nCALL println 1\n'
-        'LOAD_LOCAL texts\nPUSH_CONST 99\nCALL get_text 2\nCALL println 1',
+        'LOAD_LOCAL texts\nPUSH_CONST 99\nCALL get_text 2\nCALL println 1\n'
+        'LOAD_LOCAL floats\nPUSH_CONST 0\nPUSH_CONST 2\nPUSH_CONST 6.5\nCALL fill_window 4\nCALL println 1\n'
+        'LOAD_LOCAL floats\nPUSH_CONST 1\nPUSH_CONST 2\nPUSH_CONST 1.0\nCALL fill_window 4\nCALL println 1\n'
+        'LOAD_LOCAL floats\nPUSH_CONST 1\nCALL get_float 2\nPUSH_CONST 6.5\nCMP_EQ\nCALL println 1',
         declarations)
     direct_control = module(
         'PUSH_CONST 2\nPUSH_CONST 1.25\n'
@@ -252,8 +304,17 @@ def main() -> int:
         'PUSH_CONST 2\nPUSH_CONST_STR word\n'
         'INTEROP_CALL intrinsic array.new_with_value 2 array<text> text\nSTORE_LOCAL texts\n'
         'LOAD_LOCAL texts\nPUSH_CONST 1\nINTEROP_CALL intrinsic array.get 2 text text\nCALL println 1\n'
-        'LOAD_LOCAL texts\nINTEROP_CALL intrinsic array.length 1 i64\nCALL println 1')
-    direct_expected = "2\n1\n1\nowned text\n2\n"
+        'LOAD_LOCAL texts\nINTEROP_CALL intrinsic array.length 1 i64\nCALL println 1\n'
+        # The second window overlaps the last valid element. A rejected
+        # write must leave the first fill visible through the alias.
+        'LOAD_LOCAL floats\nSTORE_LOCAL alias\n'
+        'LOAD_LOCAL floats\nPUSH_CONST 0\nPUSH_CONST 2\nPUSH_CONST 7.75\n'
+        'INTEROP_CALL intrinsic array.try_fill_range 4 bool f64\nCALL println 1\n'
+        'LOAD_LOCAL floats\nPUSH_CONST 1\nPUSH_CONST 2\nPUSH_CONST 0.5\n'
+        'INTEROP_CALL intrinsic array.try_fill_range 4 bool f64\nCALL println 1\n'
+        'LOAD_LOCAL alias\nPUSH_CONST 1\nINTEROP_CALL intrinsic array.get 2 f64 f64\n'
+        'PUSH_CONST 7.75\nCMP_EQ\nCALL println 1')
+    direct_expected = "2\n1\n1\nowned text\n2\n1\n0\n1\n"
     capacity_control = module(
         'PUSH_CONST 7\nNEW_ARRAY_LITERAL 1 i32\nSTORE_LOCAL values\n'
         'LOAD_LOCAL values\nSTORE_LOCAL alias\n'
@@ -289,10 +350,16 @@ def main() -> int:
         "overwide-index": ("NEW_ARRAY_LITERAL 0 text\nPUSH_CONST 2147483648\n"
                            "INTEROP_CALL intrinsic array.get 2 text text\nPOP",
                            "array index is outside the i32 range"),
+        "overwide-fill-count": (
+            "NEW_ARRAY_LITERAL 0 i32\nPUSH_CONST 0\nPUSH_CONST 2147483648\nPUSH_CONST 1\n"
+            "INTEROP_CALL intrinsic array.try_fill_range 4 bool i32\nPOP",
+            "array fill count is outside the i32 range"),
     }
     with tempfile.TemporaryDirectory(prefix="ny-native-array-") as temporary:
         directory = Path(temporary)
         source_rejections = source_contract(compiler, interpreter, directory) if compiler else 0
+        if compiler:
+            fill_source_contract(compiler, interpreter, directory)
         source, output = directory / "probe.nil", directory / "probe.o"
         if interpreter:
             for name, (body, diagnostic) in invalid.items():
@@ -364,7 +431,7 @@ def main() -> int:
         if result.returncode:
             raise AssertionError(f"intrinsic control link failed: {result.stderr}")
         result = run([str(executable)])
-        expected = "1\n1\n1\nowned text\nowned text\n2\n\n"
+        expected = "1\n1\n1\nowned text\nowned text\n2\n\n1\n0\n1\n"
         if result.returncode or result.stdout != expected or result.stderr:
             raise AssertionError(f"intrinsic control result mismatch: {result}")
         native_runtime_errors = {**runtime_errors, **{
