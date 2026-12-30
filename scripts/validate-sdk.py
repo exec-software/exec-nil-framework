@@ -26,7 +26,8 @@ from sdk_artifact_validation import (
     nil_library_format, nil_library_version,
 )
 from sdk_freestanding_imports import ALLOWED_IMPORTS, freestanding_archive_imports
-from sdk_qualification import LEGACY_TOOLS, APERTURE_TOOLS, NILTEST_TOOLS, TOOLS, qualification_errors
+from sdk_qualification import (LEGACY_TOOLS, APERTURE_TOOLS, NILTEST_TOOLS,
+                               NILPROFILE_TOOLS, TOOLS, qualification_errors)
 from sdk_sources import is_source, module_artifact_path, canonical_std_namespace
 from sdk_runtime import (STATIC_NAMES, SHARED_NAMES, RUNTIME_PAIRS,
                          FREESTANDING_STATIC_NAMES, shared_library_valid,
@@ -88,8 +89,10 @@ def inventory_tools(paths) -> tuple[str, ...]:
     """Recognize historical sealed inventories without permitting omissions."""
     # Release assembly can pass a one-shot iterator of filenames.
     paths = set(paths)
-    if executable_name("nilprofile") in paths:
+    if executable_name("nilcc") in paths:
         return REQUIRED_TOOLS
+    if executable_name("nilprofile") in paths:
+        return NILPROFILE_TOOLS
     if executable_name("niltest") in paths:
         return NILTEST_TOOLS
     return APERTURE_TOOLS if executable_name("aperture") in paths else LEGACY_TOOLS
@@ -974,12 +977,13 @@ def run_smoke(sdk: Path, native_enabled: bool) -> list[str]:
             )
             if identity_error is not None:
                 errors.append(identity_error)
-        tester = sdk / executable_name("niltest")
-        if tester.is_file():
-            identity_error = tool_identity_error(
-                tester, "niltest", "Usage: niltest", root, smoke_environment)
-            if identity_error is not None:
-                errors.append(identity_error)
+        for name in ("niltest", "nilcc"):
+            tool = sdk / executable_name(name)
+            if tool.is_file():
+                identity_error = tool_identity_error(
+                    tool, name, "Usage: " + name, root, smoke_environment)
+                if identity_error is not None:
+                    errors.append(identity_error)
         profiler = sdk / executable_name("nilprofile")
         if profiler.is_file():
             identity_error = tool_version_error(profiler, "nilprofile", root, smoke_environment)

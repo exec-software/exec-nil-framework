@@ -123,6 +123,7 @@ if(Python3_Interpreter_FOUND)
     install(FILES "${CMAKE_CURRENT_BINARY_DIR}/hive.zip" DESTINATION "." COMPONENT Hivemind)
 endif()
 add_subdirectory(nilprofile)
+add_subdirectory(framework/nilcc)
 
 
 if(BUILD_TESTING)
@@ -1240,6 +1241,12 @@ if(BUILD_TESTING)
         # Prove the freestanding boundary closes: object plus runtime, linked
         # with no C library and its own entry, actually runs.
         if(NIL_ENABLE_LLVM AND NOT MSVC)
+            add_test(NAME nil.freestanding-export
+                COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/freestanding_export_contract.py"
+                    --compiler $<TARGET_FILE:nilcompiler> --assembler $<TARGET_FILE:nilassembler>
+                    --cxx "${CMAKE_CXX_COMPILER}")
+            set_tests_properties(nil.freestanding-export PROPERTIES
+                LABELS "native;abi;rc" SKIP_RETURN_CODE 77 TIMEOUT 180)
             add_test(NAME nil.freestanding-runtime
                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/freestanding_runtime_contract.py"
                     --compiler $<TARGET_FILE:nilcompiler> --assembler $<TARGET_FILE:nilassembler>
@@ -1269,7 +1276,7 @@ if(BUILD_TESTING)
                 "${CMAKE_CURRENT_SOURCE_DIR}/nilstd/src/ui/models.matrix")
         set_tests_properties(nil.ui-models PROPERTIES LABELS "ui;routes" TIMEOUT 60)
         set(NY_IDENTITY_TEST_ARGUMENTS)
-        foreach(tool IN ITEMS nilcompiler nilinterpreter nilassembler nillinker nillsp nildebugger nilschema nilagent nilbuild niltest nilprofile)
+        foreach(tool IN ITEMS nilcompiler nilinterpreter nilassembler nillinker nillsp nildebugger nilschema nilagent nilbuild niltest nilprofile nilcc)
             if(TARGET ${tool})
                 list(APPEND NY_IDENTITY_TEST_ARGUMENTS --tool "${tool}=$<TARGET_FILE:${tool}>")
             endif()

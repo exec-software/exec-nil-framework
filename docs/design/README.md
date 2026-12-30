@@ -127,6 +127,12 @@ not assigned architecture identifiers.
 | NIL-0227 | [Group measured operations and short-circuit record validation](NIL-0227-hivemind-operation-costs.md) | Hivemind profiling and checked array writes |
 | NIL-0228 | [Track added and saved work for matching runs](NIL-0228-hivemind-paired-groups.md) | Hivemind profiling across live reloads |
 | NIL-0229 | [Inspect a retained run and its preceding frames](NIL-0229-hivemind-frame-endpoints.md) | Hivemind live and offline profiling |
+| NIL-0230 | [Compile C and C++ companions with Clang](NIL-0230-clang-companion-driver.md) | SDK driver and x86-64 ELF profile |
+| NIL-0231 | [Emit independently linkable freestanding functions](NIL-0231-freestanding-function-sections.md) | Library size and GNU assembly compatibility |
+| NIL-0232 | [Emit Make dependencies for freestanding objects](NIL-0232-freestanding-dependencies.md) | Incremental C and C++ builds |
+| NIL-0233 | [Emit freestanding C and C++ debug information](NIL-0233-freestanding-debug-info.md) | DWARF and source path remapping |
+| NIL-0236 | [Export one freestanding function](NIL-0236-freestanding-export.md) | LLVM assembler and x86-64 ELF calling convention |
+| NIL-0237 | [Export a freestanding function for Darwin x86-64](NIL-0237-darwin-freestanding-export.md) | LLVM assembler and x86-64 Mach-O external names |
 | NIL-0239 | [A monotonic clock for hosted native programs](https://github.com/exec-software/exec-nilf-compiler/blob/c0ad613ec58f245fb6f0c9ba8501db958963803c/docs/design/NIL-0239-native-monotonic-clock.md) | nilcompiler component |
 | NIL-0240 | [Run a scratchpad in any frontend](NIL-0240-scratchpad-entries.md) | Ny, Matrix, Hivemind and the live SDK |
 | NIL-0241 | [Verify freestanding Boolean expressions in the framework](NIL-0241-freestanding-boolean-integration.md) | Native Linux x86-64 check for [runtime decision NIL-0240](https://github.com/exec-software/exec-nilf-runtime-freestanding/blob/de33c5e198693c82d6b684343426cbbe8dd77529/docs/design/NIL-0240-freestanding-integer-booleans.md) |
