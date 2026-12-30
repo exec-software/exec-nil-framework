@@ -17,6 +17,7 @@ fn usage()
     writeln("  -c and -S require -o FILE. Use -o - for standard output.")
     writeln("  -o file  -emit-llvm  -std=...  -O0..3  -Os  -Oz  -I dir  -isystem dir")
     writeln("  -D name[=value]  -U name  -Wall  -Wextra  -Werror  -pedantic-errors")
+    writeln("  --static-lifetimes   C++ only, target supplies constructors, destructors and guards")
     writeln("  -ffunction-sections -fdata-sections   give functions or data separate sections")
     writeln("  -g -g0..3 -gline-tables-only -gdwarf-4 -gdwarf-5 -ffile-prefix-map=OLD=NEW")
     writeln("  -MD|-MMD -MF FILE [-MT TARGET|-MQ TARGET] [-MP]   Make dependencies")
@@ -76,8 +77,7 @@ fn freestanding(cxx: bool) -> i32
         "-fno-stack-protector", "-fno-unwind-tables", "-fno-asynchronous-unwind-tables",
         "-fno-ident", "-fno-addrsig", "-Os", "-x"]
     if cxx then
-        for flag in ["c++", "-std=c++23", "-nostdinc++", "-fno-exceptions", "-fno-rtti", "-fno-autolink",
-                     "-fno-threadsafe-statics", "-Werror=global-constructors", "-Werror=exit-time-destructors"]
+        for flag in ["c++", "-std=c++23", "-nostdinc++", "-fno-exceptions", "-fno-rtti", "-fno-autolink"]
             flags.push(flag)
         end for
     else
@@ -85,6 +85,7 @@ fn freestanding(cxx: bool) -> i32
         flags.push("-std=c23")
     end if
 
+    let mut static_lifetimes = false
     let mut phase = ""
     let mut source = ""
     let mut output = ""
@@ -100,6 +101,10 @@ fn freestanding(cxx: bool) -> i32
         if value == "-c" or value == "-S" or value == "-E" or value == "-fsyntax-only" then
             if phase != "" then return fail("select one compilation phase") end if
             phase = value
+        else if value == "--static-lifetimes" then
+            if not cxx then return fail("--static-lifetimes requires freestanding C++") end if
+            if static_lifetimes then return fail("duplicate --static-lifetimes") end if
+            static_lifetimes = true
         else if value == "-emit-llvm" then
             llvm = true
         else if value == "-MD" or value == "-MMD" then
@@ -149,6 +154,11 @@ fn freestanding(cxx: bool) -> i32
         end if
     end if
     if llvm and phase != "-c" and phase != "-S" then return fail("-emit-llvm requires -c or -S") end if
+    if cxx and not static_lifetimes then
+        flags.push("-fno-threadsafe-statics")
+        flags.push("-Werror=global-constructors")
+        flags.push("-Werror=exit-time-destructors")
+    end if
     if llvm then flags.push("-emit-llvm") end if
     flags.push(phase)
     flags.push(source)

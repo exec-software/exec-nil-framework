@@ -92,10 +92,17 @@ and warning options. Use `-I` or `-isystem` only with target-compatible
 headers. The profile keeps Clang resource headers and excludes ambient
 host headers, response files and driver configuration. It disables the
 red zone, vector and floating-point registers, PIE, unwind tables, C++
-exceptions, RTTI and thread-safe static initialization. It uses the large
+exceptions and RTTI. By default it also disables thread-safe static initialization. It uses the large
 code model to match `nilassembler --freestanding --no-red-zone --code-model large`.
 Provide startup and a linker script on the target. Clang may still emit
 calls to memory routines or other helpers that the final link must resolve.
+
+Use `nilcc c++ --freestanding --static-lifetimes -c example.cpp -o example.o`
+only when the target runs the initializer array and supplies C++ destructor
+registration and local static guards. This permits dynamic initialization,
+retains the compiler's guard calls and leaves the other ABI restrictions
+in place. The default rejects global constructors and exit-time destructors.
+See [NIL-0285](../design/NIL-0285-static-lifetimes.md).
 
 Use `-g` for source locations and variable information, or
 `-gline-tables-only` for smaller location tables. Choose a DWARF version

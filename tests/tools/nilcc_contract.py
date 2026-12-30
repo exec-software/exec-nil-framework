@@ -27,7 +27,8 @@ def main() -> None:
                 raise AssertionError(f"{args} exited {result.returncode}\n{result.stdout}{result.stderr}")
             return result
 
-        assert invoke("--help").stdout.startswith("Usage: nilcc ")
+        usage = invoke("--help").stdout
+        assert usage.startswith("Usage: nilcc ") and "--static-lifetimes" in usage
         assert invoke("--version").stdout.startswith("nilcc ")
         assert invoke("rust", success=False).returncode == 2
         c = "checked; echo unexpected.c"
@@ -164,6 +165,27 @@ int main() {
         target("c++", "-fsyntax-only", "-", stdin="#include <iostream>", success=False)
         target("c++", "-c", "-", "-o", "bad.o", stdin="void f() { throw 42; }", success=False)
         target("c++", "-c", "-", "-o", "bad.o", stdin="int f(); int number = f();", success=False)
+        # A runtime must explicitly opt in to the ABI for dynamic static
+        # initialization, one-time guards and teardown. Other restrictions stay.
+        lifetimes = """
+struct object { object(); ~object(); };
+object global;
+object &get() { static object local; return local; }
+"""
+        option = "--static-lifetimes"
+        target("c++", "-c", "-", "-o", "bad.o", stdin=lifetimes, success=False)
+        for mode, options in (("cc", [option]), ("c++", [option, option])):
+            error = target(mode, *options, "-fsyntax-only", "-", stdin="int a;", success=False)
+            assert error.returncode == 2 and option in error.stderr
+        ir = target("c++", option, "-S", "-emit-llvm", "-", "-o", "-", stdin=lifetimes).stdout
+        for name in ("llvm.global_ctors", "__cxa_guard_acquire", "__cxa_guard_release",
+                     "__cxa_atexit", "__dso_handle"):
+            assert "@" + name in ir, name
+        assert "noredzone" in ir and "personality" not in ir
+        target("c++", "-c", "-", option, "-o", "static.o", stdin=lifetimes)
+        assert b".init_array" in (root / "static.o").read_bytes()
+        target("c++", option, "-fsyntax-only", "-", stdin="void f() { throw 42; }", success=False)
+        target("c++", option, "-fsyntax-only", "-", stdin="#ifdef __cpp_rtti\n#error RTTI\n#endif")
         (root / "override").write_text("-mred-zone\n", encoding="ascii")
         for args in (("-c", "@override"), ("-c", "-I", "@override"), ("-c", "-Xclang"),
                      ("-c", "-fPIC"), ("-c", "--target=x86_64-linux-gnu"), ("-c", "-mred-zone"),
