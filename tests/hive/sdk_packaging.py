@@ -45,6 +45,7 @@ class HivePackagingTests(unittest.TestCase):
                         "__main__.py",
                         "_rerun.py",
                         "author.py",
+                        "causes.py",
                         "debug.py",
                         "editor.py",
                         "frames.py",
@@ -154,7 +155,7 @@ assert _sdk_root() == Path.cwd()
         previous = _archive({name: (ROOT / path).read_bytes() for name, path in HIVE_SOURCES.items()
                              if name not in ("hive/profile.py", "hive/frames.py", "hive/writer.py",
                                              "hive/origins.py", "hive/regress.py", "hive/regression.py",
-                                             "hive/visits.py")})
+                                             "hive/visits.py", "hive/causes.py")})
         self.archive.write_bytes(previous)
         self.assertTrue(any("expected Hivemind files" in error for error in check()))
         profiler.unlink()

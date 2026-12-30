@@ -129,11 +129,13 @@ end fn
             LiveSession("main.ny", probe_hits=bad, **options)
     # The ordinary single-hit protocol remains compatible even with a stray
     # inherited setting. A multi-hit request explicitly replaces it.
-    with patch.dict(os.environ, NIL_HIVE_PROBE_HITS_LIMIT="bogus", NIL_HIVE_PROBE_STREAM="bogus"):
+    with patch.dict(os.environ, NIL_HIVE_PROBE_HITS_LIMIT="bogus", NIL_HIVE_PROBE_STREAM="bogus",
+                    NIL_HIVE_PROBE_CALLER="bogus"):
         with LiveBuffer("main.ny", files, **options) as live:
             vm = live.vm
             assert "probe_count" not in live.wait(timeout=30)
             assert vm.probe_hits == 1 and vm.probes == (vm.probe,)
+            assert not vm.probe_caller and "caller" not in vm.probe
             assert "hit" not in vm.probe and vm.probe["values"]["5"] == 2
             with raises(RuntimeError), vm.consume_probes(print):
                 pass
@@ -179,6 +181,7 @@ end fn
         assert live.vm.profile["status"] == "completed"
 
     streamed(files, options)
+    callers(files, options)
 
     # Emulate an older watcher that ignores the new setting. The pending
     # single-hit event must not mask the missing receipt during shutdown.
@@ -186,18 +189,50 @@ end fn
 
     def legacy(*args, env, **kwargs):
         env.pop("NIL_HIVE_PROBE_HITS_LIMIT", None)
-        env.pop("NIL_HIVE_PROBE_STREAM", None)
+        if not env.pop("NIL_HIVE_PROBE_CALLER", None):
+            env.pop("NIL_HIVE_PROBE_STREAM", None)
         return launch(*args, env=env, **kwargs)
 
     with patch.object(subprocess, "Popen", legacy):
-        for option, value in (("probe_hits", 2), ("probe_stream", True)):
+        for option, settings in (("probe_hits", dict(probe_hits=2)),
+                                 ("probe_stream", dict(probe_stream=True)),
+                                 ("probe_caller", dict(probe_caller=True, probe_stream=True, profile="counts"))):
             try:
-                with LiveBuffer("main.ny", files, **{option: value}, **options) as live:
+                with LiveBuffer("main.ny", files, **settings, **options) as live:
                     live.wait(timeout=30)
             except LiveError as error:
                 assert option in str(error), error
             else:
                 raise AssertionError(f"unconfirmed {option} request accepted")
+
+
+def callers(files, options):
+    for bad in (dict(probe_caller=1, probe_stream=True, profile=True),
+                dict(probe_caller=True, profile="counts"), dict(probe_caller=True, probe_stream=True)):
+        with raises(ValueError):
+            LiveSession("main.ny", **bad, **options)
+    with LiveBuffer("main.ny", files, probe_stream=True, probe_caller=True,
+                    profile="counts", **options) as live:
+        vm = live.vm
+        assert vm.wait("ready", timeout=30)["probe_caller"] is vm.probe_caller is True
+        first = vm.wait("probe", timeout=30)
+        assert first["caller"] == {"file": "main.ny", "line": 6}, first
+        next_event = dict(first, hit=2)
+        del next_event["caller"]
+        with raises(LiveError):
+            vm._record(next_event)
+        for bad in (False, {}, {"file": "/main.ny", "line": 6}, {"file": "main.ny", "line": True},
+                    {"file": "main.hvb", "function": "run", "id": 0},
+                    {"file": "main.hvb", "function": "run", "id": 1, "line": 2}):
+            with raises(LiveError):
+                vm._record(dict(next_event, caller=bad))
+        seen = []
+        with vm.consume_probes(lambda event: seen.append(event["caller"])):
+            assert live.wait(timeout=30)["probe_count"] == 130
+            assert seen == [first["caller"]] * 129
+            seen.clear()
+            assert vm.rerun(source="main.ny", line=6)["probe_count"] == 130
+            assert seen == [None] * 130
 
 
 def streamed(files, options):
@@ -222,6 +257,7 @@ def streamed(files, options):
         ready = vm.wait("ready", timeout=30)
         assert ready["probe_stream"] is vm.probe_stream is True and vm.probe_hits == 0
         first = vm.wait("probe", timeout=30)
+        assert "caller" not in first
         assert first["hit"] == 1 and vm.last is ready
         # Malformed visits fail even when no consumer is installed.
         waiting = {k: first[k] for k in ("pid", "generation", "run")}
@@ -331,6 +367,19 @@ def languages(root, sdk):
         vm.rerun(source=leaf, probe=("relay", 4))
         assert vm.probe["values"]["3"] == 14 and vm.run == 6
 
+    with LiveSession("main.hvb", cwd=app, sdk=sdk, stdout=subprocess.DEVNULL,
+                     profile="counts", probe_stream=True, probe_caller=True) as vm:
+        vm.wait()
+        seen = []
+        # Both relay chains start in a tree-form function without graph IDs.
+        with vm.consume_probes(lambda event: seen.append(event["caller"])):
+            for path, caller in (("ny_first.ny", None),
+                                 ("mx_first.matrix", {"file": "ny_first.ny", "line": 6}),
+                                 ("ny_second.ny", {"file": "mx_second.matrix", "line": 6})):
+                seen.clear()
+                assert vm.rerun(source=path, line=6)["probe_count"] == 2
+                assert seen == [caller, caller], seen
+
     @fn
     def main():
         show(reload_run())
@@ -363,6 +412,17 @@ def languages(root, sdk):
             assert vm.probe["values"]["3"] == 40 + i
         entry.write_bytes(cooperative(50))
         assert vm.wait()["run"] == 1 and vm.probe["values"]["3"] == 61
+
+    # A wider literal moves the caller's byte offset. Keep its graph identity.
+    with LiveSession(entry, cwd=app, sdk=sdk, probe=("add", 4), stdout=subprocess.DEVNULL,
+                     profile="counts", probe_stream=True, probe_caller=True) as vm:
+        seen = []
+        with vm.consume_probes(lambda event: seen.append(event["caller"])):
+            assert vm.wait()["probe_count"] == 1
+            entry.write_bytes(cooperative(333))
+            assert vm.wait()["generation"] == 2
+            assert vm.rerun()["probe_count"] == 1
+        assert seen == [{"file": "loop.hvb", "function": "main", "id": 22}] * 3, seen
 
 
 def main():
