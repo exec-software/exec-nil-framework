@@ -287,7 +287,7 @@ The original function still returns 12. The second line reports the size
 of the edited source. See the [kernel guide](https://github.com/exec-software/exec-nilf-compiler/blob/bbc58334f9ba23517c86b5d4f3b30af784eaf673/docs/design/NIL-0271-kernel-builders.md)
 for Matrix and Hivemind syntax, allowed operations and the [matched SDK tests](docs/design/NIL-0272-terrain-kernels.md).
 
-The [standard library writer](https://github.com/exec-software/exec-nilf-std/blob/b2b475cd26f3e4e30fb69ce067f3cff52d610e3c/docs/standard-library/hive.md)
+The [standard library writer](https://github.com/exec-software/exec-nilf-std/blob/e421637f9dd3b4f009c79a7a06b2fb179ebf2ca8/docs/standard-library/hive.md)
 runs inside NIL. Use [signature accessors, decorators and cleanup](https://github.com/exec-software/exec-nilf-compiler/blob/bbc58334f9ba23517c86b5d4f3b30af784eaf673/docs/design/NIL-0268-checked-authoring.md)
 or [capture local values](https://github.com/exec-software/exec-nilf-compiler/blob/bbc58334f9ba23517c86b5d4f3b30af784eaf673/docs/design/NIL-0266-local-closures.md)
 in any of the three frontends. See the [SDK verification steps](docs/design/NIL-0269-graph-authoring.md).

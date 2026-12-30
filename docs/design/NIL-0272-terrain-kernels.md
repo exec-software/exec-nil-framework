@@ -37,8 +37,11 @@ body can change IDs. Literal edits retain the current topology.
 The first version accepts straight-line signed integer functions. Strict
 selection evaluates both arms. The compiler rejects guarded division and
 remainder, captures and effects. Keep richer drawing code on the full
-frontend. Building and editing a graph adds work only when the builder
-is called.
+frontend. Importing the writer has an initialization and image-size
+cost. Pull in the specific codec and text units to limit it. Once the
+writer is present, the measured scalar sweep takes the same number of
+VM instructions with and without the four generated builders. Their
+bodies still add bytes to the program that contains them.
 
 ## Verification
 
