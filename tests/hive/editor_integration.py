@@ -89,6 +89,66 @@ def returns():
     return unit(record("Fault", code="i32"), answer, positive, fail, resolve, silent, once, main)
 
 
+def graph_replacement(path, tools, execute):
+    from hive import Graph, hvb, state
+
+    bias = state("bias", "i32", 7)
+
+    @fn
+    def mix_color(x):
+        return x + bias.v
+
+    @fn
+    def main():
+        show(mix_color(5))
+        return 0
+
+    # Embed identical bytes ahead of the real declaration. Byte search would
+    # alter the wrong occurrence. The decorated function also uses module state.
+    @fn
+    def payload() -> str:
+        return bytes(mix_color)
+
+    note = hvb.annotation("doc", "Retain this annotation")
+    original = unit(bias, payload, hvb.decorate(mix_color, note), main)
+    path.write_bytes(original)
+    src = Source(path, **tools)
+    assert src.graph_declaration("mix_color") == bytes(mix_color)
+    graph = Graph("mix_color", ["x"], result="i32")
+    graph.ret((graph.args[0] + 1) * graph.get_global("bias"))
+    changed = src.replace_graph("mix_color", graph)
+    assert bytes(changed) == unit(bias, payload, hvb.decorate(graph, note), main)
+    assert changed.same_except(src, "mix_color")
+    assert changed.graph_declaration("mix_color") == bytes(graph)
+    restored = changed.replace_graph("mix_color", src.graph_declaration("mix_color"))
+    assert restored is not src and bytes(restored) == original
+    execute(changed.save(path.with_name("replaced.hvb")), b"42\n")
+
+    tree = hvb.fn("mix_color", ["x"], "i32", hvb.ret(0))
+    for bad in (tree, b"", bytes(graph)[:-1], unit(bytes(graph), main), unit(main, bytes(graph)),
+                hvb.decorate(graph, note), fn(lambda x: x, name="other"),
+                fn(lambda x: x, name="mix-color"), fn(lambda y: y, name="mix_color"),
+                fn(lambda x: x, name="mix_color", public=True),
+                fn(lambda x: x, name="mix_color", proofs=[hvb.ensures("n", True)])):
+        fails(ValueError, lambda: src.replace_graph("mix_color", bad))
+    for param, result in (("i64", "i32"), ("i32", "i64")):
+        wrong = Graph("mix_color", [("x", param)], result=result)
+        wrong.ret(wrong.args[0])
+        fails(ValueError, lambda: src.replace_graph("mix_color", wrong))
+    broken = Graph("mix_color", ["x"], result="i32")
+    broken.ret("wrong result")
+    fails(Rejected, lambda: src.replace_graph("mix_color", broken))
+    fails(TypeError, lambda: src.replace_graph("mix_color", 42))
+    assert bytes(src) == path.read_bytes() == original
+
+    for other, error in ((unit(mix_color, bytes(graph)), KeyError), (tree, ValueError),
+                         (hvb.node(0x70, hvb.field("Mixer"), bytes(graph)), ValueError)):
+        path.write_bytes(unit(bias, other))
+        source = Source(path, **tools)
+        fails(error, lambda: source.graph_declaration("mix_color"))
+        fails(error, lambda: source.replace_graph("mix_color", graph))
+
+
 def literal_queries(path, tools, env):
     @fn
     def constants():
@@ -255,6 +315,7 @@ def main():
             assert (path.read_bytes() != before) == ("--apply" in flags)
         execute(path, b"11\n")
         literal_queries(root / "literals.hvb", tools, env)
+        graph_replacement(root / "graph.hvb", tools, execute)
 
 
 if __name__ == "__main__":
