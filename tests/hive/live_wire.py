@@ -259,13 +259,14 @@ def probe_caller(args, root):
         mode = (*flags, depth, "2") if nested else flags
         with session(args, image, b"10\n10\n", start, flags=mode) as (send, event):
             ready = event("ready")
-            assert ready["probe_caller"] is True
+            assert ready["probe_caller"] is True and "probe_arithmetic" not in ready
             if nested:
                 assert ready["caller_depth"] == 2
             else:
                 assert "caller_depth" not in ready
             for call in calls:
                 hit = event("probe")
+                assert "caller_numbers" not in hit
                 assert hit["caller"] == {
                     "file": str(graph), "line": source.node("pair", call.id)["offset"] + 1}
                 if nested:
@@ -293,11 +294,12 @@ def probe_caller(args, root):
     program += "\nfn main() -> i32\n    return step()\nend fn\n"
     image = compile_image(args, entry, program)
     start = struct.pack("!III", 0, len(path), line) + path
-    with session(args, image, b"6\n12\n", start, flags=(*flags, depth, "3")) as (send, event):
+    with session(args, image, b"6\n12\n", start, flags=(*flags, depth, "3", "--live-probe-arithmetic")) as (send, event):
         assert event("ready")["caller_depth"] == 3
         hit = event("probe")
         assert hit["caller"] == {"file": str(entry), "line": 6}
         assert hit["ancestors"] == [{"file": str(entry), "line": 12}]
+        assert hit["caller_numbers"] == [{}]  # No Ny bindings on the graph arithmetic channel.
         assert event("waiting")["probe_count"] == 1
         data = compile_image(args, entry, "\n" + program).read_bytes()
         send(struct.pack("!III", len(data), len(path), line) + path + data)
@@ -305,6 +307,7 @@ def probe_caller(args, root):
         hit = event("probe", 1, 2)
         assert hit["caller"] == {"file": str(entry), "line": 7}
         assert hit["ancestors"] == [{"file": str(entry), "line": 13}]
+        assert hit["caller_numbers"] == [{}]
         assert event("waiting", 1, 2)["probe_count"] == 1
 
     # Never attribute a callback to its nearest direct ancestor or reuse
@@ -351,6 +354,79 @@ end fn
                 assert hit["caller"] == (location(direct) if direct else None), hit
                 assert hit["ancestors"] == [location(line) for line in lines], hit
             assert event("waiting")["probe_count"] == 6
+
+
+def probe_arithmetic(args, root):
+    arithmetic = "--live-probe-arithmetic"
+    flags = ("--live-probe-stream", "--live-probe-caller")
+    depth = "--live-caller-depth"
+    for bad in ((arithmetic,), (*flags, arithmetic), (*flags, depth, "2", arithmetic, arithmetic)):
+        proc = subprocess.run([args.interpreter, *bad], cwd=root, capture_output=True, timeout=10)
+        assert proc.returncode == 1 and b"--live-probe-arithmetic" in proc.stderr, (bad, proc)
+
+    # main -> wrap -> calc -> leaf. Each level has different operands. The
+    # saved CALL is in the next activation, while its operands live in the
+    # suspended caller. Two visits must see fresh values at both levels.
+    leaf = Graph("leaf", [("y", "i64")], result="i64")
+    total = leaf.args[0] + 1
+    leaf.ret(total)
+    calc = Graph("calc", ["x", ("y", "i64"), ("flag", "bool"), ("ratio", "f64"),
+                          ("msg", "text"), "a" * 129], result="i64")
+    x, y = calc.args[:2]
+    off = calc(4)
+    shifted = x + off
+    result = y + shifted
+    calc.ret(calc.call("leaf", result))
+    wrap = Graph("wrap", ["start"], result="i64")
+    n = wrap.args[0] + 2
+    wrap.ret(wrap.call("calc", n, 7000000000, True, 2.0, "private", 13))
+    main = Graph()
+    main.print(main.call("wrap", 1))
+    main.print(main.call("wrap", 9))
+    main.ret(0)
+    graph = root / "numbers.hvb"
+    image = compile_image(args, graph, module("numbers") + bytes(leaf) + bytes(calc) + bytes(wrap) + bytes(main))
+    assembler = Path(args.assembler).resolve() if args.assembler else args.compiler.with_name("nilassembler")
+    source = Source(graph, assembler=assembler)
+    path = os.fsencode(graph)
+    line = source.node("leaf", total.id)["offset"] + 1
+    start = struct.pack("!III", 0, len(path), line) + path
+    for limit in (2, 3):
+        mode = (*flags, depth, str(limit), arithmetic)
+        with session(args, image, b"7000000008\n7000000016\n" * 2, start, flags=mode) as (send, event):
+            assert event("ready")["probe_arithmetic"] is True
+            for value in (1, 9):
+                hit = event("probe")
+                numbers = hit["caller_numbers"]
+                assert len(numbers) == len(hit["ancestors"]) == limit - 1
+                assert numbers[0] == {"x": value + 2, "y": 7000000000, "ratio": 2.0,
+                                      f"__hvb_{off.id}": 4, f"__hvb_{shifted.id}": value + 6,
+                                      f"__hvb_{result.id}": 7000000006 + value}, hit
+                assert type(numbers[0]["ratio"]) is float
+                assert numbers[0][f"__hvb_{result.id}"] == hit["locals"]["y"]
+                if limit == 3:
+                    assert numbers[1]["start"] == value and numbers[1][f"__hvb_{n.id}"] == value + 2
+                    assert "private" not in json.dumps(numbers)
+            assert event("waiting")["probe_count"] == 2
+            send(rerun(path=path, line=source.nodes("main")[0]["offset"] + 1))
+            event("rerun", 2)
+            assert event("probe", 2)["caller_numbers"] == []
+            assert event("waiting", 2)["probe_count"] == 1
+
+    # Bound the per-site evidence even when all intermediate literals are numeric.
+    wide = Graph("wide", result="i64")
+    for i in range(70):
+        wide(i)
+    wide.ret(wide.call("leaf", 10))
+    main = Graph()
+    main.print(main.call("wide"))
+    main.ret(0)
+    image = compile_image(args, graph, module("numbers") + bytes(leaf) + bytes(wide) + bytes(main))
+    with session(args, image, b"11\n", start, flags=(*flags, depth, "8", arithmetic)) as (_, event):
+        assert event("ready")["probe_arithmetic"] is True
+        numbers, = event("probe")["caller_numbers"]
+        assert len(numbers) == 64
+        assert event("waiting")["probe_count"] == 1
 
 
 def state_wire(args, root):
@@ -568,6 +644,7 @@ def main():
         ordinary(args, root)
         probe_stream(args, root)
         probe_caller(args, root)
+        probe_arithmetic(args, root)
         state_wire(args, root)
         cooperative(args, root)
         polling(args, root)
