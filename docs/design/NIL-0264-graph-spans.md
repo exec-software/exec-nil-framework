@@ -11,7 +11,7 @@ order to use the same drawing code on the desktop and phone.
 
 ## Decision
 
-Ship [Hivemind counted loops](https://github.com/exec-software/exec-nilf-hive/blob/04a8548e40a85ed34614854c18ab88c825875f51/docs/adr/0034-counted-loops.md)
+Ship [Hivemind counted loops](https://github.com/exec-software/exec-nilf-hive/blob/de4995fc7fbf2b3a1319de5282453e51301824a4/docs/adr/0034-counted-loops.md)
 with the SDK. The named decorator and the inline context manager
 both emit an ordinary graph v1 cell, loop, exit test and update.
 Keep the existing lexical boundaries, early return, nested break
@@ -19,7 +19,7 @@ and literal placement rules. Use half-open signed i32 bounds with
 a constant nonzero stride. A multi-step update must stop on wrap
 when the stop could be near a numeric boundary.
 
-The [live example](https://github.com/exec-software/exec-nilf-hive/blob/04a8548e40a85ed34614854c18ab88c825875f51/samples/host/counted.py) calls the graph
+The [live example](https://github.com/exec-software/exec-nilf-hive/blob/de4995fc7fbf2b3a1319de5282453e51301824a4/samples/host/counted.py) calls the graph
 from Ny and computes terms in Matrix. One editable graph literal
 controls the number of rows. Changing it needs no new VM operation
 or Python runtime in the compiled program.
