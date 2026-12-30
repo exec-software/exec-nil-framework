@@ -88,10 +88,13 @@ main returns number begin paragraph
     value peer is nil.std.system::arg with 1
     value trust is nil.std.system::arg with 2
     value mode is nil.std.system::arg with 3
+    value authentication is nil.std.system::arg with 4
     value opened is nil.std.net::connect with "127.0.0.1", port
     when opened.is-error with nothing then give 4 end when
     value handle is opened.unwrap with nothing
-    value setup is nil.std.net::begin_tls with handle, peer, trust
+    value setup is when authentication equals "pin"
+        give (nil.std.net::begin_tls_pinned with handle, peer, trust)
+        otherwise give (nil.std.net::begin_tls with handle, peer, trust) end when
     when setup.is-error with nothing then
         when mode equals "invalid-trust" and not (nil.std.net::is_open with handle) then
             say setup.unwrap-error with nothing

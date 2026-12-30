@@ -1,0 +1,22 @@
+book nil.tests.zlib_stream
+
+read everything from nil.std.core
+read nil.std.io
+read nil.std.system.std_sys
+
+main returns number begin paragraph
+    when not (nil.std.io::zlib_available with nothing) then give 77 end when
+    value action is nil.std.system::arg with 0
+    value source is nil.std.system::arg with 1
+    value target is nil.std.system::arg with 2
+    value limit is (nil.std.system::arg with 3) becomes number
+    value input is (nil.std.io::read_bytes with source).unwrap with nothing
+    value converted is when action equals "compress" give (nil.std.io::zlib_compress with input, limit)
+        otherwise give (nil.std.io::zlib_decompress with input, limit) end when
+    when converted.is-error with nothing then
+        say converted.unwrap-error with nothing
+        give 1
+    end when
+    when (nil.std.io::write_bytes with target, (converted.unwrap with nothing)).is-error with nothing then give 2 end when
+    give 0
+end paragraph

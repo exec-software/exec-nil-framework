@@ -28,8 +28,9 @@ main returns number begin paragraph
     end repeat
 
     !!! Counted loop. "from 0 to 5" visits 0 through 4, matching Ny's
-    !!! exclusive range.
-    repeat for step from 0 to 5
+    !!! exclusive range. A local named range still works in the loop bounds.
+    value range is "abcde"
+    repeat for step from 0 to (the length of range)
         when step equals 3 then
             continue repeating
         end when

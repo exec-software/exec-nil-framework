@@ -259,6 +259,36 @@ void class_enum_contract() {
   check(caught, "raw embedding global metadata requires explicit schemas");
 }
 
+void schema_reload_contract() {
+  for (bool binary : {false, true}) {
+    ny::VM vm;
+    // Warm both positive and negative short-name lookups. A reload must
+    // select only the new immutable declarations, including exact names.
+    for (int pass = 0; pass < 4; ++pass) {
+      ny::nil_module module;
+      module.module_name = "storage_reload";
+      module.structs = {{"shop::Entry", {{"id", "i64"}}}};
+      if (pass == 1 || pass == 2)
+        module.structs.push_back({"other::Entry", {{"id", "i64"}}});
+      module.functions = {function("main", {}, "void", {
+          {"LOAD_GLOBAL", {"item", "shop::Entry"}}, {"POP", {}}, {"RET", {}}})};
+      std::unordered_map<std::string, ny::Value> constants;
+      const auto program = parse(module, binary, constants);
+      vm.loadProgram(program, constants);
+      ny::StructValue item;
+      item.type_name = pass == 2 ? "shop::Entry" : "Entry";
+      item.fields()["id"] = 1;
+      vm.setGlobal("item", item);
+      bool rejected = false;
+      try { vm.execute(); } catch (const std::runtime_error &error) {
+        if (std::string(error.what()).find("global storage") == std::string::npos) throw;
+        rejected = true;
+      }
+      check(rejected == (pass == 1), "reload retains exact matches and rejects ambiguous short names");
+    }
+  }
+}
+
 void nominal_global_alias_contract() {
   const auto transfer = [](const std::string &type) {
     return function("main", {}, "void", {
@@ -561,7 +591,7 @@ void negatives() {
 } // namespace
 int main() {
   try { positives(); enum_contracts(); negatives(); class_enum_contract(); nominal_global_alias_contract();
-        provenance_admission_lifetime_contract(); }
+        schema_reload_contract(); provenance_admission_lifetime_contract(); }
   catch (const std::exception &error) { std::cerr << "Unexpected exception: " << error.what() << '\n'; return 1; }
   if (failures) return 1;
   std::cout << "Class metadata, provenance, dispatch, alias and version contracts passed\n";

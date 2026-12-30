@@ -6,7 +6,7 @@ all three share one type system and one semantic core, and can run on the NIL
 virtual machine or compile to native code through LLVM.
 
 [Build the SDK](#build-the-sdk) · [Ny reference](ny/README.md) ·
-[Matrix guide](matrix/MATRIX-GUIDE.md) · [Hivemind](https://github.com/exec-software/exec-nilf-hive/blob/d4261fc7f9f37e7ab09f2349162d14fdc96bc6a0/README.md) ·
+[Matrix guide](matrix/MATRIX-GUIDE.md) · [Hivemind](https://github.com/exec-software/exec-nilf-hive/blob/eb31fde7cb0991bb8f7dd95777cfffc06d62ce76/README.md) ·
 [Standard library](docs/standard-library/index.md) ·
 [Developer tools](docs/tools/index.md) ·
 [Support Execute Software on Ko-fi](https://ko-fi.com/execsoftware)
@@ -57,13 +57,109 @@ directly, and Ny and Matrix can embed a graph with
 
 The SDK exposes graph functions and tests, checked edits to individual input
 edges, typed state that survives an edit, and live inspection by node ID,
-including a [node profiler](https://github.com/exec-software/exec-nilf-hive/blob/d4261fc7f9f37e7ab09f2349162d14fdc96bc6a0/README.md#profile-graph-nodes) that ranks
-time, calls, logical allocations and faults. See the
-[Hivemind guide](https://github.com/exec-software/exec-nilf-hive/blob/d4261fc7f9f37e7ab09f2349162d14fdc96bc6a0/README.md) and the
-[NIL binding example](https://github.com/exec-software/exec-nilf-hive/blob/d4261fc7f9f37e7ab09f2349162d14fdc96bc6a0/samples/nil_interop/README.md), which shows a
+including a [node profiler](https://github.com/exec-software/exec-nilf-hive/blob/eb31fde7cb0991bb8f7dd95777cfffc06d62ce76/README.md#profile-graph-nodes) that ranks
+time, calls, logical allocations and faults. Use `nilprofile --by-function`
+to compare regenerated functions and `python3 -m hive FILE FUNCTION --find-int N`
+to find a constant's current IDs. Use `@fn(defer=True)` for forward helpers
+and `writer` for checked records in shared arrays. In a profiled live VM,
+`vm.profile(frames=120, group="function", budget_ms=16.67)` reports
+percentiles, heap readings, missed frames and changes since the last
+accepted edit. Inspect `python3 -m hive FILE FUNCTION --eager-calls`
+for calls evaluated before a selection. Use `condition.choose(yes_fn, no_fn)`
+when only the chosen arm should run, then compare measured calls with
+`vm.profile(group="target")`. For generated graphs, use `trace_origins`
+and `--origins MAP` to follow a node back to its builder. Compare costs
+by generator line or helper with `group="origin"` or `group="helper"`.
+Use `NodeCosts.at(row)` to find the costliest IDs on a generator line
+and `NodeCosts.operations(row)` to group work by operation and operator.
+For frequently emitted records, `writer(out, shape, short_circuit=True)`
+stops at the first failed check before writing any field.
+Use `@fn(share_literals=True)` to reuse visible integer and Boolean
+operands while keeping explicit tuning points independent. Try
+`@loop(hoist_literals=True)` to bind implicit constants before a hot
+loop. Replay the same inputs after a live edit and use
+`vm.profile(frames=120, paired=True)` to count improvements and
+regressions across matching runs. Check `paired.groups.added` and
+`paired.groups.saved` to catch work that moves between functions even
+when their averages remain unchanged. Use
+`vm.profile(frames=1, end_run=n, paired=True)` to inspect the same
+retained tick in both generations without rerunning the guest. See the
+[Hivemind guide](https://github.com/exec-software/exec-nilf-hive/blob/eb31fde7cb0991bb8f7dd95777cfffc06d62ce76/README.md) and the
+[NIL binding example](https://github.com/exec-software/exec-nilf-hive/blob/eb31fde7cb0991bb8f7dd95777cfffc06d62ce76/samples/nil_interop/README.md), which shows a
 handwritten NIL program calling a graph that calls back into NIL.
 
 Live profiling requires a POSIX host.
+
+### Run a scratchpad
+
+Keep `main` and named helpers for applications. For a quick calculation
+a complete Ny file can be `println(40 + 2)` and a complete Matrix file
+can be `say 40 plus 2`. In Hivemind, put `show(42)` inside
+`with scratchpad() as pad:` and use `bytes(pad)` as the source.
+All three use the ordinary compiler, VM and native backend.
+See [scratchpad scope and live state](docs/language-reference/modules.md#scratchpads).
+On a POSIX host, pass `stdout_limit=256` to `LiveBuffer` or `LiveSession`
+to [read each run's output](docs/design/NIL-0242-live-stdout.md) directly
+from its completion event, including after a hot reload.
+To [repeat a measurement](docs/design/NIL-0244-live-checkpoints.md), save
+`mark = vm.checkpoint("x")` at a completed boundary before the baseline
+run. After the edit, `vm.replay(mark)` sets `x` back to its saved value and
+runs the new code once in the same VM. Other state continues to advance.
+With `profile="counts"` enabled, `vm.profile_frames(group="file", frames=1,
+paired=True)` shows [both file rankings](docs/design/NIL-0246-window-totals.md)
+for matching runs. Each side reports its exact instruction total.
+
+Set `probe_limit=32` on `LiveSession` or `LiveBuffer` to
+[inspect more upstream values](docs/design/NIL-0247-live-probe-limit.md)
+on startup and replay. The default is eight nodes and eight edges. Check
+`vm.probe["truncated"]` and `vm.probe.get("locals_truncated")` separately
+when a probe hits. These bounds are independent of profile rankings.
+
+Use [graph regression](docs/design/NIL-0248-probe-regression.md) to
+check what the debugger sees across SDK builds. From `hive/samples/host`,
+run the following with the SDK on your path.
+
+```sh
+work="$(mktemp -d)"
+nilprofile --regress main.ny --state total --save "$work/before.json"
+nilprofile --regress main.ny --state total --against "$work/before.json"
+```
+
+Use `--project DIR` in place of the entry for Djinn. The program must
+execute Hivemind nodes. Each selected site needs a separate run.
+Only named globals reset and external effects repeat. Keep detailed
+references private. See the [SDK guide](https://github.com/exec-software/exec-nilf-hive/blob/eb31fde7cb0991bb8f7dd95777cfffc06d62ce76/README.md#compare-graph-probes)
+for function selection and the Python API.
+
+For a Ny or Matrix program, use [source-line regression](docs/design/NIL-0249-line-regression.md).
+From `hive/samples/lines`, save a reference and check it again.
+
+```sh
+work="$(mktemp -d)"
+nilprofile --regress main.ny --lines --state total --save "$work/before.json"
+nilprofile --regress main.ny --lines --state total --against "$work/before.json"
+```
+
+Use `--project DIR` instead of an entry to run through Djinn. For a
+focused check, replace `--lines` on both commands with `--line main.ny:5`.
+Line checks compare first-hit local previews, selected globals before
+and after execution, stdout and exit status. See the
+[Ny and Matrix examples](https://github.com/exec-software/exec-nilf-hive/blob/eb31fde7cb0991bb8f7dd95777cfffc06d62ce76/README.md#compare-ny-and-matrix-source-lines)
+for path conventions, limits and the Python API.
+
+To [trace one location](docs/design/NIL-0251-frame-traces.md) through
+a loop or animation, choose a hit limit and frame count. In
+`hive/samples/host`, run the following.
+
+```sh
+nilprofile --regress loop.ny --state total --frames 3 --hits 3 --probe accumulator.hvb advance 6
+nilprofile --regress loop.ny --state total --frames 3 --hits 3 --line loop.ny:9
+```
+
+Both traces count all 15 visits and retain nine observations. A trace
+restores named globals at the start, then lets each frame advance.
+The [live SDK example](https://github.com/exec-software/exec-nilf-hive/blob/eb31fde7cb0991bb8f7dd95777cfffc06d62ce76/README.md#follow-a-loop-across-frames)
+shows how to locate a changed input at frame two, hit three.
 
 ## Build the toolchain
 
@@ -104,6 +200,11 @@ export NIL_SDK="$PWD/.execute/djinn-void/sdk"
 The SDK build runs CTest and assembles the tools, matching library sources,
 compiled modules, HTML manual and manifest. For a VM-only SDK, set
 `NIL_ENABLE_LLVM=OFF` when running `./djinn sdk`.
+
+For the [Linux desktop build](docs/design/NIL-0226-desktop-sdk.md#verification),
+enable the host libraries used by the [desktop APIs](nilstd/docs/standard-library/desktop.md).
+Keep the application compiler, interpreter, builder and standard library on
+the same framework revision. A minimal Djinn bootstrap can omit those libraries.
 
 ## Compile and run
 
@@ -271,5 +372,7 @@ source, SDK revision and commands needed to reproduce it.
 [Enterprise support](mailto:admin@executesoftware.com)
 
 Execute Software distributes NIL under the [MIT License](LICENSE).
+The SDK combines this license and the Unicode data notice in its root `LICENSE`.
+Builds with `NIL_ENABLE_QR_PNG=ON` also include the QR Code generator notice there.
 See the third-party notices for the [toolchain](release/THIRD_PARTY_NOTICES.txt)
 and [editor extension](https://github.com/exec-software/exec-nilf-vscode/blob/b322b6305b256528ee6f9c81be3e7f7b563e03c1/THIRD_PARTY_NOTICES.txt).

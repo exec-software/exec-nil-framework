@@ -3051,7 +3051,15 @@ uses the same handles. The provider test checks missing paths and the
 [language test](../../tests/tools/database_readonly.py) reads a bound
 row, attempts a write and compares the source bytes after each frontend.
 
-### F103 — A freestanding host could not call a Ny function directly
+### F103 — Freestanding logical expressions could fail to link
+
+**Fixed on native Linux x86-64.** A Ny program using `and` and `or` in
+Anomalous imported `nyrt_bool_i64`, which the freestanding archive lacked.
+The [framework regression](../../docs/design/NIL-0241-freestanding-boolean-integration.md)
+now links and runs a generated object with that archive at two addresses.
+It checks both logical operators and the strict 0 or 1 integer conversion.
+
+### F104 — A freestanding host could not call a Ny function directly
 
 **Status:** Fixed for x86-64 ELF. Verified on Linux with LLVM 18.1.3.
 
@@ -3073,12 +3081,12 @@ confined to the four-byte slot on failure.
 `nil.native-symbol-surface` and `nil.freestanding-runtime`. All three
 passed on the tested host.
 
-### F104 — A Darwin caller could not link a freestanding export
+### F105 — A Darwin caller could not link a freestanding export
 
 **Status:** Fixed for x86-64 macOS object emission. The manual example
 passed on Linux with LLVM 18.1.3.
 
-**Evidence:** The assembler from F103 rejected
+**Evidence:** The assembler from F104 rejected
 `--target x86_64-apple-macos11 --export reply__result` with its ELF
 target diagnostic. The Darwin caller needs a Mach-O object defining
 `_reply__result`. The qualified name in textual NIL is `reply__result`.

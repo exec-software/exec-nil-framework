@@ -11,11 +11,12 @@ import socket
 import subprocess
 import sys
 import tempfile
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
-from hive import LiveError, LiveSession, Source, fn, module, reload_run, show, unit
+from hive import LiveBuffer, LiveError, LiveSession, Source, fn, module, reload_run, show, unit
 from hive import _rerun
 from hive_sdk import write_hive_zip
 from live import cooperative
@@ -105,6 +106,92 @@ def ordinary(root, sdk, tools):
         assert vm.generation == 3 and vm.probe["values"]["5"] == 636
         assert vm.rerun()["run"] == 2 and vm.probe["values"]["5"] == 642
     assert output.read_bytes() == b"6\n12\n18\n24\n30\n330\n630\n636\n642\n"
+
+
+def repeated(sdk):
+    source = """import accumulator
+let mut total: i64 = 0
+fn main() -> i32
+    let mut i = 0
+    while i < 5 do
+        total = accumulator::advance(total, 1)
+        i = i + 1
+    end while
+    println(total)
+    return 0
+end fn
+"""
+    graph = "accumulator.hvb"
+    files = {"main.ny": source, graph: (ROOT / "hive/samples/host" / graph).read_bytes()}
+    options = dict(sdk=sdk, stdout_limit=32, source=graph, probe=("advance", 6))
+    for bad in (True, 0, -1, 129, 2.0, "2"):
+        with raises(ValueError):
+            LiveSession("main.ny", probe_hits=bad, **options)
+    # The ordinary single-hit protocol remains compatible even with a stray
+    # inherited setting. A multi-hit request explicitly replaces it.
+    with patch.dict(os.environ, NIL_HIVE_PROBE_HITS_LIMIT="bogus"):
+        with LiveBuffer("main.ny", files, **options) as live:
+            vm = live.vm
+            assert "probe_count" not in live.wait(timeout=30)
+            assert vm.probe_hits == 1 and vm.probes == (vm.probe,)
+            assert "hit" not in vm.probe and vm.probe["values"]["5"] == 2
+        with LiveBuffer("main.ny", files, probe_hits=3, **options) as live:
+            vm = live.vm
+            assert vm.wait("ready", timeout=30)["probe_hits"] == vm.probe_hits == 3
+            assert vm.probes == ()
+            first = vm.wait("probe", timeout=30)
+            assert vm.probes == (first,) and vm.probe is first
+            # A missing prefix or a duplicate event cannot pass as a shorter run.
+            for bad in (first, dict(first, hit=3), dict(first, hit=2, pc=first["pc"] + 1),
+                        {"event": "waiting"}, {"event": "waiting", "probe_count": True},
+                        {"event": "waiting", "probe_count": 2}):
+                with raises(LiveError):
+                    vm._record(bad)
+            frame = live.wait(timeout=30)
+            assert frame["probe_count"] == 5 and frame["stdout"] == b"10\n"
+            assert vm.probe is first and [p["hit"] for p in vm.probes] == [1, 2, 3]
+            assert [p["values"]["5"] for p in vm.probes] == [2, 4, 6]
+            retained = vm.probes
+            mark = vm.checkpoint("total")
+            with raises(LiveError):
+                vm.rerun(source="missing.ny", line=1)
+            assert vm.probes == retained and vm.probe is first
+            # A single source line emits several instructions per iteration.
+            frame = vm.replay(mark, source="main.ny", line=6)
+            assert frame["probe_count"] == 5 and frame["stdout"] == b"20\n"
+            assert [p["locals"]["i"] for p in vm.probes] == [0, 1, 2]
+            assert vm.probe is vm.probes[0] and vm.probe["run"] == 2
+            changed = live.push("main.ny", source.replace("i < 5", "i < 2"), timeout=30)
+            assert changed["generation"] == 2 and changed["probe_count"] == 2
+            assert [p["hit"] for p in vm.probes] == [1, 2]
+            assert vm.rerun(line=9)["probe_count"] == 1 and len(vm.probes) == 1
+            assert vm.rerun(probe=None)["probe_count"] == 0
+            assert vm.probe is None and vm.probes == ()
+            assert [p["values"]["5"] for p in retained] == [2, 4, 6]
+
+    files["main.ny"] = source.replace("i < 5", "i < 130")
+    with LiveBuffer("main.ny", files, probe_hits=128, profile="counts", **options) as live:
+        assert live.wait(timeout=30)["probe_count"] == 130
+        assert [p["hit"] for p in live.vm.probes] == list(range(1, 129))
+        assert live.vm.probes[-1]["values"]["5"] == 256
+        assert live.vm.profile["status"] == "completed"
+
+    # Emulate an older watcher that ignores the new setting. The pending
+    # single-hit event must not mask the missing receipt during shutdown.
+    launch = subprocess.Popen
+
+    def legacy(*args, env, **kwargs):
+        env.pop("NIL_HIVE_PROBE_HITS_LIMIT")
+        return launch(*args, env=env, **kwargs)
+
+    with patch.object(subprocess, "Popen", legacy):
+        try:
+            with LiveBuffer("main.ny", files, probe_hits=2, **options) as live:
+                live.wait(timeout=30)
+        except LiveError as error:
+            assert "probe_hits" in str(error), error
+        else:
+            raise AssertionError("unconfirmed multi-hit request accepted")
 
 
 def extend(root, sdk):
@@ -228,6 +315,7 @@ def main():
         (sdk / "nilstd").symlink_to(ROOT / "nilstd/src", target_is_directory=True)
         write_hive_zip(ROOT, sdk / "hive.zip")
         ordinary(root, sdk, tools)
+        repeated(sdk)
         extend(root, sdk)
         languages(root, sdk)
         arguments(root, sdk)

@@ -17,7 +17,7 @@
   "hive": {
     "repository": "exec-nilf-hive",
     "version": "v1-rc.1",
-    "commit": "d4261fc7f9f37e7ab09f2349162d14fdc96bc6a0"
+    "commit": "eb31fde7cb0991bb8f7dd95777cfffc06d62ce76"
   },
   "nilagent": {
     "repository": "exec-nilf-agent",
@@ -37,27 +37,27 @@
   "nilbuild": {
     "repository": "exec-nilf-build",
     "version": "v1-rc.1",
-    "commit": "79cbdc841caaaea607ab7e4e86873e853f8fa7f2"
+    "commit": "d8f274bc2f6486a8286fe09cc3091187e85eb774"
   },
   "nilcompiler": {
     "repository": "exec-nilf-compiler",
     "version": "v1-rc.3",
-    "commit": "f4c2d2dc1d33be32481dea9dc40e2667c8189a08"
+    "commit": "1ce0bdf02b325772a7c74733d60963b0dd6194db"
   },
   "nildebugger": {
     "repository": "exec-nilf-debugger",
     "version": "v1-rc.1",
-    "commit": "e2b1d44aba27ecbf850220d8615043e08b633147"
+    "commit": "047ff7900c16b2e749cf8030ac7ce88e53d78d0b"
   },
   "nilinterpreter": {
     "repository": "exec-nilf-interpreter",
     "version": "v1-rc.1",
-    "commit": "988ebc6a4ee82c95995861c477124c72e95deac9"
+    "commit": "db79fe4dd962682fd71dacc1771de1693c9bb617"
   },
   "nillinker": {
     "repository": "exec-nilf-linker",
     "version": "v1-rc.1",
-    "commit": "4fcdca4616167aae68fd3649ab2984264c2074ba"
+    "commit": "e70f3e68d63590109767b5bfd450add106d94682"
   },
   "nillsp": {
     "repository": "exec-nilf-lsp",
@@ -78,7 +78,7 @@
   "nilruntime-freestanding": {
     "repository": "exec-nilf-runtime-freestanding",
     "version": "v1-rc.1",
-    "commit": "d6cea9b70edd95f6417f414ba242484b255c5780"
+    "commit": "de33c5e198693c82d6b684343426cbbe8dd77529"
   },
   "nilschema": {
     "repository": "exec-nilf-schema",
@@ -88,7 +88,7 @@
   "nilstd": {
     "repository": "exec-nilf-std",
     "version": "v1-rc.1",
-    "commit": "7b16e2d247e6a6b0f9e8ed54bf252e9523900c00"
+    "commit": "1c8151bed149cf11e7ac56447f5af26d345a5f48"
   },
   "niltest": {
     "repository": "exec-nilf-test",
