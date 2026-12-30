@@ -100,7 +100,7 @@ calls to memory routines or other helpers that the final link must resolve.
 Use `-g` for source locations and variable information, or
 `-gline-tables-only` for smaller location tables. Choose a DWARF version
 with `-gdwarf-4` or `-gdwarf-5`. Clang also accepts `-g0` through `-g3`.
-Use `-ffile-prefix-map="$PWD"=/src` to remap a build root in debug paths
+Use `-ffile-prefix-map=/build=/src` to remap a build root in debug paths
 and `__FILE__`. Target linkers must handle nonloaded debug sections.
 See [NIL-0233](../design/NIL-0233-freestanding-debug-info.md).
 

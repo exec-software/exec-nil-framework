@@ -23,6 +23,13 @@ switches reach the driver verbatim. The default interpreter bundle handles
 its own leading options first. Use the normal SDK tool hash, version and
 smoke checks and continue accepting sealed older inventories.
 
+Generate the embedded program in a separate directory for each build
+configuration. A dedicated target orders the generated include before
+host compilation. Listing the include as an executable source caused
+macOS configuration to look for it before the first build. The host
+waits for the bytecode target, but the file rule only reruns when the
+output is missing or an input changes.
+
 Require an explicit output for freestanding object and assembly generation.
 The host checks file identity before replacing the output argument with
 a path in a private sibling directory. Publish with NIL's atomic file
@@ -56,6 +63,12 @@ cmake -S . -B build -DBUILD_TESTING=ON
 cmake --build build --parallel 4
 ctest --test-dir build -R '^(nilcc.contract|ny.release-identity|ny.sdk-qualification|ny.sdk-native-archive-validation)$' --output-on-failure
 ```
+
+Configure fresh Unix Makefiles and Ninja Multi-Config build trees.
+In each, run `cmake --build build --config Release --target nilcc` twice.
+The first build must generate the include before compiling the host.
+The second must reuse it. Remove the generated include, rebuild and
+verify that the same command restores it.
 
 The contract runs a hosted mixed-language program, checks x86-64 ELF,
 bitcode, LLVM attributes and preprocessor macros, and tests diagnostics,

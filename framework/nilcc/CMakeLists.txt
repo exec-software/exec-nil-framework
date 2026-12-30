@@ -19,7 +19,11 @@ add_custom_command(
             -P "${CMAKE_CURRENT_SOURCE_DIR}/embed.cmake"
     DEPENDS nilcompiler main.ny embed.cmake ${library_sources}
     VERBATIM)
-add_executable(nilcc host.cpp "${output_dir}/nilcc_program.inc")
+# Order the include before host compilation without making generators
+# resolve a configuration-specific source path during configuration.
+add_custom_target(nilcc_bytecode DEPENDS "${output_dir}/nilcc_program.inc")
+add_executable(nilcc host.cpp)
+add_dependencies(nilcc nilcc_bytecode)
 nil_apply_version(nilcc)
 target_include_directories(nilcc PRIVATE "${output_dir}" "${PROJECT_SOURCE_DIR}/common")
 target_link_libraries(nilcc PRIVATE nilcompiler_core)
