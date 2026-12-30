@@ -182,6 +182,7 @@ end fn
     with session(args, image, b"", startup, flags=(stream,)) as (send, event):
         ready = event("ready")
         assert ready["probe_stream"] is True and "probe_hits" not in ready and "probe_caller" not in ready
+        assert "caller_depth" not in ready
 
         def check(generation, count, run=1):
             pc = None
@@ -189,7 +190,7 @@ end fn
                 hit = event("probe", run, generation)
                 if number == 1:
                     pc = hit["pc"]
-                    assert "caller" not in hit
+                    assert "caller" not in hit and "ancestors" not in hit
                 assert (hit["hit"], hit["pc"], hit["line"], hit["locals"]["i"]) == (
                     number, pc, 4, number - 1), hit
             assert event("waiting", run, generation)["probe_count"] == count
@@ -224,10 +225,15 @@ end fn
 def probe_caller(args, root):
     caller = "--live-probe-caller"
     stream = "--live-probe-stream"
+    depth = "--live-caller-depth"
     for flags in ((caller,), (caller, "--live-probe-hits", "2"), (caller, stream, caller),
-                  (stream, caller)):
+                  (stream, caller), (caller, depth, "3"), (stream, caller, depth, "3")):
         proc = subprocess.run([args.interpreter, *flags], cwd=root, capture_output=True, timeout=10)
         assert proc.returncode == 1 and b"--live-probe" in proc.stderr, (flags, proc)
+    for flags in ((depth,), (stream, depth, "2"), (caller, depth, "2", depth, "8"),
+                  *((stream, caller, depth, value) for value in ("1", "0", "-1", "9", "2x", "2.0"))):
+        proc = subprocess.run([args.interpreter, *flags], cwd=root, capture_output=True, timeout=10)
+        assert proc.returncode == 1 and b"--live-caller-depth" in proc.stderr, (flags, proc)
     flags = (caller, stream)
     assembler = Path(args.assembler).resolve() if args.assembler else args.compiler.with_name("nilassembler")
 
@@ -240,7 +246,8 @@ def probe_caller(args, root):
     calls = [pair.call("leaf", arg) for arg in pair.args]
     pair.ret(calls[0] + calls[1])
     main = Graph()
-    main.print(main.call("pair", 3, 5))
+    outer = main.call("pair", 3, 5)
+    main.print(outer)
     main.ret(0)
     graph = root / "nested.hvb"
     image = compile_image(args, graph, module("nested") + bytes(leaf) + bytes(pair) + bytes(main))
@@ -248,16 +255,32 @@ def probe_caller(args, root):
     path = os.fsencode(graph)
     line = source.node("leaf", value.id)["offset"] + 1
     start = struct.pack("!III", 0, len(path), line) + path
-    with session(args, image, b"10\n10\n", start, flags=flags) as (send, event):
-        assert event("ready")["probe_caller"] is True
-        for call in calls:
-            assert event("probe")["caller"] == {
-                "file": str(graph), "line": source.node("pair", call.id)["offset"] + 1}
-        assert event("waiting")["probe_count"] == 2
-        send(rerun(path=path, line=source.nodes("main")[0]["offset"] + 1))
-        event("rerun", 2)
-        assert event("probe", 2)["caller"] is None
-        assert event("waiting", 2)["probe_count"] == 1
+    for nested in (False, True):
+        mode = (*flags, depth, "2") if nested else flags
+        with session(args, image, b"10\n10\n", start, flags=mode) as (send, event):
+            ready = event("ready")
+            assert ready["probe_caller"] is True
+            if nested:
+                assert ready["caller_depth"] == 2
+            else:
+                assert "caller_depth" not in ready
+            for call in calls:
+                hit = event("probe")
+                assert hit["caller"] == {
+                    "file": str(graph), "line": source.node("pair", call.id)["offset"] + 1}
+                if nested:
+                    assert hit["ancestors"] == [
+                        {"file": str(graph), "line": source.node("main", outer.id)["offset"] + 1}]
+                else:
+                    assert "ancestors" not in hit
+            assert event("waiting")["probe_count"] == 2
+            send(rerun(path=path, line=source.nodes("main")[0]["offset"] + 1))
+            event("rerun", 2)
+            root_hit = event("probe", 2)
+            assert root_hit["caller"] is None
+            if nested:
+                assert root_hit["ancestors"] == []
+            assert event("waiting", 2)["probe_count"] == 1
 
     # The Ny call crosses a module boundary. A reload moves its line.
     examples = ROOT / "hive/samples/host"
@@ -266,17 +289,22 @@ def probe_caller(args, root):
     path = os.fsencode(graph)
     line = Source(graph, assembler=assembler).node("advance", 6)["offset"] + 1
     entry = root / "main.ny"
-    program = (examples / entry.name).read_text()
+    program = (examples / entry.name).read_text().replace("fn main()", "fn step()")
+    program += "\nfn main() -> i32\n    return step()\nend fn\n"
     image = compile_image(args, entry, program)
     start = struct.pack("!III", 0, len(path), line) + path
-    with session(args, image, b"6\n12\n", start, flags=flags) as (send, event):
-        assert event("ready")["probe_caller"] is True
-        assert event("probe")["caller"] == {"file": str(entry), "line": 6}
+    with session(args, image, b"6\n12\n", start, flags=(*flags, depth, "3")) as (send, event):
+        assert event("ready")["caller_depth"] == 3
+        hit = event("probe")
+        assert hit["caller"] == {"file": str(entry), "line": 6}
+        assert hit["ancestors"] == [{"file": str(entry), "line": 12}]
         assert event("waiting")["probe_count"] == 1
         data = compile_image(args, entry, "\n" + program).read_bytes()
         send(struct.pack("!III", len(data), len(path), line) + path + data)
         event("applied", 1, 2)
-        assert event("probe", 1, 2)["caller"] == {"file": str(entry), "line": 7}
+        hit = event("probe", 1, 2)
+        assert hit["caller"] == {"file": str(entry), "line": 7}
+        assert hit["ancestors"] == [{"file": str(entry), "line": 13}]
         assert event("waiting", 1, 2)["probe_count"] == 1
 
     # Never attribute a callback to its nearest direct ancestor or reuse
@@ -298,18 +326,31 @@ fn main() -> i32
     println(down(0))
     println(invoke(leaf))
     println(down(66))
-    println(down(0))
+    println(invoke(down))
+    println(down(10))
+    println(down(2))
     return 0
 end fn
 """
     image = compile_image(args, entry, program)
     path = os.fsencode(entry)
     start = struct.pack("!III", 0, len(path), 2) + path
-    with session(args, image, b"2\n" * 4, start, flags=flags) as (_, event):
-        assert event("ready")["probe_caller"] is True
-        direct = {"file": str(entry), "line": 6}
-        assert [event("probe")["caller"] for _ in range(4)] == [direct, None, None, direct]
-        assert event("waiting")["probe_count"] == 4
+
+    def location(line):
+        return {"file": str(entry), "line": line}
+
+    for limit in (2, 8):
+        with session(args, image, b"2\n" * 6, start, flags=(*flags, depth, str(limit))) as (_, event):
+            ready = event("ready")
+            assert ready["probe_caller"] is True and ready["caller_depth"] == limit
+            # invoke(down) reaches leaf via one recursive down call. The
+            # indirect call to down terminates the chain before main.
+            for direct, lines in ((6, [14]), (None, []), (None, []), (6, [8]),
+                                  (6, [8] * (limit - 1)), (6, [8, 8, 19][:limit - 1])):
+                hit = event("probe")
+                assert hit["caller"] == (location(direct) if direct else None), hit
+                assert hit["ancestors"] == [location(line) for line in lines], hit
+            assert event("waiting")["probe_count"] == 6
 
 
 def state_wire(args, root):
