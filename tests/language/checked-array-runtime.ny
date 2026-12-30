@@ -147,12 +147,40 @@ struct FillSample
     value: i32
 end struct
 
+fn check_fill_rows()
+    let data: array<i32> = [0, 1, 2, 3, 4, 5, 6, 7, 8]
+    let alias = data
+    let minimum: i32 = -2147483647 - 1
+    let maximum: i32 = 2147483647
+    require(try_fill_rows<i32>(data, 1, 2, 3, 3, 10), "rows end exactly at length")
+    same_items<i32>(alias, [0, 10, 10, 3, 10, 10, 6, 10, 10], "row prefix and padding")
+    require(not try_fill_rows<i32>(data, 2, 2, 3, 3, 11), "last row one element short")
+    require(not try_fill_rows<i32>(data, 0, 3, 2, 2, 11), "overlapping rows")
+    require(not try_fill_rows<i32>(data, 0, 1, maximum, maximum, 11), "row extent exceeds array")
+    require(not try_fill_rows<i32>(data, 2, 1, 3, maximum, 11), "last row must not wrap to zero at 2^32")
+    require(not try_fill_rows<i32>(data, 0, maximum, 1, maximum, 11), "first row exceeds array")
+    require(not try_fill_rows<i32>(data, minimum, 0, 0, 0, 11), "negative offset")
+    require(not try_fill_rows<i32>(data, 10, 0, 0, 0, 11), "empty past endpoint")
+    require(not try_fill_rows<i32>(data, 0, minimum, 0, 0, 11), "negative width")
+    require(not try_fill_rows<i32>(data, 0, 0, minimum, 0, 11), "negative rows")
+    require(not try_fill_rows<i32>(data, 0, 0, 0, minimum, 11), "negative stride")
+    require(not try_fill_rows<i32>(data, 0, 2, 0, 1, 11), "zero rows still check stride")
+    require(try_fill_rows<i32>(data, 9, 0, maximum, 0, 11), "empty width at endpoint")
+    require(try_fill_rows<i32>(data, 9, maximum, 0, maximum, 11), "zero rows at endpoint")
+    same_items<i32>(alias, [0, 10, 10, 3, 10, 10, 6, 10, 10], "no partial or empty writes")
+    require(try_fill_rows<i32>(data, 8, 1, 1, maximum, 12), "no trailing stride required")
+    require(alias[8] == 12, "last element updated")
+end fn
+
 fn check_fill_storage()
     # Text conversion uses compact byte storage in the VM.
     let bytes = to_bytes("abcd")
     require(try_fill_range<u8>(bytes, 1, 2, 255 as u8), "compact byte fill")
     require(not try_fill_range<u8>(bytes, 3, 2, 0 as u8), "compact byte overflow")
     same_items<u8>(bytes, [97 as u8, 255 as u8, 255 as u8, 100 as u8], "compact byte guards")
+    require(try_fill_rows<u8>(bytes, 1, 1, 2, 2, 128 as u8), "compact byte rows")
+    require(not try_fill_rows<u8>(bytes, 0, 1, 3, 2, 0 as u8), "compact rows overflow")
+    same_items<u8>(bytes, [97 as u8, 128 as u8, 255 as u8, 128 as u8], "compact row guards")
 
     let original = FillSample { value: 4 }
     let fresh = FillSample { value: 9 }
@@ -160,6 +188,9 @@ fn check_fill_storage()
     require(try_fill_range<FillSample>(samples, 1, 2, fresh), "record fill")
     samples[1].value = 12
     require(samples[0].value == 4 and samples[2].value == 12 and fresh.value == 12, "record identity")
+    require(try_fill_rows<FillSample>(samples, 0, 1, 2, 2, original), "record rows")
+    samples[2].value = 21
+    require(samples[0].value == 21 and samples[1].value == 12 and original.value == 21, "row record identity")
 
     let row: array<i32> = [10]
     let replacement: array<i32> = [20]
@@ -167,9 +198,13 @@ fn check_fill_storage()
     require(try_fill_range<array<i32>>(rows, 0, 2, replacement), "nested fill")
     replacement[0] = 30
     require(rows[0][0] == 30 and rows[1][0] == 30 and rows[2][0] == 10, "nested identity")
+    require(try_fill_rows<array<i32>>(rows, 0, 1, 2, 2, row), "nested rows")
+    row[0] = 40
+    require(rows[0][0] == 40 and rows[1][0] == 30 and rows[2][0] == 40, "nested row identity")
 end fn
 
 fn main() -> i32
+    check_fill_rows()
     check_fill_storage()
     check_kind<i32>(-7, 0, 2147483647, "checked i32")
     check_kind<i64>(-9000000000 as i64, 0 as i64, 9000000000 as i64, "checked i64")
