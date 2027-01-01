@@ -48,6 +48,9 @@ class HivePackagingTests(unittest.TestCase):
                         "arithmetic.py",
                         "returns.py",
                         "causes.py",
+                        "_aiff.py",
+                        "_text.py",
+                        "_y4m.py",
                         "_avi.py",
                         "_riff.py",
                         "_view_probe.py",
@@ -176,7 +179,8 @@ assert _sdk_root() == Path.cwd()
         profiler = self.sdk / validator.executable_name("nilprofile")
         self.assertTrue(any("hive.zip" in error for error in check()))
         previous = _archive({name: (ROOT / path).read_bytes() for name, path in HIVE_SOURCES.items()
-                             if name not in ("hive/_avi.py", "hive/_riff.py", "hive/_view_probe.py", "hive/views.py",
+                             if name not in ("hive/_aiff.py", "hive/_text.py", "hive/_y4m.py",
+                                             "hive/_avi.py", "hive/_riff.py", "hive/_view_probe.py", "hive/views.py",
                                              "hive/_raster.py", "hive/archive.py",
                                              "hive/data.py", "hive/profile.py", "hive/frames.py", "hive/writer.py",
                                              "hive/origins.py", "hive/regress.py", "hive/regression.py",

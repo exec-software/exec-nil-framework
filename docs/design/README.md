@@ -196,6 +196,7 @@ not assigned architecture identifiers.
 | NIL-0299 | [Inspect and replay binary assets through the SDK](NIL-0299-asset-archives.md) | Hivemind SDK and compiler execution tests |
 | NIL-0300 | [Read a bounded logical range from one pinned HVD1 graph](https://github.com/exec-software/exec-nilf-std/blob/8eb34fe0758a9da345912b5fc78adfa133c2a7ed/docs/design/NIL-0300-pinned-ranges.md) | Shared standard library |
 | NIL-0301 | [Bind typed asset views to checked byte ranges](NIL-0301-asset-views.md) | Hivemind SDK and compiler execution tests |
+| NIL-0302 | [Watch text and synchronized audio and video tracks](NIL-0302-media-watches.md) | Hivemind SDK and compiler execution tests |
 
 ## Retained Ny feature references
 
