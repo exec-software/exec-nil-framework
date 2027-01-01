@@ -1,4 +1,4 @@
-# NIL-0290 · Ship data graphs and constrained live edits
+# NIL-0290: Ship data graphs and constrained live edits
 
 **Status** Implemented December 31, 2026.
 
