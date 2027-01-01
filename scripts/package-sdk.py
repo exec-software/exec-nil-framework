@@ -26,7 +26,7 @@ from sdk_artifact_validation import (
     is_nil_library, is_nil_v2_library, is_static_archive,
     nil_library_format, nil_library_version,
 )
-from sdk_qualification import TOOLS, collect_qualification, qualification_errors, source_identity
+from sdk_qualification import TOOLS, collect_qualification, qualification_errors, source_identity, staged_tools
 from sdk_sources import is_source, module_declarations, module_artifact_path
 from sdk_runtime import (STATIC_NAMES, SHARED_NAMES, RUNTIME_PAIRS,
                          FREESTANDING_STATIC_NAMES, shared_library_valid)
@@ -213,7 +213,8 @@ def validate_stage_input(stage_dir: Path) -> tuple[Path, Path]:
                 freestanding_source
             )
         )
-    expected_files = {executable_name(name) for name in REQUIRED_TOOLS} | {
+    tools = staged_tools(stage_dir)
+    expected_files = {executable_name(name) for name in tools} | {
         "LICENSE",
         runtime_source.name, shared_source.name, freestanding_source.name,
     }
@@ -232,7 +233,7 @@ def validate_stage_input(stage_dir: Path) -> tuple[Path, Path]:
         )
 
     regular_tree_files(stage_dir)
-    for name in REQUIRED_TOOLS:
+    for name in tools:
         tool = stage_dir / executable_name(name)
         if os.name != "nt" and not os.access(tool, os.X_OK):
             raise SystemExit("staged SDK tool is not executable: {}".format(tool))
@@ -496,7 +497,7 @@ def main() -> int:
         stage_dir / "nillib" / "native" / freestanding_source.name
     )
     tools = []
-    for name in REQUIRED_TOOLS:
+    for name in staged_tools(stage_dir):
         path = stage_dir / executable_name(name)
         tools.append(
             {

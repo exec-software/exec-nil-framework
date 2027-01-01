@@ -48,6 +48,7 @@ machine can retrieve the revisions in the committed project.
 | `./djinn check` | Scan the inputs and configure CMake. |
 | `./djinn ci` | Build and run CTest. |
 | `./djinn package` | Stage the CMake install under `.execute/djinn-void/packages/nilf-v1.0.0/`. |
+| `./djinn package --workload ai` | Build a standalone Hivemind tool archive for x86-64 Linux. |
 | `./djinn sdk` | Run the SDK builder with its tests, compiled modules, documentation and manifest. |
 
 The launcher defaults to four build jobs. Set `CMAKE_BUILD_PARALLEL_LEVEL`
@@ -65,6 +66,35 @@ native build left a directory symlink there, use a clean checkout for
 Djinn. The source audit rejects directory links. When overriding
 `NIL_SDK_DIR`, keep the link and store outside the source tree or inside
 the generated directory.
+
+## Package the Hivemind AI workload
+
+Install LLVM development files and verify that CMake reports a detected
+LLVM backend. From the framework checkout, build and unpack the workload.
+
+```sh
+./djinn package --workload ai
+package="nilf-ai-v$(cat VERSION)-linux-x86_64"
+work=$(mktemp -d)
+tar -xzf ".execute/djinn-void/packages/$package.tar.gz" -C "$work"
+cd "$work/$package"
+./hivepick --version
+./nilinterpreter --no-ai hivepick.nil -- --version
+PYTHONPATH="$PWD/hive.zip" python3 -m hive --version
+```
+
+Keep the printed archive digest with your build records. The extracted
+`workload.json` lists each payload and its digest. The native command
+needs only its Linux system libraries. For example, given a trusted
+wire SHA-256 for a BGR24 graph, run
+`./hivepick pixel frame.hvd "$FRAME_PIN" 378 171`. The supplied
+`README.md` explains how to query byte windows and visible commands
+and how to link `hivespan.o` into a freestanding host.
+
+Use `hive.zip` for authoring, sessions and replay. The workload also
+contains `nilprofile` and, when experimental tools are enabled,
+`nilagent`. Install the full SDK to compile code or run a debugger.
+The SDK and the workload use the same library and native query binary.
 
 ## Ship one component
 

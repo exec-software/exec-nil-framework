@@ -25,11 +25,17 @@ APERTURE_TOOLS = LEGACY_TOOLS + ("aperture",)
 NILTEST_TOOLS = APERTURE_TOOLS + ("niltest",)
 NILPROFILE_TOOLS = NILTEST_TOOLS + ("nilprofile",)
 TOOLS = NILPROFILE_TOOLS + ("nilcc",)
+HIVEPICK_TOOLS = TOOLS + ("hivepick",)
 DIGEST = re.compile(r"[0-9a-f]{64}")
 
 
 def executable(name: str) -> str:
     return name + (".exe" if os.name == "nt" else "")
+
+
+def staged_tools(stage: Path) -> tuple[str, ...]:
+    """A stage must contain the complete baseline, plus the native tool if built."""
+    return HIVEPICK_TOOLS if (stage / executable("hivepick")).is_file() else TOOLS
 
 
 def digest(path: Path) -> str:
@@ -88,12 +94,19 @@ def cmake_value(document: str, name: str) -> str:
     return match.group(1) if match.group(1) is not None else match.group(2).strip()
 
 
-def build_configuration(repo: Path, build: Path) -> dict[str, Any]:
+def _build_cache(build: Path) -> dict[str, str]:
     cache = {}
     for line in (build / "CMakeCache.txt").read_text(encoding="utf-8").splitlines():
         match = re.fullmatch(r"([^/#][^:]*):[^=]+=(.*)", line)
         if match:
             cache[match.group(1)] = match.group(2)
+    return cache
+
+
+def build_configuration(repo: Path, build: Path, *,
+                        cache: dict[str, str] | None = None) -> dict[str, Any]:
+    if cache is None:
+        cache = _build_cache(build)
     if Path(cache.get("CMAKE_HOME_DIRECTORY", "")).resolve() != repo.resolve():
         raise ValueError("build cache belongs to a different source directory")
     version = ".".join(cache.get("CMAKE_CACHE_{}_VERSION".format(part), "")
@@ -141,9 +154,15 @@ def record_build(repo: Path, build: Path, revision: str, tests: bool) -> dict[st
     source = source_identity(repo)
     if source["revision"] != revision:
         raise ValueError("build evidence revision does not match HEAD")
-    configuration = build_configuration(repo, build)
+    cache = _build_cache(build)
+    configuration = build_configuration(repo, build, cache=cache)
     if configuration["tests_requested"] != ("ON" if tests else "OFF"):
         raise ValueError("test setting does not match the configured CMake BUILD_TESTING value")
+    # Select from CMake, not from leftover files in a reconfigured build tree.
+    selection = cache.get("NIL_BUILD_HIVEPICK", "OFF")
+    if selection not in ("ON", "OFF"):
+        raise ValueError("invalid NIL_BUILD_HIVEPICK selection")
+    tools = HIVEPICK_TOOLS if selection == "ON" else TOOLS
     runtime = [build / "lib" / name for name in STATIC_NAMES
                if (build / "lib" / name).is_file()]
     if len(runtime) != 1:
@@ -163,7 +182,7 @@ def record_build(repo: Path, build: Path, revision: str, tests: bool) -> dict[st
     return {"schema": "nil.sdk.build-evidence.v1", "recorded_ns": time.time_ns(),
             "source": source, "build": configuration,
             "tests_enabled": tests, "registered_tests": registered,
-            "tools": {name: digest(build / "bin" / executable(name)) for name in TOOLS},
+            "tools": {name: digest(build / "bin" / executable(name)) for name in tools},
             "runtime_sha256": digest(runtime[0]), "shared_runtime_sha256": digest(shared[0]),
             "capabilities": capabilities}
 
@@ -227,7 +246,7 @@ def collect_qualification(repo: Path, stage: Path, runtime: Path, revision: str,
         current = source_identity(repo)
         if snapshot["source"] != current or current["revision"] != revision:
             raise ValueError("source identity changed after the tested build snapshot")
-        expected_tools = {name: digest(stage / executable(name)) for name in TOOLS}
+        expected_tools = {name: digest(stage / executable(name)) for name in staged_tools(stage)}
         if snapshot["tools"] != expected_tools or snapshot["runtime_sha256"] != digest(runtime):
             raise ValueError("installed tools/runtime differ from the tested build snapshot")
         if shared_runtime is not None and snapshot.get("shared_runtime_sha256") != digest(shared_runtime):
@@ -300,6 +319,12 @@ def qualification_errors(manifest: dict[str, Any], require_rc: bool = False,
             errors.append("RC SDK checks require Release build type")
         if record.get("native_backend_available") is not True:
             errors.append("RC SDK checks require an actually available LLVM native backend")
+    tools = manifest.get("tools") if isinstance(manifest.get("tools"), list) else []
+    expected_tools = {tool.get("name"): tool.get("sha256") for tool in tools
+                      if isinstance(tool, dict) and isinstance(tool.get("name"), str)}
+    if "hivepick" in expected_tools and (manifest.get("host") != {"system": "Linux", "machine": "x86_64"}
+                                         or record.get("native_backend_available") is not True):
+        errors.append("hivepick requires a native Linux x86_64 SDK with LLVM")
     evidence = record.get("evidence")
     if evidence is None:
         if strict:
@@ -319,10 +344,7 @@ def qualification_errors(manifest: dict[str, Any], require_rc: bool = False,
           not isinstance(identity["fingerprint"], str) or
           DIGEST.fullmatch(identity["fingerprint"]) is None):
         errors.append("qualification source identity differs from the manifest")
-    tools = manifest.get("tools") if isinstance(manifest.get("tools"), list) else []
-    expected_tools = {tool.get("name"): tool.get("sha256") for tool in tools
-                      if isinstance(tool, dict) and isinstance(tool.get("name"), str)}
-    inventories = (LEGACY_TOOLS, APERTURE_TOOLS, NILTEST_TOOLS, NILPROFILE_TOOLS, TOOLS)
+    inventories = (LEGACY_TOOLS, APERTURE_TOOLS, NILTEST_TOOLS, NILPROFILE_TOOLS, TOOLS, HIVEPICK_TOOLS)
     if evidence.get("tools") != expected_tools or not any(set(expected_tools) == set(names) for names in inventories):
         errors.append("qualification tool hashes differ from the packaged tools")
     if evidence.get("runtime_sha256") != runtime.get("sha256"):
@@ -350,6 +372,11 @@ def qualification_errors(manifest: dict[str, Any], require_rc: bool = False,
             errors.append("qualification cross-compilation flag must be boolean")
         if configuration["llvm_version"] is not None and not isinstance(configuration["llvm_version"], str):
             errors.append("qualification LLVM version must be a string or null")
+        if "hivepick" in expected_tools and (configuration["system"] != "Linux"
+                                             or configuration["machine"] not in ("x86_64", "amd64", "AMD64")
+                                             or configuration["cross_compiling"] is not False
+                                             or configuration["llvm_requested"] != "ON"):
+            errors.append("hivepick evidence requires a native Linux x86_64 build with LLVM")
         if strict and (configuration["system"] != "Linux" or configuration["machine"] != "x86_64"
                        or configuration["cross_compiling"] is not False):
             errors.append("RC SDK build evidence must describe a native Linux x86_64 build")

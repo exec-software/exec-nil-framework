@@ -76,6 +76,32 @@ class QualificationTests(unittest.TestCase):
             del value["qualification"]["evidence"]["tools"][name]
             self.assertEqual(qualification.qualification_errors(value, True, "a" * 40), [])
 
+    def test_hivepick_evidence_requires_native_host_and_complete_inventory(self):
+        value = fixture()
+        value["tools"].append({"name": "hivepick", "sha256": "9" * 64})
+        record = value["qualification"]
+        evidence = record["evidence"]
+        self.rejection(value, "tool hashes differ")
+        evidence["tools"]["hivepick"] = "9" * 64
+        self.assertEqual(qualification.qualification_errors(value, True), [])
+        record["mode"] = "development"
+        for machine in ("amd64", "AMD64", "x86_64"):
+            evidence["build"]["machine"] = machine
+            self.assertEqual(qualification.qualification_errors(value), [])
+        for data, field, invalid in ((evidence["build"], "cross_compiling", True),
+                                     (evidence["build"], "machine", "aarch64"),
+                                     (evidence["build"], "llvm_requested", "OFF"),
+                                     (value["host"], "machine", "aarch64"),
+                                     (record, "native_backend_available", False)):
+            with self.subTest(field=field):
+                previous = data[field]
+                data[field] = invalid
+                self.assertTrue(any("hivepick" in error for error in qualification.qualification_errors(value)))
+                data[field] = previous
+        del evidence["tools"]["nilcc"]
+        value["tools"] = [tool for tool in value["tools"] if tool["name"] != "nilcc"]
+        self.rejection(value, "tool hashes differ")
+
     def test_nil_sdk_requires_matching_shared_runtime_evidence(self):
         value = fixture()
         value["schema"] = "nil.sdk.v1"
@@ -245,6 +271,40 @@ class QualificationTests(unittest.TestCase):
             'set(CMAKE_CROSSCOMPILING "FALSE")\n', encoding="utf-8", newline='\n')
         return configured
 
+    def test_hivepick_build_selection_ignores_stale_output_and_requires_selected_binary(self):
+        with tempfile.TemporaryDirectory(prefix="nil-sdk-tool-selection-") as temporary:
+            root = Path(temporary)
+            self.configured_build(root)
+            build = root / "build"
+            cache = build / "CMakeCache.txt"
+            original = cache.read_text(encoding="utf-8")
+            (build / "bin").mkdir()
+            (build / "lib").mkdir()
+            for name in qualification.HIVEPICK_TOOLS:
+                (build / "bin" / qualification.executable(name)).write_bytes(name.encode())
+            for name in ("libnil.a", "libnil.so"):
+                (build / "lib" / name).write_bytes(name.encode())
+            source = fixture()["qualification"]["evidence"]["source"]
+
+            def snapshot(selection):
+                cache.write_text(original + "NIL_BUILD_HIVEPICK:INTERNAL=" + selection + "\n",
+                                 encoding="utf-8")
+                return qualification.record_build(root, build, source["revision"], True)["tools"]
+
+            with patch.object(qualification, "source_identity", return_value=source), \
+                 patch.object(qualification, "command", return_value='{"tests":[{"name":"example"}]}'), \
+                 patch.object(qualification, "record_capabilities", return_value={}):
+                self.assertEqual(tuple(snapshot("OFF")), qualification.TOOLS)
+                selected = snapshot("ON")
+                self.assertEqual(tuple(selected), qualification.HIVEPICK_TOOLS)
+                tool = build / "bin" / qualification.executable("hivepick")
+                self.assertEqual(selected["hivepick"], qualification.digest(tool))
+                tool.unlink()
+                with self.assertRaises(FileNotFoundError):
+                    snapshot("ON")
+                with self.assertRaisesRegex(ValueError, "NIL_BUILD_HIVEPICK"):
+                    snapshot("unknown")
+
     def test_build_configuration_reads_configured_versions_not_current_executables(self):
         with tempfile.TemporaryDirectory(prefix="nil-sdk-config-evidence-") as temporary:
             root = Path(temporary)
@@ -335,10 +395,12 @@ class QualificationTests(unittest.TestCase):
 
     def test_build_record_rejects_configured_tests_mismatch(self):
         value = fixture()["qualification"]["evidence"]
-        with patch.object(qualification, "source_identity", return_value=value["source"]), \
-             patch.object(qualification, "build_configuration", return_value=value["build"]):
+        with tempfile.TemporaryDirectory(prefix="nil-sdk-test-setting-") as temporary, \
+             patch.object(qualification, "source_identity", return_value=value["source"]):
+            root = Path(temporary)
+            self.configured_build(root)
             with self.assertRaisesRegex(ValueError, "BUILD_TESTING"):
-                qualification.record_build(Path("/unused-repo"), Path("/unused-build"), "a" * 40, False)
+                qualification.record_build(root, root / "build", "a" * 40, False)
 
     def test_collection_binds_source_tools_runtime_and_complete_report(self):
         with tempfile.TemporaryDirectory(prefix="nil-sdk-collect-evidence-") as temporary:
@@ -374,6 +436,18 @@ class QualificationTests(unittest.TestCase):
                 result = collect()
                 self.assertEqual(result["evidence"]["ctest"]["passed"], 2)
                 self.assertEqual(result["evidence"]["tools"], snapshot["tools"])
+                native = stage / qualification.executable("hivepick")
+                native.write_bytes(b"native executable")
+                with self.assertRaisesRegex(ValueError, "tools/runtime differ"):
+                    collect()
+                snapshot["tools"]["hivepick"] = qualification.digest(native)
+                evidence.write_text(json.dumps(snapshot), encoding="utf-8")
+                self.assertEqual(collect()["evidence"]["tools"], snapshot["tools"])
+                native.unlink()
+                with self.assertRaisesRegex(ValueError, "tools/runtime differ"):
+                    collect()
+                del snapshot["tools"]["hivepick"]
+                evidence.write_text(json.dumps(snapshot), encoding="utf-8")
                 with self.assertRaisesRegex(ValueError, "requires its CTest"):
                     collect(report_path=None)
                 with self.assertRaisesRegex(ValueError, "pre-test build evidence"):
@@ -567,6 +641,19 @@ class RuntimeLayoutTests(unittest.TestCase):
                         self.package.validate_stage_input(self.root)
                     path.chmod(0o755)
 
+    def test_hivepick_stage_requires_baseline_and_executable_mode(self):
+        tool = self.root / self.package.executable_name("hivepick")
+        tool.write_bytes(b"native")
+        if os.name != "nt":
+            tool.chmod(0o644)
+            with self.assertRaisesRegex(SystemExit, "tool is not executable.*hivepick"):
+                self.package.validate_stage_input(self.root)
+        tool.chmod(0o755)
+        self.package.validate_stage_input(self.root)
+        (self.root / self.package.executable_name("nilcc")).unlink()
+        with self.assertRaisesRegex(SystemExit, "missing files=.*nilcc"):
+            self.package.validate_stage_input(self.root)
+
     def test_sealed_tool_inventory_accepts_historical_tools_and_rejects_mismatch(self):
         spec = importlib.util.spec_from_file_location("nil_validator_inventory_test", ROOT / "scripts/validate-sdk.py")
         validator = importlib.util.module_from_spec(spec)
@@ -587,7 +674,10 @@ class RuntimeLayoutTests(unittest.TestCase):
         from hive_sdk import HIVE_ARCHIVE, write_hive_zip
         archive = self.root / HIVE_ARCHIVE
         write_hive_zip(ROOT, archive)
-        inventories = (validator.REQUIRED_TOOLS, validator.NILPROFILE_TOOLS,
+        native = self.root / validator.executable_name("hivepick")
+        native.write_bytes(b"fixture")
+        native.chmod(0o755)
+        inventories = (validator.HIVEPICK_TOOLS, validator.REQUIRED_TOOLS, validator.NILPROFILE_TOOLS,
                        validator.NILTEST_TOOLS, validator.APERTURE_TOOLS, validator.LEGACY_TOOLS)
         previous = None
         for supported in inventories:

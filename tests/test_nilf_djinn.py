@@ -167,10 +167,22 @@ exit "${DRIVER_STATUS:-0}"
         self.invoke("sdk", "--offline")
         self.assertEqual((self.home / "sdk").read_text().splitlines()[-1], str(other))
 
+    def test_ai_workload_uses_the_pinned_build_and_dedicated_component(self):
+        with patch.object(launcher, "package_ai") as package:
+            self.invoke("package", "--workload", "ai", "--offline")
+            self.assertEqual(self.calls.read_text().splitlines(), ["build", "--project", str(self.root)])
+            package.assert_called_once_with(self.root, self.output / "cmake", self.output / "packages")
+            os.environ["DRIVER_STATUS"] = "1"
+            self.invoke("package", "--workload", "ai", status=1)
+            self.assertEqual(package.call_count, 1)
+
     def test_linked_output_and_bad_scopes_are_rejected(self):
         (self.root / ".execute").symlink_to(self.home, target_is_directory=True)
         self.assertIn("real directories", self.invoke("package", "--all-units", status=1))
-        for args in (["build", "--all-units"], ["package", "--project", "../other"],
+        for args in (["build", "--workload", "ai"], ["package", "--workload", "all"],
+                     ["package", "--workload", "ai", "--all-units"],
+                     ["package", "--workload", "ai", "--project", MOUNT],
+                     ["build", "--all-units"], ["package", "--project", "../other"],
                      ["sdk", "--project", MOUNT], ["package", "--project", MOUNT, "--all-units"]):
             with self.subTest(args=args), self.assertRaises(SystemExit):
                 self.invoke(*args)

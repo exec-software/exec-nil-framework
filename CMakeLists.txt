@@ -116,6 +116,7 @@ if(Python3_Interpreter_FOUND)
         hive/archive.py hive/_raster.py hive/data.py hive/debug.py hive/profile.py hive/editor.py hive/graph.py hive/hvb.py hive/live.py hive/session.py
         hive/writer.py hive/frames.py hive/origins.py hive/regression.py hive/regress.py hive/visits.py hive/causes.py hive/arithmetic.py hive/returns.py
         hive/_rerun.py hive/ui.py hive/stream.py hive/journal.py hive/recover.py hive/README.md
+        hive/native/hivepick.matrix hive/native/hivespan.matrix hive/native/hivespan.h hive/native/README.md
         nilcompiler/src/hive_opcodes.def scripts/hive_sdk.py)
     add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/hive.zip"
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/scripts/hive_sdk.py"
@@ -126,6 +127,7 @@ if(Python3_Interpreter_FOUND)
 endif()
 add_subdirectory(nilprofile)
 add_subdirectory(framework/nilcc)
+include(cmake/NilHivePick.cmake)
 
 
 if(BUILD_TESTING)
