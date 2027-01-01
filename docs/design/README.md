@@ -194,6 +194,8 @@ not assigned architecture identifiers.
 | NIL-0297 | [Compose strict conditions and call graph declarations](NIL-0297-graph-authoring.md) | Hivemind SDK and compiler execution tests |
 | NIL-0298 | [Probe a pinned byte across all three languages](https://github.com/exec-software/exec-nilf-std/blob/75a3a4aafed5b2135a623f1532084e96a69cbd07/docs/design/NIL-0298-pinned-bytes.md) | Shared standard library |
 | NIL-0299 | [Inspect and replay binary assets through the SDK](NIL-0299-asset-archives.md) | Hivemind SDK and compiler execution tests |
+| NIL-0300 | [Read a bounded logical range from one pinned HVD1 graph](https://github.com/exec-software/exec-nilf-std/blob/8eb34fe0758a9da345912b5fc78adfa133c2a7ed/docs/design/NIL-0300-pinned-ranges.md) | Shared standard library |
+| NIL-0301 | [Bind typed asset views to checked byte ranges](NIL-0301-asset-views.md) | Hivemind SDK and compiler execution tests |
 
 ## Retained Ny feature references
 
