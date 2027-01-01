@@ -190,12 +190,17 @@ not assigned architecture identifiers.
 | NIL-0293 | [Let a tool ask the framework to decode source](NIL-0293-decode-source-for-tools.md) | nilassembler, nillsp and Djinn's code graph |
 | NIL-0294 | [Select freestanding C++ RTTI](NIL-0294-freestanding-rtti.md) | Opt in to type descriptors and runtime casts |
 | NIL-0295 | [Select freestanding exceptions and unwind tables](NIL-0295-freestanding-exceptions.md) | Compile C++ exception handlers and unwind through C frames |
-| NIL-0297 | [Reduce and replay generated inputs](https://github.com/exec-software/exec-nilf-test/blob/685e1ae2d2108a4001bae5417009fc7029ed0f3c/docs/design/NIL-0297-property-replay.md) | Test runner |
-| NIL-0298 | [Replay the same generated case across NIL languages and routes](NIL-0298-replayable-tests.md) | Matched framework tools and regression tests |
-| NIL-0299 | [Replay generated tests from a project](https://github.com/exec-software/exec-nilf-build/blob/bb7c882c30b823a0d83709b23963f21b3e9e78a7/docs/design/NIL-0299-project-replay.md) | Project driver |
-| NIL-0300 | [Checked effects in Hivemind](NIL-0300-hivemind-effects.md) | SDK authoring and existing shared scalar limits |
-| NIL-0301 | [Check generated test inputs](https://github.com/exec-software/exec-nilf-compiler/blob/4704b6a3c8844d529b6fdd1b5471e482e166ef3d/docs/design/NIL-0301-generated-tests.md) | Compiler and harness |
-| NIL-0302 | [Fix wall time for a test build](https://github.com/exec-software/exec-nilf-compiler/blob/4704b6a3c8844d529b6fdd1b5471e482e166ef3d/docs/design/NIL-0302-test-clock.md) | Compiler |
+| NIL-0296 | [Find graph calls and compare renamed files](NIL-0296-graph-call-queries.md) | Hivemind SDK and nilprofile |
+| NIL-0297 | [Compose strict conditions and call graph declarations](NIL-0297-graph-authoring.md) | Hivemind SDK and compiler execution tests |
+| NIL-0298 | [Probe a pinned byte across all three languages](https://github.com/exec-software/exec-nilf-std/blob/75a3a4aafed5b2135a623f1532084e96a69cbd07/docs/design/NIL-0298-pinned-bytes.md) | Shared standard library |
+| NIL-0299 | [Inspect and replay binary assets through the SDK](NIL-0299-asset-archives.md) | Hivemind SDK and compiler execution tests |
+| NIL-0300 | [Read a bounded logical range from one pinned HVD1 graph](https://github.com/exec-software/exec-nilf-std/blob/8eb34fe0758a9da345912b5fc78adfa133c2a7ed/docs/design/NIL-0300-pinned-ranges.md) | Shared standard library |
+| NIL-0301 | [Bind typed asset views to checked byte ranges](NIL-0301-asset-views.md) | Hivemind SDK and compiler execution tests |
+| NIL-0302 | [Watch text and synchronized audio and video tracks](NIL-0302-media-watches.md) | Hivemind SDK and compiler execution tests |
+| Test runner NIL-0297 | [Reduce and replay generated inputs](https://github.com/exec-software/exec-nilf-test/blob/685e1ae2d2108a4001bae5417009fc7029ed0f3c/docs/design/NIL-0297-property-replay.md) | Test runner |
+| Project driver NIL-0299 | [Replay generated tests from a project](https://github.com/exec-software/exec-nilf-build/blob/bb7c882c30b823a0d83709b23963f21b3e9e78a7/docs/design/NIL-0299-project-replay.md) | Project driver |
+| Compiler and harness NIL-0301 | [Check generated test inputs](https://github.com/exec-software/exec-nilf-compiler/blob/4704b6a3c8844d529b6fdd1b5471e482e166ef3d/docs/design/NIL-0301-generated-tests.md) | Compiler and harness |
+| Compiler NIL-0302 | [Fix wall time for a test build](https://github.com/exec-software/exec-nilf-compiler/blob/4704b6a3c8844d529b6fdd1b5471e482e166ef3d/docs/design/NIL-0302-test-clock.md) | Compiler |
 | NIL-0303 | [Check selected service implementations and report their call paths](https://github.com/exec-software/exec-nilf-compiler/blob/b39a3c84d6f83d1ae5ed985163df015b0b558321/docs/design/NIL-0303-test-providers.md) | Compiler |
 | NIL-0304 | [Record and replay test providers](https://github.com/exec-software/exec-nilf-test/blob/8194dac6e69806ae08cfb4681195b0c191c14810/docs/design/NIL-0304-provider-replay.md) | Test runner |
 | NIL-0305 | [Select test providers from a project](https://github.com/exec-software/exec-nilf-build/blob/0ec01e3b39085c942f4fe0e16b4106adc6c148ea/docs/design/NIL-0305-project-providers.md) | Project driver |
@@ -205,6 +210,9 @@ not assigned architecture identifiers.
 | NIL-0309 | [Share checked integer ranges across NIL languages](NIL-0309-integer-refinements.md) | Paired SDK and route validation |
 | NIL-0310 | [Report escaping typed faults from checked NIL](https://github.com/exec-software/exec-nilf-compiler/blob/97175ef94c30f30f3c53cd72cecf580bb5b35562/docs/design/NIL-0310-escaping-faults.md) | Compiler |
 | NIL-0311 | [Compare escaping faults with actual execution](NIL-0311-fault-report.md) | Paired SDK and route validation |
+| NIL-0316 | [Replay the same generated case across NIL languages and routes](NIL-0316-replayable-tests.md) | Matched framework tools and regression tests |
+| NIL-0317 | [Checked effects in Hivemind](NIL-0317-hivemind-effects.md) | SDK authoring and existing shared scalar limits |
+| NIL-0318 | [Keep graph effects and accepted media authoring together](NIL-0318-graph-sdk-integration.md) | SDK integration |
 
 ## Retained Ny feature references
 

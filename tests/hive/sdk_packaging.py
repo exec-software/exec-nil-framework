@@ -48,6 +48,15 @@ class HivePackagingTests(unittest.TestCase):
                         "arithmetic.py",
                         "returns.py",
                         "causes.py",
+                        "_aiff.py",
+                        "_text.py",
+                        "_y4m.py",
+                        "_avi.py",
+                        "_riff.py",
+                        "_view_probe.py",
+                        "views.py",
+                        "_raster.py",
+                        "archive.py",
                         "data.py",
                         "debug.py",
                         "editor.py",
@@ -74,6 +83,14 @@ class HivePackagingTests(unittest.TestCase):
             for name, path in HIVE_SOURCES.items():
                 self.assertEqual(package.read(name), (ROOT / path).read_bytes())
 
+    def test_sdk_sources_are_in_the_djinn_unit(self):
+        manifest = (ROOT / "hive/djinn.nilf-hive.nildata").read_text(encoding="utf-8")
+        items = {line.strip() for line in manifest.splitlines()}
+        for source in HIVE_SOURCES.values():
+            path = Path(source)
+            if path.parent == Path("hive"):
+                self.assertIn(f'item is "{path.name}"', items, source)
+
     def test_language_revision_outside_checkout(self):
         write_hive_zip(ROOT, self.archive)
         output = subprocess.check_output(
@@ -93,7 +110,7 @@ class HivePackagingTests(unittest.TestCase):
         consumer = """
 from pathlib import Path
 import os, sys
-from hive import all_of, any_of, effects, fn, kernel, unit
+from hive import Graph, all_of, all_of_values, any_of, any_of_values, effects, fn, kernel, unit
 from hive.editor import _sdk_root
 from hive.graph import OP
 assert not sys.dont_write_bytecode
@@ -111,6 +128,12 @@ assert unit(guarded)[0] == OP['function_decl']
 def adjust(x):
     return x + 1
 assert b"symbol" in unit(adjust)
+@fn
+def accepts(x) -> bool:
+    return any_of_values(x == 0, all_of_values(x > 1, x < 5))
+main = Graph()
+main.ret(main.apply(accepts, args=(main.call(distance, -3),)).select(0, 1))
+assert unit(distance, accepts, main).endswith(bytes(main))
 os.environ['NIL_SDK'] = str(Path.cwd())
 assert _sdk_root() == Path.cwd()
 """
@@ -160,7 +183,10 @@ assert _sdk_root() == Path.cwd()
         profiler = self.sdk / validator.executable_name("nilprofile")
         self.assertTrue(any("hive.zip" in error for error in check()))
         previous = _archive({name: (ROOT / path).read_bytes() for name, path in HIVE_SOURCES.items()
-                             if name not in ("hive/data.py", "hive/profile.py", "hive/frames.py", "hive/writer.py",
+                             if name not in ("hive/_aiff.py", "hive/_text.py", "hive/_y4m.py",
+                                             "hive/_avi.py", "hive/_riff.py", "hive/_view_probe.py", "hive/views.py",
+                                             "hive/_raster.py", "hive/archive.py",
+                                             "hive/data.py", "hive/profile.py", "hive/frames.py", "hive/writer.py",
                                              "hive/origins.py", "hive/regress.py", "hive/regression.py",
                                              "hive/visits.py", "hive/causes.py", "hive/arithmetic.py", "hive/returns.py")})
         self.archive.write_bytes(previous)

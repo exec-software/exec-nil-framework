@@ -8,7 +8,7 @@ the tagged documentation. The measurements come from NIL on Linux x86-64.
 **Start with replayable property tests in niltest.** A single small failure
 that both a person and an agent can rerun on two backends is more useful
 than a long list of seeds. The initial review added the
-[Hivemind effect helper](../docs/design/NIL-0300-hivemind-effects.md).
+[Hivemind effect helper](../docs/design/NIL-0317-hivemind-effects.md).
 The proposals below do not reserve keywords or change project defaults.
 
 ## A failure small enough to explain
@@ -55,7 +55,7 @@ experiment, not a shipping niltest command.
 
 ### First implementation
 
-[The runner and project driver](../docs/design/NIL-0298-replayable-tests.md)
+[The runner and project driver](../docs/design/NIL-0316-replayable-tests.md)
 now share bounded integer examples across all three languages. A regression
 using upper bounds 100 and 7 started at 44 and 3, reduced to 10 and 0 and
 replayed on both routes. An earlier reducer mistook unrelated output
