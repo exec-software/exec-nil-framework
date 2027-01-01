@@ -80,6 +80,54 @@ def check_graph():
         DataGraph.decode(short[:24] + bytes(4) + short[28:-1])
 
 
+def check_images():
+    tga = bytes.fromhex("000002000000000000000000020003001820") + ROW + OTHER + ROW
+    assert IMAGE.tga() == tga and DataGraph.from_tga(tga) == IMAGE
+    for bad in (tga[:17], tga[:-1], tga + b"!", tga[:17] + b"\0" + tga[18:],
+                tga[:2] + b"\x0a" + tga[3:], tga[:16] + b"\x20" + tga[17:]):
+        with CHECK.assertRaises(ValueError):
+            DataGraph.from_tga(bad)
+    assert DataGraph.from_png(IMAGE.png()) == IMAGE
+    # Independent RGB fixture with filters None, Sub, Up, Average and Paeth.
+    # Split the zlib header between two consecutive IDAT chunks.
+    scanlines = bytes.fromhex("00112233a0b0c0 01fafbfc0d0e0f 02172025101328 0380808080fef7 04d49128009ff8")
+    expected = bytes.fromhex("332211c0b0a0 fcfbfa0b0907 211b11331c17 908d885852cf b81e5c88bd88")
+    compressed = zlib.compress(scanlines)
+
+    def chunk(name, body):
+        return struct.pack(">I", len(body)) + name + body + struct.pack(">I", zlib.crc32(name + body))
+
+    def fixture(data=compressed, *, color=2, interlace=0, width=2, extra=b""):
+        header = struct.pack(">IIBBBBB", width, 5, 8, color, 0, 0, interlace)
+        return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", data[:1])
+                + extra + chunk(b"IDAT", data[1:]) + chunk(b"IEND", b""))
+
+    png = fixture()
+    assert DataGraph.from_png(png) == DataGraph.bgr24(2, 5, expected)
+    for bad in (png[1:], png[:-1], png + b"!", png[:-1] + b"\0", fixture(color=6),
+                fixture(interlace=1), fixture(width=0), fixture(width=16385),
+                fixture(extra=chunk(b"tEXt", b"key\0value")), fixture(compressed[:-1]),
+                fixture(compressed + zlib.compress(b"")), fixture(zlib.compress(scanlines[:-1])),
+                fixture(zlib.compress(scanlines + b"!")), fixture(zlib.compress(b"\5" + scanlines[1:]))):
+        with CHECK.assertRaises(ValueError):
+            DataGraph.from_png(bad)
+
+    edited = IMAGE.with_pixel(1, 2, "DeAf70")
+    assert edited.raw() == ROW + OTHER + ROW[:3] + bytes.fromhex("70afde")
+    assert edited.pixel(1, 2)["rgb"] == "deaf70" and IMAGE.diff(edited)["changed"] == [2]
+    assert IMAGE.inspect(0)["users"] == [0, 2] and edited.inspect(0)["users"] == [0]
+    assert edited.with_pixel(1, 2, "a0b0c0") == IMAGE
+    assert DataGraph.from_png(edited.png()) == DataGraph.from_tga(edited.tga()) == edited
+    for rgb in ("abc", "#ffcc00", "01234567", "zzzzzz", "aa bb cc", "11 223"):
+        with CHECK.assertRaises(ValueError):
+            IMAGE.with_pixel(0, 0, rgb)
+    for x, y in ((-1, 0), (2, 0), (1, 3), (True, 1)):
+        with CHECK.assertRaises(ValueError):
+            IMAGE.with_pixel(x, y, "000000")
+    with CHECK.assertRaises(ValueError):
+        DataGraph.pack(ROW).with_pixel(0, 0, "ffffff")
+
+
 def check_cli(root, sdk, tools):
     archive = sdk / "hive.zip"
     write_hive_zip(ROOT, archive)
@@ -124,6 +172,21 @@ def check_cli(root, sdk, tools):
     assert list(chunks) == [b"IHDR", b"IDAT", b"IEND"] and pos == len(png)
     assert chunks[b"IHDR"] == struct.pack(">IIBBBBB", 2, 3, 8, 2, 0, 0, 0)
     assert zlib.decompress(chunks[b"IDAT"]) == bytes.fromhex("00112233a0b0c000ffffff00000000112233a0b0c0")
+    cli("export", "a.hvd", "--format", "tga", "--expect", PIN, "-o", "a.tga")
+    assert (root / "a.tga").read_bytes() == IMAGE.tga()
+    for kind in ("png", "tga"):
+        out = kind + ".hvd"
+        assert cli("pack", "a." + kind, "--kind", kind, "-o", out)["sha256"] == PIN
+        assert (root / out).read_bytes() == WIRE
+        cli("pack", "pixels", "--kind", kind, "-o", "bad", reject=True)
+        assert not (root / "bad").exists()
+    change = ["set-pixel", "a.hvd", "--pixel", "1", "2", "--rgb", "DeAf70"]
+    cli(*change, "--expect", updated, "-o", "edited.hvd", reject=True)
+    assert not (root / "edited.hvd").exists()
+    cli(*change, "--expect", PIN, "-o", "a.hvd", reject=True)
+    assert (root / "a.hvd").read_bytes() == WIRE
+    result = cli(*change, "--expect", PIN, "-o", "edited.hvd")
+    assert DataGraph.load(root / "edited.hvd", expected=result["sha256"]) == IMAGE.with_pixel(1, 2, "deaf70")
     for kind, fmt, data in (("utf8", "txt", "café\n波\0".encode()), ("bytes", "raw", bytes(range(256)))):
         (root / kind).write_bytes(data)
         cli("pack", kind, "--kind", kind, "-o", kind + ".hvd")
@@ -141,13 +204,40 @@ def check_cli(root, sdk, tools):
         assert [e["accepted"] for e in runs] == [True, False, True, True]
         assert [e["pixel"] and e["pixel"]["rgb"] for e in runs] == ["112233", None, "ffffff", "112233"]
 
+        # Preserve a zero byte as a successful sample. Only the stale pin returns -1.
+        alternate = DataGraph.pack(b"\xff" + bytes(range(1, 256)))
+        alternate.save(root / "alternate.hvd")
+        original = DataGraph.load(root / "bytes.hvd")
+        report = cli("replay", "bytes.hvd", "alternate.hvd", "--expect", original.sha256,
+                     "--expect-other", alternate.sha256, "--offset", "0")
+        assert [r["byte"] for r in report["runs"]] == [0, None, 255, 0]
+        assert len({r["pid"] for r in report["runs"]}) == 1
+
+        from hive.archive import pack
+        first = pack(root / "bytes", root / "bytes.hva")
+        (root / "alternate").write_bytes(alternate.raw())
+        second = pack(root / "alternate", root / "alternate.hva")
+        proc = subprocess.run([sys.executable, "-BS", "-m", "hive.archive", "replay",
+                               "bytes.hva", "alternate.hva", "--expect-root", first["root_sha256"],
+                               "--expect-other", second["root_sha256"], "--offset", "0"],
+                              cwd=root, env=env, capture_output=True, timeout=60)
+        assert proc.returncode == 0, proc.stderr
+        result = json.loads(proc.stdout)
+        assert (result["segment"], result["within"]) == (0, 0)
+        assert [r["byte"] for r in result["runs"]] == [0, None, 255, 0]
+
 
 def check_languages(root, tools, llvm):
     name = "nil::std::hive::hive_data_pixel"
+    sample = DataGraph.pack(b"\x00\xff")
+    reader = "nil::std::hive::hive_data_byte"
     g = Graph()
     blob = g.array(*WIRE, kind="u8")
     g.print(g.call(name, blob, PIN, 0, 2))
     g.print(g.call(name, blob, "0" * 64, 0, 2))
+    raw = g.array(*bytes(sample), kind="u8")
+    g.print(g.call(reader, raw, sample.sha256, 1))
+    g.print(g.call(reader, raw, PIN, 1))
     g.ret(0)
     programs = {
         "hvb": link("nil.std.core", public=True, glob=True) + link("nil.std.hive.data") + bytes(g),
@@ -157,6 +247,9 @@ fn main() -> i32
     let blob = Convert.hex_to_bytes("{WIRE.hex()}")
     println({name}(blob, "{PIN}", 0, 2))
     println({name}(blob, "{'0' * 64}", 0, 2))
+    let raw = Convert.hex_to_bytes("{bytes(sample).hex()}")
+    println({reader}(raw, "{sample.sha256}", 1))
+    println({reader}(raw, "{PIN}", 1))
     return 0
 end fn
 """.encode(),
@@ -167,6 +260,9 @@ main returns override integer begin paragraph
     value blob is Convert.hex-to-bytes with "{WIRE.hex()}"
     say nil.std.hive::hive-data-pixel with blob, "{PIN}", 0, 2
     say nil.std.hive::hive-data-pixel with blob, "{'0' * 64}", 0, 2
+    value octets is Convert.hex-to-bytes with "{bytes(sample).hex()}"
+    say nil.std.hive::hive-data-byte with octets, "{sample.sha256}", 1
+    say nil.std.hive::hive-data-byte with octets, "{PIN}", 1
     give 0
 end paragraph
 """.encode(),
@@ -175,11 +271,23 @@ end paragraph
     malformed = list(invalid())
     statements = [f'    println({name}(Convert.hex_to_bytes("{bad.hex()}"), '
                   f'"{hashlib.sha256(bad).hexdigest()}", 0, 0))' for bad in malformed]
+    repeated = bytes(DataGraph.pack(b"x" * 8192 + b"\xfe"))
+    wrong_size = repeated[:28] + bytes(4) + repeated[32:-1]
+    probes = [(repeated, 4096, 120), (repeated, 8192, 254), (repeated, 8193, -1),
+              (repeated, -1, -1), (wrong_size, 0, -1), (WIRE, 0, -1),
+              (bytes(DataGraph.pack(b"a", kind="utf8")), 0, -1),
+              (bytes(DataGraph.pack(b"")), 0, -1), (bytes(sample) + b"!", 0, -1)]
+    statements.extend(f'    println({reader}(Convert.hex_to_bytes("{data.hex()}"), '
+                      f'"{hashlib.sha256(data).hexdigest()}", {offset}))'
+                      for data, offset, _ in probes)
     programs["ny"] = programs["ny"].replace(b"    return 0", ("\n".join(statements) + "\n    return 0").encode())
     for ext, data in programs.items():
         source = root / ("sample." + ext)
         source.write_bytes(data)
-        expected = b"1122867\n-1\n" + (b"-1\n" * len(malformed) if ext == "ny" else b"")
+        expected = b"1122867\n-1\n255\n-1\n"
+        if ext == "ny":
+            expected += b"-1\n" * len(malformed)
+            expected += b"".join(f"{value}\n".encode() for _, _, value in probes)
         for mode in ["text", "binary"] + (["native"] if llvm else []):
             dest = root / ("reader.exe" if mode == "native" else "reader.nil")
             flags = {"text": ["--no-bundle"], "binary": ["--no-bundle", "--emit-binary-nil"],
@@ -203,6 +311,7 @@ def main():
         sdk = root / "sealed sdk"
         sdk.mkdir()
         check_graph()
+        check_images()
         check_cli(root, sdk, tools)
         check_languages(root, tools, args.llvm == "ON")
 
