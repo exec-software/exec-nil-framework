@@ -201,6 +201,7 @@ not assigned architecture identifiers.
 | NIL-0304 | [Resolve recorded effects in asset coordinates](NIL-0304-related-outputs.md) | Hivemind SDK and offline debugging tests |
 | NIL-0305 | [Ship incremental data graph updates](NIL-0305-incremental-data.md) | Hivemind SDK and offline debugging tests |
 | NIL-0306 | [Ship revisioned data graph sessions](NIL-0306-data-sessions.md) | Hivemind SDK, archive overlays and debugger tests |
+| NIL-0307 | [Update moving outputs in a graph session](NIL-0307-moving-projections.md) | Hivemind SDK, writer maps and transaction tests |
 
 ## Retained Ny feature references
 
