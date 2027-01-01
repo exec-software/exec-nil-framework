@@ -270,6 +270,174 @@ class Sessions(unittest.TestCase):
             s.view("old")
         self.assertEqual(self.book.view("old").read(0, 4), b"abcd")
 
+    def test_moving_projection_and_fixed_targets_share_one_revision(self):
+        image = self.book.view("old").archive.overlay([(0, b".#..")])
+        self.book.asset("picture", AssetView(image))
+        self.book.derive("picture", 1, 1, source="old", source_offset=1, source_length=1)
+
+        def move(picture, old, new):
+            columns = {b"b": 1, b"x": 2, b"y": 3}
+            left, right = (columns[v.read(1, 1)] for v in (old, new))
+            self.assertEqual(picture.read(left, 1), b"#")
+            edits = [] if left == right else [(right, b"#"), (left, b".")]
+            return iter(edits), iter([(right, 1, 1, 1)])
+
+        project = Mock(side_effect=move)
+        dest = self.folder / "moving"
+        with DataSession(self.book, sources={"old": "draft"}, targets=self.targets,
+                         projections={"picture": ("preview", "old", project)}) as s:
+            def pixel(column):
+                selection = s.view("picture").text(0, column)
+                return s.trace("picture", selection)["spans"][0]
+
+            self.assertEqual(pixel(1)["writer"]["hit"], 1)
+            s.bind({"old": "new"}, expected_revision=0)
+            self.check_data(s, b"axcD")
+            self.assertEqual(s.view("picture").read(0, 4), b"..#.")
+            self.assertEqual(len(pixel(1)["path"]), 1)
+            self.assertEqual(pixel(2)["writer"]["hit"], 2)
+            s.patch({"old": [(1, b"y")]}, expected_revision=1)
+            self.check_data(s, b"aycD")
+            self.assertEqual(s.view("picture").read(0, 4), b"...#")
+            self.assertEqual(len(pixel(2)["path"]), 1)
+            self.assertIsNone(pixel(3)["writer"])
+            self.assertEqual(pixel(3)["path"][-1], dict(asset="draft", offset=1, length=1))
+            s.undo(expected_revision=2)
+            self.assertEqual(pixel(2)["writer"]["hit"], 2)
+            s.redo(expected_revision=3)
+            pin = s.freeze(dest, expected_revision=4)["root_sha256"]
+            self.assertEqual(project.call_count, 3)
+        with Provenance.open(dest, expected=pin) as book:
+            self.assertEqual(book.view("preview").read(0, 4), b"...#")
+            self.assertEqual(book.explain("picture", 1)["spans"][0]["writer"]["hit"], 1)
+            self.assertEqual(book.explain("preview", 3)["status"], "unknown")
+            self.assertEqual(book.explain("preview", 3)["spans"][0]["path"][-1]["asset"], "draft")
+
+    def test_identical_pixels_can_change_owners_without_a_fixed_target(self):
+        def owners(picture, old, new):
+            # Both commands draw the same color. The last writer can still move.
+            source = 2 if new.read(1, 1) == b"x" else 0
+            return [(0, picture.read(0, 1))], [(3, 1, 3, 1), (0, 1, source, 1)]
+
+        project = Mock(side_effect=owners)
+        dest = self.folder / "same"
+        with DataSession(self.book, sources={"old": "draft"}, targets={},
+                         projections={"leaf": ("preview", "old", project)}) as s:
+            def owner():
+                span, = s.trace("leaf", s.view("leaf").text(0, 0))["spans"]
+                return span["path"][-1], span["writer"]
+
+            original = s.view("leaf").archive.root_sha256
+            self.assertEqual(owner()[1]["hit"], 1)
+            s.bind({"old": "twin"}, expected_revision=0)
+            self.assertEqual(owner()[1]["hit"], 2)
+            s.patch({"old": [(1, b"b")]}, expected_revision=1)
+            self.assertEqual(project.call_count, 1)
+            s.patch({"old": [(1, b"x")]}, expected_revision=2)
+            self.assertEqual(owner(), (dict(asset="draft", offset=2, length=1), None))
+            # Same scratch name, same output bytes, different source range.
+            s.patch({"old": [(1, b"b")]}, expected_revision=3)
+            self.assertEqual(owner(), (dict(asset="draft", offset=0, length=1), None))
+            s.undo(expected_revision=4)
+            self.assertEqual(owner()[0]["offset"], 2)
+            s.bind({"old": "new"}, expected_revision=5)
+            self.assertEqual(owner()[1]["hit"], 2)
+            self.assertEqual(s.view("leaf").archive.root_sha256, original)
+            pin = s.freeze(dest, expected_revision=6)["root_sha256"]
+        with Provenance.open(dest, expected=pin) as book:
+            span, = book.explain("preview", 0)["spans"]
+            self.assertEqual(span["path"][-1], dict(asset="new", offset=2, length=1))
+            self.assertEqual(span["writer"]["hit"], 2)
+            self.assertEqual(book.explain("preview", 1, 2)["status"], "unknown")
+
+    def test_projection_failure_rolls_back_all_targets_and_preserves_redo(self):
+        self.book.asset("picture", self.book.view("old"))
+        project = Mock(side_effect=lambda out, old, new: ([(0, new.read(0, 4))], [(0, 4, 0, 4)]))
+        with DataSession(self.book, sources={"old": "draft"}, targets=self.targets,
+                         projections={"picture": ("preview", "old", project)}) as s:
+            s.bind({"old": "new"}, expected_revision=0)
+            s.undo(expected_revision=1)
+            selection = s.view("picture").text(0, 0)
+            for ranges in ([(0, 1, 0)], [(0, 2, 0, 1), (1, 1, 1, 1)], [(4, 1, 0, 1)], [(0, 1, 3, 2)],
+                           [(0, 0, 0, 1)], [(0, 1, 0, 0)], [(True, 1, 0, 1)]):
+                project.side_effect = [([(0, b"z")], ranges)]
+                with self.subTest(ranges=ranges), self.assertRaises(ValueError):
+                    s.patch({"old": [(0, b"z")]}, expected_revision=2)
+                self.assertEqual(s.revision, 2)
+                self.check_data(s, b"abcd")
+                self.assertEqual(s.trace("picture", selection)["spans"][0]["writer"]["hit"], 1)
+            for edits in ([(0, b"zz"), (1, b"x")], [(3, b"xx")], [(0, bytearray(b"z"))]):
+                project.side_effect = [(edits, [])]
+                with self.subTest(edits=edits), self.assertRaises(ValueError):
+                    s.patch({"old": [(0, b"z")]}, expected_revision=2)
+            project.side_effect = RuntimeError("projection failed")
+            with self.assertRaisesRegex(RuntimeError, "projection failed"):
+                s.patch({"old": [(0, b"z")]}, expected_revision=2)
+            self.assertEqual(s.view("picture").read(0, 4), b"abcd")
+            s.redo(expected_revision=2)
+            self.check_data(s, b"axcD")
+            self.assertEqual(s.view("picture").read(0, 4), b"axcD")
+
+    def test_invalid_projection_configuration_and_changed_baseline(self):
+        project = Mock(return_value=([], []))
+        for slot, dest, source in (("leaf", "old", "old"), ("leaf", "draft", "old"),
+                                   ("leaf", "preview", "missing"), ("old", "preview", "old")):
+            with self.subTest(slot=slot, dest=dest, source=source), self.assertRaises(ValueError):
+                DataSession(self.book, sources={"old": "draft"}, targets={},
+                            projections={slot: (dest, source, project)})
+        project.assert_not_called()
+        project.return_value = ([(0, b"z")], [])
+        with self.assertRaises(ValueError):
+            DataSession(self.book, sources={"old": "draft"}, targets={},
+                        projections={"leaf": ("preview", "old", project)})
+        self.assertEqual(self.book.view("leaf").read(0, 6), b"a-b-cd")
+
+    def test_projection_budgets_include_templates_and_cached_maps(self):
+        first = Mock(return_value=([], [(0, 1, 0, 1)]))
+        second = Mock(return_value=([], [(0, 1, 0, 1)]))
+        options = dict(sources={"old": "left", "new": "right"}, targets={},
+                       projections={"mid": ("top", "old", first), "leaf": ("bottom", "new", second)})
+        # Two four-byte sources and both output templates occupy 21 logical bytes.
+        with patch("hive.data_session.MAX_REPORT_BYTES", 20), self.assertRaises(ValueError):
+            DataSession(self.book, **options)
+        first.assert_not_called()
+        second.assert_not_called()
+        limit = self.book.summary()["edges"] + 2
+        with patch("hive.data_session._MAX_EDGES", limit), DataSession(self.book, **options) as s:
+            # The second source stays unchanged. Its cached span still consumes a slot.
+            first.return_value = ([], [(0, 1, 0, 1), (1, 1, 1, 1)])
+            with self.assertRaisesRegex(ValueError, "too many projection ranges"):
+                s.patch({"old": [(1, b"x")]}, expected_revision=0)
+            self.assertEqual(s.revision, 0)
+            first.return_value = ([], [])
+            report = s.patch({"old": [(1, b"x")]}, expected_revision=0)
+            self.assertTrue(report["targets"]["mid"]["projected"])
+            self.assertFalse(report["targets"]["leaf"]["projected"])
+            self.assertEqual(len(s.trace("mid", s.view("mid").text(0, 0))["spans"][0]["path"]), 1)
+            second.assert_called_once()
+
+    def test_projection_reuses_checked_edges_only_under_the_same_binding(self):
+        def project(output, old, new):
+            # The first marker stays fixed. The second moves alone.
+            column = new.read(0, 1)[0] % 3 + 1
+            return [], [(0, 1, 0, 1), (column, 1, 1, 1)]
+
+        with DataSession(self.book, sources={"old": "draft"}, targets={},
+                         projections={"leaf": ("preview", "old", project)}) as live:
+            live.patch({"old": [(0, b"b")]}, expected_revision=0)
+            with patch.object(Provenance, "_derived", autospec=True, side_effect=Provenance._derived) as make:
+                live.patch({"old": [(0, b"c")]}, expected_revision=1)
+                self.assertEqual(make.call_count, 1)
+                # Include the cached edge in the same index budget as a fresh build.
+                with patch("hive.provenance._MAX", live._book._metadata_bytes - 1):
+                    with self.assertRaisesRegex(ValueError, "too many provenance edges"):
+                        live.patch({"old": [(0, b"d")]}, expected_revision=2)
+                self.assertEqual(live.revision, 2)
+                make.reset_mock()
+                live.bind({"old": "twin"}, expected_revision=2)
+                self.assertEqual(make.call_count, 2)
+                self.assertEqual(self.writer(live)["hit"], 2)
+
     def test_sealed_sdk(self):
         pin = self.book.save(self.folder / "capture")["root_sha256"]
         write_hive_zip(ROOT, self.folder / "hive.zip")
@@ -278,8 +446,11 @@ import json, sys
 sys.path.insert(0, 'hive.zip')
 from hive.data_session import DataSession
 from hive.provenance import Provenance
+def project(picture, old, new):
+    return [(0, new.read(0, 1))], [(0, 1, 0, 1)]
 with Provenance.open('capture', expected=sys.argv[1]) as book:
-    with DataSession(book, sources={'old': 'draft'}, targets={'mid': ('next', bytes.upper)}) as s:
+    with DataSession(book, sources={'old': 'draft'}, targets={'mid': ('next', bytes.upper)},
+                     projections={'leaf': ('preview', 'old', project)}) as s:
         s.patch({'old': [(0, b'x')]}, expected_revision=0)
         print(json.dumps(s.freeze('frozen', expected_revision=1)))
 """
@@ -288,6 +459,8 @@ with Provenance.open('capture', expected=sys.argv[1]) as book:
         self.assertEqual(result.returncode, 0, result.stderr)
         with Provenance.open(self.folder / "frozen", expected=json.loads(result.stdout)["root_sha256"]) as book:
             self.assertEqual(book.view("next").read(0, 7), b"[XB:CD]")
+            self.assertEqual(book.view("preview").read(0, 6), b"x-b-cd")
+            self.assertEqual(book.explain("preview", 0)["spans"][0]["path"][-1]["asset"], "draft")
 
 
 if __name__ == "__main__":
