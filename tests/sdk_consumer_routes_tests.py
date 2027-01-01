@@ -316,7 +316,9 @@ class DurableEvidenceTests(unittest.TestCase):
         for kind in ("symlink", "reparse"):
             with self.subTest(kind=kind), tempfile.TemporaryDirectory() as directory:
                 source, target = self.fixtures(Path(directory))
-                blocked = source / "logs"
+                # Inventory walks the physical workspace. TMPDIR can use an
+                # alias such as /var on macOS. Keep the entry itself unresolved.
+                blocked = source.resolve(strict=True) / "logs"
                 original = Path.lstat
 
                 def attributes(path, *args, **kwargs):
@@ -334,6 +336,21 @@ class DurableEvidenceTests(unittest.TestCase):
                         durable.retain_windows_evidence(source, target)
                 self.assertFalse(target.exists())
                 self.assertEqual((blocked / "raw.bin").read_bytes(), b"before\x00\xff\r\nafter")
+
+    @unittest.skipIf(durable.WINDOWS, "Windows link verdicts are injected above")
+    def test_aliased_parent_keeps_link_rejection_inside_evidence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            parent = Path(directory)
+            physical = parent / "physical"
+            physical.mkdir()
+            alias = parent / "alias"
+            alias.symlink_to(physical, target_is_directory=True)
+            source, target = self.fixtures(alias)
+            (source / "linked").symlink_to("logs", target_is_directory=True)
+            with self.assertRaisesRegex(ValueError, "links and reparse"):
+                durable.retain_windows_evidence(source, target)
+            self.assertFalse(target.exists())
+            self.assertEqual((source / "logs/raw.bin").read_bytes(), b"before\x00\xff\r\nafter")
 
     def test_utf16_path_budget_accounts_for_surrogate_pairs(self):
         self.assertTrue(durable.windows_workspace_fits(Path("a" * 96)))
@@ -380,7 +397,7 @@ class DurableEvidenceTests(unittest.TestCase):
                  contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(durable.main(), 0)
             reserve.assert_not_called()
-            self.assertEqual(qualify.call_args.args[2].parent, output)
+            self.assertEqual(qualify.call_args.args[2].parent, output.resolve(strict=True))
             saved = json.loads(next(output.glob("run-*/report.json")).read_text())
             self.assertNotIn("workspace_provenance", saved)
 

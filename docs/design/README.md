@@ -217,6 +217,9 @@ not assigned architecture identifiers.
 | NIL-0316 | [Replay the same generated case across NIL languages and routes](NIL-0316-replayable-tests.md) | Matched framework tools and regression tests |
 | NIL-0317 | [Checked effects in Hivemind](NIL-0317-hivemind-effects.md) | SDK authoring and existing shared scalar limits |
 | NIL-0318 | [Keep graph effects and accepted media authoring together](NIL-0318-graph-sdk-integration.md) | SDK integration |
+| NIL-0319 | [Resolve a function that shares its module's name](https://github.com/exec-software/exec-nilf-compiler/blob/58cff93edd5ecebf302ada8249155d5659f12772/docs/design/NIL-0319-module-call-resolution.md) | Compiler |
+| NIL-0320 | [Exercise the mixed application as a compiler fixture](NIL-0320-mixed-project-regression.md) | Ny and Matrix |
+| NIL-0321 | [Check SDK evidence against its physical workspace](NIL-0321-macos-sdk-controls.md) | macOS staging controls |
 
 ## Retained Ny feature references
 

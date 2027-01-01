@@ -108,6 +108,29 @@ end paragraph
 '''
         check('direct', direct, '102\n304\n1234\n', native=True)
 
+        # Keep the shipped Matrix entry and Ny module as the real fixture.
+        # The module name is also the public function's unqualified spelling.
+        example = Path(__file__).resolve().parents[2] / 'examples/projects/hello-mixed/src'
+        (root / 'greeting.ny').write_bytes((example / 'greeting.ny').read_bytes())
+        mixed = (example / 'main.matrix').read_text(encoding='utf-8')
+        check('mixed', mixed, 'Hello from Ny and Matrix\n', native=True)
+        # First-class function values currently execute only in the VM.
+        # Direct and reordered calls also exercise the native backend.
+        check('mixed_callback', mixed.replace('say greeting with',
+            'value callback is the paragraph greeting\n    say callback with'),
+            'Hello from Ny and Matrix\n')
+        rejected('mixed_bad_label', mixed.replace('name being', 'wrong being'),
+                 "No parameter named 'wrong'")
+        (root / 'digits.ny').write_text(
+            'module digits\npub fn digits(tens: i64, ones: i64) -> i64\n'
+            'return tens * 10 + ones\nend fn\n', encoding='utf-8')
+        checked = ('book reordered\nread everything from digits\n'
+                   'main returns override integer begin paragraph\n'
+                   'say digits with ones being 2, tens being 1\n'
+                   'say digits::digits with ones being 4, tens being 3\n'
+                   'give 0\nend paragraph\n')
+        check('reordered', checked, '12\n34\n', native=True)
+
         (root / 'ny_provider.ny').write_text('module ny_provider\n'
             'pub fn ordered(first_part: i64, second_part: i64) -> i64\n'
             ' return first_part * 100 + second_part\nend fn\n'

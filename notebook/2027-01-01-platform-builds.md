@@ -47,3 +47,15 @@ tell a device build from either kind of Apple desktop-hosted build.
   lists were unchanged. The high-argument-count framework fixture checks
   the same behavior without requiring the consumer repository. Repeat
   disassembly after final linking because each input controls its own ABI.
+
+## The mixed-language example
+
+The shipped `hello-mixed` example found a gap in the generated profile
+tests. Its Ny module and function share the name `greeting`. The module
+entry hid the function's parameter labels, including on the previous
+SDK. The compiler now resolves bare references and calls to that function
+using the ordinary import rules. No change to the example was needed.
+The bundle, strict VM, native executable and explicitly linked Linux object
+all printed `Hello from Ny and Matrix`. The callback variant runs on the
+VM. General native function values still need a calling convention and
+lifetime rules. See [NIL-0320](../docs/design/NIL-0320-mixed-project-regression.md).

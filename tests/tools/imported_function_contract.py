@@ -117,6 +117,25 @@ def main():
         reject(path, names)
         path.write_text(program('ny', imports, 'let measure = beta::measure\nprintln(measure())'))
         execute(path, '20\n')
+        # A module symbol with the spelling of a function must not
+        # suppress an ambiguity, an explicit selector or a lexical binding.
+        (root / 'measure.ny').write_text('module measure\npub fn measure() -> i32\nreturn 40\nend fn\n')
+        for language in ('ny', 'matrix'):
+            client = root / ('client.' + language)
+            ny = language == 'ny'
+            pair = ('use measure::*\nuse alpha::*' if ny else
+                    'read everything from measure\nread everything from alpha')
+            call = 'println(measure())' if ny else 'say measure with nothing'
+            client.write_text(program(language, pair, call))
+            reject(client, ('measure::measure', 'alpha::measure'))
+            selector = 'use measure::{measure}' if ny else 'read measure from measure'
+            client.write_text(program(language, pair + '\n' + selector, call))
+            execute(client, '40\n')
+            shadow = ('let measure = alpha::measure' if ny else
+                      'value measure is the paragraph alpha::measure')
+            client.write_text(program(language, pair, shadow + '\n' + call))
+            execute(client, '10\n')
+        (root / 'measure.ny').unlink()
         # No module declaration means the import scope is the root.
         path.write_text(imports + '\nfn main() -> i32\nreturn measure()\nend fn\n')
         reject(path, names)
