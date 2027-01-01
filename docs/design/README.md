@@ -136,6 +136,9 @@ not assigned architecture identifiers.
 | NIL-0252 | [Receive browser link requests separately from navigation](NIL-0252-mounted-browser-links.md) | SDK and provider checks |
 | NIL-0253 | [Lower single Unicode scalar conversions in hosted programs](https://github.com/exec-software/exec-nilf-compiler/blob/3cab57376f784c80753fb0b56f51b9f30e02486e/docs/design/NIL-0253-hosted-unicode-scalars.md) | Compiler and hosted runtime |
 | NIL-0254 | [Verify Unicode scalars across installed and hosted routes](NIL-0254-unicode-scalar-routes.md) | SDK and platform checks |
+| NIL-0324 | [Select a local directory through the GTK dialog provider](https://github.com/exec-software/exec-nilf-compiler/blob/698a169aefa64d87164e51cd3f3ae7773281e9ab/docs/design/NIL-0324-gtk-folder-dialog.md) | Runtime |
+| NIL-0325 | [Expose folder selection through nil.std.ui](https://github.com/exec-software/exec-nilf-std/blob/4423763a6e7560954b33c83f0d5262d3cce079bf/docs/design/NIL-0325-folder-dialog.md) | Standard library |
+| NIL-0328 | [Preserve native workspace APIs in the folder chooser SDK](NIL-0328-hosted-folder-dialog.md) | Hosted SDK |
 
 ## Retained Ny feature references
 

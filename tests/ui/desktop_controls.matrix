@@ -126,6 +126,20 @@ menus_dialogs_and_clipboard begin test
     evaluate expect-refused of boolean with (dismiss-dialog with question)
     evaluate expect-refused of Widget with (choose-file with surface, "Open", "*.png")
 
+@if cfg(platform = "linux")
+    value folder is require-ok of Widget, text with (choose-folder with surface, "Select directory"), "choose folder"
+    evaluate expect-refused of Widget with (choose-folder with surface, "Second")
+    evaluate expect-done with (dismiss-dialog with folder), "dismiss folder"
+    value declined is next-control-event with surface
+    expect (is-dialog-result with declined) and (event-for with declined, folder)
+    expect not declined.checked
+    expect declined.content equals ""
+    evaluate expect-refused of boolean with (dismiss-dialog with folder)
+    evaluate expect-no-event with surface
+@else
+    evaluate expect-refused of Widget with (choose-folder with surface, "Select directory")
+@endif
+
     value copied is "first" plus newline plus "second ²"
     evaluate expect-done with (copy-to-clipboard with surface, copied), "copy"
     evaluate expect-done with (request-clipboard-text with surface), "request clipboard"

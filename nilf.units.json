@@ -42,7 +42,7 @@
   "nilcompiler": {
     "repository": "exec-nilf-compiler",
     "version": "v1-rc.1",
-    "commit": "3cab57376f784c80753fb0b56f51b9f30e02486e"
+    "commit": "698a169aefa64d87164e51cd3f3ae7773281e9ab"
   },
   "nildebugger": {
     "repository": "exec-nilf-debugger",
@@ -88,7 +88,7 @@
   "nilstd": {
     "repository": "exec-nilf-std",
     "version": "v1-rc.1",
-    "commit": "7b16e2d247e6a6b0f9e8ed54bf252e9523900c00"
+    "commit": "4423763a6e7560954b33c83f0d5262d3cce079bf"
   },
   "niltest": {
     "repository": "exec-nilf-test",

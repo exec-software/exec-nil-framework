@@ -487,7 +487,17 @@ def main():
             '--format', 'json', '--jobs', '1', '--timeout', '30']
         session = session_command(env['XDG_RUNTIME_DIR'])
         if args.provider_test:
-            checked([*session, args.provider_test.resolve(), '--display'], env)
+            # Keep the chooser's history and selection inside the private display fixture.
+            home = Path(env['XDG_RUNTIME_DIR']) / 'home'
+            folder = home / 'NIL folder Ω'
+            folder.mkdir(parents=True, mode=0o700)
+            # A GTK model lifetime failure can emit a critical instead of crashing.
+            provider_env = dict(env, G_DEBUG='fatal-criticals', HOME=str(home), XDG_CONFIG_HOME=str(home / '.config'),
+                XDG_DATA_HOME=str(home / '.local/share'), XDG_CACHE_HOME=str(home / '.cache'),
+                XDG_STATE_HOME=str(home / '.local/state'), NIL_UI_TEST_FOLDER=str(folder))
+            provider = checked([*session, args.provider_test.resolve(), '--display'], provider_env)
+            assert 'GTK folder chooser contract passed' in provider.stdout.splitlines(), provider.stdout
+            print(provider.stdout, end='', flush=True)
         if args.lifecycle_test:
             checked([*session, args.lifecycle_test.resolve(), '--display'], env)
         desktop = checked([*session, *base, '--target', 'all' if args.llvm == 'ON' else 'vm',

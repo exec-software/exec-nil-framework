@@ -374,14 +374,100 @@ void free_area_tests(ny::ui::Context &ui) {
   ok(ui.close(window));
 }
 
-#ifdef NIL_UI_MOUNT_FIXTURE
+#if defined(NIL_UI_MOUNT_FIXTURE) || defined(__linux__)
 template <typename Function>
 Function gtk_observer_symbol(void *library, const char *name) {
   const auto symbol = reinterpret_cast<Function>(dlsym(library, name));
   require(symbol != nullptr, std::string("missing GTK observer symbol ") + name);
   return symbol;
 }
+#endif
 
+#if defined(__linux__)
+// Only the private Xvfb driver supplies a selection. Work entirely inside this
+// process's GTK registry, without sending keyboard or pointer input.
+void folder_dialog_tests(const std::string &path) {
+  require(!path.empty() && path.front() == '/', "folder fixture must be absolute");
+  ny::ui::Context ui;
+  const std::string title = "NIL folder test owner";
+  const auto window = ok(ui.window(title, 400, 240));
+  ok(ui.set_number(window, "visible", 1));
+  std::unique_ptr<void, int (*)(void *)> gtk(dlopen("libgtk-4.so.1", RTLD_NOLOAD | RTLD_NOW), dlclose);
+  require(bool(gtk), "observe the already loaded GTK provider");
+  const auto list = gtk_observer_symbol<void *(*)()>(gtk.get(), "gtk_window_get_toplevels");
+  const auto count = gtk_observer_symbol<unsigned (*)(void *)>(gtk.get(), "g_list_model_get_n_items");
+  const auto item = gtk_observer_symbol<void *(*)(void *, unsigned)>(gtk.get(), "g_list_model_get_item");
+  const auto unref = gtk_observer_symbol<void (*)(void *)>(gtk.get(), "g_object_unref");
+  const auto mapped = gtk_observer_symbol<int (*)(void *)>(gtk.get(), "gtk_widget_get_mapped");
+  const auto name = gtk_observer_symbol<const char *(*)(void *)>(gtk.get(), "gtk_window_get_title");
+  const auto owner = gtk_observer_symbol<void *(*)(void *)>(gtk.get(), "gtk_window_get_transient_for");
+  const auto chooser_type = gtk_observer_symbol<std::size_t (*)()>(gtk.get(), "gtk_file_chooser_dialog_get_type");
+  const auto is_type = gtk_observer_symbol<int (*)(void *, std::size_t)>(gtk.get(), "g_type_check_instance_is_a");
+  const auto action = gtk_observer_symbol<int (*)(void *)>(gtk.get(), "gtk_file_chooser_get_action");
+  const auto file = gtk_observer_symbol<void *(*)(const char *)>(gtk.get(), "g_file_new_for_path");
+  const auto equal = gtk_observer_symbol<int (*)(void *, void *)>(gtk.get(), "g_file_equal");
+  const auto select = gtk_observer_symbol<int (*)(void *, void *, void **)>(gtk.get(), "gtk_file_chooser_set_file");
+  const auto selection = gtk_observer_symbol<void *(*)(void *)>(gtk.get(), "gtk_file_chooser_get_file");
+  const auto respond = gtk_observer_symbol<void (*)(void *, int)>(gtk.get(), "gtk_dialog_response");
+  using Object = std::unique_ptr<void, void (*)(void *)>;
+  Object target(file(path.c_str()), unref);
+  require(bool(target), "open folder fixture");
+  for (const bool accept : {false, true}) {
+    const std::string prompt = accept ? "NIL choose directory" : "NIL cancel directory";
+    const auto dialog = ok(ui.dialog(window, "folder", prompt, ""));
+    Object chooser(nullptr, unref);
+    await_layout(ui, window, [&] {
+      auto *windows = list();
+      for (unsigned i = 0; i < count(windows); ++i) {
+        Object candidate(item(windows, i), unref);
+        auto *w = candidate.get();
+        if (!w || !mapped(w) || !is_type(w, chooser_type()) || !name(w) || prompt != name(w)) continue;
+        auto *parent = owner(w);
+        require(parent && mapped(parent) && name(parent) && title == name(parent), "folder chooser owner");
+        require(action(w) == 2, "expected GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER");
+        chooser = std::move(candidate);
+        return true;
+      }
+      return false;
+    }, "timed out waiting for this test's GTK folder chooser");
+    require(select(chooser.get(), target.get(), nullptr), "select the folder fixture");
+    await_layout(ui, window, [&] {
+      Object selected(selection(chooser.get()), unref);
+      return selected && equal(selected.get(), target.get());
+    }, "timed out selecting the folder fixture");
+    respond(chooser.get(), accept ? -3 : -6); // GTK_RESPONSE_ACCEPT or GTK_RESPONSE_CANCEL
+    const auto event = wait_event(ui, window);
+    require(ok(ui.event_number(event, "kind")) == 7 && ok(ui.event_number(event, "target")) == dialog,
+        "folder response must target the active dialog");
+    require(ok(ui.event_number(event, "checked")) == (accept ? 1 : 0), "folder response acceptance");
+    const auto text = ui.event_text(event);
+    ok(text);
+    require(text.text == (accept ? path : ""), "only an accepted folder returns the exact absolute path");
+    ok(ui.release_event(event));
+    rejected(ui.dismiss_dialog(dialog), "unknown or finished dialog");
+    require(ok(ui.poll(window)) == 0, "folder selection should answer only once");
+  }
+  // The first poll after reopening and immediately dismissing a third native
+  // chooser previously crashed while GTK delivered a filesystem callback.
+  const auto third = ok(ui.dialog(window, "folder", "NIL dismiss directory", ""));
+  ok(ui.dismiss_dialog(third));
+  const auto event = wait_event(ui, window);
+  require(ok(ui.event_number(event, "kind")) == 7 && ok(ui.event_number(event, "target")) == third &&
+          ok(ui.event_number(event, "checked")) == 0, "immediate dismissal must decline the third chooser");
+  const auto text = ui.event_text(event);
+  ok(text);
+  require(text.text.empty(), "immediate dismissal returns no stale folder");
+  ok(ui.release_event(event));
+  for (int i = 0; i < 30; ++i) {
+    require(ok(ui.poll(window)) == 0, "a finished chooser must stay silent");
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  ok(ui.close(window));
+  std::cout << "GTK folder chooser contract passed\n";
+}
+#endif
+
+#ifdef NIL_UI_MOUNT_FIXTURE
 void mounted_free_area_tests() {
   ny::ui::Context ui;
   ny::webview::Context first, second;
@@ -733,7 +819,15 @@ int main(int argc, char **argv) {
     if (mode == "--darwin-mixed-provider") preload_mixed_provider();
 #endif
     basic_validation();
-    if (mode == "--display") { display_tests(); ui_layout_provider_contract(require); ui_content_provider_contract(require); ui_controls_provider_contract(require); }
+    if (mode == "--display") {
+      display_tests();
+      ui_layout_provider_contract(require);
+      ui_content_provider_contract(require);
+      ui_controls_provider_contract(require);
+#if defined(__linux__)
+      if (const auto *folder = std::getenv("NIL_UI_TEST_FOLDER")) folder_dialog_tests(folder);
+#endif
+    }
     else if (mode == "--no-display") no_display();
     else if (mode == "--noninteractive-display") noninteractive_display();
     else if (mode == "--darwin-worker-first") {

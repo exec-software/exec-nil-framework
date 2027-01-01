@@ -171,8 +171,18 @@ void ui_controls_provider_contract(Check check) {
   refused(context.dialog(window, "question", "", ""), "dialog kind must be");
   refused(context.dialog(window, "open", "", "png,*"), "file types are");
   refused(context.dialog(window, "save", "", "../x"), "suggested file name");
+#if defined(_WIN32)
+  refused(context.dialog(window, "folder", "", ""), "folder selection is unsupported by this provider");
+#elif defined(__linux__)
+  refused(context.dialog(window, "folder", "", "png"), "folder selection requires empty detail");
+#endif
   refused(context.dialog(password, "message", "", ""), "visible window");
-  const char *const dialogs[][2] = {{"message", "Text\nwith % and & signs"}, {"confirm", ""}, {"open", "png,jpg"}, {"open", ""}, {"save", "notes.txt"}};
+  const char *const dialogs[][2] = {
+    {"message", "Text\nwith % and & signs"}, {"confirm", ""}, {"open", "png,jpg"}, {"open", ""}, {"save", "notes.txt"},
+#if defined(__linux__)
+    {"folder", ""},
+#endif
+  };
   for (const auto &item : dialogs) {
     const auto dialog = ok(context.dialog(window, item[0], "Title", item[1]));
     refused(context.dialog(window, "message", "Second", ""), "another open dialog");
