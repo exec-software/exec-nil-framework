@@ -1,4 +1,4 @@
-# NIL-0309 — Recognize a process that exits during a status read
+# NIL-0309: Recognize a process that exits during a status read
 
 **Status** Implemented January 1, 2027.
 
