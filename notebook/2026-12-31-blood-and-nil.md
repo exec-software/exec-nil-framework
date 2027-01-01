@@ -65,12 +65,28 @@ and clock choice across a repair at the same ID. Save the separate build
 revision and source checkout when historical reconstruction matters.
 
 The first replaceable service is the test wall clock. Two concurrent
-builds of the same program can read different fixed values. Broader
-service reporting and provider substitution, byte sequences, restoration
-of external state and incremental selection are still open. Standalone
+builds of the same program can read different fixed values. The next
+milestone extends that mechanism to named services. Byte sequences,
+restoration of external state and incremental selection remain open. Standalone
 property blocks remain outside this first implementation. The
 [Rattle work](2026-12-21-rattle-and-nil.md) checks logical claims over
 supported domains. Runtime samples complement those checks.
+
+### Named services, January 1, 2027
+
+[Service reports and provider replay](../docs/design/NIL-0306-service-testing.md)
+now work on the development branch. In the invoice regression, the normal
+call path reaches the base price. Selecting the replacement removes that
+dependency and adds a wall-clock read. Input 44 produces 45 under the
+default and 51 under the replacement and fixed clock. Both routes replay
+the failing case. The compiler also refuses a replacement returning zero
+for a service whose checked result must equal its input.
+
+This is a starting point for fault simulation. A test can substitute a
+named function that returns a scripted outcome. It cannot rewind a real
+file or grant a guest access to storage. Keep the next experiment small.
+Represent an object length as a checked value and exercise its constructor
+at both endpoints and just outside them.
 
 ## Language features worth adapting
 

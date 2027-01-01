@@ -164,11 +164,80 @@ The streams describe the retained trial and `durationMs` sums child time
 for that route. On success the record describes the last tuple.
 
 A replay token records the test ID, ordered bounds, exact values,
-target, seed, trial and clock choice. Keep the original source paths,
+target, seed, trial, clock choice and selected providers. Keep the original source paths,
 imports and language switches. Replay checks the current ID and bounds,
 then runs the supplied values once. Moving a test can change its ID.
 Replay does not restore source code, tools, files or other external state.
-Do not combine it with selection, target, generation or clock options.
+Omit selection, target, generation, clock and provider options during replay.
+You can add `--services` to inspect the current program.
+
+## Select test providers and trace services
+
+Use a named service when a test needs a predictable replacement for a
+function. Save this example as `price.ny`.
+
+```ny
+@service("shop.price")
+fn price(value: i64) -> i64
+    return value + 10
+end fn
+
+@test_provider("shop.price")
+fn fake_price(value: i64) -> i64
+    return value + 1
+end fn
+
+@test
+fn quote() -> void
+    println(price(42))
+end fn
+```
+
+```sh
+niltest list price.ny --services
+niltest run price.ny --target all
+niltest run price.ny --target all --provider shop.price --services
+```
+
+The first run prints 52 on each route. The second prints 43. Keep both
+declarations in the same file and module. The service may be public. Its
+replacement must be private and use a different function name. Match
+the parameter names, types and result exactly. Use required scalar or
+text parameters passed by value. The result can also be `void`.
+
+Use `note service "shop.price"` and `note test-provider "shop.price"`
+before Matrix paragraphs. In Hivemind, pass
+`annotation("service", "shop.price")` and
+`annotation("test_provider", "shop.price")` to the two functions.
+
+Always call the service by its original name. Calling it inside the
+replacement re-enters that replacement. Extract shared behavior into a
+helper. The compiler checks the active body against the service's effects
+and proof clauses. Run the suite with and without replacements to check
+both implementations. An ordinary executable omits the replacement.
+A library that embeds source still contains that source.
+
+Each `--provider NAME` selects the replacement for one service throughout
+the test build. Supply up to eight distinct names. A name has 1 to 63 ASCII
+characters. Start each dot-separated segment with a lowercase letter, then
+use lowercase letters, digits or underscores. Use `--clock-ms` for `time.now`.
+
+`--services` asks the compiler for paths from each discovered test to named
+services and wall-clock reads. It works with `list`, `run` and project tests.
+JSON and NILData include `providers` in sorted order when selected. Each
+requested `serviceReport` lists `services` with a name, provider and call
+path. A report with `complete` set to false includes reasons and paths in
+`unknownCalls`. The report describes possible calls, including initializers.
+It cannot establish purity or grant access to host resources.
+
+To inspect a program without executing it, run `nilcompiler --services app.ny`.
+The `nil.services.v1` JSON object has `root` set to `main` and a
+`serviceReport`. To inspect each test instead, add `--services` to
+`nilcompiler --test-list`. Use `--test-provider NAME` with `--test` or
+`--test-list` for the same selection as the runner. Each path uses
+generated NIL function names and gives one shortest route. Ordinary
+intrinsics other than the wall clock do not enter the service list.
+Dynamic dispatch or traversal limits make the report incomplete.
 
 ## Fix the test clock
 
@@ -217,10 +286,11 @@ function or break or continue an enclosing loop. Loops and nested functions
 created inside the block retain their own control-flow boundaries.
 
 Ordinary compilation removes test declarations, attached and inline test blocks,
-and functions marked `@test` or `@if_test_mode` before type and ownership
+and functions marked `@test`, `@test_provider` or `@if_test_mode` before type and ownership
 checking. Matrix accepts the corresponding `note test` and `note if_test_mode`
 annotations. Test-only code still needs valid syntax. `--test` and `--test-list`
-include and check it; neither permits `--no-typecheck` or library emission.
+check tests and the selected implementations. Both require type checking
+and reject library emission.
 
 Assertions outside a test-only region remain runtime checks in production.
 Use test blocks for checks that should exist only in test builds.
@@ -395,6 +465,7 @@ and include paths. Use that configuration directly:
 nilbuild test
 nilbuild test --target all --jobs 4
 nilbuild test --target all --trials 32 --seed 17 --clock-ms 123
+nilbuild test --provider shop.price --services
 nilbuild test --replay "$token"
 nilbuild test --filter arithmetic --timeout 10 --format json
 nilbuild test --project path/to/nil.project.nildata --test-id ID_FROM_LIST

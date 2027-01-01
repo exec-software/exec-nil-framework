@@ -37,12 +37,12 @@
   "nilbuild": {
     "repository": "exec-nilf-build",
     "version": "v1-rc.1",
-    "commit": "bb7c882c30b823a0d83709b23963f21b3e9e78a7"
+    "commit": "0ec01e3b39085c942f4fe0e16b4106adc6c148ea"
   },
   "nilcompiler": {
     "repository": "exec-nilf-compiler",
     "version": "v1-rc.3",
-    "commit": "4704b6a3c8844d529b6fdd1b5471e482e166ef3d"
+    "commit": "b39a3c84d6f83d1ae5ed985163df015b0b558321"
   },
   "nildebugger": {
     "repository": "exec-nilf-debugger",
@@ -93,7 +93,7 @@
   "niltest": {
     "repository": "exec-nilf-test",
     "version": "v1-rc.1",
-    "commit": "685e1ae2d2108a4001bae5417009fc7029ed0f3c"
+    "commit": "8194dac6e69806ae08cfb4681195b0c191c14810"
   },
   "sdkinstaller": {
     "repository": "exec-nilf-sdk-installer",

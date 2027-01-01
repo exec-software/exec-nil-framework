@@ -135,3 +135,12 @@ An effect limit does not establish termination, freedom from arithmetic
 errors or mathematical correctness. A function can still divide by zero
 or loop forever. An effect limit also cannot sandbox arbitrary code loaded
 elsewhere in the process.
+
+## Inspect named dependencies
+
+Use [service reports](../tools/testing.md#select-test-providers-and-trace-services)
+to trace possible calls from an entry point. A report includes declared
+services and the wall clock. It cannot establish an effect limit. You can
+combine `@service("shop.price")` with `@effects(none)`. The compiler then
+checks the active implementation against that limit on every build,
+including when a test supplies a replacement.

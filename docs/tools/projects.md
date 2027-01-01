@@ -260,8 +260,8 @@ nilbuild check    [--project FILE] [--format nildata|json|yaml]
 nilbuild build    [--project FILE] [--target vm|native|all] [--no-bundle] [--jobs N] [--rebuild]
 nilbuild run      [--project FILE] [--target vm|native] [--no-bundle] [--jobs N] [--rebuild] [-- PROGRAM_ARGUMENTS...]
 nilbuild test     [--project FILE] [--target vm|native|all] [--jobs N] [--filter TEXT] [--test-id ID] [--timeout SECONDS] [--format human|json|nildata]
-                  [--seed N] [--trials N] [--no-shrink] [--clock-ms N]
-nilbuild test     [--project FILE] --replay TOKEN [--jobs N] [--timeout SECONDS] [--format human|json|nildata]
+                  [--seed N] [--trials N] [--no-shrink] [--clock-ms N] [--provider NAME] [--services]
+nilbuild test     [--project FILE] --replay TOKEN [--services] [--jobs N] [--timeout SECONDS] [--format human|json|nildata]
 nilbuild fetch    [--project FILE] [--update | --locked]
 ```
 
@@ -270,13 +270,19 @@ run the application build pipeline or build project-reference executables.
 `--tester PATH` selects a runner override. Test selection, process isolation,
 reports, and editor integration are described in the [testing guide](testing.md).
 
+Use `nilbuild test --provider shop.price --services` to select a named
+test replacement and inspect paths to services. Repeat `--provider` for
+up to eight distinct names. `--services` also works independently or with
+a replay. The runner reports unresolved paths separately. Selecting a
+provider applies to the current test build only.
+
 For generated tests, use `--seed` and `--trials` to control the input
 sequence. `--no-shrink` keeps the first failing input. `--clock-ms` fixes
 test wall time in Unix milliseconds, including for ordinary tests. To
 repeat a failure, copy the token from the report and run
 `nilbuild test --replay "$token"` in the same project. Replay supplies
-the test, input, target and clock. Omit `--target`, `--filter`, `--test-id`
-and all four generation and clock options. On replay, `niltest` discovers
+the test, input, target, clock and provider choices. Omit `--target`, `--filter`,
+`--test-id`, `--provider`, `--clock-ms` and all generation options. On replay, `niltest` discovers
 an interpreter only if needed, unless you supply `--interpreter PATH`.
 
 Tool overrides are `--compiler PATH` and `--interpreter PATH`; otherwise the

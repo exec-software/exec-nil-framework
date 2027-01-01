@@ -462,7 +462,8 @@ filenames and deployment requirements.
 | Organize a project | [nilbuild](docs/tools/projects.md) reads the entry point, module paths and analysis rules from `nil.project.nildata`. |
 | Run a notebook | [nilnotebook](docs/tools/nilnotebook.md) keeps Python, Ny and Matrix values across cells in JupyterLab. Run textual NIL and browse linked Markdown notes alongside them. |
 | Work in VS Code | Set `ny.sdkPath` in the [extension](https://github.com/exec-software/exec-nilf-vscode/blob/b322b6305b256528ee6f9c81be3e7f7b563e03c1/README.md) for compiler diagnostics, completion, navigation, tests and debugging. |
-| Test all three languages | [niltest](docs/tools/testing.md#generate-and-replay-inputs) runs isolated VM and native tests, generates bounded inputs and replays reduced failures. |
+| Trace and replace services | [Service reports](docs/tools/testing.md#select-test-providers-and-trace-services) show call paths from programs and tests. Select a checked replacement with `niltest run --provider NAME`. |
+| Test all three languages | [niltest](docs/tools/testing.md#generate-and-replay-inputs) runs isolated VM and native tests, generates inputs and replays reduced failures with the same providers. |
 | Process structured data | Use [NILData](docs/standard-library/nildata.md), [queries](docs/standard-library/queries.md), [text patterns](docs/standard-library/text-patterns.md) or the [database APIs](docs/standard-library/database.md). |
 | Create an interface | Use [desktop widgets](docs/standard-library/ui.md) for forms and controls, [overlapping panels](docs/standard-library/ui.md#overlapping-panels-on-linux) for a Linux workspace, or [the canvas API](docs/standard-library/game.md) for custom drawing and input. |
 | Investigate allocations | [Aperture](https://github.com/exec-software/exec-nilf-aperture/blob/5b9b6a0dd35704ce965ddbc590f594328ad92f00/README.md) records allocation sites, retained storage and peak memory use. |

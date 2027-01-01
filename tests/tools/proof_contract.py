@@ -301,6 +301,29 @@ def main():
                 reject(path, marker, all_routes=name == 'second-clause')
 
         if not args.unavailable:
+            # Recheck the actual replacement against the public service contract.
+            # A post-check substitution would silently accept the false identity.
+            service = root / 'identity.ny'
+            service.write_text("""@service("sample.identity")
+fn identity(x: i64) -> i64
+    assert property(answer, answer == x)
+    return x
+end fn
+@test_provider("sample.identity")
+fn constant_value(x: i64) -> i64
+    return 0
+end fn
+@test
+fn example_test() -> void
+    println(identity(1))
+end fn
+""", encoding='utf-8')
+            for mode in (['--test-list'], ['--test', '--no-bundle', '-o', root / 'service.nil']):
+                run([compiler, '--no-stdlib', *mode, service])
+                bad = run([compiler, '--no-stdlib', *mode, '--test-provider', 'sample.identity', service], 1)
+                assert 'counterexample' in bad.stderr and 'identity' in bad.stderr, bad
+                checks += 2
+
             for language in ('ny', 'matrix'):
                 folder = root / ('import-from-' + language)
                 folder.mkdir()

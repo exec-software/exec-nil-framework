@@ -196,6 +196,10 @@ not assigned architecture identifiers.
 | NIL-0300 | [Checked effects in Hivemind](NIL-0300-hivemind-effects.md) | SDK authoring and existing shared scalar limits |
 | NIL-0301 | [Check generated test inputs](https://github.com/exec-software/exec-nilf-compiler/blob/4704b6a3c8844d529b6fdd1b5471e482e166ef3d/docs/design/NIL-0301-generated-tests.md) | Compiler and harness |
 | NIL-0302 | [Fix wall time for a test build](https://github.com/exec-software/exec-nilf-compiler/blob/4704b6a3c8844d529b6fdd1b5471e482e166ef3d/docs/design/NIL-0302-test-clock.md) | Compiler |
+| NIL-0303 | [Check selected service implementations and report their call paths](https://github.com/exec-software/exec-nilf-compiler/blob/b39a3c84d6f83d1ae5ed985163df015b0b558321/docs/design/NIL-0303-test-providers.md) | Compiler |
+| NIL-0304 | [Record and replay test providers](https://github.com/exec-software/exec-nilf-test/blob/8194dac6e69806ae08cfb4681195b0c191c14810/docs/design/NIL-0304-provider-replay.md) | Test runner |
+| NIL-0305 | [Select test providers from a project](https://github.com/exec-software/exec-nilf-build/blob/0ec01e3b39085c942f4fe0e16b4106adc6c148ea/docs/design/NIL-0305-project-providers.md) | Project driver |
+| NIL-0306 | [Trace and replay selected services across the framework](NIL-0306-service-testing.md) | Paired SDK and route validation |
 
 ## Retained Ny feature references
 
