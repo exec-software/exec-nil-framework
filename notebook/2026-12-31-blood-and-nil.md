@@ -113,6 +113,20 @@ Start with a handled fault, a rethrow and a call to another function. Keep
 unknown calls visible and distinguish a recoverable fault from an explicit
 Result value.
 
+### Escaping faults, January 1, 2027
+
+[`nilcompiler --faults`](../docs/language-reference/faults.md#inspect-escaping-faults)
+now distinguishes a typed failure propagated by a callee from one consumed
+locally. In the mixed-language fixtures, an opaque rethrow keeps the
+original `ledger::Problem` identity. A typed handler in the caller removes
+that type from the caller's report. A cleanup that cannot return replaces
+a suspended fault. Track the ability to return as well as fault types when
+inspecting recursive groups. Unknown callbacks keep the report incomplete.
+
+The next step for explicit failure declarations is to compare an author's
+allowed types against the inferred escaping set. Require a complete result
+before accepting a promise that no typed faults escape.
+
 ## Language features worth adapting
 
 | Priority | Blood mechanism | NIL starting point and next experiment |

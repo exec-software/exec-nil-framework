@@ -1618,6 +1618,15 @@ if(BUILD_TESTING)
                 --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
                 --llvm "${NIL_ENABLE_LLVM}")
         set_tests_properties(niltest.harness-inputs PROPERTIES LABELS "ny;testing;routes" TIMEOUT 240)
+        add_test(NAME nil.fault-report
+            COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/fault_report.py"
+                --compiler $<TARGET_FILE:nilcompiler>)
+        set_tests_properties(nil.fault-report PROPERTIES LABELS "ny;faults;analysis" TIMEOUT 180)
+        add_test(NAME nil.fault-report-frontends
+            COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/fault_report_frontends.py"
+                --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
+                --llvm "${NIL_ENABLE_LLVM}")
+        set_tests_properties(nil.fault-report-frontends PROPERTIES LABELS "ny;matrix;hive;routes;faults" TIMEOUT 300)
         add_test(NAME nil.refinement-invariants
             COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/refinement_invariants.py"
                 --compiler $<TARGET_FILE:nilcompiler>)

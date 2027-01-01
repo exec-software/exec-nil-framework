@@ -238,6 +238,10 @@ nilcompiler <input.ny> [more-inputs.ny ...] <output.nil>
 The explicit `--output` form is recommended because the positional output rule
 depends on the selected backend.
 
+Use [`nilcompiler --faults`](../language-reference/faults.md#inspect-escaping-faults)
+to see possible escaping payloads, exit locations and unresolved calls in
+each lowered function. The report covers production code without running it.
+
 ### Language feature switches
 
 The features below are **on by default** in both Ny and Matrix.

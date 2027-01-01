@@ -203,6 +203,8 @@ not assigned architecture identifiers.
 | NIL-0307 | [Check integer ranges at record construction](https://github.com/exec-software/exec-nilf-compiler/blob/282e2c819e48ecb07d20eff7cd4ba553fa6a69fa/docs/design/NIL-0307-integer-ranges.md) | Compiler |
 | NIL-0308 | [Include refinement policy in project build identity](https://github.com/exec-software/exec-nilf-build/blob/43db6db9cc4ee0f60e84cd1f2548a5c689b850ee/docs/design/NIL-0308-refinement-cache.md) | Project driver |
 | NIL-0309 | [Share checked integer ranges across NIL languages](NIL-0309-integer-refinements.md) | Paired SDK and route validation |
+| NIL-0310 | [Report escaping typed faults from checked NIL](https://github.com/exec-software/exec-nilf-compiler/blob/97175ef94c30f30f3c53cd72cecf580bb5b35562/docs/design/NIL-0310-escaping-faults.md) | Compiler |
+| NIL-0311 | [Compare escaping faults with actual execution](NIL-0311-fault-report.md) | Paired SDK and route validation |
 
 ## Retained Ny feature references
 

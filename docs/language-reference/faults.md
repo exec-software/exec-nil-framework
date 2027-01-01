@@ -101,3 +101,46 @@ runtime archive; older SDKs do not implement the new fault operations.
 
 The execution and boundary checks live in the `fault-*` language fixtures,
 the source fault contract tests, and the NIL/VM/native runtime fault tests.
+
+## Inspect escaping faults
+
+Run the following from a checkout with the development SDK on PATH.
+
+```sh
+nilcompiler --faults --no-stdlib tests/language/fault-uncaught.ny
+```
+
+The compiler checks and lowers the production program without executing
+it or writing an artifact. Ny, Matrix and Hivemind use the same query.
+Pass the same import paths, feature switches and optional
+`--cfg-target=OS/ARCH` that select the code you want to inspect.
+
+The JSON document has schema `nil.faults.v1` and a `functions` array.
+For the example above, the entry for `main` looks like this.
+
+```json
+{
+  "name": "main",
+  "complete": true,
+  "escapes": ["Problem"],
+  "exitSites": [{"type": "Problem", "function": "main", "line": 9}],
+  "unknownCalls": []
+}
+```
+
+Look up the lowered name, including its module or concrete generic
+specialization. Each `escapes` entry is a distinct nominal payload type.
+An exit site shows one instruction where propagation leaves that function.
+A call, a resumed fault after cleanup or a rethrow may be the recorded
+site. A zero line indicates missing location information.
+
+When `complete` is false, inspect `unknownCalls` for the reason, function
+and line. A callback, dynamic method, foreign call, assembly block or
+unbound import can leave the answer incomplete, even through a direct
+caller. Retain the known types. Only rely on an empty set after checking
+the command succeeded, the requested function exists and its row is complete.
+
+This is a conservative report of synchronous typed faults. A computed
+guard may succeed or fail. Fatal traps and ordinary `Result` values are
+outside the report. Test-only functions are excluded. Run separately
+from `--analyze`, `--services` and any output or execution command.
