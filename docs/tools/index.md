@@ -255,6 +255,7 @@ each invocation. Project builds also track them in the cache key.
 | `--effects` | `--no-effects` | Reject [effect limits](../language-reference/effects.md) on functions and their imported interfaces. Ordinary code and parallel worker isolation keep their existing behavior. |
 | `--associated-types` | `--no-associated-types` | Reject [associated type declarations and bindings](../language-reference/traits.md#associated-types-and-default-methods). Ordinary generic parameters remain available. |
 | `--trait-defaults` | `--no-trait-defaults` | Reject [trait or contract method bodies](../language-reference/traits.md#associated-types-and-default-methods). Required signatures and explicit implementations still work. |
+| `--refinements` | `--no-refinements` | Reject [checked integer ranges](../language-reference/types.md#checked-integer-ranges) in declarations and imported interfaces. No proof solver is needed to use ranges. |
 | `--proofs` | `--no-proofs` | Reject [proof contracts](../language-reference/properties.md), including caller requirements and loop invariants. Ordinary executable assertions still work. |
 
 ```bash

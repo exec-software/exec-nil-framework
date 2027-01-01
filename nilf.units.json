@@ -37,12 +37,12 @@
   "nilbuild": {
     "repository": "exec-nilf-build",
     "version": "v1-rc.1",
-    "commit": "0ec01e3b39085c942f4fe0e16b4106adc6c148ea"
+    "commit": "43db6db9cc4ee0f60e84cd1f2548a5c689b850ee"
   },
   "nilcompiler": {
     "repository": "exec-nilf-compiler",
     "version": "v1-rc.3",
-    "commit": "b39a3c84d6f83d1ae5ed985163df015b0b558321"
+    "commit": "282e2c819e48ecb07d20eff7cd4ba553fa6a69fa"
   },
   "nildebugger": {
     "repository": "exec-nilf-debugger",

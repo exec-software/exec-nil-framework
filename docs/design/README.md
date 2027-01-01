@@ -200,6 +200,9 @@ not assigned architecture identifiers.
 | NIL-0304 | [Record and replay test providers](https://github.com/exec-software/exec-nilf-test/blob/8194dac6e69806ae08cfb4681195b0c191c14810/docs/design/NIL-0304-provider-replay.md) | Test runner |
 | NIL-0305 | [Select test providers from a project](https://github.com/exec-software/exec-nilf-build/blob/0ec01e3b39085c942f4fe0e16b4106adc6c148ea/docs/design/NIL-0305-project-providers.md) | Project driver |
 | NIL-0306 | [Trace and replay selected services across the framework](NIL-0306-service-testing.md) | Paired SDK and route validation |
+| NIL-0307 | [Check integer ranges at record construction](https://github.com/exec-software/exec-nilf-compiler/blob/282e2c819e48ecb07d20eff7cd4ba553fa6a69fa/docs/design/NIL-0307-integer-ranges.md) | Compiler |
+| NIL-0308 | [Include refinement policy in project build identity](https://github.com/exec-software/exec-nilf-build/blob/43db6db9cc4ee0f60e84cd1f2548a5c689b850ee/docs/design/NIL-0308-refinement-cache.md) | Project driver |
+| NIL-0309 | [Share checked integer ranges across NIL languages](NIL-0309-integer-refinements.md) | Paired SDK and route validation |
 
 ## Retained Ny feature references
 

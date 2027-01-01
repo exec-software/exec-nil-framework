@@ -110,19 +110,22 @@ parent directory.
 ## Language features
 
 `nilbuild check`, `build`, `run` and `test` accept the compiler’s
-[language feature switches](index.md#language-feature-switches). All six are
+[language feature switches](index.md#language-feature-switches). These settings are
 enabled by default. The last setting for each feature wins.
 
 ```sh
 nilbuild check --no-proofs
 nilbuild build --target all --no-pattern-loops
 nilbuild test --no-effects
+nilbuild check --no-refinements
 ```
 
 These options apply only to the current command. They cover analysis and
 compilation, including any project references that the command builds.
 Changing the effective settings invalidates cached artifacts. Disabling
 proofs rejects contracts, even when a previous build accepted them.
+Likewise, `--no-refinements` rejects a record with `@range` even if the
+project compiled successfully with refinements enabled.
 Place options before `--` when using `run`. Arguments after `--` go to
 the application.
 

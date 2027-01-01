@@ -1,0 +1,27 @@
+book examples.length
+read everything from nil.std.core
+
+note range with 0, 4096, "try_length"
+ObjectLength begin record
+    field amount as number
+end record
+
+show-size receives length as ObjectLength begin paragraph
+    say length.amount
+end paragraph
+
+inspect-size receives candidate as number begin paragraph
+    consider try_length with candidate
+        when Option.Some holding size then evaluate show-size with size
+        when Option.None then say "outside range"
+    end consider
+end paragraph
+
+main returns override integer begin paragraph
+    value empty-size is build ObjectLength with amount being 0
+    evaluate show-size with empty-size
+    evaluate inspect-size with negative 1
+    evaluate inspect-size with 4096
+    evaluate inspect-size with 4097
+    give 0
+end paragraph

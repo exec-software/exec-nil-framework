@@ -35,6 +35,7 @@ inline constexpr const char *compiler_feature_help =
     "  --branch-ownership, --no-branch-ownership\n"
     "  --pattern-loops, --no-pattern-loops\n"
     "  --effects, --no-effects\n"
+    "  --refinements, --no-refinements\n"
     "  --proofs, --no-proofs\n"
     "  These checks default to on. The last setting for each check wins.\n"
     "  --cfg-feature=NAME    Enable a named source feature (repeatable).\n";

@@ -107,6 +107,7 @@ The common annotation vocabulary includes:
 | --- | --- |
 | `doc` | Documentation metadata such as `summary`, `description`, and `returns` |
 | `ai_context` | Retained descriptive context for humans and tools |
+| `range` | [Checked integer bounds](types.md#checked-integer-ranges) on a single-field record with an optional fallible constructor |
 | `effects` | [Checked upper bound](effects.md) on a scalar function and its direct call graph, either `none` or `output` |
 | `inline` | Retained function metadata and inline flag; does not guarantee a native optimizer action |
 | `intrinsic` | Existing runtime-provider dispatch declaration |

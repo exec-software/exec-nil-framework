@@ -9,7 +9,7 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[2]
-FEATURES = ('branch-ownership', 'pattern-loops', 'proofs', 'effects', 'associated-types', 'trait-defaults')
+FEATURES = ('branch-ownership', 'pattern-loops', 'proofs', 'effects', 'refinements', 'associated-types', 'trait-defaults')
 ALL_OFF = ['--no-' + name for name in FEATURES]
 
 
@@ -51,6 +51,7 @@ def main():
             conflict = run('--analyze', '--proof-record', '--no-proofs', ordinary, status=2)
             assert '--proof-record cannot be combined with --no-proofs' in conflict.stderr
             for feature, source, includes in (
+                ('refinements', ROOT / f'examples/refinements/object-length.{language}', ['-I', ROOT / 'nilstd/src']),
                 ('effects', ROOT / f'examples/effects/shipping.{language}', ['--no-stdlib']),
                 ('proofs', ROOT / f'examples/proofs/reservations.{language}', ['--no-stdlib']),
                 ('pattern-loops', ROOT / f'tests/language/pattern-loop.{language}', ['-I', ROOT / 'nilstd/src']),
@@ -107,6 +108,10 @@ def main():
         # flags, even if the library itself was built with every feature on.
         provider = work / 'helper.ny'
         provider.write_text("""module helper
+@range(0, 4096)
+pub struct ObjectLength
+    amount: i64
+end struct
 enum Status
 Idle
 end enum

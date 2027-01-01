@@ -88,6 +88,31 @@ file or grant a guest access to storage. Keep the next experiment small.
 Represent an object length as a checked value and exercise its constructor
 at both endpoints and just outside them.
 
+### Checked lengths, January 1, 2027
+
+The [object length experiment](../docs/design/NIL-0309-integer-refinements.md)
+uses an ordinary record with `@range(0, 4096, "try_length")`. In Matrix use
+`note range with 0, 4096, "try_length"`. Hivemind supplies the same annotation
+on a record. The static check rejects 4097 at the call site. The generated
+helper accepts 0 and 4096 and returns None for -1 and 4097. Whole-value
+replacement preserves the bound after construction.
+
+Two bugs only showed up with additional fixtures. The Ny parser rejected
+the signed minimum in an annotation. A positional call through an alias
+passed analysis but emitted a function call to the alias. Keep the signed
+extrema and the source-free library consumer on both execution routes.
+
+Try the property test with the development SDK on PATH.
+
+```sh
+niltest run examples/refinements/object-length.ny --target all --seed 17 --trials 32
+```
+
+The next experiment is to report which typed faults can leave a function.
+Start with a handled fault, a rethrow and a call to another function. Keep
+unknown calls visible and distinguish a recoverable fault from an explicit
+Result value.
+
 ## Language features worth adapting
 
 | Priority | Blood mechanism | NIL starting point and next experiment |

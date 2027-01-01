@@ -215,6 +215,95 @@ existing `array<Derived>` values cannot become `array<Base>`, and
 variable binding cells. Raw `ptr<f32>`/`ptr<f64>`/`ptr<text>` remain
 outside this native subset.
 
+## Checked integer ranges
+
+If an object can hold at most 4096 bytes, represent its length with a
+distinct record. Both endpoints are inclusive. A function that takes
+`ObjectLength` can rely on this check at construction.
+
+```ny
+import nil.std.core
+
+@range(0, 4096, "try_length")
+struct ObjectLength
+    amount: i64
+end struct
+
+fn inspect_size(candidate: i64) -> void
+    match try_length(candidate)
+        Option.Some(length) -> println(length.amount)
+        Option.None -> println("outside range")
+    end match
+end fn
+
+fn main() -> i32
+    let empty = ObjectLength { amount: 0 }
+    println(empty.amount)
+    inspect_size(-1)
+    inspect_size(4096)
+    inspect_size(4097)
+    return 0
+end fn
+```
+
+This prints `0`, `outside range`, `4096` and `outside range` on separate
+lines. The compiler accepts `ObjectLength(4096)` and rejects
+`ObjectLength(4097)` before execution. The same checks apply through a
+type alias. A different record with the same bounds is a different type.
+
+The third argument generates `try_length(candidate: i64) -> Option<ObjectLength>`.
+It has the record's visibility and evaluates the argument once. Import
+`nil.std.core` or `nil.std.core.option` for Option. Choose a non-reserved
+name starting with a lowercase ASCII letter, followed by lowercase letters,
+digits or underscores, up to 63 characters total. Omit the name for
+literal-only construction, which has no standard library dependency.
+
+In Matrix, use a record with one `number` field. A Matrix consumer can also
+read the public record and helper from a Ny module.
+
+```matrix
+book sizes
+read everything from nil.std.core
+
+note range with 0, 4096, "try_length"
+public ObjectLength begin record
+    field amount as number
+end record
+
+inspect-size receives candidate as number begin paragraph
+    consider try_length with candidate
+        when Option.Some holding size then say size.amount
+        when Option.None then say "outside range"
+    end consider
+end paragraph
+```
+
+Hivemind authors can attach the same metadata to a record in a unit
+that imports `nil.std.core`.
+
+```python
+from hive import annotation, record
+from hive.hvb import decorate
+
+length = decorate(record("ObjectLength", amount="i64"),
+                  annotation("range", 0, 4096, "try_length"))
+```
+
+Use one range per non-generic, module-level record with exactly one
+`i64` field. Bounds are signed decimal integers. Direct construction
+accepts a decimal integer literal or an immutable local initialized
+from a known integer constant. Use the helper for a calculation, a
+function parameter or data read from a file. Reading the field gives
+an ordinary integer. To change the length, replace the whole record
+with another checked value. Field writes and uninitialized storage
+are rejected.
+
+These checks run by default without a proof solver. The
+[compiler switch](../tools/index.md#language-feature-switches)
+`--no-refinements` rejects range declarations, including imported
+ones. This feature covers closed integer intervals. Use
+[proof contracts](properties.md) for relationships between values.
+
 ## Structs and generic enums
 
 Struct literals use braces and named fields:

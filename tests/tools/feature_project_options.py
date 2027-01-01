@@ -113,6 +113,11 @@ def main():
         same = run(builder, 'build', *tools, flags=['--no-proofs', '--proofs', '--no-proofs'])
         assert 'up to date:' in same.stderr, same
 
+        changed = run(builder, 'build', *tools, flags=['--no-proofs', '--no-refinements'])
+        assert 'building iterator (vm bundle)' in changed.stderr, changed
+        same = run(builder, 'build', *tools, flags=['--no-proofs', '--refinements', '--no-refinements'])
+        assert 'up to date:' in same.stderr, same
+
         # Reject a proof in a referenced project even if the root has no contracts.
         dependency = work / 'dependency.json'
         dependency.write_text(json.dumps({'schema': 'nil.project.v1', 'name': 'reservations',
@@ -122,6 +127,30 @@ def main():
         project.write_text(json.dumps(manifest), encoding='utf-8')
         blocked = run(builder, 'build', *tools, flags=['--no-proofs'], status=1)
         assert '--no-proofs' in blocked.stderr and 'reservations.ny' in blocked.stderr, blocked
+        # An enabled build must not mask a later refusal of the same source.
+        ranged = work / 'bounded.ny'
+        ranged.write_text("""@range(0, 4096)
+struct ObjectLength
+    amount: i64
+end struct
+fn main() -> i32
+    let item = ObjectLength(4096)
+    println(item.amount)
+    return 0
+end fn
+test "literal"
+    let item = ObjectLength(0)
+    assert.true(item.amount == 0)
+end test
+""", encoding='utf-8')
+        project.write_text(json.dumps({'schema': 'nil.project.v1', 'name': 'bounded',
+                                       'entry': ranged.name}), encoding='utf-8')
+        run(builder, 'build', *tools)
+        blocked = run(builder, 'build', *tools, flags=['--no-refinements'], status=1)
+        assert '--no-refinements' in blocked.stderr and 'bounded.ny' in blocked.stderr, blocked
+        blocked = run(builder, 'test', *tests, flags=['--no-refinements'], status=2)
+        assert '--no-refinements' in str(json.loads(blocked.stdout)['errors']), blocked
+        assert run(builder, 'run', *tools).stdout.splitlines() == ['4096']
     print('Ny and Matrix project and test feature options agree with nilcompiler.')
 
 
