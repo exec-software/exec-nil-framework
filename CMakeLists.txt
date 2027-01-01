@@ -111,7 +111,7 @@ nil_install_sdk_license()
 find_package(Python3 3.8 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
     set(HIVE_SDK_SOURCES hive/__init__.py hive/__main__.py hive/author.py
-        hive/provenance.py hive/_aiff.py hive/_text.py hive/_y4m.py
+        hive/incremental.py hive/provenance.py hive/_aiff.py hive/_text.py hive/_y4m.py
         hive/_avi.py hive/_riff.py hive/_view_probe.py hive/views.py
         hive/archive.py hive/_raster.py hive/data.py hive/debug.py hive/profile.py hive/editor.py hive/graph.py hive/hvb.py hive/live.py hive/session.py
         hive/writer.py hive/frames.py hive/origins.py hive/regression.py hive/regress.py hive/visits.py hive/causes.py hive/arithmetic.py hive/returns.py
@@ -1699,6 +1699,8 @@ if(BUILD_TESTING)
         add_hive_test(data-graph data_graph ${HIVE_TOOLS})
         add_hive_test(data-archive data_archive)
         add_hive_test(data-ranges data_ranges ${HIVE_TOOLS})
+        add_hive_test(incremental incremental)
+        add_hive_test(archive-edits archive_edits)
         add_hive_test(provenance provenance)
         add_hive_test(asset-coordinates asset_coordinates)
         add_hive_test(reverse-text reverse_text)
