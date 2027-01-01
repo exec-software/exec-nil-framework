@@ -183,6 +183,7 @@ not assigned architecture identifiers.
 | NIL-0286 | [Pack scaled BGR24 pixels into a checked byte window](https://github.com/exec-software/exec-nilf-compiler/blob/9f2fba732e5bf364f7e0d55122b07fcc47b58174/docs/design/NIL-0286-checked-bgr24-packing.md) | Compiler and runtime |
 | NIL-0287 | [Pack scaled BGR24 rasters into caller-owned storage](https://github.com/exec-software/exec-nilf-std/blob/fc1c1387d3ab09bd61237868b65d3f913b7d32bf/docs/design/NIL-0287-bgr24-raster-packing.md) | Standard library image module |
 | NIL-0288 | [Ship a shared BGR24 packer for Ny, Matrix and Hivemind](NIL-0288-raster-packing-sdk.md) | Djinn SDK and raster tests |
+| NIL-0291 | [Select freestanding x87 and SSE2](NIL-0291-x87-sse2.md) | Floating-point ABI and explicit target headers |
 
 ## Retained Ny feature references
 

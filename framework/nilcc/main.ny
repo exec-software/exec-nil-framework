@@ -17,6 +17,8 @@ fn usage()
     writeln("  -c and -S require -o FILE. Use -o - for standard output.")
     writeln("  -o file  -emit-llvm  -std=...  -O0..3  -Os  -Oz  -I dir  -isystem dir")
     writeln("  -D name[=value]  -U name  -Wall  -Wextra  -Werror  -pedantic-errors")
+    writeln("  --x87-sse2   use the x86-64 floating-point ABI when the target saves CPU state")
+    writeln("  -include FILE   include a target header before the source")
     writeln("  --static-lifetimes   C++ only, target supplies constructors, destructors and guards")
     writeln("  -ffunction-sections -fdata-sections   give functions or data separate sections")
     writeln("  -g -g0..3 -gline-tables-only -gdwarf-4 -gdwarf-5 -ffile-prefix-map=OLD=NEW")
@@ -73,7 +75,7 @@ end fn
 fn freestanding(cxx: bool) -> i32
     let mut flags: array<text> = ["--driver-mode=gcc", "--no-default-config",
         "--target=x86_64-unknown-none-elf", "-ffreestanding", "-nostdlibinc",
-        "-mno-red-zone", "-mcmodel=large", "-mgeneral-regs-only", "-fno-pic", "-fno-pie",
+        "-mno-red-zone", "-mcmodel=large", "-fno-pic", "-fno-pie",
         "-fno-stack-protector", "-fno-unwind-tables", "-fno-asynchronous-unwind-tables",
         "-fno-ident", "-fno-addrsig", "-Os", "-x"]
     if cxx then
@@ -85,6 +87,7 @@ fn freestanding(cxx: bool) -> i32
         flags.push("-std=c23")
     end if
 
+    let mut x87_sse2 = false
     let mut static_lifetimes = false
     let mut phase = ""
     let mut source = ""
@@ -101,6 +104,9 @@ fn freestanding(cxx: bool) -> i32
         if value == "-c" or value == "-S" or value == "-E" or value == "-fsyntax-only" then
             if phase != "" then return fail("select one compilation phase") end if
             phase = value
+        else if value == "--x87-sse2" then
+            if x87_sse2 then return fail("duplicate --x87-sse2") end if
+            x87_sse2 = true
         else if value == "--static-lifetimes" then
             if not cxx then return fail("--static-lifetimes requires freestanding C++") end if
             if static_lifetimes then return fail("duplicate --static-lifetimes") end if
@@ -115,7 +121,7 @@ fn freestanding(cxx: bool) -> i32
             if phony then return fail("duplicate -MP") end if
             phony = true
             flags.push(value)
-        else if value == "-o" or value == "-I" or value == "-D" or value == "-U" or value == "-isystem" or
+        else if value == "-o" or value == "-I" or value == "-D" or value == "-U" or value == "-isystem" or value == "-include" or
                 value == "-MF" or value == "-MT" or value == "-MQ" then
             let operand = try_arg(i).unwrap_or("")
             if operand == "" or starts_with(operand, "@") or (starts_with(operand, "-") and operand != "-") then
@@ -154,6 +160,13 @@ fn freestanding(cxx: bool) -> i32
         end if
     end if
     if llvm and phase != "-c" and phase != "-S" then return fail("-emit-llvm requires -c or -S") end if
+    if x87_sse2 then
+        for flag in ["-march=x86-64", "-mno-avx", "-mno-mmx", "-ffp-contract=off"]
+            flags.push(flag)
+        end for
+    else
+        flags.push("-mgeneral-regs-only")
+    end if
     if cxx and not static_lifetimes then
         flags.push("-fno-threadsafe-statics")
         flags.push("-Werror=global-constructors")

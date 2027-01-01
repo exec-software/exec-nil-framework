@@ -90,12 +90,19 @@ Combine `-emit-llvm` with `-c` for bitcode or `-S` for textual IR.
 The default is `-Os`. See `nilcc --help` for include, macro, optimization
 and warning options. Use `-I` or `-isystem` only with target-compatible
 headers. The profile keeps Clang resource headers and excludes ambient
-host headers, response files and driver configuration. It disables the
+host headers, response files and driver configuration. By default it disables the
 red zone, vector and floating-point registers, PIE, unwind tables, C++
 exceptions and RTTI. By default it also disables thread-safe static initialization. It uses the large
 code model to match `nilassembler --freestanding --no-red-zone --code-model large`.
 Provide startup and a linker script on the target. Clang may still emit
 calls to memory routines or other helpers that the final link must resolve.
+
+For targets that preserve x87 and SSE2 state across service calls and
+task switches, use `nilcc cc --freestanding --x87-sse2 -c sample.c -o sample.o`
+or the equivalent C++ command. This enables scalar floating-point
+arguments and returns. AVX stays disabled. Use `-include FILE` for a
+target header that must precede the source, such as an ABI marker.
+See [NIL-0291](../design/NIL-0291-x87-sse2.md).
 
 Use `nilcc c++ --freestanding --static-lifetimes -c example.cpp -o example.o`
 only when the target runs the initializer array and supplies C++ destructor
