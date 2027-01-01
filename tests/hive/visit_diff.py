@@ -6,7 +6,7 @@ import os
 import subprocess
 
 from probe_regression import ROOT, TIMEOUT, raises, with_sdk
-from hive import LiveBuffer, capture_visits, compare_visits
+from hive import LiveBuffer, capture_visits, compare_visits, visit_matches
 from hive.visits import _append, _Differences, validate_visits
 
 
@@ -18,6 +18,23 @@ def visibility():
     diff = _Differences(8, True)
     for i, values in enumerate(({"x": None}, {}, {"x": True}, {"x": 1.0}, {"x": 1}, {}), 1):
         diff.compare(1, i, "locals", values, columns)
+    import base64
+    row = dict(columns={k: base64.b64encode(v).decode("ascii") for k, v in columns.items()},
+               probe_count=6, state={}, instructions=7, exit_code=0, stdout="0" * 64)
+    ref = dict(schema="nil.visits.v1", generation=1, frames=[row],
+               target=dict(file="example.ny", line=1))
+    assert visit_matches(ref, 1, 2, {"x": None})
+    assert visit_matches(ref, 1, 3, {"x": 1})
+    assert not visit_matches(ref, 1, 3, {"x": True})
+    assert not visit_matches(ref, 1, 3, {"x": 1.0})
+    assert not visit_matches(ref, 1, 1, {"x": None})
+    assert not visit_matches(ref, 1, 2, {"x": None, "missing": None})
+    for frame, hit, values in ((0, 1, {"x": 0}), (1, 7, {"x": 0}), (1, True, {"x": 1}),
+                               (1, 1, {}), (1, 1, {1: 0})):
+        with raises(ValueError):
+            visit_matches(ref, frame, hit, values)
+    with raises(ValueError):
+        visit_matches(dict(ref, frames=[dict(row, columns={"x": "invalid"})]), 1, 1, {"x": 0})
     assert [d["hit"] for d in diff.rows] == [1, 2, 3, 4, 5]
     assert diff.rows[0]["actual"] == {"x": None} and diff.rows[1]["actual"] == {}
     with raises(ValueError):
