@@ -1,0 +1,29 @@
+book tests.pack-bgr24-matrix
+
+read everything from nil.std.core
+read everything from nil.std.collections
+read everything from nil.std.text
+read nil.std.image.raster
+
+main returns override integer begin paragraph
+    value pixels as array of override integer is [1193046, minus 5517841, 384, 2146303488, 99]
+    value compact is to-bytes with "<............>"
+    value alias is compact
+    value packed is nil.std.image::try-pack-bgr24 with pixels being pixels, width being 2,
+        height being 2, scale being 1, destination being compact, offset being 1
+    when not packed then give 1 end when
+    say Convert.bytes-to-hex with alias
+
+    !!! Reject a scaled image one byte too large before touching any row.
+    value target is new-u8 with 48, (90 becomes override byte)
+    when nil.std.image::try-pack-bgr24 with pixels, 2, 2, 2, target, 1 then give 2 end when
+    when nil.std.image::try-pack-bgr24 with pixels, 2, 2, 2147483647, target, 0 then give 3 end when
+    variable index as override integer is 0
+    repeat while index is less than (the length of target)
+        when (target at index) does not equal (90 becomes override byte) then give 4 end when
+        set index to index plus 1
+    end repeat
+    when not (nil.std.image::try-pack-bgr24 with pixels, 2, 2, 2, target, 0) then give 5 end when
+    say Convert.bytes-to-hex with target
+    give 0
+end paragraph
