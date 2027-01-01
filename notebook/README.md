@@ -11,6 +11,10 @@ and explicit about evidence, uncertainty, and implementation status.
 
 ## Contents
 
+- [Blood and NIL](2026-12-31-blood-and-nil.md) compares replayable tests,
+  service requirements and checked scalar types. It records the measured
+  file round trip and the Hivemind effect declaration fix.
+
 - [Recovering accepted work across the source split](2026-12-28-mainline-recovery.md)
   covers the historical comparison and restored Matrix shell.
 - [Verifying a source-unit migration](2026-12-28-source-units.md)

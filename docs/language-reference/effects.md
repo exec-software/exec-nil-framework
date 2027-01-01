@@ -1,4 +1,4 @@
-# Effect limits in Ny and Matrix
+# Effect limits in Ny, Matrix and Hivemind
 
 Use an effect limit to keep a calculation independent of I/O and shared
 state. The limit applies to the entire direct call graph of a free function
@@ -9,10 +9,34 @@ or module-level paragraph, including helpers without annotations.
 | `@effects(none)` | Scalar computation, local mutation, control flow and direct calls within the same limit |
 | `@effects(output)` | The same operations plus printing one scalar at a time with Ny `println` or Matrix `say` |
 
-Both languages accept the annotation spelling. Matrix also accepts
+Ny and Matrix accept the annotation spelling. Matrix also accepts
 `note effects with none` and `note effects with output`. Write exactly one
 limit as an unquoted symbol. A function without a declaration stays
 unrestricted when called from ordinary code.
+
+## Hivemind declarations
+
+Use the SDK helper to encode the limit as a symbol. Ordinary annotation
+strings retain their text type. The graph's separate effect links order
+operations and do not declare a limit.
+
+```python
+from hive import effects, fn, show, unit
+
+@fn(annotations=[effects("none")])
+def adjust(x):
+    return x + 1
+
+@fn(annotations=[effects("output")])
+def main():
+    show(adjust(41))
+    return 0
+
+source = unit(adjust, main)
+```
+
+The program prints `42`. Moving the print into `adjust` violates its
+limit. Use `nilcompiler --analyze` to inspect `reflection.effects`.
 
 ## Keep the calculation separate from the report
 
