@@ -1620,6 +1620,30 @@ if(BUILD_TESTING)
                 --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
                 --llvm "${NIL_ENABLE_LLVM}")
         set_tests_properties(niltest.harness-inputs PROPERTIES LABELS "ny;testing;routes" TIMEOUT 240)
+        add_test(NAME nil.platform-builds
+            COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/platform_builds.py"
+                --linker $<TARGET_FILE:nillinker> --runtime $<TARGET_FILE:nilruntime>
+                --compiler $<TARGET_FILE:nilcompiler> --builder $<TARGET_FILE:nilbuild>
+                --interpreter $<TARGET_FILE:nilinterpreter> --llvm "${NIL_ENABLE_LLVM}")
+        set_tests_properties(nil.platform-builds PROPERTIES LABELS "ny;matrix;hive;project;targets" TIMEOUT 600)
+        if(APPLE)
+            set_tests_properties(nil.platform-builds PROPERTIES TIMEOUT 1800)
+        endif()
+        if(NIL_ENABLE_LLVM AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+            set(NIL_SCALAR_OBJDUMP_FALLBACK)
+            if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+                set(NIL_SCALAR_OBJDUMP_FALLBACK objdump)
+            endif()
+            find_program(NIL_SCALAR_OBJDUMP NAMES llvm-objdump llvm-objdump-22 llvm-objdump-21
+                llvm-objdump-20 llvm-objdump-19 llvm-objdump-18 ${NIL_SCALAR_OBJDUMP_FALLBACK} HINTS "${LLVM_TOOLS_BINARY_DIR}")
+            if(NIL_SCALAR_OBJDUMP)
+                add_test(NAME nil.general-registers
+                    COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/general_registers.py"
+                        --compiler $<TARGET_FILE:nilcompiler> --assembler $<TARGET_FILE:nilassembler>
+                        --objdump "${NIL_SCALAR_OBJDUMP}")
+                set_tests_properties(nil.general-registers PROPERTIES LABELS "ny;native;abi;targets" TIMEOUT 180)
+            endif()
+        endif()
         add_test(NAME nil.fault-report
             COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/fault_report.py"
                 --compiler $<TARGET_FILE:nilcompiler>)

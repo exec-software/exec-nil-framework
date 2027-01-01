@@ -503,8 +503,24 @@ Disabling proofs rejects code with proof contracts.
 Use `nilcompiler --print-target` to see which platform and CPU a build uses.
 Ny and Matrix share [conditional source selection](docs/language-reference/annotations.md#conditional-source-selection).
 For example, `nilcompiler --analyze --cfg-target=macos/arm64 main.ny`
-checks the Apple Silicon branch from another host. See the
-[tool guide](docs/tools/index.md#source-targets) for feature flags and output limits.
+checks the Apple Silicon branch from another host.
+
+### Build for another platform
+
+[Target profiles](docs/tools/platform-builds.md) cover Android, iOS devices
+and simulators, Windows, Linux, macOS and Anomalous. Inspect your SDK and
+build a relocatable object for the destination toolchain.
+
+```sh
+nilcompiler --list-targets
+nilbuild check --cfg-target=android/arm64
+nilbuild build --target object --cfg-target=android/arm64
+```
+
+Object generation needs the corresponding LLVM backend. Supply the
+destination runtime, linker and application packaging separately. Use
+`--no-bundle` in place of `--target object` for loose NIL. The default
+build remains a bundled executable for the current host.
 
 ## Interactive Matrix
 

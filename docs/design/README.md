@@ -210,6 +210,10 @@ not assigned architecture identifiers.
 | NIL-0309 | [Share checked integer ranges across NIL languages](NIL-0309-integer-refinements.md) | Paired SDK and route validation |
 | NIL-0310 | [Report escaping typed faults from checked NIL](https://github.com/exec-software/exec-nilf-compiler/blob/97175ef94c30f30f3c53cd72cecf580bb5b35562/docs/design/NIL-0310-escaping-faults.md) | Compiler |
 | NIL-0311 | [Compare escaping faults with actual execution](NIL-0311-fault-report.md) | Paired SDK and route validation |
+| NIL-0312 | [Select conditional source and the object ABI together](https://github.com/exec-software/exec-nilf-compiler/blob/f14031c4a986e9e7b1ef95e4188b498ed19f115f/docs/design/NIL-0312-target-objects.md) | Compiler |
+| NIL-0313 | [Isolate project outputs and cache entries per target](https://github.com/exec-software/exec-nilf-build/blob/4c9adf937828ed38ea256f5e3f98ac95ef42a86c/docs/design/NIL-0313-target-builds.md) | Project builder |
+| NIL-0314 | [Test target selection through the shipped SDK](NIL-0314-platform-builds.md) | SDK integration |
+| NIL-0315 | [Request general-purpose registers for freestanding x86-64 ELF](https://github.com/exec-software/exec-nilf-assembler/blob/f95dc98e51c3ebb6daf152101de72e7673bbb690/docs/design/NIL-0315-general-regs-only.md) | Assembler |
 | NIL-0316 | [Replay the same generated case across NIL languages and routes](NIL-0316-replayable-tests.md) | Matched framework tools and regression tests |
 | NIL-0317 | [Checked effects in Hivemind](NIL-0317-hivemind-effects.md) | SDK authoring and existing shared scalar limits |
 | NIL-0318 | [Keep graph effects and accepted media authoring together](NIL-0318-graph-sdk-integration.md) | SDK integration |

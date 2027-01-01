@@ -212,7 +212,10 @@ the guard. For example, this fragment selects a definition for a later use of
 
 - `platform` accepts `linux`, `windows`, `macos`, `ios`, `tvos`, `watchos`,
   `visionos`, `android`, `freebsd`, `openbsd`, `netbsd`, `emscripten`, `wasi`
-  and `freestanding`. The aliases `darwin` and `win32` mean `macos` and `windows`.
+  as well as `freestanding`, `anomalous`, `ios-simulator` and `windows-gnu`.
+  Both `darwin` and `osx` mean `macos`. The alias `win32` means `windows`.
+  Simulator targets also match `ios`, including the `ios/x86_64` shorthand.
+  MinGW also matches `windows`. Test specific variants first in an `@if` chain.
 - `arch` accepts `x86_64`, `x86`, `arm64`, `arm`, `riscv64`, `riscv32`,
   `wasm64`, `wasm32`, `ppc64`, `ppc64le`, `s390x` and `loongarch64`.
   The aliases `x64` and `amd64` mean `x86_64`, `aarch64` means `arm64`,
@@ -224,7 +227,8 @@ the guard. For example, this fragment selects a definition for a later use of
 Unknown keys, platforms and architectures in active conditions are errors.
 A missing feature is false. The target defaults to the compiler executable's
 platform and CPU. Use the [source target options](../tools/index.md#source-targets)
-to analyze another pair or select branches for a loose NIL program.
+to analyze another pair or select branches for loose NIL or a
+[target object](../tools/platform-builds.md).
 
 Includes and macro/conditional transformations do not yet have a full original
 source map. Compiler analysis conservatively withholds source-edit spans and

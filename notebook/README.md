@@ -11,6 +11,9 @@ and explicit about evidence, uncertainty, and implementation status.
 
 ## Contents
 
+- [Building and verifying target objects](2027-01-01-platform-builds.md)
+  records platform linking, Apple profile checks and Radeon register use.
+
 - [Blood and NIL](2026-12-31-blood-and-nil.md) compares replayable tests,
   service requirements and checked scalar types. It records the measured
   file round trip and the Hivemind effect declaration fix.

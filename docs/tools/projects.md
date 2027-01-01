@@ -45,8 +45,7 @@ object
 end object
 ```
 
-The entrypoint can be `.ny`, `.matrix` or `.mat`. Imported files can use either
-frontend. The [mixed-language example](../../examples/projects/hello-mixed/nil.project.nildata)
+The entrypoint can be `.ny`, `.matrix`, `.mat` or `.hvb`. The [mixed-language example](../../examples/projects/hello-mixed/nil.project.nildata)
 uses a Matrix entrypoint and a Ny module.
 
 With the SDK on `PATH`, run from the project directory:
@@ -106,6 +105,52 @@ publication, so sharing them with another user requires an explicit permission
 change. On either platform, use trusted output/TEMP ancestry: private staging
 does not protect against an administrator or an untrusted owner replacing a
 parent directory.
+
+### Check and build for another target
+
+See [platform builds](platform-builds.md) for the full table of profiles,
+ABI choices and the destination linker requirements.
+
+Select a source branch for the project and all its references with
+`--cfg-target=OS/ARCH`. Inspect `nilcompiler --list-targets` to see which
+targets the installed compiler can emit as relocatable objects.
+
+```sh
+nilbuild check --cfg-target=macos/arm64 --format json
+nilbuild build --no-bundle --cfg-target=macos/arm64
+nilbuild build --target object --cfg-target=macos/arm64
+```
+
+For the `hello` project above, the two builds print paths ending in
+`build/macos-arm64/hello.nil` and `build/macos-arm64/hello.o`. Windows
+objects use `.obj` on every build host. A loose build selects the target's
+source branches, while an object build also requires the target backend.
+Use the destination toolchain and matching runtime to link an object.
+
+On x86-64, choose `windows/x86_64` for MSVC or `windows-gnu/x86_64` for
+MinGW. The two COFF objects occupy separate target directories.
+
+For a freestanding Anomalous host that needs general-purpose registers
+only, request the restriction when emitting an object.
+
+```sh
+nilbuild build --target object --cfg-target=anomalous/x86_64 --general-regs-only
+```
+
+This option applies to every referenced object. Changing the setting
+invalidates object reuse. Other targets, loose NIL and `check` reject it.
+
+Targeted checks visit project references first. With `--format`, the
+single report describes the first failure or the successfully checked root.
+During a build, the same canonical target applies to analysis, compilation
+and dependency verification. For example, `darwin/aarch64` and `macos/arm64`
+select the same output directory and cache entries.
+
+Use one explicit target per command. An object build requires that target
+and cannot take `--no-bundle`. Only ordinary project checks, loose NIL
+builds and object builds accept `--cfg-target`. Omit `--interpreter`.
+Bundles, linked native programs, `--target all`, execution, tests and
+guarded workspaces keep their existing host behavior.
 
 ## Language features
 
@@ -170,12 +215,13 @@ compilations to run concurrently. `test --target all` also supports both routes,
 using its separate test runner. `run`
 selects one target, and still builds that project's references first.
 
-Parallelism is across projects and output targets. A single executable's
-imported modules are still compiled together by one compiler process; this
-version does not provide separate object compilation or parallel parsing inside
-that process. A single-project VM build therefore has one compilation job.
+Parallelism is across projects and output targets. One compiler process
+compiles each project's entry point and imported modules together. A
+single-project VM or object build therefore has one compilation job.
 
 Incremental state lives in `<outputDirectory>/.nilbuild/` as NILData documents.
+With an explicit source target, it lives beside the selected artifacts in
+`<outputDirectory>/<platform>-<architecture>/.nilbuild/`.
 This directory is reserved: project inputs and artifact destinations cannot
 occupy it, including through another project reference.
 Its content identities use SHA-256, including the compiler-reported source,
@@ -259,8 +305,10 @@ YAML functionality.
 nilbuild init     --name NAME --entry FILE [--project FILE] [--format nildata|json|yaml]
 nilbuild convert  --project FILE --output FILE [--format nildata|json|yaml]
 nilbuild describe [--project FILE] [--format nildata|json|yaml]
-nilbuild check    [--project FILE] [--format nildata|json|yaml]
+nilbuild check    [--project FILE] [--format nildata|json|yaml] [--cfg-target=OS/ARCH]
 nilbuild build    [--project FILE] [--target vm|native|all] [--no-bundle] [--jobs N] [--rebuild]
+nilbuild build    [--project FILE] --no-bundle --cfg-target=OS/ARCH [--jobs N] [--rebuild]
+nilbuild build    [--project FILE] --target object --cfg-target=OS/ARCH [--general-regs-only] [--jobs N] [--rebuild]
 nilbuild run      [--project FILE] [--target vm|native] [--no-bundle] [--jobs N] [--rebuild] [-- PROGRAM_ARGUMENTS...]
 nilbuild test     [--project FILE] [--target vm|native|all] [--jobs N] [--filter TEXT] [--test-id ID] [--timeout SECONDS] [--format human|json|nildata]
                   [--seed N] [--trials N] [--no-shrink] [--clock-ms N] [--provider NAME] [--services]

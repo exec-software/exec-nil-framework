@@ -295,11 +295,14 @@ nilbuild test --cfg-feature=large-buffers
 ```
 
 `--cfg-target=OS/ARCH` selects [conditional source](../language-reference/annotations.md#conditional-source-selection)
-for analysis and loose executable NIL only. Bundles, JIT, native programs,
-library capsules and compiler test modes require the compiler's own target.
-The selected code still needs a compatible runtime. For foreign objects,
-choose a matching `nilassembler --target` explicitly. The assembler only
-sees the selected branch.
+for analysis, `--faults`, loose executable NIL and `--emit-object`.
+Use `nilcompiler --list-targets` for the [available object profiles](platform-builds.md).
+`nilcompiler --emit-object --cfg-target=ios/arm64 -o app.o main.ny`
+selects both the source and the destination ABI. The project equivalents
+are documented under [targeted builds](projects.md#check-and-build-for-another-target).
+Bundles, JIT, linked native programs, library capsules and compiler tests
+use the host target. The assembler accepts an explicit LLVM triple for
+existing NIL and cannot reselect source branches.
 
 Repeat `--cfg-feature=NAME` to enable several flags in `nilcompiler`,
 `nilbuild` or `niltest`. Use ASCII letters, digits, underscores, dots and
@@ -340,6 +343,9 @@ nilinterpreter hello.nil
 
 | Option | Current behavior |
 | --- | --- |
+| `--list-targets` | Print the target profile inventory and backend availability as JSON. |
+| `--emit-object` | Emit a checked target object with `--cfg-target=OS/ARCH` and `-o FILE`. |
+| `--general-regs-only` | Restrict an `anomalous/x86_64` object build to general-purpose registers. |
 | `--native` | Select the LLVM native backend. Available only in an LLVM-enabled build. |
 | `--jit` | Execute using LLVM JIT; meaningful with `--native`. |
 | `--unmanaged` | Select manual/unsafe memory mode for LLVM generation instead of its default safe/GC mode. |
@@ -547,8 +553,14 @@ provide separately compiled Ny modules or a frozen cross-target ABI.
 nilassembler [-o <output.o>] [--unmanaged] [--embed-context] [--target <triple>] <input.nil>
 nilassembler --unmanaged --freestanding --no-red-zone --export <name>
              [--target <triple>] [--code-model <small|large>] [-o <output.o>] <input.nil>
+nilassembler --unmanaged --freestanding --no-red-zone --general-regs-only
+             --target x86_64-unknown-none-elf --code-model large -o vessel.o leaf.nil
 nilassembler --version
 ```
+
+For [freestanding x86-64 ELF](platform-builds.md#freestanding-integration),
+`--general-regs-only` restricts the generated object to general-purpose
+registers. Inspect other inputs and the final linked image separately.
 
 The assembler validates a current compiler-emitted textual or binary executable
 NIL module and lowers it through the same LLVM backend used by native compiler

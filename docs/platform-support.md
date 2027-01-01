@@ -5,6 +5,27 @@ separate. This page records the current development evidence; the
 [v1 release profile](release/v1-profile.md) defines the reviewed binary release
 boundary. A source update does not update an installed SDK.
 
+## Build targets
+
+The development SDK exposes [target profiles](tools/platform-builds.md)
+through `nilcompiler --list-targets`. All fourteen profiles support
+source selection and portable NIL. The object column in the command
+output reflects the installed LLVM backends. The following evidence is
+from the Linux x86-64 development checkout.
+
+| Destination | Verified build step | Still to verify on the destination |
+| --- | --- | --- |
+| Android | Linked ARM64 and x86-64 JNI libraries with the Mobile launcher, NDK and matching runtime. Checked 16 KiB load alignment and JNI exports. | Package, install and exercise both device routes. |
+| iOS | Inspected Mach-O architecture and platform commands for ARM64 devices and both simulator architectures. | Link with Apple SDKs, run the simulator and sign and exercise a device build. |
+| Windows | Inspected MSVC x64 and ARM64 COFF. Linked a MinGW x64 executable with the Mobile launcher. | Run the new executables on Windows and verify the MSVC links. |
+| Linux | Inspected x86-64 and ARM64 ELF. Linked and ran the host slice. | Run the ARM64 slice on a matching host. |
+| macOS | Inspected Intel and Apple Silicon Mach-O objects and platform commands. | Rebuild and run the current SDK on both architectures. |
+| Anomalous | Linked a minimal static vessel with the OS entry and linker script. Checked the register policy on both Radeon fixtures. | Boot and exercise the complete linked consumer in its OS test environment. |
+
+The [engineering notebook](../notebook/2027-01-01-platform-builds.md)
+records the consumer checks. Existing host campaigns below apply to their
+listed revisions.
+
 ## Current development coverage
 
 | Host | Verified development baseline | Remaining boundary |
@@ -24,10 +45,9 @@ spaces and Unicode. Mac executables are checked as Mach-O for their expected
 architecture. These candidates have not replaced accepted SDKs or activated a
 release.
 
-Current source SDKs additionally package `nil.std.markup`, bringing the logical
-module inventory to nineteen. See the [current library status](standard-library/index.md);
-the exact tools, source, binary modules and documentation are sealed in each
-SDK's manifest.
+For current SDKs see the [library status](standard-library/index.md) and
+[tool inventory](tools/index.md#sdk-contract). Each installed SDK manifest
+records its exact tools, source, binary modules and documentation.
 
 The [Goetic/Enigma integration](../notebook/2026-11-21-goetic-enigma-sdk.md)
 adds durable publication, context-owned advisory locks and private-entry

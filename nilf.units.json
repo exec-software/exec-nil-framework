@@ -32,17 +32,17 @@
   "nilassembler": {
     "repository": "exec-nilf-assembler",
     "version": "v1-rc.3",
-    "commit": "6dfea2fa5fc2032f5be3e98876b144f5a81f954f"
+    "commit": "f95dc98e51c3ebb6daf152101de72e7673bbb690"
   },
   "nilbuild": {
     "repository": "exec-nilf-build",
     "version": "v1-rc.1",
-    "commit": "43db6db9cc4ee0f60e84cd1f2548a5c689b850ee"
+    "commit": "4c9adf937828ed38ea256f5e3f98ac95ef42a86c"
   },
   "nilcompiler": {
     "repository": "exec-nilf-compiler",
     "version": "v1-rc.3",
-    "commit": "97175ef94c30f30f3c53cd72cecf580bb5b35562"
+    "commit": "f14031c4a986e9e7b1ef95e4188b498ed19f115f"
   },
   "nildebugger": {
     "repository": "exec-nilf-debugger",
