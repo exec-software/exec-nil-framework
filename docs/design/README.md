@@ -197,8 +197,9 @@ not assigned architecture identifiers.
 | NIL-0300 | [Read a bounded logical range from one pinned HVD1 graph](https://github.com/exec-software/exec-nilf-std/blob/8eb34fe0758a9da345912b5fc78adfa133c2a7ed/docs/design/NIL-0300-pinned-ranges.md) | Shared standard library |
 | NIL-0301 | [Bind typed asset views to checked byte ranges](NIL-0301-asset-views.md) | Hivemind SDK and compiler execution tests |
 | NIL-0302 | [Watch text and synchronized audio and video tracks](NIL-0302-media-watches.md) | Hivemind SDK and compiler execution tests |
-| NIL-0304 | [Compile a pattern for one request without thread-local storage](https://github.com/exec-software/exec-nilf-compiler/blob/2540932fc45ab0e8db2ea2cbf59a09c507b30957/docs/design/NIL-0304-uncached-patterns.md) | Shared compiler |
-| NIL-0305 | [Resolve Windows import libraries on case-sensitive hosts](https://github.com/exec-software/exec-nilf-interpreter/blob/24a8a174391b9905239997517941581f9a77d580/docs/design/NIL-0305-mingw-import-libraries.md) | MinGW interpreter |
+| NIL-0303 | [Retain writer evidence with graph assets](NIL-0303-writer-evidence.md) | Hivemind SDK and compiler execution tests |
+| NIL-0304 | [Resolve recorded effects in asset coordinates](NIL-0304-related-outputs.md) | Hivemind SDK and offline debugging tests |
+| NIL-0305 | [Ship incremental data graph updates](NIL-0305-incremental-data.md) | Hivemind SDK and offline debugging tests |
 | NIL-0307 | [Drain both Windows VM process streams under one deadline](https://github.com/exec-software/exec-nilf-compiler/blob/2540932fc45ab0e8db2ea2cbf59a09c507b30957/docs/design/NIL-0307-windows-vm-process-capture.md) | Windows VM runtime |
 | NIL-0308 | [Keep Windows process handling and interpreter linkage together](NIL-0308-windows-vm-tools.md) | Windows VM tools |
 
@@ -215,6 +216,14 @@ that retains each reference. They do not expand the supported release profile.
 | NY-003 | Floating-point text formatting | [VM](../../nilcompiler/src/vm.cpp) |
 | NY-020 | Iterator protocol for `for-in` loops | [VM](../../nilcompiler/src/vm.cpp) |
 | NY-050 | Constant declarations | [Parser](../../nilcompiler/src/parser.cpp), [AST](../../nilcompiler/src/ast.hpp) |
+
+## Component records with overlapping identifiers
+
+These records retain the identifiers published in their own repositories.
+Use the component name to distinguish each from the framework record above.
+
+- Compiler NIL-0304 — [Compile a pattern for one request without thread-local storage](https://github.com/exec-software/exec-nilf-compiler/blob/2540932fc45ab0e8db2ea2cbf59a09c507b30957/docs/design/NIL-0304-uncached-patterns.md)
+- Interpreter NIL-0305 — [Resolve Windows import libraries on case-sensitive hosts](https://github.com/exec-software/exec-nilf-interpreter/blob/24a8a174391b9905239997517941581f9a77d580/docs/design/NIL-0305-mingw-import-libraries.md)
 
 ## Other design work
 

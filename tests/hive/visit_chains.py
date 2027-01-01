@@ -8,7 +8,7 @@ import struct
 import subprocess
 
 from probe_regression import TIMEOUT, raises, with_sdk
-from hive import Graph, link, module
+from hive import Graph, LiveBuffer, VisitIndex, capture_visits, compare_visits, link, module
 from hive.visits import validate_visits
 
 
@@ -103,6 +103,39 @@ def malformed(reference):
             validate_visits(ref)
 
 
+def retain_chains(entry, sdk, host, source, root, call):
+    files = {p.name: p.read_bytes() for p in entry.iterdir() if p.suffix == ".hvb"}
+    files[host] = source.encode()
+    with LiveBuffer(host, files, sdk=sdk, stdout_limit=32, profile="counts", probe_stream=True,
+                    probe_caller=True, caller_depth=2, probe_arithmetic=True,
+                    probe_returns=True, return_depth=2) as live:
+        live.wait(timeout=TIMEOUT)
+        vm = live.vm
+        target = dict(source="maths.hvb", probe=("leaf", root), frames=2)
+        original = capture_visits(vm, **target)
+        live.push(host, source.replace("7.0", "9.0"), timeout=TIMEOUT)
+        report = compare_visits(vm, original, retain=True)
+        assert vm.run == 3 and vm.generation == 2 and not report["matched"]
+        assert all("actual" not in row for row in report["differences"])
+        retained = report["reference"]
+        assert retained["schema"] == "nil.visits.v6"
+        # A fresh recording of this stateless graph must reproduce each column,
+        # caller path, calculation, and completed call from the earlier comparison.
+        assert retained == capture_visits(vm, **target)
+        assert compare_visits(vm, retained)["matched"]
+        index = VisitIndex(retained)
+        site = index.site(2, 1)
+        line = next(i for i, text in enumerate(source.splitlines(), 1) if "maths::relay" in text)
+        assert site["callers"] == [dict(file="maths.hvb", function="relay", id=call),
+                                   dict(file=host, line=line)]
+        assert site["graph"] == retained["graph"] and site["topology"] == retained["topology"]
+        assert site["generation"] == 2 and index.matches(2, 1, {"1": -9.0})
+        site["callers"][0].clear()
+        retained["caller_table"].clear()
+        retained["caller_paths"].clear()
+        assert index.site(2, 1)["callers"][0]["id"] == call
+
+
 def checks(root, sdk):
     entry = root / "project"
     entry.mkdir()
@@ -117,7 +150,8 @@ def checks(root, sdk):
     outer.ret(forwarded)
     relay = Graph("relay", [("raw", "f64")], result="f64", public=True)
     result = relay.call("bridge::flip", relay.args[0], 345.5)
-    relay.ret(relay.call("leaf", result))
+    leaf_call = relay.call("leaf", result)
+    relay.ret(leaf_call)
     (entry / "offsets.hvb").write_bytes(module("offsets") + bytes(inner))
     (entry / "bridge.hvb").write_bytes(module("bridge") + link("offsets") + bytes(outer))
     (entry / "maths.hvb").write_bytes(module("maths") + link("bridge") + bytes(leaf) + bytes(relay))
@@ -163,6 +197,7 @@ end paragraph
         assert frame["arithmetic"] == column(1, 2) and frame["number_count"] == 2
         assert base64.b64decode(frame["numbers"])[:32] == base64.b64decode(frame["columns"]["1"])
         if host.endswith(".ny"):
+            retain_chains(entry, sdk, host, source, total.id, leaf_call.id)
             budgets(ref)
             malformed(ref)
             shallow = root / "shallow.json"
