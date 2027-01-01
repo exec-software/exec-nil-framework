@@ -187,9 +187,9 @@ not assigned architecture identifiers.
 | NIL-0292 | [Which language, and why](NIL-0292-which-language-and-why.md) | Ny, Matrix, Hivemind and the compiler |
 | NIL-0293 | [Let a tool ask the framework to decode source](NIL-0293-decode-source-for-tools.md) | nilassembler, nillsp and Djinn's code graph |
 | NIL-0294 | [Checked effects in Hivemind](NIL-0294-hivemind-effects.md) | SDK authoring and existing shared scalar limits |
-| NIL-0295 | [Check generated test inputs](https://github.com/exec-software/exec-nilf-compiler/blob/69e0dca59577e40dcc5eace22f0b1eba41dbd8a8/docs/design/NIL-0295-generated-tests.md) | Compiler and harness |
-| NIL-0296 | [Fix wall time for a test build](https://github.com/exec-software/exec-nilf-compiler/blob/69e0dca59577e40dcc5eace22f0b1eba41dbd8a8/docs/design/NIL-0296-test-clock.md) | Compiler |
-| NIL-0297 | [Reduce and replay generated inputs](https://github.com/exec-software/exec-nilf-test/blob/2d893860eba8f653b2f12b810196cb943130bcdb/docs/design/NIL-0297-property-replay.md) | Test runner |
+| NIL-0301 | [Check generated test inputs](https://github.com/exec-software/exec-nilf-compiler/blob/a5b6febbabf81572eac73102d249ee4c77a57522/docs/design/NIL-0301-generated-tests.md) | Compiler and harness |
+| NIL-0296 | [Fix wall time for a test build](https://github.com/exec-software/exec-nilf-compiler/blob/a5b6febbabf81572eac73102d249ee4c77a57522/docs/design/NIL-0296-test-clock.md) | Compiler |
+| NIL-0297 | [Reduce and replay generated inputs](https://github.com/exec-software/exec-nilf-test/blob/685e1ae2d2108a4001bae5417009fc7029ed0f3c/docs/design/NIL-0297-property-replay.md) | Test runner |
 | NIL-0298 | [Replay the same generated case across NIL languages and routes](NIL-0298-replayable-tests.md) | Matched framework tools and regression tests |
 | NIL-0299 | [Replay generated tests from a project](https://github.com/exec-software/exec-nilf-build/blob/bb7c882c30b823a0d83709b23963f21b3e9e78a7/docs/design/NIL-0299-project-replay.md) | Project driver |
 

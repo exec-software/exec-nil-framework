@@ -120,6 +120,18 @@ end paragraph
         no_shrink = report(ny, '--no-shrink', '--test-id', test['id'], status=1)['tests'][0]['property']
         assert no_shrink['inputs'] == [44, 3] and no_shrink['shrinkAttempts'] == 0, no_shrink
         assert '.vm.live.' in no_shrink['replay'], no_shrink
+        # Assertions used by reduction must not litter the project directory.
+        # Explicit crash diagnostics still take precedence, even on replay.
+        assert not list(work.glob('*.nycrash'))
+        crash_dir = work / 'case diagnostics'
+        crash_dir.mkdir()
+        env['NIL_CRASH_DIR'] = str(crash_dir)
+        report(ny, '--replay', no_shrink['replay'], status=1)
+        assert len(list(crash_dir.glob('*.nycrash'))) == 1
+        env.pop('NIL_CRASH_DIR')
+        ordinary = write('ordinary.ny', 'test "ordinary"\n assert.true(no)\nend test\n')
+        report(ordinary, status=1)
+        assert len(list(work.glob('*.nycrash'))) == 1
         # A token binds the location and ordered domains, but is reusable after fixing a body.
         source_text = ny.read_text()
         write(ny.name, source_text.replace('100, 7', '100, 8'))

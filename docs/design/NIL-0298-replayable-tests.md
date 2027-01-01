@@ -15,13 +15,15 @@ describes a file-reading example that motivated this work.
 Keep discovery, test-only declarations and the existing process runner.
 Pair the following source decisions in the framework's Djinn inventory.
 
-- NIL-0295 checks one exclusive integer bound per parameter. The harness
+- NIL-0301 checks one exclusive integer bound per parameter. The harness
   validates the complete tuple before user initialization.
 - NIL-0296 fixes test wall time at compilation, when requested. Process
   deadlines and monotonic clocks keep advancing.
 - NIL-0297 draws a tuple once, compares completed routes and records
   a replay token. Failed assertions keep their location and operator.
-  A changing output difference stops reduction.
+  A changing output difference stops reduction. Suppress repeated VM
+  crash files unless the caller requests them explicitly. Suppress repeated VM
+  crash files unless the caller requests them explicitly.
 - NIL-0299 passes controls through the project driver. The runner owns
   the token format and chooses the routes on replay.
 

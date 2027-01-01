@@ -150,6 +150,12 @@ a global minimum. It has up to 64 extra attempts within five seconds or
 the case deadline, whichever is shorter, and 10,000 retries across the run.
 Use `--no-shrink` to keep the first failure without retries.
 
+The VM normally writes a `.nycrash` file on a panic. Generated cases
+suppress those files by default because one failed assertion may be
+repeated many times. Set `NIL_CRASH_DIR` to an existing directory or
+`NIL_CRASH_REPORT=1` to request them. Ordinary cases keep their usual
+diagnostics. The runner always captures the failure text.
+
 Discovery entries have `kind` set to `property` and an ordered `bounds`
 array. JSON and NILData keep one result per test and route. The `property`
 record includes the runner version, seed, zero-based trial, `trialsRun`,
