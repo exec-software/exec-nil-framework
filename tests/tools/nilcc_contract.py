@@ -30,6 +30,7 @@ def main() -> None:
         usage = invoke("--help").stdout
         assert usage.startswith("Usage: nilcc ") and "--static-lifetimes" in usage
         assert "--x87-sse2" in usage and "-include FILE" in usage and "--rtti" in usage
+        assert "--exceptions" in usage and "--unwind-tables" in usage
         assert invoke("--version").stdout.startswith("nilcc ")
         assert invoke("rust", success=False).returncode == 2
         c = "checked; echo unexpected.c"
@@ -253,6 +254,93 @@ const std::type_info &number() { return typeid(int); }
         target("c++", rtti, "-c", "-", "-o", "bad.o", stdin=lifetimes, success=False)
         target("c++", rtti, option, "-c", "-", "-o", "combined.o", stdin=lifetimes + types)
         assert b".init_array" in (root / "combined.o").read_bytes()
+        # Plain C and nonthrowing C++ frames need unwind records to let
+        # an exception cross them. The metadata switch does not enable throw.
+        unwind, eh = "--unwind-tables", "--exceptions"
+        bridge = "extern void before(void), after(void); void bridge(void) { before(); after(); }"
+        for lang in ("cc", "c++"):
+            target(lang, "-c", "-", "-o", "plain.o", stdin=bridge)
+            assert b".eh_frame\0" not in (root / "plain.o").read_bytes()
+            target(lang, unwind, "-c", "-", "-o", "unwind.o", stdin=bridge)
+            data = (root / "unwind.o").read_bytes()
+            assert b".eh_frame\0" in data and b".gcc_except_table" not in data
+            ir = target(lang, unwind, "-S", "-emit-llvm", "-", "-o", "-", stdin=bridge).stdout
+            assert "uwtable(sync)" in ir and "personality" not in ir
+            assert target(lang, unwind, unwind, "-fsyntax-only", "-", success=False).returncode == 2
+        defines = target("c++", unwind, "-E", "-dM", "-").stdout
+        assert "__cpp_rtti" not in defines and "__cpp_exceptions" not in defines
+        target("c++", unwind, "-fsyntax-only", "-", stdin="void f() { throw 1; }", success=False)
+        for lang, switches in (("cc", [eh]), ("c++", [eh, eh]), ("c++", ["-fexceptions"]),
+                               ("c++", ["-fcxx-exceptions"]), ("c++", ["-fdwarf-exceptions"]),
+                               ("cc", ["-funwind-tables"]), ("c++", [eh, "-fno-exceptions"]),
+                               ("c++", [eh, "-fno-unwind-tables"])):
+            failed = target(lang, *switches, "-fsyntax-only", "-", stdin="int a;", success=False)
+            assert failed.returncode == 2 and switches[-1] in failed.stderr
+        throwing = """
+struct cleanup { ~cleanup(); };
+extern void cross();
+void raise(int value) { throw value; }
+int recover() {
+    try { cleanup active; cross(); }
+    catch (int error) { return error; }
+    return 0;
+}
+"""
+        for opts in ([eh], [unwind, eh, rtti, fp, option], [rtti, eh, unwind]):
+            defines = target("c++", *opts, "-E", "-dM", "-").stdout
+            for macro in ("__cpp_rtti", "__GXX_RTTI", "__cpp_exceptions", "__EXCEPTIONS"):
+                assert f"#define {macro} " in defines, macro
+            assert ("#define __SSE2__ 1" in defines) == (fp in opts)
+            ir = target("c++", *opts, "-S", "-emit-llvm", "-", "-o", "-", stdin=throwing).stdout
+            assert "noredzone" in ir and "uwtable(sync)" in ir and "landingpad" in ir
+            target("c++", *opts, "-c", "-", "-o", "throw.o", stdin=throwing)
+            data = (root / "throw.o").read_bytes()
+            assert b".eh_frame\0" in data and b".gcc_except_table\0" in data
+            for name in ("__gxx_personality_v0", "__cxa_allocate_exception", "__cxa_throw",
+                         "__cxa_begin_catch", "__cxa_end_catch", "_ZTIi"):
+                assert "@" + name in ir and name.encode() + b"\0" in data, name
+        target("c++", eh, "-c", "-", "-o", "bad.o", stdin=lifetimes, success=False)
+        target("c++", eh, option, "-c", "-", "-o", "combined.o", stdin=lifetimes + throwing)
+        assert b".init_array" in (root / "combined.o").read_bytes()
+        ir = target("c++", eh, option, "-S", "-emit-llvm", "-", "-o", "-", stdin=lifetimes).stdout
+        assert "@__cxa_guard_abort" in ir and "@__cxa_guard_release" in ir
+        # On an ABI-compatible host, run the freestanding objects against
+        # the host unwinder. A call after helper prevents a tail call.
+        if platform.system() == "Linux" and platform.machine() == "x86_64":
+            target("cc", unwind, "-c", "-", "-o", "bridge.o", stdin="""
+extern void helper(int), after(void);
+void bridge(int value) { helper(value); after(); }
+""")
+            target("c++", eh, "-c", "-", "-o", "exceptions.o", stdin="""
+extern "C" void bridge(int);
+extern "C" void after() {}
+struct failure { int status; };
+struct child : failure {};
+static int cleanups;
+struct cleanup { ~cleanup() { ++cleanups; } };
+extern "C" void helper(int value) {
+    cleanup inner;
+    if (value) throw child{value};
+}
+bool check(int value) {
+    cleanups = 0;
+    try {
+        try {
+            cleanup outer;
+            bridge(value);
+        } catch (child &issue) {
+            ++issue.status;
+            throw;
+        }
+    } catch (const failure &issue) {
+        return issue.status == value + 1 && cleanups == 2;
+    }
+    return !value && cleanups == 2;
+}
+extern "C" int main() { return !(check(42) && check(0) && check(7)); }
+""")
+            invoke("c++", "-no-pie", "bridge.o", "exceptions.o", "-o", "unwind")
+            subprocess.run([root / "unwind"], cwd=root, check=True, timeout=10)
         (root / "override").write_text("-mred-zone\n", encoding="ascii")
         for args in (("-c", "@override"), ("-c", "-I", "@override"), ("-c", "-Xclang"),
                      ("-c", "-fPIC"), ("-c", "--target=x86_64-linux-gnu"), ("-c", "-mred-zone"),
