@@ -19,6 +19,9 @@ fn usage()
     writeln("  -D name[=value]  -U name  -Wall  -Wextra  -Werror  -pedantic-errors")
     writeln("  --x87-sse2   use the x86-64 floating-point ABI when the target saves CPU state")
     writeln("  -include FILE   include a target header before the source")
+    writeln("  --exceptions   C++ only, enable DWARF exceptions, unwind tables and RTTI")
+    writeln("  --unwind-tables   keep synchronous unwind metadata for C or C++")
+    writeln("  --rtti   C++ only, target supplies type information and dynamic casts")
     writeln("  --static-lifetimes   C++ only, target supplies constructors, destructors and guards")
     writeln("  -ffunction-sections -fdata-sections   give functions or data separate sections")
     writeln("  -g -g0..3 -gline-tables-only -gdwarf-4 -gdwarf-5 -ffile-prefix-map=OLD=NEW")
@@ -76,10 +79,10 @@ fn freestanding(cxx: bool) -> i32
     let mut flags: array<text> = ["--driver-mode=gcc", "--no-default-config",
         "--target=x86_64-unknown-none-elf", "-ffreestanding", "-nostdlibinc",
         "-mno-red-zone", "-mcmodel=large", "-fno-pic", "-fno-pie",
-        "-fno-stack-protector", "-fno-unwind-tables", "-fno-asynchronous-unwind-tables",
+        "-fno-stack-protector", "-fno-asynchronous-unwind-tables",
         "-fno-ident", "-fno-addrsig", "-Os", "-x"]
     if cxx then
-        for flag in ["c++", "-std=c++23", "-nostdinc++", "-fno-exceptions", "-fno-rtti", "-fno-autolink"]
+        for flag in ["c++", "-std=c++23", "-nostdinc++", "-fno-autolink"]
             flags.push(flag)
         end for
     else
@@ -88,6 +91,9 @@ fn freestanding(cxx: bool) -> i32
     end if
 
     let mut x87_sse2 = false
+    let mut exceptions = false
+    let mut unwind_tables = false
+    let mut rtti = false
     let mut static_lifetimes = false
     let mut phase = ""
     let mut source = ""
@@ -107,6 +113,17 @@ fn freestanding(cxx: bool) -> i32
         else if value == "--x87-sse2" then
             if x87_sse2 then return fail("duplicate --x87-sse2") end if
             x87_sse2 = true
+        else if value == "--exceptions" then
+            if not cxx then return fail("--exceptions requires freestanding C++") end if
+            if exceptions then return fail("duplicate --exceptions") end if
+            exceptions = true
+        else if value == "--unwind-tables" then
+            if unwind_tables then return fail("duplicate --unwind-tables") end if
+            unwind_tables = true
+        else if value == "--rtti" then
+            if not cxx then return fail("--rtti requires freestanding C++") end if
+            if rtti then return fail("duplicate --rtti") end if
+            rtti = true
         else if value == "--static-lifetimes" then
             if not cxx then return fail("--static-lifetimes requires freestanding C++") end if
             if static_lifetimes then return fail("duplicate --static-lifetimes") end if
@@ -166,6 +183,25 @@ fn freestanding(cxx: bool) -> i32
         end for
     else
         flags.push("-mgeneral-regs-only")
+    end if
+    if exceptions or unwind_tables then
+        flags.push("-funwind-tables")
+    else
+        flags.push("-fno-unwind-tables")
+    end if
+    if cxx then
+        if exceptions then
+            for flag in ["-fexceptions", "-fcxx-exceptions", "-fdwarf-exceptions"]
+                flags.push(flag)
+            end for
+        else
+            flags.push("-fno-exceptions")
+        end if
+        if rtti or exceptions then
+            flags.push("-frtti")
+        else
+            flags.push("-fno-rtti")
+        end if
     end if
     if cxx and not static_lifetimes then
         flags.push("-fno-threadsafe-statics")

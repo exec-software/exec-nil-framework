@@ -16,8 +16,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from hive import Binary, Source, choose, fn, show, unit
-from hive.graph import Graph, Value
+from hive import Binary, Source, choose, fn, link, show, unit
+from hive.graph import ADD, EQ, NE, SUB, Graph, Value
 from hive.hvb import binary as tree_binary, field, fn as tree_fn, module, node
 from hive.hvb import ret as tree_ret
 
@@ -70,7 +70,42 @@ def binary(operator):
     return wire(OPERANDS + bytes.fromhex("47 03") + bytes([operator]) + b"\x01\x02" + RETURN)
 
 
+def check_authoring():
+    assert link("a.b") == b"\x15\x01\x04a::b\x00"
+    assert (ADD, SUB, EQ, NE) == (13, 14, 19, 20)
+    g = Graph()
+    result = g.binary(EQ, 1, 1)
+    before = bytes(g)
+    for error, message, action in (
+        (TypeError, "directly", lambda: g(result)),
+        (TypeError, "booleans", lambda: link("a.b", public=1)),
+        (TypeError, "booleans", lambda: link("a.b", glob="false")),
+        (TypeError, "element 1", lambda: g.array(1, True, kind="u8")),
+        (ValueError, "0..255", lambda: g.array(1, -1, kind="u8")),
+        (ValueError, "0..255", lambda: g.array(1, 256, kind="u8")),
+        (ValueError, "outside", lambda: g.array(1, Graph()(2), kind="u8")),
+    ):
+        try:
+            action()
+        except error as exc:
+            assert message in str(exc), exc
+        else:
+            raise AssertionError(f"missing authoring refusal: {message}")
+        assert bytes(g) == before
+
+    def build(explicit):
+        graph = Graph()
+        byte = graph(255).cast("u8")
+        payload = [graph(n).cast("u8") for n in b"hi"] if explicit else b"hi"
+        graph.array(*payload, byte, kind="u8")
+        graph.ret(0)
+        return bytes(graph)
+
+    assert build(False) == build(True)
+
+
 def main():
+    check_authoring()
     parser = argparse.ArgumentParser()
     for tool in ("compiler", "assembler", "interpreter"):
         parser.add_argument("--" + tool, required=True, type=Path)
@@ -114,6 +149,28 @@ def main():
             if actual != EXPECTED:
                 raise AssertionError(f"native returned {actual!r}")
 
+        # Public precedes the module path. Glob follows it. Only glob is
+        # required to spell the imported function without a module prefix.
+        (root / "support.ny").write_text(
+            "module support\npub fn octet(items: array<u8>, n: i32) -> i32\n"
+            "    return items[n] as i32\nend fn\n", encoding="utf-8")
+        artifact = root / "import.nil"
+        for public in (False, True):
+            for glob in (False, True):
+                g = Graph()
+                raw = g.array(*b"\x00\xff", g(105).cast("u8"), kind="u8")
+                name = "octet" if glob else "support::octet"
+                for index in range(3):
+                    g.print(g.call(name, raw, index))
+                g.ret(0)
+                declaration = link("support", public=public, glob=glob)
+                assert declaration == node(0x15, b"\xf4" if public else b"", field("support"),
+                                           b"\xf3" if glob else b"")
+                source.write_bytes(declaration + bytes(g))
+                run(assembler, "--hvb-check", source)
+                run(compiler, "--no-stdlib", "-I", root, "--no-bundle", source, "-o", artifact)
+                assert run(interpreter, "--strict-bounds", artifact) == "0\n255\n105\n"
+
         # The decoder names the operator it refused and the node to use instead.
         for operator, spelling in ((28, "&&"), (30, "||")):
             source.write_bytes(binary(operator))
@@ -140,6 +197,9 @@ def main():
         edited = root / "edited.hvb"
         edited.write_bytes(program())
         snapshot = Source(edited, compiler=compiler, assembler=assembler)
+        assert snapshot.node("reflected", 3)["operator"] == "/"
+        replaced = snapshot.edit("reflected", {3: Binary("-", 2, 1)})
+        assert replaced.node("reflected", 3)["operator"] == "-"
         for spelling in ("&&", "||"):
             try:
                 snapshot.edit("reflected", {3: Binary(spelling, 1, 2)})
