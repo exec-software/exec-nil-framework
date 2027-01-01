@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Compare every visit across real live edits and relocated, packaged SDK runs."""
 from copy import deepcopy
+from itertools import repeat
+from unittest.mock import patch
 import json
 import os
 import subprocess
 
 from probe_regression import ROOT, TIMEOUT, raises, with_sdk
-from hive import LiveBuffer, capture_visits, compare_visits, visit_matches
+from hive import LiveBuffer, VisitIndex, capture_visits, compare_visits, visit_matches
 from hive.visits import _append, _Differences, validate_visits
 
 
@@ -35,6 +37,27 @@ def visibility():
             visit_matches(ref, frame, hit, values)
     with raises(ValueError):
         visit_matches(dict(ref, frames=[dict(row, columns={"x": "invalid"})]), 1, 1, {"x": 0})
+    index = VisitIndex(ref)
+    ref["target"]["line"] = 200
+    row["columns"].clear()
+    with patch("hive.visits._decode", side_effect=AssertionError("repeated column decode")):
+        assert index.resolve(1, "x", (0, 1, -2)) == [None, None, 1, None, None, None]
+        assert index.resolve(1, "missing", [1]) == [None] * 6
+        assert index.matches(1, 2, {"x": None})
+        assert not index.matches(1, 1, {"x": None})
+        site = index.site(1, 3)
+        assert site == dict(target=dict(file="example.ny", line=1), generation=1, graph=None,
+                            frame=1, hit=3, callers=[])
+        site["target"]["line"] = 7
+        assert index.site(1, 3)["target"]["line"] == 1
+    for bad in ([True], [1.0], repeat(1)):
+        with raises(ValueError):
+            index.resolve(1, "x", bad)
+    for frame, hit in ((0, 1), (1, 7), (1, True)):
+        with raises(ValueError):
+            index.site(frame, hit)
+    with raises(ValueError):
+        VisitIndex(dict(ref, frames=[dict(row, columns={"x": "invalid"})]))
     assert [d["hit"] for d in diff.rows] == [1, 2, 3, 4, 5]
     assert diff.rows[0]["actual"] == {"x": None} and diff.rows[1]["actual"] == {}
     with raises(ValueError):
@@ -59,9 +82,16 @@ def late(sdk, files):
                 compare_visits(vm, ref, mark, max_differences=bad)
         with raises(ValueError):
             compare_visits(vm, ref)
+        with raises(ValueError):
+            compare_visits(vm, ref, mark, retain=1)
         assert vm.run == 4
         live.push("loop.ny", source.replace(b"then 7", b"then 9"), timeout=TIMEOUT)
-        result = compare_visits(vm, ref, mark, details=True)
+        result = compare_visits(vm, ref, mark, details=True, retain=True)
+        assert vm.run == 4
+        current = result.pop("reference")
+        assert current["generation"] == vm.generation == 2
+        assert VisitIndex(current).matches(2, 199, {"1": 1205, "5": 1207})
+        assert not VisitIndex(ref).matches(2, 199, {"1": 1205, "5": 1207})
         assert result["visits"] == 600 and not result["matched"]
         assert result["difference_count"] == 1 and result["omitted_differences"] == 0
         assert result["differences"] == [dict(frame=2, hit=199, field="values",
@@ -70,6 +100,7 @@ def late(sdk, files):
         live.restore(first["generation"], timeout=TIMEOUT)
         ref["frames"][0]["instructions"] += 1
         restored = compare_visits(vm, json.loads(json.dumps(ref)), mark)
+        assert "reference" not in restored
         assert restored["generation"] == 3 and vm.pid == first["pid"]
         assert restored["matched"] and restored["differences"] == []
         assert restored["difference_count"] == restored["omitted_differences"] == 0
@@ -109,10 +140,16 @@ end fn
         assert compare_visits(vm, ref, mark)["matched"]
         for limit, field, count, first in ((6, "added", 2, 5), (1, "removed", 3, 2), (0, "removed", 4, 1)):
             live.push("pulse.ny", source.replace("i < 4", f"i < {limit}"), timeout=TIMEOUT)
-            diff = compare_visits(vm, ref, mark, max_differences=1)
+            diff = compare_visits(vm, ref, mark, max_differences=1, retain=bool(limit))
+            if limit:
+                index = VisitIndex(diff["reference"])
+                assert index.resolve(1, "i", range(limit)) == []
+                assert index.resolve(2, "i", range(limit)) == list(range(limit))
             assert diff["difference_count"] == count and diff["omitted_differences"] == count - 1
             row, = diff["differences"]
             assert (row["frame"], row["field"], row["hit"]) == (2, field, first)
+        with raises(RuntimeError):
+            compare_visits(vm, ref, mark, retain=True)
         with raises(RuntimeError):
             capture_visits(vm, mark, source="pulse.ny", line=7, frames=3)
 
@@ -126,7 +163,8 @@ def matrix(sdk):
         mark = vm.checkpoint("main::total")
         ref = capture_visits(vm, mark, source="main.matrix", line=6, frames=2)
         live.push("main.matrix", source.replace(b" 3", b" 4"), timeout=TIMEOUT)
-        diff = compare_visits(vm, ref, mark, details=True)
+        diff = compare_visits(vm, ref, mark, details=True, retain=True)
+        assert VisitIndex(diff["reference"]).matches(2, 1, {"bias": 7})
         assert diff["counts"] == [1, 1]
         assert diff["differences"] == [
             dict(frame=n, field="locals", hit=1, locals=["bias"], actual={"bias": n + 5})
