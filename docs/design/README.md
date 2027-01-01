@@ -181,6 +181,7 @@ not assigned architecture identifiers.
 | NIL-0284 | [Ship checked row fills for Ny, Matrix and Hivemind](NIL-0284-checked-rows-sdk.md) | Djinn SDK and array tests |
 | NIL-0285 | [Opt into freestanding C++ static lifetimes](NIL-0285-static-lifetimes.md) | Explicit target support for initialization, guards and teardown |
 | NIL-0286 | [Select freestanding x87 and SSE2](NIL-0286-x87-sse2.md) | Floating-point ABI and explicit target headers |
+| NIL-0287 | [Select freestanding C++ RTTI](NIL-0287-freestanding-rtti.md) | Opt in to type descriptors and runtime casts |
 
 ## Retained Ny feature references
 

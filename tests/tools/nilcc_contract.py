@@ -29,7 +29,7 @@ def main() -> None:
 
         usage = invoke("--help").stdout
         assert usage.startswith("Usage: nilcc ") and "--static-lifetimes" in usage
-        assert "--x87-sse2" in usage and "-include FILE" in usage
+        assert "--x87-sse2" in usage and "-include FILE" in usage and "--rtti" in usage
         assert invoke("--version").stdout.startswith("nilcc ")
         assert invoke("rust", success=False).returncode == 2
         c = "checked; echo unexpected.c"
@@ -220,6 +220,39 @@ object &get() { static object local; return local; }
         assert b".init_array" in (root / "static.o").read_bytes()
         target("c++", option, "-fsyntax-only", "-", stdin="void f() { throw 42; }", success=False)
         target("c++", option, "-fsyntax-only", "-", stdin="#ifdef __cpp_rtti\n#error RTTI\n#endif")
+        # A freestanding target supplies its own type_info header and ABI.
+        # A forward declaration suffices to check the compiler's references.
+        types = """
+namespace std { class type_info; }
+struct base { virtual int value() const = 0; };
+struct item : base { int value() const override { return 42; } };
+item *down(base *p) { return dynamic_cast<item *>(p); }
+item &as_item(base &b) { return dynamic_cast<item &>(b); }
+const std::type_info &describe(base *p) { return typeid(*p); }
+const std::type_info &number() { return typeid(int); }
+"""
+        rtti = "--rtti"
+        target("c++", "-fsyntax-only", "-", stdin=types, success=False)
+        for lang, switches in (("cc", [rtti]), ("c++", [rtti, rtti]),
+                               ("c++", ["-frtti"]), ("c++", [rtti, "-fno-rtti"])):
+            failed = target(lang, *switches, "-fsyntax-only", "-", stdin="int a;", success=False)
+            assert failed.returncode == 2 and switches[-1] in failed.stderr
+        for opts in ([rtti], [fp, rtti, option]):
+            defines = target("c++", *opts, "-E", "-dM", "-").stdout
+            assert "#define __cpp_rtti 199711L" in defines and "#define __GXX_RTTI 1" in defines
+            assert ("#define __SSE2__ 1" in defines) == (fp in opts)
+            assert "#define __cpp_exceptions " not in defines
+            ir = target("c++", *opts, "-S", "-emit-llvm", "-", "-o", "-", stdin=types).stdout
+            assert "noredzone" in ir and "personality" not in ir
+            target("c++", *opts, "-c", "-", "-o", "types.o", stdin=types)
+            obj = (root / "types.o").read_bytes()
+            for name in ("_ZTI4base", "_ZTI4item", "_ZTIi", "__dynamic_cast",
+                         "__cxa_bad_cast", "__cxa_bad_typeid"):
+                assert "@" + name in ir and name.encode() + b"\0" in obj, name
+        target("c++", rtti, "-fsyntax-only", "-", stdin="void f() { throw 42; }", success=False)
+        target("c++", rtti, "-c", "-", "-o", "bad.o", stdin=lifetimes, success=False)
+        target("c++", rtti, option, "-c", "-", "-o", "combined.o", stdin=lifetimes + types)
+        assert b".init_array" in (root / "combined.o").read_bytes()
         (root / "override").write_text("-mred-zone\n", encoding="ascii")
         for args in (("-c", "@override"), ("-c", "-I", "@override"), ("-c", "-Xclang"),
                      ("-c", "-fPIC"), ("-c", "--target=x86_64-linux-gnu"), ("-c", "-mred-zone"),
