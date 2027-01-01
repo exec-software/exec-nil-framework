@@ -183,6 +183,8 @@ not assigned architecture identifiers.
 | NIL-0286 | [Pack scaled BGR24 pixels into a checked byte window](https://github.com/exec-software/exec-nilf-compiler/blob/9f2fba732e5bf364f7e0d55122b07fcc47b58174/docs/design/NIL-0286-checked-bgr24-packing.md) | Compiler and runtime |
 | NIL-0287 | [Pack scaled BGR24 rasters into caller-owned storage](https://github.com/exec-software/exec-nilf-std/blob/fc1c1387d3ab09bd61237868b65d3f913b7d32bf/docs/design/NIL-0287-bgr24-raster-packing.md) | Standard library image module |
 | NIL-0288 | [Ship a shared BGR24 packer for Ny, Matrix and Hivemind](NIL-0288-raster-packing-sdk.md) | Djinn SDK and raster tests |
+| NIL-0289 | [Read a pinned pixel from a Hivemind data graph](https://github.com/exec-software/exec-nilf-std/blob/7086e9b20f3cf6963829a70ab47bcd3560f56f31/docs/design/NIL-0289-pinned-data-graphs.md) | Shared standard library |
+| NIL-0290 | [Ship data graphs and constrained live edits](NIL-0290-data-graphs.md) | Hivemind SDK and cross-language tests |
 | NIL-0291 | [Select freestanding x87 and SSE2](NIL-0291-x87-sse2.md) | Floating-point ABI and explicit target headers |
 | NIL-0292 | [Which language, and why](NIL-0292-which-language-and-why.md) | Ny, Matrix, Hivemind and the compiler |
 | NIL-0293 | [Let a tool ask the framework to decode source](NIL-0293-decode-source-for-tools.md) | nilassembler, nillsp and Djinn's code graph |
