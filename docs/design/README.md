@@ -185,6 +185,7 @@ not assigned architecture identifiers.
 | NIL-0288 | [Ship a shared BGR24 packer for Ny, Matrix and Hivemind](NIL-0288-raster-packing-sdk.md) | Djinn SDK and raster tests |
 | NIL-0291 | [Select freestanding x87 and SSE2](NIL-0291-x87-sse2.md) | Floating-point ABI and explicit target headers |
 | NIL-0292 | [Which language, and why](NIL-0292-which-language-and-why.md) | Ny, Matrix, Hivemind and the compiler |
+| NIL-0293 | [Let a tool ask the framework to decode source](NIL-0293-decode-source-for-tools.md) | nilassembler, nillsp and Djinn's code graph |
 
 ## Retained Ny feature references
 
