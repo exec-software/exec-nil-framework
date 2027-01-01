@@ -2,6 +2,7 @@
 """The live buffer publishes only verified, complete source snapshots."""
 
 import argparse
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -95,6 +96,77 @@ def host(root, sdk, llvm):
         assert subprocess.check_output(cmd, timeout=10) == b"400\n"
 
 
+def graph_batches(root, sdk):
+    # Both modules have the same exports. Entries in the history are
+    # whole projects, but a restore should only pick the requested bodies.
+    from hive import fn, module, unit
+
+    def graphs(factor, offset):
+        @fn(public=True)
+        def scale(x):
+            return x * factor
+
+        @fn(public=True)
+        def shift(x):
+            return x + offset
+
+        return {"shift": shift, "scale": scale}
+
+    def library(name, pair):
+        return unit(module(name), pair["scale"], pair["shift"])
+
+    left, right = "left.hvb", "right.hvb"
+    original, revised = graphs(2, 3), graphs(11, 7)
+    files = {left: library("left", original), right: library("right", original),
+             "main.ny": """import left
+import right
+let mut runs: i32 = 0
+fn main() -> i32
+    runs = runs + 1
+    println(runs)
+    println(left::shift(left::scale(4)))
+    println(right::shift(right::scale(4)))
+    return 0
+end fn
+"""}
+    with LiveBuffer("main.ny", files, sdk=sdk, stdout_limit=64, history_limit=3) as live:
+        def check(event, generation, a, b):
+            assert event["generation"] == generation and event["pid"] == live.vm.pid
+            assert event["stdout"] == f"{generation}\n{a}\n{b}\n".encode(), event
+
+        batch = {left: revised, right: revised}
+        with raises(RuntimeError):
+            live.replace_graphs(batch)
+        check(live.wait(timeout=TIMEOUT), 1, 11, 11)
+        with raises(ValueError):
+            live.replace_graphs({left: revised, right: {"scale": revised["shift"]}})
+        assert bytes(live.source(left)) == files[left] and live.history == (1,)
+        check(live.replace_graphs(batch, timeout=TIMEOUT), 2, 51, 51)
+        check(live.replace_graphs(batch, timeout=TIMEOUT), 2, 51, 51)
+        for error, targets in ((ValueError, {}), (ValueError, {left: []}),
+                               (ValueError, {left: ["scale", "scale"]}),
+                               (TypeError, {left: "scale"}), (KeyError, {right: ["unknown"]}),
+                               (ValueError, {left: ["scale"], Path(left): ["shift"]})):
+            with raises(error):
+                live.restore_graphs(1, targets)
+        assert live.history == (1, 2)
+        check(live.restore_graphs(1, {left: ["scale"], right: ("shift",)}, timeout=TIMEOUT),
+              3, 15, 47)
+        frozen = live.freeze(root / "selected")
+        assert (frozen / left).read_bytes() == library("left", graphs(2, 7))
+        assert (frozen / right).read_bytes() == library("right", graphs(11, 3))
+        assert (frozen / "main.ny").read_text() == files["main.ny"]
+        check(live.restore_graphs(1, {left: ["shift"], right: ["scale"]}, timeout=TIMEOUT),
+              4, 11, 11)
+        with raises(KeyError):
+            live.restore_graphs(1, {left: ["scale"]})
+        with raises(LiveError):
+            live.push(right, b"\xff", timeout=TIMEOUT)
+        with raises(RuntimeError):
+            live.restore_graphs(2, {left: ["shift"]})
+        check(live.restore(4, timeout=TIMEOUT), 5, 11, 11)
+
+
 def bounds(sdk):
     name = "main.ny"
     program = "fn main() -> i32\n    return 0\nend fn\n"
@@ -130,6 +202,13 @@ def main():
         write_hive_zip(ROOT, sdk / "hive.zip")
         host(root, sdk, args.llvm == "ON")
         bounds(sdk)
+        graph_batches(root, sdk)
+        # Run from the isolated archive. The host, loop and helper use
+        # three frontends and the bound changes without replacing the VM.
+        demo = ROOT / "hive/samples/host/counted.py"
+        output = subprocess.check_output([sys.executable, "-B", demo], cwd=root, timeout=60,
+                                         env=dict(os.environ, NIL_SDK=str(sdk), PYTHONPATH=str(sdk / "hive.zip")))
+        assert json.loads(output) == dict(bound=3, totals=[14, 30, 14], restored=True)
 
 
 if __name__ == "__main__":

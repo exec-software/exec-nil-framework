@@ -1,4 +1,4 @@
-# NIL-0252: Which language, and why
+# NIL-0292: Which language, and why
 
 **Status** Decided December 30, 2026. The export described in *Reading it back*
 is **not built**.
@@ -75,7 +75,7 @@ a compromise: **export a `.hvb` to Matrix or Ny**.
 
 The shared pipeline is what permits it — the graph is checked by the same
 checker that checks text, so emitting text from it is a rendering problem, not
-a reconstruction. When a person wants to read something, it is transpiled on
+a reconstruction. When a person wants to read something, it can be exported on
 demand; being unable to read the stored form is therefore not a reason to avoid
 storing it.
 
@@ -102,3 +102,11 @@ Ny is not deprecated and neither is Matrix. A language chosen less often is not
 a language that failed; this records what to reach for first, at this point, for
 this mix of authors. The one thing that has changed is who writes most of the
 code.
+
+## Verification
+
+In Stillwater, set `NIL_SDK` to the matching SDK and run
+`python3 -IB tools/verify_live.py --writer --djinn --production --native`.
+Confirm all six cross-language call directions, then compare the original,
+per-pixel and restored frames with the corresponding native renders.
+The VM process should stay the same through both edits.

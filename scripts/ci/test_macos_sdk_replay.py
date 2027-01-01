@@ -164,6 +164,15 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(inventory['counts'], {'passed': 1, 'failed': 1, 'skipped': 1})
         self.assertEqual(origin['source_revision'], REVISION)
 
+    def test_pre_nilcc_sdk_replays_with_the_profiler(self):
+        with mock.patch.object(gate, 'TOOLS', gate.NILPROFILE_TOOLS):
+            payload = self.candidate()
+        self.seal()
+        actual, _, _ = gate.verify_candidate(self.artifact, self.sdk, self.binding, self.deadline)
+        self.assertIn('nilprofile', actual)
+        self.assertNotIn('nilcc', actual)
+        self.assertEqual(actual, payload)
+
     def test_pre_profiler_sdk_replays_with_its_original_executable_inventory(self):
         with mock.patch.object(gate, 'TOOLS', gate.NILTEST_TOOLS):
             payload = self.candidate()
