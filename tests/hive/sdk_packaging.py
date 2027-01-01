@@ -48,6 +48,8 @@ class HivePackagingTests(unittest.TestCase):
                         "arithmetic.py",
                         "returns.py",
                         "causes.py",
+                        "_raster.py",
+                        "archive.py",
                         "data.py",
                         "debug.py",
                         "editor.py",
@@ -73,6 +75,14 @@ class HivePackagingTests(unittest.TestCase):
             )
             for name, path in HIVE_SOURCES.items():
                 self.assertEqual(package.read(name), (ROOT / path).read_bytes())
+
+    def test_sdk_sources_are_in_the_djinn_unit(self):
+        manifest = (ROOT / "hive/djinn.nilf-hive.nildata").read_text(encoding="utf-8")
+        items = {line.strip() for line in manifest.splitlines()}
+        for source in HIVE_SOURCES.values():
+            path = Path(source)
+            if path.parent == Path("hive"):
+                self.assertIn(f'item is "{path.name}"', items, source)
 
     def test_language_revision_outside_checkout(self):
         write_hive_zip(ROOT, self.archive)
@@ -162,7 +172,8 @@ assert _sdk_root() == Path.cwd()
         profiler = self.sdk / validator.executable_name("nilprofile")
         self.assertTrue(any("hive.zip" in error for error in check()))
         previous = _archive({name: (ROOT / path).read_bytes() for name, path in HIVE_SOURCES.items()
-                             if name not in ("hive/data.py", "hive/profile.py", "hive/frames.py", "hive/writer.py",
+                             if name not in ("hive/_raster.py", "hive/archive.py",
+                                             "hive/data.py", "hive/profile.py", "hive/frames.py", "hive/writer.py",
                                              "hive/origins.py", "hive/regress.py", "hive/regression.py",
                                              "hive/visits.py", "hive/causes.py", "hive/arithmetic.py", "hive/returns.py")})
         self.archive.write_bytes(previous)

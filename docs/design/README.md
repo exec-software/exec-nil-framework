@@ -192,6 +192,8 @@ not assigned architecture identifiers.
 | NIL-0295 | [Select freestanding exceptions and unwind tables](NIL-0295-freestanding-exceptions.md) | Compile C++ exception handlers and unwind through C frames |
 | NIL-0296 | [Find graph calls and compare renamed files](NIL-0296-graph-call-queries.md) | Hivemind SDK and nilprofile |
 | NIL-0297 | [Compose strict conditions and call graph declarations](NIL-0297-graph-authoring.md) | Hivemind SDK and compiler execution tests |
+| NIL-0298 | [Probe a pinned byte across all three languages](https://github.com/exec-software/exec-nilf-std/blob/75a3a4aafed5b2135a623f1532084e96a69cbd07/docs/design/NIL-0298-pinned-bytes.md) | Shared standard library |
+| NIL-0299 | [Inspect and replay binary assets through the SDK](NIL-0299-asset-archives.md) | Hivemind SDK and compiler execution tests |
 
 ## Retained Ny feature references
 

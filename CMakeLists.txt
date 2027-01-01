@@ -111,7 +111,7 @@ nil_install_sdk_license()
 find_package(Python3 3.8 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
     set(HIVE_SDK_SOURCES hive/__init__.py hive/__main__.py hive/author.py
-        hive/data.py hive/debug.py hive/profile.py hive/editor.py hive/graph.py hive/hvb.py hive/live.py hive/session.py
+        hive/archive.py hive/_raster.py hive/data.py hive/debug.py hive/profile.py hive/editor.py hive/graph.py hive/hvb.py hive/live.py hive/session.py
         hive/writer.py hive/frames.py hive/origins.py hive/regression.py hive/regress.py hive/visits.py hive/causes.py hive/arithmetic.py hive/returns.py
         hive/_rerun.py hive/ui.py hive/stream.py hive/journal.py hive/recover.py hive/README.md
         nilcompiler/src/hive_opcodes.def scripts/hive_sdk.py)
@@ -1695,6 +1695,7 @@ if(BUILD_TESTING)
         add_hive_test(graph-values graph_values ${HIVE_TOOLS})
         add_hive_test(pack-bgr24 pack_bgr24 ${HIVE_TOOLS})
         add_hive_test(data-graph data_graph ${HIVE_TOOLS})
+        add_hive_test(data-archive data_archive)
         add_hive_test(graph-operators graph_operators ${HIVE_TOOLS})
         add_hive_test(short-circuit short_circuit ${HIVE_TOOLS})
         add_hive_test(graph-faults graph_faults ${HIVE_TOOLS})
