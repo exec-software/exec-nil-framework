@@ -188,6 +188,8 @@ not assigned architecture identifiers.
 | NIL-0291 | [Select freestanding x87 and SSE2](NIL-0291-x87-sse2.md) | Floating-point ABI and explicit target headers |
 | NIL-0292 | [Which language, and why](NIL-0292-which-language-and-why.md) | Ny, Matrix, Hivemind and the compiler |
 | NIL-0293 | [Let a tool ask the framework to decode source](NIL-0293-decode-source-for-tools.md) | nilassembler, nillsp and Djinn's code graph |
+| NIL-0294 | [Select freestanding C++ RTTI](NIL-0294-freestanding-rtti.md) | Opt in to type descriptors and runtime casts |
+| NIL-0295 | [Select freestanding exceptions and unwind tables](NIL-0295-freestanding-exceptions.md) | Compile C++ exception handlers and unwind through C frames |
 | NIL-0296 | [Find graph calls and compare renamed files](NIL-0296-graph-call-queries.md) | Hivemind SDK and nilprofile |
 
 ## Retained Ny feature references
