@@ -59,6 +59,18 @@ jobs:
                           attempt=os.environ['GITHUB_RUN_ATTEMPT'], scope='host diagnosis only')
           (root / 'identity.json').write_text(json.dumps(identity, indent=2) + '\n')
           PY
+      - name: Record system SQLite read-only controls
+        if: ${{ !cancelled() && steps.identity.outcome == 'success' }}
+        timeout-minutes: 1
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          db="$(cd "$work" && pwd -P)/fixture.sqlite"
+          /usr/bin/sqlite3 "$db" 'CREATE TABLE sample(value TEXT)'
+          xcrun clang -std=c11 -Wall -Wextra scripts/ci/sqlite-readonly-probe.c \
+            -lsqlite3 -o "$work/probe"
+          "$work/probe" "$db" 2>&1 | tee build/macos-host-probes/sqlite-readonly.log
       - name: Observe atomic publication primitives
         if: ${{ !cancelled() && steps.identity.outcome == 'success' }}
         timeout-minutes: 2
