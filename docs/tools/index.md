@@ -155,7 +155,8 @@ nilprofile --read run.json --by-target
 ```
 
 Only the first command executes the program. Use a new capture file.
-Pass imports with `-I` and program arguments after `--`. The guest runs
+Capture takes one runnable source entry. Compiled `.nil` files are unsupported.
+Pass import directories with `-I` and guest arguments after `--`. The guest runs
 with strict bounds, EOF on standard input and normal file effects.
 The JSON report includes elapsed time between VM instructions, logical
 memory tracked by Aperture, VM call dispatches and counts of raises,
@@ -171,8 +172,16 @@ before sharing them. See [NIL-0189](../design/NIL-0189-counts-and-profile-summar
 
 `--by-target` groups named Hivemind call sites by target spelling. With
 `--read after.json --compare before.json --by-target` it reports changes
-in those counts across regenerated graphs. For the full schema and scope,
-see the **Profile graph nodes** section of `hive/README.md` in `hive.zip`.
+in those counts across regenerated graphs. Add `--include-unchanged` to see
+targets whose counts matched. Locate static callers with
+`python3 -m hive main.hvb --calls --target blend` using the SDK's `hive.zip`
+on PYTHONPATH.
+
+For a moved graph, `nilprofile --read after.json --compare before.json
+--rename old.hvb new.hvb` pairs nodes under the new name. Add
+`--by-function` to group regenerated IDs. Use names exactly as captured.
+See [NIL-0296](../design/NIL-0296-graph-call-queries.md) and the **Profile
+graph nodes** section of `hive/README.md` in `hive.zip`.
 
 ## `aperture`
 

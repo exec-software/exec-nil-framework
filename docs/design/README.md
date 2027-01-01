@@ -190,6 +190,7 @@ not assigned architecture identifiers.
 | NIL-0293 | [Let a tool ask the framework to decode source](NIL-0293-decode-source-for-tools.md) | nilassembler, nillsp and Djinn's code graph |
 | NIL-0294 | [Select freestanding C++ RTTI](NIL-0294-freestanding-rtti.md) | Opt in to type descriptors and runtime casts |
 | NIL-0295 | [Select freestanding exceptions and unwind tables](NIL-0295-freestanding-exceptions.md) | Compile C++ exception handlers and unwind through C frames |
+| NIL-0296 | [Find graph calls and compare renamed files](NIL-0296-graph-call-queries.md) | Hivemind SDK and nilprofile |
 
 ## Retained Ny feature references
 
