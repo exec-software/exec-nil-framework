@@ -22,7 +22,6 @@ Pair the following source decisions in the framework's Djinn inventory.
 - NIL-0297 draws a tuple once, compares completed routes and records
   a replay token. Failed assertions keep their location and operator.
   A changing output difference stops reduction. Suppress repeated VM
-  crash files unless the caller requests them explicitly. Suppress repeated VM
   crash files unless the caller requests them explicitly.
 - NIL-0299 passes controls through the project driver. The runner owns
   the token format and chooses the routes on replay.
