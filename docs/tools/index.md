@@ -91,7 +91,7 @@ The default is `-Os`. See `nilcc --help` for include, macro, optimization
 and warning options. Use `-I` or `-isystem` only with target-compatible
 headers. The profile keeps Clang resource headers and excludes ambient
 host headers, response files and driver configuration. It disables the
-red zone, PIE, unwind tables and C++ exceptions. Vector and floating-point
+red zone and PIE. Unwind tables, C++ exceptions, vector and floating-point
 registers, runtime type information and thread-safe static initialization
 are disabled by default. The target uses the large code model to match `nilassembler --freestanding --no-red-zone --code-model large`.
 Provide startup and a linker script on the target. Clang may still emit
@@ -116,7 +116,17 @@ Use `nilcc c++ --freestanding --rtti -c example.cpp -o example.o` for
 `<typeinfo>` and ABI runtime. Use the same RTTI setting for all translation
 units that share a polymorphic hierarchy, including archive members.
 This option works independently of `--x87-sse2` and `--static-lifetimes`.
-Exceptions remain disabled. See [NIL-0294](../design/NIL-0294-freestanding-rtti.md).
+RTTI alone leaves exceptions disabled. See [NIL-0294](../design/NIL-0294-freestanding-rtti.md).
+
+Use `nilcc c++ --freestanding --exceptions -c handler.cpp -o handler.o`
+for code that throws, catches or needs C++ cleanup during unwinding.
+This enables DWARF exceptions, RTTI and synchronous unwind tables.
+Compile intervening C frames with
+`nilcc cc --freestanding --unwind-tables -c bridge.c -o bridge.o`.
+The same option adds unwind records to C++ without enabling cleanup
+handlers or changing the RTTI setting. Keep the unwind records and
+exception tables at link time and provide an unwinder and the C++ ABI
+runtime on the target. See [NIL-0295](../design/NIL-0295-freestanding-exceptions.md).
 
 Use `-g` for source locations and variable information, or
 `-gline-tables-only` for smaller location tables. Choose a DWARF version
