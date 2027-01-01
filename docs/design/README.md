@@ -204,6 +204,7 @@ not assigned architecture identifiers.
 | NIL-0307 | [Update moving outputs in a graph session](NIL-0307-moving-projections.md) | Hivemind SDK, writer maps and transaction tests |
 | NIL-0308 | [Ship Matrix graph queries with the Hivemind AI workload](NIL-0308-native-graph-tools.md) | SDK tools, Djinn packaging and freestanding span queries |
 | NIL-0309 | [Recognize a process that exits during a status read](NIL-0309-process-exit-probe.md) | Linux detached process tests |
+| NIL-0310 | [Keep Windows process handling and interpreter linkage together](NIL-0310-windows-vm-tools.md) | Windows VM tools |
 
 ## Retained Ny feature references
 
@@ -218,6 +219,15 @@ that retains each reference. They do not expand the supported release profile.
 | NY-003 | Floating-point text formatting | [VM](../../nilcompiler/src/vm.cpp) |
 | NY-020 | Iterator protocol for `for-in` loops | [VM](../../nilcompiler/src/vm.cpp) |
 | NY-050 | Constant declarations | [Parser](../../nilcompiler/src/parser.cpp), [AST](../../nilcompiler/src/ast.hpp) |
+
+## Component records with overlapping identifiers
+
+These records retain the identifiers published in their own repositories.
+Use the component name to distinguish each from the framework record above.
+
+- Compiler NIL-0304 — [Compile a pattern for one request without thread-local storage](https://github.com/exec-software/exec-nilf-compiler/blob/2540932fc45ab0e8db2ea2cbf59a09c507b30957/docs/design/NIL-0304-uncached-patterns.md)
+- Interpreter NIL-0305 — [Resolve Windows import libraries on case-sensitive hosts](https://github.com/exec-software/exec-nilf-interpreter/blob/24a8a174391b9905239997517941581f9a77d580/docs/design/NIL-0305-mingw-import-libraries.md)
+- Compiler NIL-0307 — [Drain both Windows VM process streams under one deadline](https://github.com/exec-software/exec-nilf-compiler/blob/2540932fc45ab0e8db2ea2cbf59a09c507b30957/docs/design/NIL-0307-windows-vm-process-capture.md)
 
 ## Other design work
 
