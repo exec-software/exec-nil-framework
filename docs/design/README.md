@@ -220,6 +220,12 @@ not assigned architecture identifiers.
 | NIL-0319 | [Resolve a function that shares its module's name](https://github.com/exec-software/exec-nilf-compiler/blob/58cff93edd5ecebf302ada8249155d5659f12772/docs/design/NIL-0319-module-call-resolution.md) | Compiler |
 | NIL-0320 | [Exercise the mixed application as a compiler fixture](NIL-0320-mixed-project-regression.md) | Ny and Matrix |
 | NIL-0321 | [Check SDK evidence against its physical workspace](NIL-0321-macos-sdk-controls.md) | macOS staging controls |
+| NIL-0322 | [Verify target objects and native execution on Windows x64](NIL-0322-windows-targets.md) | Windows target validation |
+| NIL-0323 | [Link an iOS application and verify the displayed result](NIL-0323-ios-application.md) | iOS application |
+| NIL-0324 | [Select a local directory through the GTK dialog provider](https://github.com/exec-software/exec-nilf-compiler/blob/c3e2742d3fad7931379b986002feb7da3b030b5a/docs/design/NIL-0324-gtk-folder-dialog.md) | Runtime |
+| NIL-0325 | [Expose folder selection through nil.std.ui](https://github.com/exec-software/exec-nilf-std/blob/12a888372b8ce0caec5ab4b17848cc1174c2e2ec/docs/design/NIL-0325-folder-dialog.md) | Standard library |
+| NIL-0326 | [Discover and compile tests for a destination](https://github.com/exec-software/exec-nilf-compiler/blob/c3e2742d3fad7931379b986002feb7da3b030b5a/docs/design/NIL-0326-target-test-harness.md) | Compiler |
+| NIL-0327 | [Verify selected tests and window-owned folder dialogs](NIL-0327-platform-contracts.md) | SDK integration |
 
 ## Retained Ny feature references
 

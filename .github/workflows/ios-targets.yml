@@ -1,0 +1,51 @@
+name: iOS application targets
+
+"on":
+  push:
+    branches: [codex/platform-acceptance]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-targets-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  application:
+    name: Link iPhone and simulator apps, run on iOS Simulator
+    runs-on: macos-15
+    timeout-minutes: 55
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Check Apple SDKs and LLVM
+        run: |
+          test "$(uname -m)" = arm64
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          xcrun --sdk iphonesimulator --show-sdk-version
+          xcrun simctl list runtimes
+          prefix="$(brew --prefix llvm@18)"
+          test -x "$prefix/bin/llvm-objcopy"
+          test -x "$prefix/bin/llvm-nm"
+          echo "LLVM_PREFIX=$prefix" >> "$GITHUB_ENV"
+      - name: Build the pinned host compiler and interpreter
+        timeout-minutes: 35
+        run: |
+          cmake -S . -B build/ios-tools -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_TESTING=OFF -DNIL_ENABLE_LLVM=ON \
+            "-DLLVM_DIR=$LLVM_PREFIX/lib/cmake/llvm" \
+            -DNILCOMPILER_SQLITE_INCLUDE_DIR=OFF -DNILCOMPILER_POSTGRESQL_INCLUDE_DIR=OFF
+          cmake --build build/ios-tools --parallel 3 --target nilcompiler nilinterpreter
+      - name: Verify both links and the result presented by UIKit
+        timeout-minutes: 15
+        run: |
+          python3 -B examples/ios/build.py --compiler build/ios-tools/bin/nilcompiler \
+            --llvm-bin "$LLVM_PREFIX/bin" --output build/seats --launch

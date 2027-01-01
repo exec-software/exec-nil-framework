@@ -1,0 +1,136 @@
+# Copyright (C) 2008 - 2027 Execute Software. All rights reserved.
+# SPDX-License-Identifier: MIT
+
+name: Windows target builds
+
+"on":
+  workflow_dispatch:
+  push:
+    branches: [codex/platform-acceptance]
+  pull_request:
+    paths:
+      - '.github/workflows/windows-targets.yml'
+      - 'scripts/ci/fetch-llvm-windows.py'
+      - 'cmake/NilLlvmDia.cmake'
+      - 'CMakeLists.txt'
+      - 'common/**'
+      - 'hive'
+      - 'nilcompiler'
+      - 'nilinterpreter'
+      - 'nilassembler'
+      - 'nillinker'
+      - 'nilbuild'
+      - 'niltest'
+      - 'nilstd'
+      - 'tests/tools/platform_builds.py'
+      - 'tests/tools/source_target_contract.py'
+      - 'tests/tools/general_registers.py'
+      - 'tests/tools/native_symbol_surface.py'
+      - 'tests/tools/windows_compiler_stack.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-targets-${{ github.ref }}
+  cancel-in-progress: true
+
+# This is a source build. Only the Windows x64 MSVC slice runs natively.
+jobs:
+  targets:
+    name: Windows x64 MSVC and cross-target objects
+    runs-on: windows-2022
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      VSCMD_SKIP_SENDTELEMETRY: '1'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Verify source pins and fetch the complete LLVM 18 development archive
+        timeout-minutes: 28
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -I -B scripts/nilf_units.py verify
+          python -I -B scripts/ci/fetch-llvm-windows.py --output "$env:RUNNER_TEMP/nilf-llvm"
+
+      - name: Configure and build the x64 host tools
+        timeout-minutes: 42
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw 'Visual Studio with the x64 toolchain is required' }
+          & (Join-Path $vs 'Common7/Tools/Launch-VsDevShell.ps1') -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+          $compiler = (Get-Command cl.exe -CommandType Application).Source
+          $expected = Join-Path $env:VCToolsInstallDir 'bin/Hostx64/x64/cl.exe'
+          if ((Resolve-Path $compiler).Path -ine (Resolve-Path $expected).Path) {
+            throw 'Expected the selected MSVC x64 compiler'
+          }
+          # The native linker runs in the next step. Preserve the selected
+          # developer environment and keep the host compiler inputs identical.
+          foreach ($key in 'PATH','INCLUDE','LIB','LIBPATH','VSINSTALLDIR','VCINSTALLDIR','VCToolsInstallDir','VCToolsVersion','WindowsSdkDir','WindowsSDKVersion','UniversalCRTSdkDir','UCRTVersion','VSCMD_VER','VSCMD_ARG_TGT_ARCH') {
+            $value = [Environment]::GetEnvironmentVariable($key)
+            if ($value) { "$key=$value" >> $env:GITHUB_ENV }
+          }
+          $llvm = Join-Path $env:RUNNER_TEMP 'nilf-llvm'
+          $dia = Join-Path $vs 'DIA SDK/lib/amd64/diaguids.lib'
+          if (-not (Test-Path -LiteralPath $dia -PathType Leaf)) { throw 'Missing x64 DIA SDK library' }
+          $python = (Get-Command python.exe -CommandType Application).Source
+          $options = @(
+            '-DCMAKE_BUILD_TYPE=Release', '-DBUILD_TESTING=ON', '-DNIL_ENABLE_LLVM=ON',
+            '-DCMAKE_POLICY_DEFAULT_CMP0141=NEW', '-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded',
+            '-DNILCOMPILER_SQLITE_INCLUDE_DIR=OFF', '-DNILCOMPILER_POSTGRESQL_INCLUDE_DIR=OFF',
+            "-DCMAKE_CXX_COMPILER:FILEPATH=$compiler", "-DPython3_EXECUTABLE:FILEPATH=$python",
+            "-DLLVM_DIR:PATH=$llvm/lib/cmake/llvm", "-DNIL_LLVM_DIA_LIBRARY:FILEPATH=$dia",
+            "-DNIL_SCALAR_OBJDUMP:FILEPATH=$llvm/bin/llvm-objdump.exe"
+          )
+          cmake -S . -B build/windows-targets -G Ninja @options
+          cmake --build build/windows-targets --parallel 2 --target nilcompiler nilinterpreter nilassembler nillinker nilbuild niltest nilruntime
+
+      - name: Require the object backends and run the native host and target checks
+        timeout-minutes: 18
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $build = 'build/windows-targets'
+          $env:TEMP = $env:RUNNER_TEMP
+          $env:TMP = $env:RUNNER_TEMP
+          python -B tests/tools/windows_compiler_stack.py "$build/bin/nilcompiler.exe"
+          $json = & "$build/bin/nilcompiler.exe" --list-targets
+          $json | Set-Content "$build/targets.json" -Encoding utf8
+          $inventory = $json | ConvertFrom-Json
+          if ($inventory.schema -cne 'nil.targets.v1' -or $inventory.host -cne 'windows/x86_64') {
+            throw 'Expected the Windows x64 compiler and its object inventory'
+          }
+          # The portable test checks each required profile by name. Require
+          # object generation here even for backends that are normally optional.
+          if ($inventory.targets.Count -lt 14 -or @($inventory.targets | Where-Object { $_.object -ne $true }).Count) {
+            throw 'Every target profile must have a working object backend'
+          }
+          $required = 'nil.platform-builds','nil.source-target','nil.general-registers'
+          $pattern = '^(' + (($required | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')$'
+          ctest --test-dir $build -R $pattern --no-tests=error --output-on-failure --output-junit windows-targets.xml
+          [xml]$report = Get-Content "$build/windows-targets.xml" -Raw
+          foreach ($name in $required) {
+            $found = @($report.testsuite.testcase | Where-Object { $_.name -ceq $name })
+            if ($found.Count -ne 1 -or $found[0].status -cne 'run') { throw "Missing or skipped check $name" }
+          }
+
+      - name: Retain target inventory and execution evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-targets-${{ github.sha }}-${{ github.run_attempt }}
+          if-no-files-found: warn
+          retention-days: 7
+          path: |
+            build/windows-targets/targets.json
+            build/windows-targets/windows-targets.xml
+            build/windows-targets/Testing/Temporary/LastTest.log

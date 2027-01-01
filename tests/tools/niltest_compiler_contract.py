@@ -155,6 +155,78 @@ end test
             assert result.stdout == '', result
             assert production.read_bytes() == b'previous artifact'
 
+        # Discovery and the runnable harness must select the same branches,
+        # including in source fragments. Both iOS slices use the same CPU.
+        for language in ('ny', 'matrix'):
+            entry = work / ('target.' + language)
+            fragment = work / (language + '.inc')
+            ny = language == 'ny'
+            header = 'module portable' if ny else 'book portable'
+            entry.write_text(f'{header}\n@include "{fragment.name}"\n', newline='\n')
+
+            def case(name):
+                if ny:
+                    return f'test "{name}"\n println("{name}")\nend test\n'
+                return f'{name} begin test\n say "{name}"\nend test\n'
+
+            invalid_body = ('test "bad"\n absent_mobile()\nend test\n' if ny else
+                            'bad begin test\n evaluate absent-mobile with nothing\nend test\n')
+            fragment.write_text(
+                '@if cfg(platform = "ios-simulator") and cfg(arch = "arm64")\n' + case('simulator') +
+                '@elif cfg(platform = "ios") and cfg(arch = "arm64")\n' + case('device') +
+                '@elif cfg(platform = "windows-gnu") and cfg(platform = "windows") '
+                'and cfg(feature = "desktop")\n' + case('desktop') +
+                '@elif cfg(platform = "android")\n' + invalid_body + '@endif\n', newline='\n')
+            artifact = work / ('target-' + language + '.nil')
+            ids = {}
+            for target, name in (('ios/arm64', 'device'), ('ios-simulator/arm64', 'simulator'),
+                                 ('windows-gnu/x86_64', 'desktop')):
+                flags = [*base, '--cfg-target=' + target, '--cfg-feature=desktop', '--test-clock-ms', '42']
+                artifact.write_bytes(b'previous artifact')
+                report = json.loads(run([*flags, '--test-list', '--services', entry]).stdout)
+                assert report['schema'] == 'nil.tests.v1' and len(report['tests']) == 1, report
+                [selected] = report['tests']
+                assert selected['name'] == name and selected['serviceReport']['complete'], report
+                assert artifact.read_bytes() == b'previous artifact'
+                assert selected['id'] not in ids.values(), report
+                ids[name] = selected['id']
+                for encoding in ([], ['--emit-binary-nil']):
+                    run([*flags, '--test', '--no-bundle', *encoding, '-o', artifact, entry])
+                    assert artifact.read_bytes().startswith(b'NIL\0') == bool(encoding)
+                    command = [interpreter, '--no-ai', '--strict-bounds', artifact, '--']
+                    result = run([*command, ids[name]], 77)
+                    assert result.stdout == name + '\n' and not result.stderr, result
+                    if name == 'simulator':
+                        result = run([*command, ids['device']], 2)
+                        assert not result.stdout and 'exactly one discovered test ID' in result.stderr
+
+            # Feature flags remain opt-in. An empty selection must not fall
+            # back to the host. A broken destination must not replace output.
+            empty_target = [*base, '--cfg-target=windows-gnu/x86_64']
+            assert not json.loads(run([*empty_target, '--test-list', entry]).stdout)['tests']
+            failed = [*base, '--cfg-target=android/arm64']
+            before = artifact.read_bytes()
+            for mode in (['--test-list'], ['--test', '--no-bundle', '-o', artifact]):
+                result = run([*failed, *mode, entry], 1)
+                assert 'absent_mobile' in result.stderr and not result.stdout, result
+                assert artifact.read_bytes() == before
+
+            target = [*base, '--cfg-target=ios/arm64']
+            for mode in (['--test'], ['--test', '--bundle'], ['--test', '--native'],
+                         ['--test', '--native', '--jit'], ['--test', '--emit-object'],
+                         ['--test', '--no-bundle', '--no-typecheck'], ['--test-list']):
+                run([*target, *mode, '-o', artifact, entry], 1)
+                assert artifact.read_bytes() == before
+            for extra in (['--no-bundle'], ['--native'], ['--emit-binary-nil'], ['--no-typecheck'],
+                          ['--cfg-target=ios/arm64'], ['--test'], ['--faults']):
+                assert not run([*target, '--test-list', *extra, entry], 1).stdout
+            for source_input in (entry, fragment):
+                original = source_input.read_bytes()
+                for flags in (target, [*base, '--emit-binary-nil']):
+                    result = run([*flags, '--test', '--no-bundle', '-o', source_input, entry], 1)
+                    assert '--test destination is a source input' in result.stderr, result
+                    assert source_input.read_bytes() == original
+
         empty = work / 'empty.ny'
         empty.write_text('fn helper() -> void\nend fn\n', newline='\n')
         assert json.loads(run([*base, '--test-list', empty]).stdout)['tests'] == []

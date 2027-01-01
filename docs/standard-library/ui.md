@@ -253,6 +253,7 @@ checked state and shortcuts. They cannot contain menus.
 | `show-message(window, title, message)` | `checked` is `yes` for OK. |
 | `ask-confirmation(window, title, question)` | `checked` is `yes` for OK, `no` for Cancel. |
 | `choose-file(window, title, file-types)` | `content` is the path to read. File types are extensions such as `"png,jpg"`, or empty for every file. |
+| `choose-folder(window, title)` | GTK returns `checked = yes` with an absolute local directory in `content`. Cancel or dismiss returns `no` and empty content. Other providers return an error. |
 | `choose-save-file(window, title, suggested-name)` | `content` is the path to write. |
 | `dismiss-dialog(dialog)` | Closes it as if the user had declined. |
 
@@ -260,6 +261,10 @@ Dialogs block their window, not the program: opening one returns a `Widget`
 which identifies it in the later `DialogFinished` event and to `dismiss-dialog`,
 and to nothing else. A window has at most one open dialog and must be visible.
 Closing the window discards its dialog without an event.
+
+In Ny, call `choose_folder(surface, title)`. Match the returned widget
+against the event target before using its content. Selecting a directory
+does not grant permission to read or write it.
 
 ### Clipboard and links
 

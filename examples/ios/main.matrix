@@ -1,0 +1,10 @@
+book examples.seats
+read available from seating
+
+@if not cfg(platform = "ios")
+@error This example expects an iOS device or simulator target.
+@endif
+
+main returns override integer begin paragraph
+    give available with held being 7, rows being 14, per-row being 12
+end paragraph

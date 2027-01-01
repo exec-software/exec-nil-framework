@@ -42,7 +42,14 @@ selects the same branches for project references, checks and compilation.
 It prints the artifact path under `<outputDirectory>/android-arm64/`.
 Use loose NIL for a compatible interpreter. A portable program can be
 tested this way on the host. Target-specific services still require their
-own runtime.
+own runtime. For device tests use the same selector for
+[test discovery and loose harness output](testing.md#discover-tests-for-a-different-destination).
+Compile each ABI separately when conditional source depends on the CPU.
+
+The [iOS application example](../../examples/ios/README.md) links a mixed
+Matrix and Ny calculation into a UIKit app and checks its displayed result
+on an Apple simulator. The Windows target workflow runs a native x64
+program under MSVC and inspects the other object profiles.
 
 An LLVM-enabled compiler also accepts Ny, Matrix and Hivemind inputs
 directly. It lowers checked code through NIL in memory and writes one

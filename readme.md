@@ -522,6 +522,11 @@ destination runtime, linker and application packaging separately. Use
 `--no-bundle` in place of `--target object` for loose NIL. The default
 build remains a bundled executable for the current host.
 
+Use the same target for [test discovery and a loose harness](docs/tools/testing.md#discover-tests-for-a-different-destination).
+The [iOS example](examples/ios/README.md) calls a mixed Matrix and Ny
+calculation from UIKit. For Android APKs and Windows applications, see
+[NIL Mobile](https://github.com/exec-software/exec-nilf-mobile).
+
 ## Interactive Matrix
 
 Run `nilcompiler --matrix-shell` to keep immutable bindings between

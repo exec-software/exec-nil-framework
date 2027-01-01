@@ -456,6 +456,21 @@ decimal or an input outside the declared domain returns `2` before user
 initialization. Prefer `niltest` for ordinary use so deadlines, capture, result reporting,
 and process cleanup are applied consistently.
 
+### Discover tests for a different destination
+
+Use the same selector and source features for discovery and compilation.
+For example, an Android builder can produce a portable test harness with
+
+```sh
+nilcompiler --cfg-target=android/arm64 --test-list -I src src/main.matrix
+nilcompiler --cfg-target=android/arm64 --test --no-bundle -I src -o tests-arm64.nil src/main.matrix
+```
+
+Use an ID from this manifest. A compatible interpreter can run portable
+tests. Check device services on the destination itself. Foreign test
+bundles, JIT and linked native harnesses are refused. Keep the harness
+destination separate from all sources and included files.
+
 ## Run a project
 
 [Project manifests](projects.md) already identify the source entrypoint, SDK,

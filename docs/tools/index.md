@@ -295,12 +295,13 @@ nilbuild test --cfg-feature=large-buffers
 ```
 
 `--cfg-target=OS/ARCH` selects [conditional source](../language-reference/annotations.md#conditional-source-selection)
-for analysis, `--faults`, loose executable NIL and `--emit-object`.
+for analysis, `--faults`, `--test-list`, loose executable NIL (including
+test harnesses) and `--emit-object`.
 Use `nilcompiler --list-targets` for the [available object profiles](platform-builds.md).
 `nilcompiler --emit-object --cfg-target=ios/arm64 -o app.o main.ny`
 selects both the source and the destination ABI. The project equivalents
 are documented under [targeted builds](projects.md#check-and-build-for-another-target).
-Bundles, JIT, linked native programs, library capsules and compiler tests
+Bundles, JIT, linked native programs and library capsules
 use the host target. The assembler accepts an explicit LLVM triple for
 existing NIL and cannot reselect source branches.
 
