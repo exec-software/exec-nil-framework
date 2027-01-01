@@ -1,6 +1,6 @@
-# NIL-0308 — Keep Windows process handling and interpreter linkage together
+# NIL-0308: Keep Windows process handling and interpreter linkage together
 
-Proposed 2027-01-01.
+**Status** Implemented January 1, 2027.
 
 ## Context
 
