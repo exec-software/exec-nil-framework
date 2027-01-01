@@ -90,10 +90,10 @@ Combine `-emit-llvm` with `-c` for bitcode or `-S` for textual IR.
 The default is `-Os`. See `nilcc --help` for include, macro, optimization
 and warning options. Use `-I` or `-isystem` only with target-compatible
 headers. The profile keeps Clang resource headers and excludes ambient
-host headers, response files and driver configuration. By default it disables the
-red zone, vector and floating-point registers, PIE, unwind tables, C++
-exceptions and RTTI. By default it also disables thread-safe static initialization. It uses the large
-code model to match `nilassembler --freestanding --no-red-zone --code-model large`.
+host headers, response files and driver configuration. It disables the
+red zone, PIE, unwind tables and C++ exceptions. Vector and floating-point
+registers, runtime type information and thread-safe static initialization
+are disabled by default. The target uses the large code model to match `nilassembler --freestanding --no-red-zone --code-model large`.
 Provide startup and a linker script on the target. Clang may still emit
 calls to memory routines or other helpers that the final link must resolve.
 
@@ -110,6 +110,13 @@ registration and local static guards. This permits dynamic initialization,
 retains the compiler's guard calls and leaves the other ABI restrictions
 in place. The default rejects global constructors and exit-time destructors.
 See [NIL-0285](../design/NIL-0285-static-lifetimes.md).
+
+Use `nilcc c++ --freestanding --rtti -c example.cpp -o example.o` for
+`typeid` or runtime-checked `dynamic_cast` operations. Supply the target's
+`<typeinfo>` and ABI runtime. Use the same RTTI setting for all translation
+units that share a polymorphic hierarchy, including archive members.
+This option works independently of `--x87-sse2` and `--static-lifetimes`.
+Exceptions remain disabled. See [NIL-0294](../design/NIL-0294-freestanding-rtti.md).
 
 Use `-g` for source locations and variable information, or
 `-gline-tables-only` for smaller location tables. Choose a DWARF version
