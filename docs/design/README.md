@@ -180,8 +180,13 @@ not assigned architecture identifiers.
 | NIL-0283 | [Fill checked rows in a shared array](https://github.com/exec-software/exec-nilf-std/blob/32a2f0549fce9f97bb4163c0e304f99d54ce105e/docs/design/NIL-0283-checked-array-rows.md) | Standard library collections |
 | NIL-0284 | [Ship checked row fills for Ny, Matrix and Hivemind](NIL-0284-checked-rows-sdk.md) | Djinn SDK and array tests |
 | NIL-0285 | [Opt into freestanding C++ static lifetimes](NIL-0285-static-lifetimes.md) | Explicit target support for initialization, guards and teardown |
-| NIL-0286 | [Select freestanding x87 and SSE2](NIL-0286-x87-sse2.md) | Floating-point ABI and explicit target headers |
-| NIL-0287 | [Select freestanding C++ RTTI](NIL-0287-freestanding-rtti.md) | Opt in to type descriptors and runtime casts |
+| NIL-0286 | [Pack scaled BGR24 pixels into a checked byte window](https://github.com/exec-software/exec-nilf-compiler/blob/9f2fba732e5bf364f7e0d55122b07fcc47b58174/docs/design/NIL-0286-checked-bgr24-packing.md) | Compiler and runtime |
+| NIL-0287 | [Pack scaled BGR24 rasters into caller-owned storage](https://github.com/exec-software/exec-nilf-std/blob/fc1c1387d3ab09bd61237868b65d3f913b7d32bf/docs/design/NIL-0287-bgr24-raster-packing.md) | Standard library image module |
+| NIL-0288 | [Ship a shared BGR24 packer for Ny, Matrix and Hivemind](NIL-0288-raster-packing-sdk.md) | Djinn SDK and raster tests |
+| NIL-0291 | [Select freestanding x87 and SSE2](NIL-0291-x87-sse2.md) | Floating-point ABI and explicit target headers |
+| NIL-0292 | [Which language, and why](NIL-0292-which-language-and-why.md) | Ny, Matrix, Hivemind and the compiler |
+| NIL-0293 | [Let a tool ask the framework to decode source](NIL-0293-decode-source-for-tools.md) | nilassembler, nillsp and Djinn's code graph |
+| NIL-0294 | [Select freestanding C++ RTTI](NIL-0294-freestanding-rtti.md) | Opt in to type descriptors and runtime casts |
 
 ## Retained Ny feature references
 

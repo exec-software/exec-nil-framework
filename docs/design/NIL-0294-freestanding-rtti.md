@@ -1,4 +1,4 @@
-# NIL-0287: Select runtime type information for freestanding C++
+# NIL-0294: Select runtime type information for freestanding C++
 
 **Status** Implemented for the development SDK. Extends
 [NIL-0230](NIL-0230-clang-companion-driver.md).
@@ -20,7 +20,7 @@ Clang overrides. Hosted compilation retains the host toolchain's options.
 
 Keep exception handling and unwind tables disabled. Select runtime type
 information independently of [static lifetimes](NIL-0285-static-lifetimes.md)
-and [floating-point registers](NIL-0286-x87-sse2.md).
+and [floating-point registers](NIL-0291-x87-sse2.md).
 
 ## Tradeoffs
 

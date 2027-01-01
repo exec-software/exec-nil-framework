@@ -102,7 +102,7 @@ task switches, use `nilcc cc --freestanding --x87-sse2 -c sample.c -o sample.o`
 or the equivalent C++ command. This enables scalar floating-point
 arguments and returns. AVX stays disabled. Use `-include FILE` for a
 target header that must precede the source, such as an ABI marker.
-See [NIL-0286](../design/NIL-0286-x87-sse2.md).
+See [NIL-0291](../design/NIL-0291-x87-sse2.md).
 
 Use `nilcc c++ --freestanding --static-lifetimes -c example.cpp -o example.o`
 only when the target runs the initializer array and supplies C++ destructor
@@ -116,7 +116,7 @@ Use `nilcc c++ --freestanding --rtti -c example.cpp -o example.o` for
 `<typeinfo>` and ABI runtime. Use the same RTTI setting for all translation
 units that share a polymorphic hierarchy, including archive members.
 This option works independently of `--x87-sse2` and `--static-lifetimes`.
-Exceptions remain disabled. See [NIL-0287](../design/NIL-0287-freestanding-rtti.md).
+Exceptions remain disabled. See [NIL-0294](../design/NIL-0294-freestanding-rtti.md).
 
 Use `-g` for source locations and variable information, or
 `-gline-tables-only` for smaller location tables. Choose a DWARF version
