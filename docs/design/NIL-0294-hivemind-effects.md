@@ -1,4 +1,4 @@
-# NIL-0294. Checked effect limits in Hivemind
+# NIL-0294: Checked effect limits in Hivemind
 
 **Status** Implemented in the Hivemind authoring package and framework tests.
 
@@ -11,7 +11,7 @@ text. The shared checker expects an unquoted symbol for this declaration.
 
 ## Decision
 
-Adopt [Hivemind ADR 0040](https://github.com/exec-software/exec-nilf-hive/blob/c941efb6d9cf9c710fe80815824984259c76628e/docs/adr/0040-checked-effect-limits.md).
+Adopt [the Hivemind decision on effect limits](https://github.com/exec-software/exec-nilf-hive/blob/c941efb6d9cf9c710fe80815824984259c76628e/docs/adr/0040-checked-effect-limits.md).
 Deliver `hive.effects("none")` and `hive.effects("output")` in
 `hive.zip`. Retain the existing binary format and the shared compiler
 check. The helper describes a limit on a function's operations. It
