@@ -1,6 +1,6 @@
 # Getting started with NIL Framework
 
-This guide builds the shared Ny/Matrix SDK and exercises its compiler and
+This guide builds the shared Ny, Matrix and Hivemind SDK and exercises its compiler and
 interpreter. The [release profile](../release/v1-profile.md) and
 [standard-library reference](../standard-library/index.md) describe the supported
 native routes and API boundaries as the framework approaches v1.
@@ -115,6 +115,12 @@ their meanings. The VS Code extension keeps its installed identity and
 `ny.*` configuration keys; update an explicit `ny.sdkPath` if it names the
 old checkout folder. Documented build settings now use `NIL_*`; supported
 legacy `NY_*` aliases are accepted when their new equivalents are absent.
+
+For Hivemind, the SDK includes the graph library in `hive.zip`.
+Native x86-64 Linux builds with LLVM also install `hivepick`. Run
+`./djinn package --workload ai` for a [standalone AI workload](../djinn.md#package-the-hivemind-ai-workload)
+with native and VM graph queries, profiling tools and a freestanding
+span query for embedding.
 
 A developer build and test run, without packaging the complete SDK, is below.
 After moving machines or checkout paths, start with an empty `build/cmake`:

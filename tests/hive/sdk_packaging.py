@@ -13,7 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
-from hive_sdk import HIVE_ARCHIVE, HIVE_SOURCES, _archive, validate_hive_zip, write_hive_zip
+from hive_sdk import HIVE_ARCHIVE, HIVE_SOURCES, NATIVE_SOURCES, _archive, validate_hive_zip, write_hive_zip
 
 spec = importlib.util.spec_from_file_location("validator", ROOT / "scripts/validate-sdk.py")
 validator = importlib.util.module_from_spec(spec)
@@ -79,12 +79,30 @@ class HivePackagingTests(unittest.TestCase):
                         "visits.py",
                         "writer.py",
                         "README.md",
+                        "native/hivepick.matrix",
+                        "native/hivespan.matrix",
+                        "native/hivespan.h",
+                        "native/README.md",
                         "hive_opcodes.def",
                     )
                 ),
             )
             for name, path in HIVE_SOURCES.items():
                 self.assertEqual(package.read(name), (ROOT / path).read_bytes())
+
+    def test_complete_native_sources_and_previous_profile_library(self):
+        contents = {name: (ROOT / path).read_bytes() for name, path in HIVE_SOURCES.items()
+                    if name not in NATIVE_SOURCES}
+        self.archive.write_bytes(_archive(contents))
+        validate_hive_zip(self.archive)
+        with self.assertRaisesRegex(ValueError, "expected Hivemind files"):
+            validate_hive_zip(self.archive, require_native=True)
+        self.archive.write_bytes(_archive(dict(contents, **{NATIVE_SOURCES[0]: b"partial"})))
+        with self.assertRaisesRegex(ValueError, "expected Hivemind files"):
+            validate_hive_zip(self.archive)
+        write_hive_zip(ROOT, self.archive)
+        validate_hive_zip(self.archive, require_native=True)
+        self.assertIn('item is "native"', (ROOT / "hive/djinn.nilf-hive.nildata").read_text())
 
     def test_sdk_sources_are_in_the_djinn_unit(self):
         manifest = (ROOT / "hive/djinn.nilf-hive.nildata").read_text(encoding="utf-8")
@@ -182,7 +200,7 @@ assert _sdk_root() == Path.cwd()
         profiler = self.sdk / validator.executable_name("nilprofile")
         self.assertTrue(any("hive.zip" in error for error in check()))
         previous = _archive({name: (ROOT / path).read_bytes() for name, path in HIVE_SOURCES.items()
-                             if name not in ("hive/data_session.py", "hive/incremental.py", "hive/provenance.py",
+                             if name not in NATIVE_SOURCES and name not in ("hive/data_session.py", "hive/incremental.py", "hive/provenance.py",
                                              "hive/_aiff.py", "hive/_text.py", "hive/_y4m.py",
                                              "hive/_avi.py", "hive/_riff.py", "hive/_view_probe.py", "hive/views.py",
                                              "hive/_raster.py", "hive/archive.py",

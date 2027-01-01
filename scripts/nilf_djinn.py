@@ -16,6 +16,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import nilf_units as units
+from nilf_workload import package_ai
 
 ROOT = units.ROOT
 KIT_REVISION = "b1544f1ca078d34c90cca51ac9e07c5f2b9795e1"
@@ -148,8 +149,11 @@ def arguments(argv):
     scope.add_argument("--project", default=".", metavar="MOUNT",
                        help="a registered directory such as nilcompiler or framework/nilcheck")
     scope.add_argument("--all-units", action="store_true", help="package every source unit separately")
+    scope.add_argument("--workload", choices=("ai",), help="package a standalone SDK workload")
     parser.add_argument("--offline", action="store_true", help="require all sources and the kit locally")
     args = parser.parse_args(argv)
+    if args.workload and args.action != "package":
+        parser.error("--workload requires package")
     if args.all_units and args.action != "package":
         parser.error("--all-units requires package")
     if args.project != "." and (args.project not in units.UNITS or args.action in ("setup", "sdk")):
@@ -179,7 +183,12 @@ def run(args) -> int:
         subprocess.run([driver, "inspect", "--project", ROOT], cwd=ROOT, check=True)
         subprocess.run([ROOT / "scripts/build-sdk.sh"], cwd=ROOT, check=True)
         return 0
-    if args.action == "package" and (args.all_units or args.project != "."):
+    if args.workload:
+        build = managed_directory(ROOT, "cmake")
+        output = managed_directory(ROOT, "packages")
+        subprocess.run([driver, "build", "--project", ROOT], cwd=ROOT, check=True)
+        package_ai(ROOT, build, output)
+    elif args.action == "package" and (args.all_units or args.project != "."):
         source_packages(ROOT, driver, rows if args.all_units else {args.project: rows[args.project]})
     else:
         subprocess.run([driver, args.action, "--project", ROOT / args.project], cwd=ROOT, check=True)
@@ -205,7 +214,7 @@ def main(argv=None) -> int:
     except subprocess.CalledProcessError as exc:
         print(f"djinn: {Path(exc.cmd[0]).name} failed with status {exc.returncode}", file=sys.stderr)
         return exc.returncode if exc.returncode > 0 else 128 - exc.returncode
-    except (ValueError, OSError, tarfile.TarError, EOFError) as exc:
+    except (ValueError, OSError, tarfile.TarError, EOFError, subprocess.TimeoutExpired) as exc:
         print(f"djinn: {exc}", file=sys.stderr)
         return 1
 

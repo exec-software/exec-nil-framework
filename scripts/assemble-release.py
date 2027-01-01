@@ -370,7 +370,7 @@ def write_archive(destination: Path, root_name: str, files: dict[str, Path],
                 size, digest = expected[relative]
                 info = tarfile.TarInfo(root_name + "/" + relative)
                 info.size = size
-                info.mode = 0o755 if relative in TOOLS else 0o644
+                info.mode = 0o755 if relative in sdk_validator.HIVEPICK_TOOLS else 0o644
                 info.mtime = epoch
                 with source.open("rb") as stream:
                     reader = _HashingReader(stream)

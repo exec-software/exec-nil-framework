@@ -202,6 +202,8 @@ not assigned architecture identifiers.
 | NIL-0305 | [Ship incremental data graph updates](NIL-0305-incremental-data.md) | Hivemind SDK and offline debugging tests |
 | NIL-0306 | [Ship revisioned data graph sessions](NIL-0306-data-sessions.md) | Hivemind SDK, archive overlays and debugger tests |
 | NIL-0307 | [Update moving outputs in a graph session](NIL-0307-moving-projections.md) | Hivemind SDK, writer maps and transaction tests |
+| NIL-0308 | [Ship Matrix graph queries with the Hivemind AI workload](NIL-0308-native-graph-tools.md) | SDK tools, Djinn packaging and freestanding span queries |
+| NIL-0309 | [Recognize a process that exits during a status read](NIL-0309-process-exit-probe.md) | Linux detached process tests |
 
 ## Retained Ny feature references
 

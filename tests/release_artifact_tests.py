@@ -233,6 +233,11 @@ class ArchiveTests(unittest.TestCase):
                                   "nilprofile wrong" if Path(args[0]).name == "nilprofile" else identity(args)):
                     with self.assertRaisesRegex(release.ReleaseError, "nilprofile.*committed VERSION"):
                         release.validate_tool_versions(sdk, VERSION)
+                (sdk / "hivepick").write_text("fixture", newline='\n')
+                with patch.object(release, "capture", side_effect=lambda args:
+                                  "hivepick wrong" if Path(args[0]).name == "hivepick" else identity(args)):
+                    with self.assertRaisesRegex(release.ReleaseError, "hivepick.*committed VERSION"):
+                        release.validate_tool_versions(sdk, VERSION)
             with patch.object(release, "capture", return_value="nilcompiler wrong"):
                 with self.assertRaisesRegex(release.ReleaseError, "nilcompiler.*committed VERSION"):
                     release.validate_tool_versions(sdk, VERSION)
@@ -258,7 +263,7 @@ class ArchiveTests(unittest.TestCase):
             sdk = root / "sdk"
             sdk.mkdir()
             files = {}
-            for relative in ("nilcompiler", "aperture", "manifest.json", "nillib/core.nil", "nilstd/core.ny", "docs/index.html"):
+            for relative in ("nilcompiler", "aperture", "hivepick", "manifest.json", "nillib/core.nil", "nilstd/core.ny", "docs/index.html"):
                 path = sdk / relative
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(relative.encode())
@@ -275,7 +280,7 @@ class ArchiveTests(unittest.TestCase):
                 for member in archive:
                     self.assertEqual((member.uid, member.gid, member.uname, member.gname, member.mtime), (0, 0, "", "", 1234))
                     self.assertFalse(member.issym() or member.islnk())
-                    if member.name.endswith(("/nilcompiler", "/aperture")):
+                    if member.name.endswith(("/nilcompiler", "/aperture", "/hivepick")):
                         self.assertEqual(member.mode, 0o755)
                     elif member.isfile():
                         self.assertEqual(member.mode, 0o644)
