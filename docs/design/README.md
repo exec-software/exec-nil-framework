@@ -183,15 +183,19 @@ not assigned architecture identifiers.
 | NIL-0286 | [Pack scaled BGR24 pixels into a checked byte window](https://github.com/exec-software/exec-nilf-compiler/blob/9f2fba732e5bf364f7e0d55122b07fcc47b58174/docs/design/NIL-0286-checked-bgr24-packing.md) | Compiler and runtime |
 | NIL-0287 | [Pack scaled BGR24 rasters into caller-owned storage](https://github.com/exec-software/exec-nilf-std/blob/fc1c1387d3ab09bd61237868b65d3f913b7d32bf/docs/design/NIL-0287-bgr24-raster-packing.md) | Standard library image module |
 | NIL-0288 | [Ship a shared BGR24 packer for Ny, Matrix and Hivemind](NIL-0288-raster-packing-sdk.md) | Djinn SDK and raster tests |
+| NIL-0289 | [Read a pinned pixel from a Hivemind data graph](https://github.com/exec-software/exec-nilf-std/blob/7086e9b20f3cf6963829a70ab47bcd3560f56f31/docs/design/NIL-0289-pinned-data-graphs.md) | Shared standard library |
+| NIL-0290 | [Ship data graphs and constrained live edits](NIL-0290-data-graphs.md) | Hivemind SDK and cross-language tests |
 | NIL-0291 | [Select freestanding x87 and SSE2](NIL-0291-x87-sse2.md) | Floating-point ABI and explicit target headers |
 | NIL-0292 | [Which language, and why](NIL-0292-which-language-and-why.md) | Ny, Matrix, Hivemind and the compiler |
 | NIL-0293 | [Let a tool ask the framework to decode source](NIL-0293-decode-source-for-tools.md) | nilassembler, nillsp and Djinn's code graph |
-| NIL-0294 | [Checked effects in Hivemind](NIL-0294-hivemind-effects.md) | SDK authoring and existing shared scalar limits |
-| NIL-0301 | [Check generated test inputs](https://github.com/exec-software/exec-nilf-compiler/blob/a5b6febbabf81572eac73102d249ee4c77a57522/docs/design/NIL-0301-generated-tests.md) | Compiler and harness |
-| NIL-0296 | [Fix wall time for a test build](https://github.com/exec-software/exec-nilf-compiler/blob/a5b6febbabf81572eac73102d249ee4c77a57522/docs/design/NIL-0296-test-clock.md) | Compiler |
+| NIL-0294 | [Select freestanding C++ RTTI](NIL-0294-freestanding-rtti.md) | Opt in to type descriptors and runtime casts |
+| NIL-0295 | [Select freestanding exceptions and unwind tables](NIL-0295-freestanding-exceptions.md) | Compile C++ exception handlers and unwind through C frames |
 | NIL-0297 | [Reduce and replay generated inputs](https://github.com/exec-software/exec-nilf-test/blob/685e1ae2d2108a4001bae5417009fc7029ed0f3c/docs/design/NIL-0297-property-replay.md) | Test runner |
 | NIL-0298 | [Replay the same generated case across NIL languages and routes](NIL-0298-replayable-tests.md) | Matched framework tools and regression tests |
 | NIL-0299 | [Replay generated tests from a project](https://github.com/exec-software/exec-nilf-build/blob/bb7c882c30b823a0d83709b23963f21b3e9e78a7/docs/design/NIL-0299-project-replay.md) | Project driver |
+| NIL-0300 | [Checked effects in Hivemind](NIL-0300-hivemind-effects.md) | SDK authoring and existing shared scalar limits |
+| NIL-0301 | [Check generated test inputs](https://github.com/exec-software/exec-nilf-compiler/blob/4704b6a3c8844d529b6fdd1b5471e482e166ef3d/docs/design/NIL-0301-generated-tests.md) | Compiler and harness |
+| NIL-0302 | [Fix wall time for a test build](https://github.com/exec-software/exec-nilf-compiler/blob/4704b6a3c8844d529b6fdd1b5471e482e166ef3d/docs/design/NIL-0302-test-clock.md) | Compiler |
 
 ## Retained Ny feature references
 
