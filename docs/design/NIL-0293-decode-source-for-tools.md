@@ -1,4 +1,4 @@
-# NIL-0253: Decoding source is a framework service a tool should ask for
+# NIL-0293: Decoding source is a framework service a tool should ask for
 
 **Status** Proposed December 30, 2026. ⚠ **The framework already decodes Ny and
 Matrix and already exports symbols.** This record was first written proposing to
@@ -76,12 +76,19 @@ can decode and gets symbols, references and declarations back.
 - A batch mode is a measurable win with an obvious control: index the same tree
   per-file and batched, compare wall time and assert the records are identical.
   That is the Stillwater loop applied to the toolchain.
-- **NIL-0252's Hivemind default gains a measured support**: Hivemind's graph is
+- **NIL-0292's Hivemind default gains a measured support**: Hivemind's graph is
   exported outright, with operation ids and explicit inputs, while a text
   language reaches the same answer through a type-checked analysis pass.
 
 ## Nothing is retired
 
-The LSP path, `--analyze` and `--hvb-dump` all stay exactly as they are. This
-adds a name, a documented contract and a batch entry point over work that is
-already done.
+The LSP path, `--analyze` and `--hvb-dump` all stay exactly as they are. The
+proposed batch entry point has yet to ship.
+
+## Verification
+
+Run `ctest --test-dir build -R 'nil.semantic-index|hive.analysis'` in a
+configured framework checkout. Check the symbol spans and reference IDs
+for Ny and Matrix, then inspect a Hivemind module with
+`nilassembler --hvb-dump`. When batch mode is implemented, compare the
+results with separate invocations over the same files and time both runs.

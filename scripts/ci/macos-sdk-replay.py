@@ -19,7 +19,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'scripts'))
-from sdk_qualification import NILTEST_TOOLS, TOOLS, source_identity
+from sdk_qualification import NILTEST_TOOLS, NILPROFILE_TOOLS, TOOLS, source_identity
 
 GiB = 1024**3
 MAX_ENTRIES = 20000
@@ -242,7 +242,8 @@ def verify_candidate(directory, sdk, binding, deadline):
     for row in files:
         require({key: payload[row['path']][key] for key in ('bytes', 'sha256')} ==
                 {key: row[key] for key in ('bytes', 'sha256')}, 'Manifest payload digest differs')
-    expected_tools = set(TOOLS if 'nilprofile' in payload else NILTEST_TOOLS)
+    expected_tools = set(TOOLS if 'nilcc' in payload else
+                         NILPROFILE_TOOLS if 'nilprofile' in payload else NILTEST_TOOLS)
     require(set(snapshot['tools']) == expected_tools and len(manifest['tools']) == len(expected_tools) and
             {row['name'] for row in manifest['tools']} == expected_tools, 'Tool inventory differs')
     for row in manifest['tools']:

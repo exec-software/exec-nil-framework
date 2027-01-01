@@ -35,8 +35,19 @@ def fixture(workspace):
     tool = workspace / "direct tool"
     tool.write_text(
         f"#!{sys.executable}\n"
-        "import json, os, signal, sys, time\n"
+        "import json, os, signal, sys, time, warnings\n"
         "from pathlib import Path\n"
+        # This fixture's stderr is one of the two streams the test reads back
+        # out of the log, so anything the interpreter prints there is log
+        # content the launcher never wrote. Forking is the point of several of
+        # these modes and CPython warns about fork() in a multi-threaded
+        # interpreter, which is why this only ever failed under the full
+        # suite: whether there are other threads depends on how the
+        # interpreter was started. Silencing warnings for the whole fixture
+        # covers every fork site rather than the one that happened to be
+        # noticed, because the stream is a payload and not a diagnostic
+        # channel.
+        "warnings.simplefilter('ignore')\n"
         "mode, payload = sys.argv[1:]\n"
         "assert not os.read(0, 1) and os.getsid(0) == os.getpid()\n"
         "assert {key: value for key, value in os.environ.items() if key != 'LC_CTYPE'} == {'NIL_FIXTURE': 'literal value'}\n"
@@ -98,14 +109,19 @@ def verify(interpreter, compiled, workspace, *, check_expiry):
             timeout=9,
         )
 
+    settled_log = b"first from stdout\nnext from stderr\n"
+
     def settled(mode, fields):
         reply = invoke(mode, mode + ".log")
         assert reply.returncode == 0 and not reply.stderr, reply
         pid, *state = reply.stdout.splitlines()
         assert state == fields, reply
         log = log_root / (mode + ".log")
+        # The log holds exactly what the child wrote to its two streams, so
+        # this is a direct comparison and not a wait: measured under the full
+        # suite the content is already correct when the launcher returns.
+        assert log.read_bytes() == settled_log, (mode, log.read_bytes())
         assert stat.S_IMODE(log.stat().st_mode) == 0o600
-        assert log.read_bytes() == b"first from stdout\nnext from stderr\n"
         return int(pid)
 
     # Final names and directory identities cannot be supplied by links or replaced paths.

@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -89,7 +90,89 @@ def returns():
     return unit(record("Fault", code="i32"), answer, positive, fail, resolve, silent, once, main)
 
 
-def literal_queries(path, tools, env):
+def graph_replacement(path, tools, execute):
+    from hive import Graph, hvb, state
+
+    bias = state("bias", "i32", 7)
+
+    @fn
+    def mix_color(x):
+        return x + bias.v
+
+    @fn
+    def main():
+        show(mix_color(5))
+        return 0
+
+    # Embed identical bytes ahead of the real declaration. Byte search would
+    # alter the wrong occurrence. The decorated function also uses module state.
+    @fn
+    def payload() -> str:
+        return bytes(mix_color)
+
+    note = hvb.annotation("doc", "Retain this annotation")
+    original = unit(bias, payload, hvb.decorate(mix_color, note), main)
+    path.write_bytes(original)
+    src = Source(path, **tools)
+    assert src.graph_declaration("mix_color") == bytes(mix_color)
+    graph = Graph("mix_color", ["x"], result="i32")
+    graph.ret((graph.args[0] + 1) * graph.get_global("bias"))
+    changed = src.replace_graph("mix_color", graph)
+    assert bytes(changed) == unit(bias, payload, hvb.decorate(graph, note), main)
+    assert changed.same_except(src, "mix_color")
+    assert changed.graph_declaration("mix_color") == bytes(graph)
+    restored = changed.replace_graph("mix_color", src.graph_declaration("mix_color"))
+    assert restored is not src and bytes(restored) == original
+    execute(changed.save(path.with_name("replaced.hvb")), b"42\n")
+
+    tree = hvb.fn("mix_color", ["x"], "i32", hvb.ret(0))
+    for bad in (tree, b"", bytes(graph)[:-1], unit(bytes(graph), main), unit(main, bytes(graph)),
+                hvb.decorate(graph, note), fn(lambda x: x, name="other"),
+                fn(lambda x: x, name="mix-color"), fn(lambda y: y, name="mix_color"),
+                fn(lambda x: x, name="mix_color", public=True),
+                fn(lambda x: x, name="mix_color", proofs=[hvb.ensures("n", True)])):
+        fails(ValueError, lambda: src.replace_graph("mix_color", bad))
+    for param, result in (("i64", "i32"), ("i32", "i64")):
+        wrong = Graph("mix_color", [("x", param)], result=result)
+        wrong.ret(wrong.args[0])
+        fails(ValueError, lambda: src.replace_graph("mix_color", wrong))
+    broken = Graph("mix_color", ["x"], result="i32")
+    broken.ret("wrong result")
+    fails(Rejected, lambda: src.replace_graph("mix_color", broken))
+    fails(TypeError, lambda: src.replace_graph("mix_color", 42))
+
+    # Submit in reverse wire order. Shrinking the payload moves the decorated
+    # graph, which grows in the same edit. Only the final module is checked.
+    @fn(name="payload")
+    def small() -> str:
+        return "x"
+
+    with patch.object(Source, "check", autospec=True, side_effect=Source.check) as check:
+        batch = src.replace_graphs({"mix_color": graph, "payload": bytes(small)})
+        check.assert_called_once_with(batch)
+    assert bytes(batch) == unit(bias, small, hvb.decorate(graph, note), main)
+    assert batch.same_except(src, "payload", "mix_color")
+    execute(batch.save(path.with_name("batch.hvb")), b"42\n")
+    assert bytes(batch.replace_graphs({"payload": payload, "mix_color": mix_color})) == original
+
+    fails(TypeError, lambda: src.replace_graphs([("payload", small)]))
+    fails(ValueError, lambda: src.replace_graphs({}))
+    for bad in (fn(lambda y: y, name="mix_color"), unit(bytes(graph), fn(lambda: 1, name="extra"))):
+        fails(ValueError, lambda: src.replace_graphs({"payload": small, "mix_color": bad}))
+    error = fails(Rejected, lambda: src.replace_graphs({"payload": small, "mix_color": broken}))
+    assert any(d.get("function") == "mix_color" and d.get("node") == 3
+               and d["code"] == "NIL0002" for d in error.diagnostics), error.diagnostics
+    assert bytes(src) == path.read_bytes() == original
+
+    for other, error in ((unit(mix_color, bytes(graph)), KeyError), (tree, ValueError),
+                         (hvb.node(0x70, hvb.field("Mixer"), bytes(graph)), ValueError)):
+        path.write_bytes(unit(bias, other))
+        source = Source(path, **tools)
+        fails(error, lambda: source.graph_declaration("mix_color"))
+        fails(error, lambda: source.replace_graph("mix_color", graph))
+
+
+def editor_queries(path, tools, env):
     @fn
     def constants():
         for value in (True, 1, 1.0, -0.0, 0.0, b"\0\xff", b"\0\xfe"):
@@ -140,6 +223,24 @@ def literal_queries(path, tools, env):
                  (*query, "--int", "8", "--apply"), (*query, "--apply")):
         cli(*args, status=2)
     assert path.read_bytes() == data
+
+    # Copy selected declarations, leaving the donor's extra function behind.
+    donor, output = path.with_name("donor.hvb"), path.with_name("copied.hvb")
+    empty, answer = fn(lambda: None, name="constants"), fn(lambda: 42, name="main")
+    source = unit(empty, answer, fn(lambda: 1, name="extra"))
+    donor.write_bytes(source)
+    copy, names = ("--copy-graphs", donor), ["main", "constants"]
+    assert cli(*copy, *names) == {"graphs": names, "saved": None}
+    assert path.read_bytes() == data and not output.exists()
+    assert cli(*copy, *names, "-o", output) == {"graphs": names, "saved": str(output)}
+    assert output.read_bytes() == unit(empty, answer) and path.read_bytes() == data
+    for args in (copy, (*copy, "main", "main"), ("main", *copy, "main"), ("main", "1", *copy, "main")):
+        cli(*args, status=2)
+    for missing in ("missing", "extra"):  # Absent in the donor or in the target.
+        cli(*copy, "main", missing, "--apply", status=1)
+        assert path.read_bytes() == data
+    assert cli(*copy, "main", "--apply") == {"graphs": ["main"], "saved": str(path.resolve())}
+    assert path.read_bytes() == unit(constants, answer) and donor.read_bytes() == source
 
 
 def main():
@@ -241,6 +342,9 @@ def main():
         path.write_bytes(unit(swap, add, subtract, main))
         execute(path, b"11\n", True)
         src = Source(path, **tools)
+        # The assembled bytes would be identical to the original, but neither
+        # replacement owns exactly one declaration.
+        fails(ValueError, lambda: src.replace_graphs({"add": unit(add, subtract), "subtract": b""}))
         call = next(n["id"] for n in src.nodes("main") if n["name"] == "g_call")
         assert src.node("main", call)["target"] == "add"
         src.edit("main", {call: Call("subtract")}).save()
@@ -254,7 +358,8 @@ def main():
             assert json.loads(response)["target"] == ("add" if flags else "subtract")
             assert (path.read_bytes() != before) == ("--apply" in flags)
         execute(path, b"11\n")
-        literal_queries(root / "literals.hvb", tools, env)
+        editor_queries(root / "literals.hvb", tools, env)
+        graph_replacement(root / "graph.hvb", tools, execute)
 
 
 if __name__ == "__main__":

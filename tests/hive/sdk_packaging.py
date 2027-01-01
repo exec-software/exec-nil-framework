@@ -45,6 +45,9 @@ class HivePackagingTests(unittest.TestCase):
                         "__main__.py",
                         "_rerun.py",
                         "author.py",
+                        "arithmetic.py",
+                        "returns.py",
+                        "causes.py",
                         "debug.py",
                         "editor.py",
                         "frames.py",
@@ -60,6 +63,7 @@ class HivePackagingTests(unittest.TestCase):
                         "session.py",
                         "stream.py",
                         "ui.py",
+                        "visits.py",
                         "writer.py",
                         "README.md",
                         "hive_opcodes.def",
@@ -152,10 +156,13 @@ assert _sdk_root() == Path.cwd()
         self.assertTrue(any("hive.zip" in error for error in check()))
         previous = _archive({name: (ROOT / path).read_bytes() for name, path in HIVE_SOURCES.items()
                              if name not in ("hive/profile.py", "hive/frames.py", "hive/writer.py",
-                                             "hive/origins.py", "hive/regress.py", "hive/regression.py")})
+                                             "hive/origins.py", "hive/regress.py", "hive/regression.py",
+                                             "hive/visits.py", "hive/causes.py", "hive/arithmetic.py", "hive/returns.py")})
         self.archive.write_bytes(previous)
         self.assertTrue(any("expected Hivemind files" in error for error in check()))
         profiler.unlink()
+        self.assertTrue(any("nilprofile" in error for error in check()))
+        (self.sdk / validator.executable_name("nilcc")).unlink()
         self.assertEqual(check(), [])
         self.archive.unlink()
         self.assertEqual(check(), [])

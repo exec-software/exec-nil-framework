@@ -77,6 +77,7 @@ do not assume every documented combination is accepted by every backend yet.
 The canonical component directories are directly under the project root: `nilcompiler`, `nilinterpreter`,
 `nildebugger`, `nillsp`, `nilstd`, `nilaix`, `nilassembler`, `nillinker`,
 `nilschema`, `nilagent`, `nilbuild`, `niltest`, `nilprofile`, and `aperture`.
+The [Clang companion driver](tools/index.md#nilcc) lives in `framework/nilcc`.
 Shared tooling utilities live in `common`.
 First-party package experiments live under
 `packages`.
