@@ -111,11 +111,12 @@ nil_install_sdk_license()
 find_package(Python3 3.8 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
     set(HIVE_SDK_SOURCES hive/__init__.py hive/__main__.py hive/author.py
-        hive/incremental.py hive/provenance.py hive/_aiff.py hive/_text.py hive/_y4m.py
+        hive/data_session.py hive/incremental.py hive/provenance.py hive/_aiff.py hive/_text.py hive/_y4m.py
         hive/_avi.py hive/_riff.py hive/_view_probe.py hive/views.py
         hive/archive.py hive/_raster.py hive/data.py hive/debug.py hive/profile.py hive/editor.py hive/graph.py hive/hvb.py hive/live.py hive/session.py
         hive/writer.py hive/frames.py hive/origins.py hive/regression.py hive/regress.py hive/visits.py hive/causes.py hive/arithmetic.py hive/returns.py
         hive/_rerun.py hive/ui.py hive/stream.py hive/journal.py hive/recover.py hive/README.md
+        hive/native/hivepick.matrix hive/native/hivespan.matrix hive/native/hivespan.h hive/native/README.md
         nilcompiler/src/hive_opcodes.def scripts/hive_sdk.py)
     add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/hive.zip"
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/scripts/hive_sdk.py"
@@ -126,6 +127,7 @@ if(Python3_Interpreter_FOUND)
 endif()
 add_subdirectory(nilprofile)
 add_subdirectory(framework/nilcc)
+include(cmake/NilHivePick.cmake)
 
 
 if(BUILD_TESTING)
@@ -1699,6 +1701,8 @@ if(BUILD_TESTING)
         add_hive_test(data-graph data_graph ${HIVE_TOOLS})
         add_hive_test(data-archive data_archive)
         add_hive_test(data-ranges data_ranges ${HIVE_TOOLS})
+        add_hive_test(data-session data_session)
+        add_hive_test(archive-overlay archive_overlay)
         add_hive_test(incremental incremental)
         add_hive_test(archive-edits archive_edits)
         add_hive_test(provenance provenance)

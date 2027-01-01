@@ -200,8 +200,11 @@ not assigned architecture identifiers.
 | NIL-0303 | [Retain writer evidence with graph assets](NIL-0303-writer-evidence.md) | Hivemind SDK and compiler execution tests |
 | NIL-0304 | [Resolve recorded effects in asset coordinates](NIL-0304-related-outputs.md) | Hivemind SDK and offline debugging tests |
 | NIL-0305 | [Ship incremental data graph updates](NIL-0305-incremental-data.md) | Hivemind SDK and offline debugging tests |
-| NIL-0307 | [Drain both Windows VM process streams under one deadline](https://github.com/exec-software/exec-nilf-compiler/blob/2540932fc45ab0e8db2ea2cbf59a09c507b30957/docs/design/NIL-0307-windows-vm-process-capture.md) | Windows VM runtime |
-| NIL-0308 | [Keep Windows process handling and interpreter linkage together](NIL-0308-windows-vm-tools.md) | Windows VM tools |
+| NIL-0306 | [Ship revisioned data graph sessions](NIL-0306-data-sessions.md) | Hivemind SDK, archive overlays and debugger tests |
+| NIL-0307 | [Update moving outputs in a graph session](NIL-0307-moving-projections.md) | Hivemind SDK, writer maps and transaction tests |
+| NIL-0308 | [Ship Matrix graph queries with the Hivemind AI workload](NIL-0308-native-graph-tools.md) | SDK tools, Djinn packaging and freestanding span queries |
+| NIL-0309 | [Recognize a process that exits during a status read](NIL-0309-process-exit-probe.md) | Linux detached process tests |
+| NIL-0310 | [Keep Windows process handling and interpreter linkage together](NIL-0310-windows-vm-tools.md) | Windows VM tools |
 
 ## Retained Ny feature references
 
@@ -224,6 +227,7 @@ Use the component name to distinguish each from the framework record above.
 
 - Compiler NIL-0304 — [Compile a pattern for one request without thread-local storage](https://github.com/exec-software/exec-nilf-compiler/blob/2540932fc45ab0e8db2ea2cbf59a09c507b30957/docs/design/NIL-0304-uncached-patterns.md)
 - Interpreter NIL-0305 — [Resolve Windows import libraries on case-sensitive hosts](https://github.com/exec-software/exec-nilf-interpreter/blob/24a8a174391b9905239997517941581f9a77d580/docs/design/NIL-0305-mingw-import-libraries.md)
+- Compiler NIL-0307 — [Drain both Windows VM process streams under one deadline](https://github.com/exec-software/exec-nilf-compiler/blob/2540932fc45ab0e8db2ea2cbf59a09c507b30957/docs/design/NIL-0307-windows-vm-process-capture.md)
 
 ## Other design work
 

@@ -11,7 +11,10 @@ from pathlib import Path
 
 HIVE_ARCHIVE = "hive.zip"
 # Explicit inventory. No build products, samples or Python bytecode.
+NATIVE_SOURCES = ("hive/native/hivepick.matrix", "hive/native/hivespan.matrix",
+                  "hive/native/hivespan.h", "hive/native/README.md")
 HIVE_SOURCES = {
+    **{name: name for name in NATIVE_SOURCES},
     "hive/README.md": "hive/README.md",
     "hive/__init__.py": "hive/__init__.py",
     "hive/__main__.py": "hive/__main__.py",
@@ -19,6 +22,7 @@ HIVE_SOURCES = {
     "hive/returns.py": "hive/returns.py",
     "hive/author.py": "hive/author.py",
     "hive/causes.py": "hive/causes.py",
+    "hive/data_session.py": "hive/data_session.py",
     "hive/incremental.py": "hive/incremental.py",
     "hive/provenance.py": "hive/provenance.py",
     "hive/_aiff.py": "hive/_aiff.py",
@@ -87,14 +91,15 @@ def write_hive_zip(repo_root: Path, output_path: Path, *, check_existing: bool =
     output_path.write_bytes(payload)
 
 
-def validate_hive_zip(path: Path, *, profiler: bool = True) -> None:
+def validate_hive_zip(path: Path, *, profiler: bool = True, require_native: bool = False) -> None:
     """Check inventory, framing and CRC without extraction, imports or bytecode."""
     # The tool inventory determines the exact archive generation. A new
     # profiler executable must never be paired with a stale Python frontend.
     expected = set(HIVE_SOURCES)
     if not profiler:
+        expected.difference_update(NATIVE_SOURCES)
         # The pre-profiler archive predates structured writes and frame windows.
-        expected.difference_update(("hive/incremental.py", "hive/provenance.py",
+        expected.difference_update(("hive/data_session.py", "hive/incremental.py", "hive/provenance.py",
                                     "hive/_aiff.py", "hive/_text.py", "hive/_y4m.py",
                                     "hive/_avi.py", "hive/_riff.py", "hive/_view_probe.py", "hive/views.py",
                                     "hive/_raster.py", "hive/archive.py",
@@ -106,6 +111,10 @@ def validate_hive_zip(path: Path, *, profiler: bool = True) -> None:
     data = path.read_bytes()
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            # Existing profiled SDKs predate the Matrix sources. A native
+            # executable always requires the complete newer source inventory.
+            if profiler and not require_native and archive.namelist() == sorted(expected.difference(NATIVE_SOURCES)):
+                expected.difference_update(NATIVE_SOURCES)
             if archive.namelist() != sorted(expected):
                 raise ValueError("hive.zip does not contain the expected Hivemind files")
             for info in archive.infolist():

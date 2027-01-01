@@ -1,4 +1,4 @@
-# NIL-0308: Keep Windows process handling and interpreter linkage together
+# NIL-0310: Keep Windows process handling and interpreter linkage together
 
 **Status** Implemented January 1, 2027.
 
@@ -16,6 +16,10 @@ before the VM started waiting with a deadline.
 
 Pin the compiler's shared VM process implementation and the interpreter's
 MinGW link fix together. Keep the Git links and `nilf.units.json` in sync.
+Use NIL-0310 for this framework decision. Retain the compiler's
+published NIL-0307 in the component index alongside its other records,
+so both the graph and VM decisions keep working links.
+
 The VM must collect both output streams while the child runs and account
 for the timeout during collection. Preserve the separate streams, exit
 status and capture limits. Use the import library names installed by MinGW.

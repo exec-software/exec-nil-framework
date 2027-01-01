@@ -8,6 +8,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import time
+from unittest.mock import patch
 
 
 def identity(path):
@@ -27,8 +28,22 @@ def until(condition, description, timeout=6):
 def live(pid):
     try:
         return Path(f"/proc/{pid}/stat").read_text().rsplit(") ", 1)[1][0] != "Z"
-    except FileNotFoundError:
+    except (FileNotFoundError, ProcessLookupError):
+        # A process can disappear before open (ENOENT) or during read (ESRCH).
         return False
+
+
+def verify_process_probe():
+    for failure in (FileNotFoundError, ProcessLookupError):
+        with patch.object(Path, "read_text", side_effect=failure):
+            assert not live(os.getpid())
+    with patch.object(Path, "read_text", side_effect=PermissionError):
+        try:
+            live(os.getpid())
+        except PermissionError:
+            pass
+        else:
+            raise AssertionError("an unreadable process was reported as gone")
 
 
 def fixture(workspace):
@@ -224,6 +239,7 @@ def main():
     parser.add_argument("--root", required=True, type=Path)
     parser.add_argument("--check-expiry", action="store_true")
     args = parser.parse_args()
+    verify_process_probe()
     variants = [("textual", []), ("binary", ["--emit-binary-nil"])]
     for representation, flags in variants[:1] if args.check_expiry else variants:
         with TemporaryDirectory(prefix="nil-logged-detached-") as directory:

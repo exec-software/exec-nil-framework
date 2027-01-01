@@ -27,7 +27,7 @@ from sdk_artifact_validation import (
 )
 from sdk_freestanding_imports import ALLOWED_IMPORTS, freestanding_archive_imports
 from sdk_qualification import (LEGACY_TOOLS, APERTURE_TOOLS, NILTEST_TOOLS,
-                               NILPROFILE_TOOLS, TOOLS, qualification_errors)
+                               NILPROFILE_TOOLS, TOOLS, HIVEPICK_TOOLS, qualification_errors)
 from sdk_sources import is_source, module_artifact_path, canonical_std_namespace
 from sdk_runtime import (STATIC_NAMES, SHARED_NAMES, RUNTIME_PAIRS,
                          FREESTANDING_STATIC_NAMES, shared_library_valid,
@@ -89,6 +89,8 @@ def inventory_tools(paths) -> tuple[str, ...]:
     """Recognize historical sealed inventories without permitting omissions."""
     # Release assembly can pass a one-shot iterator of filenames.
     paths = set(paths)
+    if executable_name("hivepick") in paths:
+        return HIVEPICK_TOOLS
     if executable_name("nilcc") in paths:
         return REQUIRED_TOOLS
     if executable_name("nilprofile") in paths:
@@ -305,7 +307,8 @@ def validate_exact_layout(
         expected_root_files.add(HIVE_ARCHIVE)
     if HIVE_ARCHIVE in files:
         try:
-            validate_hive_zip(files[HIVE_ARCHIVE], profiler=profiler)
+            validate_hive_zip(files[HIVE_ARCHIVE], profiler=profiler,
+                              require_native=executable_name("hivepick") in files)
         except (OSError, ValueError) as error:
             errors.append(str(error))
     if actual_root_files != expected_root_files:
@@ -353,7 +356,7 @@ def validate_exact_layout(
         if PurePosixPath(key).name.lower().startswith(RETIRED_RUNTIME_NAME):
             errors.append("retired public runtime name is present in the SDK: {}".format(key))
 
-    for name in REQUIRED_TOOLS:
+    for name in inventory_tools(files):
         key = executable_name(name)
         path = files.get(key)
         if path is not None and os.name != "nt" and not os.access(path, os.X_OK):
@@ -457,7 +460,7 @@ def validate_tools(
             errors.append("{}.name must be a string".format(label))
         if isinstance(path, str):
             paths.append(path)
-        expected_path = executable_name(name) if name in REQUIRED_TOOLS else None
+        expected_path = executable_name(name) if name in HIVEPICK_TOOLS else None
         if expected_path is not None and path != expected_path:
             errors.append("{} must point to the root tool {}".format(label, expected_path))
         validate_file_record(
@@ -984,11 +987,12 @@ def run_smoke(sdk: Path, native_enabled: bool) -> list[str]:
                     tool, name, "Usage: " + name, root, smoke_environment)
                 if identity_error is not None:
                     errors.append(identity_error)
-        profiler = sdk / executable_name("nilprofile")
-        if profiler.is_file():
-            identity_error = tool_version_error(profiler, "nilprofile", root, smoke_environment)
-            if identity_error is not None:
-                errors.append(identity_error)
+        for name in ("nilprofile", "hivepick"):
+            tool = sdk / executable_name(name)
+            if tool.is_file():
+                identity_error = tool_version_error(tool, name, root, smoke_environment)
+                if identity_error is not None:
+                    errors.append(identity_error)
         aperture = sdk / executable_name("aperture")
         if aperture.is_file():
             identity_error = tool_identity_error(
