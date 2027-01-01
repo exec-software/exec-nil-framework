@@ -131,6 +131,62 @@ class OfflineProvenance(unittest.TestCase):
             self.assertEqual(result["status"], "recorded")
             self.assertEqual(result["spans"], [dict(asset="raw", offset=3, length=2, kind="direct")])
 
+    def test_related_union_and_gaps(self):
+        # Two contributing visits, with one unobserved byte on either side.
+        # Each derived output appears once even if it depends on both writers.
+        self.asset("mix", b"\n#")
+        self.book.derive("mix", 0, 2, source="raw", source_offset=0, source_length=6)
+        pin = self.save()
+        with Provenance.open(self.capture, expected=pin) as book:
+            formats = {"raw": "text", "mix": "text", "copy": "x:u8"}
+            query = book.view("mix").text(1, 0)
+            report = book.related("mix", query, coordinates=formats)
+            self.assertEqual(report["trace"]["status"], "partial")
+            self.assertEqual([s["writer"] and s["writer"]["hit"] for s in report["trace"]["spans"]],
+                             [None, 1, 2, None])
+            self.assertEqual([s["asset"] for s in report["effects"]], ["raw", "raw", "copy", "mix", "out"])
+            accent, pair, copy, mix, out = report["effects"]
+            self.assertEqual(accent["first"]["selector"], accent["last"]["selector"])
+            self.assertEqual(accent["last"]["within"], 1)
+            self.assertEqual(pair["last"]["selector"]["column"], 3)
+            self.assertEqual(copy["first"]["selector"]["record"], 1)
+            self.assertIsNone(mix["first"])
+            self.assertEqual(mix["last"]["selector"]["line"], 1)
+            self.assertNotIn("last", out)
+            self.assertEqual(book.related("raw", book.view("raw").text(0, 0))["effects"], [])
+            with self.assertRaises(ValueError):
+                book.related("raw", query)
+            for invalid in ({"missing": "text"}, {"raw": "typo"}, {"raw": None}, []):
+                with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                    book.outputs("run", 1, 1, coordinates=invalid)
+
+    def test_fork_preserves_original(self):
+        pin = self.save()
+        path = self.root / "extended.hva"
+        with Provenance.open(self.capture, expected=pin) as parent:
+            original = parent.verify()
+            child = parent.fork()
+            self.assertIsNone(child.summary()["root_sha256"])
+            self.assertEqual(child.save(self.root / "copy.hva")["root_sha256"], pin)
+            child.asset("other", parent.view("out"))
+            child.derive("other", 0, 1, source="raw", source_offset=1, source_length=2)
+            # Register another observed write in a previously unclaimed interval.
+            child.record("raw", 0, 1, visits="run", frame=1, hit=1, values={"1": 1})
+            after = child.save(path)["root_sha256"]
+            self.assertNotEqual(pin, after)
+            self.assertEqual(parent.verify(), original)
+            self.assertEqual(parent.explain("raw", 0)["status"], "unknown")
+            with self.assertRaises(ValueError):
+                parent.asset("extra", parent.view("out"))
+            with self.assertRaises((ValueError, OSError)):
+                child.save(self.capture)
+        with Provenance.open(path, expected=after) as child:
+            self.assertEqual(child.explain("raw", 0)["status"], "complete")
+            self.assertEqual(child.explain("other", 0)["spans"][0]["writer"]["hit"], 1)
+            self.assertEqual(child.source("run"), self.source)
+        with Provenance.open(self.capture, expected=pin) as parent:
+            self.assertEqual(parent.verify(), original)
+
     def test_visit_without_output(self):
         self.book.record("raw", 1, 2, visits="run", frame=1, hit=1, values={"1": 1})
         pin = self.book.save(self.capture)["root_sha256"]
@@ -179,6 +235,16 @@ class OfflineProvenance(unittest.TestCase):
         self.assertEqual(run("inspect")["root_sha256"], pin)
         run("verify")
         self.check_first_outputs(run("outputs", "--visits", "run", "--frame", "1", "--hit", "1"))
+        peers = run("related", "--asset", "out", "--text", "0", "0", "--as", "raw", "text")
+        self.assertEqual(peers["trace"]["status"], "complete")
+        first = peers["effects"][0]
+        self.assertEqual(first["first"]["selector"]["column"], 1)
+        self.assertEqual(first["last"]["within"], 1)
+        effects = run("outputs", "--visits", "run", "--frame", "1", "--hit", "1", "--as", "raw", "text")
+        self.assertEqual(effects["spans"], peers["effects"])
+        run("related", "--asset", "out", "--text", "0", "0",
+            "--as", "raw", "text", "--as", "raw", "text", reject=True)
+        run("related", "--asset", "out", "--text", "0", "0", expected="0" * 64, reject=True)
         run("export", "--asset", "raw", "-o", "saved text.txt")
         self.assertEqual((folder / "saved text.txt").read_bytes(), "~éXY.".encode())
         hit = run("trace", "--asset", "raw", "--text", "0", "1")["spans"][0]["writer"]
