@@ -47,7 +47,7 @@ class Execution(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix="scratch execution ")
         self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        self.root = Path(temp.name).resolve(strict=True)
 
     def test_cold_start(self):
         def run(*command):

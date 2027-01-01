@@ -526,6 +526,8 @@ Use the same target for [test discovery and a loose harness](docs/tools/testing.
 The [iOS example](examples/ios/README.md) calls a mixed Matrix and Ny
 calculation from UIKit. For Android APKs and Windows applications, see
 [NIL Mobile](https://github.com/exec-software/exec-nilf-mobile).
+The [platform support table](docs/platform-support.md#build-targets)
+separates object generation, application packaging and execution results.
 
 ## Interactive Matrix
 

@@ -489,7 +489,9 @@ def main():
         if args.provider_test:
             # Keep the chooser's history and selection inside the private display fixture.
             home = Path(env['XDG_RUNTIME_DIR']) / 'home'
-            folder = home / 'NIL folder Ω'
+            # A named parent gives the chooser an unambiguous breadcrumb,
+            # independent of GTK's localized Home shortcut.
+            folder = home / 'NIL chooser root' / 'NIL folder Ω'
             folder.mkdir(parents=True, mode=0o700)
             # A GTK model lifetime failure can emit a critical instead of crashing.
             provider_env = dict(env, G_DEBUG='fatal-criticals', HOME=str(home), XDG_CONFIG_HOME=str(home / '.config'),

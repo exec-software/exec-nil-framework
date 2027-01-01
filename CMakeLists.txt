@@ -1736,6 +1736,9 @@ if(BUILD_TESTING)
             add_hive_test(live-buffer live_buffer ${HIVE_TOOLS})
             add_hive_test(live-policy live_policy ${HIVE_TOOLS})
             add_hive_test(live-journal live_journal ${HIVE_TOOLS})
+            add_test(NAME hive.journal-locks COMMAND "${Python3_EXECUTABLE}" -B
+                "${CMAKE_CURRENT_SOURCE_DIR}/hive/tests/test_journal_locks.py")
+            set_tests_properties(hive.journal-locks PROPERTIES LABELS "hive;routes" TIMEOUT 60)
             add_hive_test(recover-cli recover_cli ${HIVE_TOOLS})
             if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
                 add_hive_test(live-ui live_ui ${HIVE_TOOLS} --xvfb "${NIL_UI_XVFB}")
@@ -2721,6 +2724,11 @@ if(BUILD_TESTING)
                 --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
                 --builder $<TARGET_FILE:nilbuild>)
         set_tests_properties(nil.bundle-entry PROPERTIES LABELS "tools;project;routes" TIMEOUT 120)
+        if(APPLE)
+            # Both languages exercise fresh, rejected and cached project
+            # builds. Retain the separate 45s deadline on each command.
+            set_tests_properties(nil.bundle-entry PROPERTIES TIMEOUT 360)
+        endif()
         add_test(NAME nil.source-target
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/source_target_contract.py"
                 --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>

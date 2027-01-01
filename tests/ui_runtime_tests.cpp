@@ -20,7 +20,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(__linux__)
 #include <filesystem>
 #endif
 
@@ -409,6 +409,27 @@ void folder_dialog_tests(const std::string &path) {
   const auto select = gtk_observer_symbol<int (*)(void *, void *, void **)>(gtk.get(), "gtk_file_chooser_set_file");
   const auto selection = gtk_observer_symbol<void *(*)(void *)>(gtk.get(), "gtk_file_chooser_get_file");
   const auto respond = gtk_observer_symbol<void (*)(void *, int)>(gtk.get(), "gtk_dialog_response");
+  const auto first = gtk_observer_symbol<void *(*)(void *)>(gtk.get(), "gtk_widget_get_first_child");
+  const auto next = gtk_observer_symbol<void *(*)(void *)>(gtk.get(), "gtk_widget_get_next_sibling");
+  const auto ancestor = gtk_observer_symbol<void *(*)(void *, std::size_t)>(gtk.get(), "gtk_widget_get_ancestor");
+  const auto label_type = gtk_observer_symbol<std::size_t (*)()>(gtk.get(), "gtk_label_get_type");
+  const auto label_text = gtk_observer_symbol<const char *(*)(void *)>(gtk.get(), "gtk_label_get_text");
+  const auto toggle_type = gtk_observer_symbol<std::size_t (*)()>(gtk.get(), "gtk_toggle_button_get_type");
+  const auto active = gtk_observer_symbol<int (*)(void *)>(gtk.get(), "gtk_toggle_button_get_active");
+  // GTK 4.14 can report the selected GFile while Gio is still populating
+  // the path bar. Responding at that instant can destroy its pending widgets.
+  // Wait for the actual parent breadcrumb to be visible and current.
+  const auto directory = std::filesystem::path(path).parent_path().filename().string();
+  const auto current_directory = [&](auto &self, void *widget) -> bool {
+    if (!mapped(widget)) return false;
+    if (is_type(widget, label_type()) && directory == label_text(widget)) {
+      auto *toggle = ancestor(widget, toggle_type());
+      if (toggle && active(toggle)) return true;
+    }
+    for (auto *child = first(widget); child; child = next(child))
+      if (self(self, child)) return true;
+    return false;
+  };
   using Object = std::unique_ptr<void, void (*)(void *)>;
   Object target(file(path.c_str()), unref);
   require(bool(target), "open folder fixture");
@@ -433,8 +454,8 @@ void folder_dialog_tests(const std::string &path) {
     require(select(chooser.get(), target.get(), nullptr), "select the folder fixture");
     await_layout(ui, window, [&] {
       Object selected(selection(chooser.get()), unref);
-      return selected && equal(selected.get(), target.get());
-    }, "timed out selecting the folder fixture");
+      return selected && equal(selected.get(), target.get()) && current_directory(current_directory, chooser.get());
+    }, "timed out selecting the folder fixture and displaying its parent directory");
     respond(chooser.get(), accept ? -3 : -6); // GTK_RESPONSE_ACCEPT or GTK_RESPONSE_CANCEL
     const auto event = wait_event(ui, window);
     require(ok(ui.event_number(event, "kind")) == 7 && ok(ui.event_number(event, "target")) == dialog,

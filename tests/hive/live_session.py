@@ -277,4 +277,4 @@ if __name__ == "__main__":
     args = vars(parser.parse_args())
     args.pop("llvm")
     with tempfile.TemporaryDirectory(prefix="live session ") as folder:
-        run(Path(folder), {k: p.resolve(strict=True) for k, p in args.items()})
+        run(Path(folder).resolve(strict=True), {k: p.resolve(strict=True) for k, p in args.items()})

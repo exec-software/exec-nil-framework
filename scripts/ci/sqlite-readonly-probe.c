@@ -41,9 +41,10 @@ int main(int argc, char **argv) {
             continue;
         }
         int step = sqlite3_step(statement);
-        int value = step == SQLITE_ROW ? sqlite3_column_int(statement, 0) : -1;
+        const unsigned char *text = step == SQLITE_ROW ? sqlite3_column_text(statement, 0) : NULL;
+        int value = text && text[0] == '1' && text[1] == 0;
         int finish = sqlite3_finalize(statement);
-        printf(" step=%d value=%d finalize=%d\n", step, value, finish);
+        printf(" step=%d exact_one=%d finalize=%d\n", step, value, finish);
         ok &= finish == SQLITE_OK && (i ? step == SQLITE_ROW && value == 1 : step == SQLITE_DONE);
     }
     rc = sqlite3_set_authorizer(db, allow, NULL);

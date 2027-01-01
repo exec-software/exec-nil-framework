@@ -43,6 +43,13 @@ def main():
                 result.check_returncode()
                 if result.stdout != "selected\n":
                     raise AssertionError(f"{language} unexpected result {result.stdout!r}")
+                missing = root / "private missing source.sqlite"
+                rejected = subprocess.run([args.interpreter, "--no-ai", artifact, "--", missing],
+                                          text=True, capture_output=True, timeout=10)
+                if (rejected.returncode != 1 or missing.exists() or rejected.stdout
+                        or "database: expected an existing absolute SQLite file" not in rejected.stderr
+                        or missing.name in rejected.stderr):
+                    raise AssertionError(f"{language} failed to report a redacted read-only open error")
             statuses.add(result.returncode)
         if statuses == {77}:
             print("sqlite-readonly unavailable")

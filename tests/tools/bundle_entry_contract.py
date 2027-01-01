@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 
 
 def main():
@@ -18,7 +19,7 @@ def main():
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith(('NY_', 'NIL_'))}
     checks = 0
     with tempfile.TemporaryDirectory(prefix='nil bundle entry ') as tmp:
-        work = Path(tmp)
+        work = Path(tmp).resolve(strict=True)
         suffix = '.exe' if os.name == 'nt' else ''
         app = work / ('program' + suffix)
         artifact = work / 'page.nil'
@@ -44,6 +45,8 @@ def main():
         missing = "no 'main' entry point"
         sources = {}
         for language in ('ny', 'matrix'):
+            started = time.monotonic()
+            print(f"Checking {language} bundle entries after {checks} invocations", flush=True)
             ny = language == 'ny'
             src = work / ('page.' + language)
             sources[language] = src
@@ -82,6 +85,7 @@ def main():
                 assert run(app).stdout == 'entry\n'
 
             # A failed replacement must keep the last executable and its cache key.
+            print(f"Checking {language} project publication after {checks} invocations", flush=True)
             name = 'client' + language
             (work / 'nil.project.json').write_text(json.dumps({
                 'schema': 'nil.project.v1', 'name': name, 'entry': src.name,
@@ -103,6 +107,8 @@ def main():
             assert state.read_bytes() == saved and run(target).stdout == 'entry\n'
             src.write_text(valid, encoding='utf-8')
             assert 'up to date:' in run(*command).stderr
+
+            print(f"Completed {language} in {time.monotonic() - started:.1f}s", flush=True)
 
         reject("more than one 'main' entry point", '--no-typecheck', *sources.values())
         for main_source in ('fn main<T>() -> i32\n return 0\nend fn\n',

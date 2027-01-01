@@ -10,21 +10,19 @@ boundary. A source update does not update an installed SDK.
 The development SDK exposes [target profiles](tools/platform-builds.md)
 through `nilcompiler --list-targets`. All fourteen profiles support
 source selection and portable NIL. The object column in the command
-output reflects the installed LLVM backends. The following evidence is
-from the Linux x86-64 development checkout.
+output reflects the installed LLVM backends. The checks below cover Linux-hosted builds and selected native runners.
+See the [platform notebook](../notebook/2027-01-01-platform-builds.md) for revisions and test boundaries.
 
 | Destination | Verified build step | Still to verify on the destination |
 | --- | --- | --- |
-| Android | Linked ARM64 and x86-64 JNI libraries with the Mobile launcher, NDK and matching runtime. Checked 16 KiB load alignment and JNI exports. | Package, install and exercise both device routes. |
+| Android | Signed a dual-ABI APK and checked 16 KiB alignment. The Android 16 x86-64 emulator ran the Ny application, six window tests and nine Counter checks. | Execute on ARM64 and check physical devices. |
 | iOS | Inspected Mach-O architecture and platform commands for ARM64 devices and both simulator architectures. | Link with Apple SDKs, run the simulator and sign and exercise a device build. |
-| Windows | Inspected MSVC x64 and ARM64 COFF. Linked a MinGW x64 executable with the Mobile launcher. | Run the new executables on Windows and verify the MSVC links. |
+| Windows | Windows x64 MSVC linked and ran host applications and checked all 14 object profiles. Six MinGW window tests passed under Wine. | Exercise the Mobile application on a native Windows desktop and run ARM64 output. |
 | Linux | Inspected x86-64 and ARM64 ELF. Linked and ran the host slice. | Run the ARM64 slice on a matching host. |
 | macOS | Inspected Intel and Apple Silicon Mach-O objects and platform commands. | Rebuild and run the current SDK on both architectures. |
-| Anomalous | Linked a minimal static vessel with the OS entry and linker script. Checked the register policy on both Radeon fixtures. | Boot and exercise the complete linked consumer in its OS test environment. |
+| Anomalous | Linked a minimal static vessel. A separate Radeon consumer linked scalar objects and passed ten owner scenarios in QEMU with simulated PCI. | Boot the minimal vessel and verify the consumer on actual hardware. |
 
-The [engineering notebook](../notebook/2027-01-01-platform-builds.md)
-records the consumer checks. Existing host campaigns below apply to their
-listed revisions.
+The host campaigns below apply to their listed revisions.
 
 ## Current development coverage
 

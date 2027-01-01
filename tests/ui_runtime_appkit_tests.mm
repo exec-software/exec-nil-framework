@@ -258,7 +258,10 @@ void contract() {
   rejected(context.grid_attach(grid, second, 0, 0, 1, 1), "overlaps", "overlapping grid placement");
   ok(context.grid_attach(grid, second, 1, 0, 1, 1), "attach second grid child");
 
-  rejected(context.widget("menu", window, ""), "widget kind", "unknown widget kind");
+  // A misspelling and a registered control without an AppKit implementation
+  // must give callers different diagnostics. Use a valid menu label and parent.
+  rejected(context.widget("__invalid_widget__", window, ""), "unknown widget kind", "unknown widget kind");
+  rejected(context.widget("menu", window, "File"), "not available on macOS", "known but unavailable menu");
   rejected(context.widget("label", 0, ""), "handle", "unknown parent handle");
   rejected(context.set_number(button, "visible", 2), "0 or 1", "non-boolean flag");
   rejected(context.set_number(column, "spacing", 9000), "4096", "out-of-range spacing");

@@ -196,7 +196,7 @@ def main():
     parser.add_argument("--llvm", choices=("ON", "OFF"))
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="live stdout ") as directory:
-        root = Path(directory)
+        root = Path(directory).resolve(strict=True)
         sdk = root / "flat sdk"
         sdk.mkdir()
         for tool in ("compiler", "interpreter", "assembler"):

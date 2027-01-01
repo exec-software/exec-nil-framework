@@ -817,7 +817,7 @@ def main():
     tools = {k: v.resolve(strict=True) for k, v in vars(parser.parse_args()).items() if k != "llvm"}
     framing()
     with tempfile.TemporaryDirectory(prefix="rerun ") as directory:
-        root = Path(directory)
+        root = Path(directory).resolve(strict=True)
         sdk = root / "flat SDK"
         sdk.mkdir()
         for name, path in tools.items():

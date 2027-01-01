@@ -7,7 +7,9 @@ read nil.std.system.std_sys
 main returns number begin paragraph
     when not (nil.std.db::db-available with "sqlite-readonly") then give 77 end when
     value path is nil.std.system::arg with 0
-    value db is (nil.std.db::db-open with "sqlite-readonly", path, 1000).unwrap with nothing
+    value opened is nil.std.db::db-open with "sqlite-readonly", path, 1000
+    when opened.is-error with nothing then evaluate panic with (opened.unwrap-error with nothing) end when
+    value db is opened.unwrap with nothing
     value rows is (nil.std.db::db-execute with db, "SELECT name FROM sample WHERE id = ?1", ["2"], [no], 1000).unwrap with nothing
     when (nil.std.db::db-rows with rows).unwrap with nothing does not equal 1 then give 1 end when
     say (nil.std.db::db-cell with rows, 0, 0).unwrap with nothing

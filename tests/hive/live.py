@@ -275,7 +275,7 @@ def main():
     parser.add_argument("--llvm", choices=("ON", "OFF"), required=True)
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="live SDK ") as folder:
-        root = Path(folder)
+        root = Path(folder).resolve(strict=True)
         app = root / "ordinary"
         for name, data in [
             ("main.hvb", basic()),

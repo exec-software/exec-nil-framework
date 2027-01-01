@@ -226,6 +226,13 @@ not assigned architecture identifiers.
 | NIL-0325 | [Expose folder selection through nil.std.ui](https://github.com/exec-software/exec-nilf-std/blob/12a888372b8ce0caec5ab4b17848cc1174c2e2ec/docs/design/NIL-0325-folder-dialog.md) | Standard library |
 | NIL-0326 | [Discover and compile tests for a destination](https://github.com/exec-software/exec-nilf-compiler/blob/c3e2742d3fad7931379b986002feb7da3b030b5a/docs/design/NIL-0326-target-test-harness.md) | Compiler |
 | NIL-0327 | [Verify selected tests and window-owned folder dialogs](NIL-0327-platform-contracts.md) | SDK integration |
+| NIL-0328 | [Preserve workspace APIs in the folder chooser SDK](https://github.com/exec-software/exec-nilf/blob/3fed55949064c092379cf12772c86057e7795b4c/docs/design/NIL-0328-hosted-folder-dialog.md) | Hosted editor branch |
+| NIL-0329 | [Distinguish unknown widgets from unavailable controls](NIL-0329-appkit-widget-diagnostics.md) | AppKit |
+| NIL-0330 | [Verify each SQLite read-only control](https://github.com/exec-software/exec-nilf-compiler/blob/42a029621877000c3a7885b9c78ff5df70d54813/docs/design/NIL-0330-sqlite-readonly-controls.md) | Database provider |
+| NIL-0331 | [Separate journal ownership from SQLite transactions](NIL-0331-hive-journal-locks.md) | Hive |
+| NIL-0332 | [Use physical workspaces for hosted fixture output](NIL-0332-apple-test-workspaces.md) | macOS checks |
+| NIL-0333 | [Measure system SQLite controls on both Mac hosts](NIL-0333-apple-sqlite-probe.md) | Provider checks |
+| NIL-0334 | [Wait for the GTK folder path to finish rendering](NIL-0334-gtk-chooser-readiness.md) | Linux display checks |
 
 ## Retained Ny feature references
 

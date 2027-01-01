@@ -51,7 +51,7 @@ void check_readonly(const std::filesystem::path &file) {
   auto before = bytes();
   auto modified = fs::last_write_time(path);
   auto reader = open(path.u8string());
-  require(bool(reader), "read-only opens an existing SQLite file");
+  if (!reader) throw std::runtime_error("read-only opens an existing SQLite file: " + reader.error);
   auto query = [&](const std::string &sql) { return db.execute(reader.number, sql, {}, {}, 1000); };
   require(bool(query("BEGIN")), "read-only transaction begins");
   auto schema = query("SELECT type FROM main.sqlite_schema WHERE name='records'");
