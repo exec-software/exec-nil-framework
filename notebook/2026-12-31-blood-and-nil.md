@@ -7,7 +7,7 @@ the tagged documentation. The measurements come from NIL on Linux x86-64.
 
 **Start with replayable property tests in niltest.** A single small failure
 that both a person and an agent can rerun on two backends is more useful
-than a long list of seeds. The only implementation in this review is the
+than a long list of seeds. The initial review added the
 [Hivemind effect helper](../docs/design/NIL-0294-hivemind-effects.md).
 The proposals below do not reserve keywords or change project defaults.
 
@@ -53,11 +53,24 @@ experiment, not a shipping niltest command.
    Hivemind operation ID. Make it easy to retain the case as a deterministic
    regression. Restore provider state between attempts.
 
-The [source contract](../tests/tools/niltest_source_contract.py) currently
-checks that generator declarations are refused. The parser recognizing a
-property block does not mean it runs. The [Rattle work](2026-12-21-rattle-and-nil.md)
-checks logical claims over supported domains. Executing selected inputs
-covers runtime boundaries that those claims do not model.
+### First implementation
+
+[The runner and project driver](../docs/design/NIL-0298-replayable-tests.md)
+now share bounded integer examples across all three languages. A regression
+using upper bounds 100 and 7 started at 44 and 3, reduced to 10 and 0 and
+replayed on both routes. An earlier reducer mistook unrelated output
+differences for one another and counted changing logs as part of the
+assertion. The permanent tests cover both cases. A token preserves inputs
+and clock choice across a repair at the same ID. Save the separate build
+revision and source checkout when historical reconstruction matters.
+
+The first replaceable service is the test wall clock. Two concurrent
+builds of the same program can read different fixed values. Broader
+service reporting and provider substitution, byte sequences, restoration
+of external state and incremental selection are still open. Standalone
+property blocks remain outside this first implementation. The
+[Rattle work](2026-12-21-rattle-and-nil.md) checks logical claims over
+supported domains. Runtime samples complement those checks.
 
 ## Language features worth adapting
 

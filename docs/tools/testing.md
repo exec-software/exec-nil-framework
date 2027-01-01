@@ -1,8 +1,8 @@
-# Testing Ny and Matrix programs
+# Testing Ny, Matrix and Hivemind programs
 
 `niltest` discovers tests through the compiler and runs them against the NIL
 interpreter, native compilation, or both. Tests can live beside the functions
-they exercise. Ny and Matrix share the same test metadata, assertion behavior,
+they exercise. Ny, Matrix and Hivemind share the same test metadata, assertion behavior,
 and execution protocol, including in mixed-language import graphs.
 
 Discovery checks the saved source graph without running application code or
@@ -46,8 +46,8 @@ end test
 and the editor. A suite takes one nonempty text argument. Without an explicit
 suite, discovery uses the enclosing module name when one is available.
 
-A module-level function can also be a test. It must take no arguments, return
-`void`, and have no generic parameters:
+An ordinary module-level test function takes no arguments, returns
+`void`, and has no generic parameters.
 
 ```ny
 @suite("arithmetic")
@@ -73,6 +73,111 @@ function is discovered once and can call concrete specializations. Tests attache
 to methods are currently rejected; write a module-level case that constructs
 the receiver explicitly. `@integration` labels a test as an integration
 case; it uses the same process isolation and execution rules.
+
+## Generate and replay inputs
+
+For a quick check of an arithmetic rule, give the test two inputs. Save
+the following as `addition.ny`.
+
+```ny
+@test
+@generate(100, 8)
+fn undo_addition(x: i64, y: i64) -> void
+    assert.equal((x + y) - y, x)
+end fn
+```
+
+The equivalent Matrix test uses the same two exclusive bounds.
+
+```matrix
+book arithmetic
+@test
+@generate(100, 8)
+undo-addition receives x as number, y as number begin paragraph
+    expect ((x plus y) minus y) equals x
+end paragraph
+```
+
+In Hivemind, write a function with typed annotations. Run the Python
+author with the SDK's `hive.zip` on `PYTHONPATH` to create `addition.hvb`.
+
+```python
+from pathlib import Path
+from hive import annotation, check, fn, unit
+
+@fn(annotations=[annotation("test"), annotation("generate", 100, 8)])
+def undo_addition(x: "i64", y: "i64") -> "void":
+    check((x + y) - y == x)
+
+Path("addition.hvb").write_bytes(unit(undo_addition))
+```
+
+The first input runs from 0 through 99 and the second from 0 through 7.
+A generated test takes one to eight mandatory, by-value `i64` parameters
+(Matrix `number`). Provide one positional decimal bound from 1 through
+2147483647 per input. Use one `@generate` on a module-level, non-generic
+`@test` function returning `void`. Standalone `property` blocks, `@property`
+and generators on blocks remain unsupported.
+
+```sh
+niltest list addition.ny --format json
+niltest run addition.ny --target all --seed 17 --trials 32
+niltest run addition.ny --replay "$token"
+```
+
+For a failing example, change the assertion to `assert.less_than(x, 10)`
+and run with `--seed 0`. The first input pair is `[44, 7]`. A completed
+reduction finds `[10, 0]`. Copy the value after `--replay` into `token`
+to repeat just that pair. Restore the correct assertion at the same
+location and replay again to check the fix.
+
+Each generated test starts an independent deterministic sequence with
+seed 0 by default. Choose a seed from 0 through 4294967295. There are 16
+trials by default, configurable from 1 through 256. The first trial is
+pseudorandom. The second and third, when requested, cover all zeros and
+all upper endpoints. Later trials resume pseudorandom generation. A run
+accepts at most 10,000 generated tuples. Ordinary tests still run once per
+selected route. A generation option requires at least one generated test.
+
+Each tuple gets a fresh process per route. `--target all` supplies the
+same values to the strict VM and the native executable. When both routes
+succeed, their stdout and stderr must agree byte for byte. The runner
+stops at the first failure of each property and confirms a stable failure
+before trying smaller inputs. It keeps the same assertion location and
+operation on each failing route, or the exact bytes of the disagreeing
+streams. Reduction tries zero then bisects each coordinate. It can miss
+a global minimum. It has up to 64 extra attempts within five seconds or
+the case deadline, whichever is shorter, and 10,000 retries across the run.
+Use `--no-shrink` to keep the first failure without retries.
+
+Discovery entries have `kind` set to `property` and an ordered `bounds`
+array. JSON and NILData keep one result per test and route. The `property`
+record includes the runner version, seed, zero-based trial, `trialsRun`,
+`original`, final `inputs`, `shrinkAttempts`, `reduction` and `replay`.
+The streams describe the retained trial and `durationMs` sums child time
+for that route. On success the record describes the last tuple.
+
+A replay token records the test ID, ordered bounds, exact values,
+target, seed, trial and clock choice. Keep the original source paths,
+imports and language switches. Replay checks the current ID and bounds,
+then runs the supplied values once. Moving a test can change its ID.
+Replay does not restore source code, tools, files or other external state.
+Do not combine it with selection, target, generation or clock options.
+
+## Fix the test clock
+
+Use `niltest run --clock-ms 1710000000123 addition.ny` to hold wall
+time at a Unix timestamp in milliseconds. This works with ordinary and
+generated tests. The compiler spelling is `--test-clock-ms N` with
+`--test` or `--test-list`. Use unsigned decimal digits from zero through
+9223372036854775807 without leading zeros. A report stores `clockMs` as
+a decimal string so clients retain all 64 bits.
+
+The compiler replaces wall-clock reads in the test module, including
+compiled SDK wrappers and Matrix's `now in milliseconds`. Separate builds
+can use different times. Sleep, monotonic clocks, test deadlines and
+external libraries keep real time. Without this option wall time stays live.
+Use private fixtures for external side effects that should reset between trials.
 
 ## Inline checks and production builds
 
@@ -205,7 +310,7 @@ on each target. For example, `niltest run --no-proofs src/main.matrix`
 rejects proof contracts during discovery. Ordinary test assertions still run
 in programs without contracts.
 
-Pass one or more `.ny`, `.matrix`, or `.mat` sources. Discovery includes their
+Pass one or more `.ny`, `.matrix`, `.mat` or `.hvb` sources. Discovery includes their
 source imports; it does not scan unrelated files in a directory. IDs are opaque
 identifiers derived from source identity, location, owner, and name. Obtain them
 from discovery and refresh after moving or renaming tests.
@@ -269,9 +374,10 @@ nilcompiler --test --native --output tests.native src/main.matrix
 ```
 
 `--test-list` emits checked JSON metadata without creating an artifact or running
-user code. A harness accepts exactly one discovered ID and returns `2` for a
-missing, extra, or unknown selection. It initializes globals only after matching
-the ID. Prefer `niltest` for ordinary use so deadlines, capture, result reporting,
+user code. A harness takes one discovered ID followed by the generated
+inputs, if any. A missing or unknown ID, extra arguments, a noncanonical
+decimal or an input outside the declared domain returns `2` before user
+initialization. Prefer `niltest` for ordinary use so deadlines, capture, result reporting,
 and process cleanup are applied consistently.
 
 ## Run a project
@@ -282,6 +388,8 @@ and include paths. Use that configuration directly:
 ```sh
 nilbuild test
 nilbuild test --target all --jobs 4
+nilbuild test --target all --trials 32 --seed 17 --clock-ms 123
+nilbuild test --replay "$token"
 nilbuild test --filter arithmetic --timeout 10 --format json
 nilbuild test --project path/to/nil.project.nildata --test-id ID_FROM_LIST
 ```
@@ -313,7 +421,6 @@ case deadline from 1–300 seconds, default 30. The editor additionally bounds e
 operation and captures at most 32 MiB of runner output. Case output, failures,
 and durations appear in the Testing view.
 
-Property generators, shrinking, coverage collection, and test-debug profiles are
-not shipped in this version. Unsupported generator annotations are diagnosed.
+Coverage collection and test-debug profiles remain future work.
 The [developer tooling plan](../developer-tooling.md) describes the broader
 compiler and editor work.

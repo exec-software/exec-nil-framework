@@ -132,6 +132,8 @@ if "--test-list" in arguments:
 assert "--test" in arguments, arguments
 artifact = pathlib.Path(arguments[arguments.index("--output") + 1])
 if "--native" in arguments:
+    if (root / "fail-native").exists():
+        sys.exit(1)
     if os.name == "nt":
         # A real executable, just like the production native route. The
         # launcher embeds the absolute interpreter-script path.
@@ -149,7 +151,9 @@ sys.stderr.reconfigure(newline="\\n")
 root = pathlib.Path(__file__).parent
 sys.path.insert(0, str(root))
 from process_contract_support import record_processes
-case = json.loads((root / "actions.json").read_text())[sys.argv[-1]]
+is_vm = "--" in sys.argv
+case_id = sys.argv[sys.argv.index("--") + 1] if is_vm else sys.argv[1]
+case = json.loads((root / "actions.json").read_text())[case_id]
 action = case.get("action", "pass")
 if case.get("pidFile"):
     record_processes(root / case["pidFile"], os.getpid())
@@ -158,6 +162,16 @@ if action in ("descendant", "cancel-descendant", "overflow", "timeout-descendant
                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                              stderr=subprocess.DEVNULL)
     record_processes(root / case["childFile"], child.pid)
+if action in ("mismatch", "unstable") and is_vm:
+    # Different invalid UTF-8 bytes decode to the same replacement glyph.
+    # The runner must compare actual bytes before rendering a report.
+    sys.stdout.buffer.write(bytes([255]))
+    if action == "unstable":
+        mark = root / "was-run"
+        print(mark.exists())
+        mark.touch()
+elif action in ("mismatch", "unstable"):
+    sys.stdout.buffer.write(bytes([254]))
 if action == "signal":
     os.kill(os.getpid(), signal.SIGTERM)
 if action == "terminate":
@@ -240,6 +254,36 @@ sys.exit(case.get("exit", 77))
                        for case in document["tests"])
             compilations = [json.loads(line) for line in log.read_text().splitlines()]
             assert sum("--test" in command for command in compilations) == 2
+
+            for action in ("mismatch", "unstable"):
+                metadata = configure({"niltest-dead": {"action": action}})
+                metadata[0].update(kind="property", bounds=[100])
+                manifest_file.write_text(json.dumps({"schema": "nil.tests.v1", "tests": metadata}))
+                document = run("--target", "all", "--trials", "1", status=1)
+                assert document["summary"]["failed"] == 2, document
+                for case in document["tests"]:
+                    assert "output differ" in case["message"] and case["exitCode"] == 77, case
+                    details = case["property"]
+                    assert details["original"] == [44], details
+                    if action == "mismatch":
+                        assert details["inputs"] == [0] and details["reduction"] == "finished", details
+                    else:
+                        assert details["inputs"] == [44] and details["reduction"] == "unstable", details
+
+            # One successful compilation is insufficient for paired comparison.
+            (root / "fail-native").touch()
+            partial = run("--target", "all", status=2)
+            assert partial["summary"]["total"] == 2 and partial["summary"]["cancelled"] == 0, partial
+            assert all(c["status"] == "error" and not c["cancelled"] for c in partial["tests"]), partial
+            (root / "fail-native").unlink()
+
+            for limits in ([], [0], [-1], [1.5], [True], ["2"], [1] * 9, [2147483648]):
+                metadata[0]["bounds"] = limits
+                manifest_file.write_text(json.dumps({"schema": "nil.tests.v1", "tests": metadata}))
+                assert run(status=2)["errors"]
+            oversized = [dict(metadata[0], bounds=[1], id=f"niltest-{i:x}") for i in range(40)]
+            manifest_file.write_text(json.dumps({"schema": "nil.tests.v1", "tests": oversized}))
+            assert "10000" in run("--trials", "256", status=2)["errors"][0]
 
             configure({
                 "slow": {"action": "timeout-descendant", "pidFile": "timeout.pid", "childFile": "timeout-child.pid"},

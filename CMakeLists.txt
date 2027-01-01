@@ -1613,6 +1613,18 @@ if(BUILD_TESTING)
                 --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
                 --llvm "${NIL_ENABLE_LLVM}")
         set_tests_properties(niltest.source-contract PROPERTIES LABELS "matrix;ny;testing;routes" TIMEOUT 240)
+        add_test(NAME niltest.harness-inputs
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/niltest_harness_inputs.py"
+                --compiler $<TARGET_FILE:nilcompiler> --interpreter $<TARGET_FILE:nilinterpreter>
+                --llvm "${NIL_ENABLE_LLVM}")
+        set_tests_properties(niltest.harness-inputs PROPERTIES LABELS "ny;testing;routes" TIMEOUT 240)
+        foreach(test IN ITEMS properties clock)
+            add_test(NAME niltest.${test}
+                COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/niltest_${test}.py"
+                    --tester $<TARGET_FILE:niltest> --compiler $<TARGET_FILE:nilcompiler>
+                    --interpreter $<TARGET_FILE:nilinterpreter> --llvm "${NIL_ENABLE_LLVM}")
+            set_tests_properties(niltest.${test} PROPERTIES LABELS "matrix;ny;testing;routes" TIMEOUT 240)
+        endforeach()
         add_test(NAME niltest.process-contract
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/niltest_process_contract.py"
                 --tester $<TARGET_FILE:niltest> --cxx "${CMAKE_C_COMPILER}")
