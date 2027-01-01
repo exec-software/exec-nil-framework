@@ -200,6 +200,7 @@ not assigned architecture identifiers.
 | NIL-0303 | [Retain writer evidence with graph assets](NIL-0303-writer-evidence.md) | Hivemind SDK and compiler execution tests |
 | NIL-0304 | [Resolve recorded effects in asset coordinates](NIL-0304-related-outputs.md) | Hivemind SDK and offline debugging tests |
 | NIL-0305 | [Ship incremental data graph updates](NIL-0305-incremental-data.md) | Hivemind SDK and offline debugging tests |
+| NIL-0306 | [Ship revisioned data graph sessions](NIL-0306-data-sessions.md) | Hivemind SDK, archive overlays and debugger tests |
 
 ## Retained Ny feature references
 
