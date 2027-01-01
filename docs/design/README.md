@@ -191,6 +191,7 @@ not assigned architecture identifiers.
 | NIL-0294 | [Select freestanding C++ RTTI](NIL-0294-freestanding-rtti.md) | Opt in to type descriptors and runtime casts |
 | NIL-0295 | [Select freestanding exceptions and unwind tables](NIL-0295-freestanding-exceptions.md) | Compile C++ exception handlers and unwind through C frames |
 | NIL-0296 | [Find graph calls and compare renamed files](NIL-0296-graph-call-queries.md) | Hivemind SDK and nilprofile |
+| NIL-0297 | [Compose strict conditions and call graph declarations](NIL-0297-graph-authoring.md) | Hivemind SDK and compiler execution tests |
 
 ## Retained Ny feature references
 
