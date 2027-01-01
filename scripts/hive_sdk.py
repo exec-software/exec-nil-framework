@@ -19,6 +19,7 @@ HIVE_SOURCES = {
     "hive/returns.py": "hive/returns.py",
     "hive/author.py": "hive/author.py",
     "hive/causes.py": "hive/causes.py",
+    "hive/data_session.py": "hive/data_session.py",
     "hive/incremental.py": "hive/incremental.py",
     "hive/provenance.py": "hive/provenance.py",
     "hive/_aiff.py": "hive/_aiff.py",
@@ -94,7 +95,7 @@ def validate_hive_zip(path: Path, *, profiler: bool = True) -> None:
     expected = set(HIVE_SOURCES)
     if not profiler:
         # The pre-profiler archive predates structured writes and frame windows.
-        expected.difference_update(("hive/incremental.py", "hive/provenance.py",
+        expected.difference_update(("hive/data_session.py", "hive/incremental.py", "hive/provenance.py",
                                     "hive/_aiff.py", "hive/_text.py", "hive/_y4m.py",
                                     "hive/_avi.py", "hive/_riff.py", "hive/_view_probe.py", "hive/views.py",
                                     "hive/_raster.py", "hive/archive.py",
