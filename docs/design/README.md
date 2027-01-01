@@ -198,6 +198,7 @@ not assigned architecture identifiers.
 | NIL-0301 | [Bind typed asset views to checked byte ranges](NIL-0301-asset-views.md) | Hivemind SDK and compiler execution tests |
 | NIL-0302 | [Watch text and synchronized audio and video tracks](NIL-0302-media-watches.md) | Hivemind SDK and compiler execution tests |
 | NIL-0303 | [Retain writer evidence with graph assets](NIL-0303-writer-evidence.md) | Hivemind SDK and compiler execution tests |
+| NIL-0304 | [Resolve recorded effects in asset coordinates](NIL-0304-related-outputs.md) | Hivemind SDK and offline debugging tests |
 
 ## Retained Ny feature references
 
