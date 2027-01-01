@@ -1688,6 +1688,7 @@ if(BUILD_TESTING)
         add_hive_test(choose choose ${HIVE_TOOLS})
         add_hive_test(state state ${HIVE_TOOLS})
         add_hive_test(graph-values graph_values ${HIVE_TOOLS})
+        add_hive_test(pack-bgr24 pack_bgr24 ${HIVE_TOOLS})
         add_hive_test(graph-operators graph_operators ${HIVE_TOOLS})
         add_hive_test(short-circuit short_circuit ${HIVE_TOOLS})
         add_hive_test(graph-faults graph_faults ${HIVE_TOOLS})
@@ -4169,6 +4170,7 @@ if(BUILD_TESTING)
                                         integer-literal-widths integer-literal-widths-matrix
                                         unsigned-scalars unsigned-scalars-matrix
                                         checked-text-spans checked-text-spans-matrix
+                                        pack-bgr24 pack-bgr24-matrix
                                         split-limits split-limits-matrix
                                         checked-i64-conversion checked-i64-conversion-matrix
                                         average-f64 average-f64-matrix

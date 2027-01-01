@@ -102,6 +102,11 @@ rectangle in a flat array. Both functions belong to `nil.std.collections`.
 A row fill checks the entire selection before writing. Unselected elements
 between rows stay untouched.
 
+For image export, [`try_pack_bgr24`](docs/design/NIL-0288-raster-packing-sdk.md)
+converts packed i32 pixels to BGR bytes in an existing buffer. Reserve
+space for a header with the output offset. A positive integer scale
+repeats each pixel horizontally and vertically.
+
 ### Run a scratchpad
 
 Keep `main` and named helpers for applications. For a quick calculation
